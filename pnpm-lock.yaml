@@ -112,6 +112,9 @@ importers:
 
   packages/audio:
     dependencies:
+      '@renderly/core':
+        specifier: workspace:*
+        version: link:../core
       '@renderly/media':
         specifier: workspace:*
         version: link:../media

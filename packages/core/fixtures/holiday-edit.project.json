@@ -1,6 +1,6 @@
 {
   "format": "renderly",
-  "version": 3,
+  "version": 4,
   "id": "0j8kd2m4n6p8r0t2",
   "name": "Holiday edit",
   "revision": 412,
@@ -36,7 +36,8 @@
       "audio": {
         "sampleRate": 48000,
         "channels": 2,
-        "codec": "aac"
+        "codec": "aac",
+        "streams": 1
       }
     },
     {
@@ -86,6 +87,7 @@
           "locked": false,
           "hidden": false,
           "muted": false,
+          "solo": false,
           "magnetic": true,
           "clips": [
             {
@@ -167,6 +169,7 @@
           "locked": false,
           "hidden": false,
           "muted": false,
+          "solo": false,
           "magnetic": false,
           "clips": [
             {
@@ -210,6 +213,7 @@
           "locked": false,
           "hidden": false,
           "muted": true,
+          "solo": false,
           "magnetic": false,
           "clips": []
         }
@@ -246,6 +250,7 @@
           "locked": false,
           "hidden": false,
           "muted": false,
+          "solo": false,
           "magnetic": true,
           "clips": [
             {

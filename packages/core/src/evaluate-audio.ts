@@ -1,0 +1,143 @@
+// What a sequence sounds like (S2.4): every clip whose sound plays, as a voice the mixer reads.
+// Pure, like `evaluateSequence`: preview and export mix the same answer.
+//
+// - Audio clips on audio tracks and video clips on video tracks both sound (a video clip's own
+//   sound, unless it was detached). Hidden video tracks still sound; muted tracks do not.
+// - When any track of the sequence is soloed, only soloed tracks sound.
+// - Disabled clips, clips whose `audio` component is off, media without sound or that cannot be
+//   read, and freeze frames (speed 0) are silent. Other speeds wait for S2.5.
+
+import type { ChannelMap, FadeCurve } from "./components";
+import { stableHash } from "./evaluate";
+import type { Key } from "./keyframes";
+import type { Clip, Project, Track } from "./schema";
+import { clipEnd, sequenceDuration } from "./timeline";
+
+export interface AudioVoice {
+  clip: string;
+  /** Index into `AudioGraph.tracks`. */
+  track: number;
+  media: string;
+  /** Which of the file's audio streams. */
+  stream: number;
+  /** Source time at `start`; the voice plays timeline [start, end) at speed 1. */
+  in: number;
+  start: number;
+  end: number;
+  /** Decibels, and its keys in clip time when animated. */
+  gain: number;
+  gainKeys?: Key[];
+  /** -1 left to 1 right, and its keys in clip time when animated. */
+  pan: number;
+  panKeys?: Key[];
+  channels: ChannelMap;
+  /** Fade lengths in flicks from the start and to the end, with their shapes. */
+  fadeIn: number;
+  fadeOut: number;
+  fadeInCurve: FadeCurve;
+  fadeOutCurve: FadeCurve;
+}
+
+export interface AudioTrackInfo {
+  id: string;
+  name: string;
+  kind: Track["kind"];
+}
+
+export interface AudioGraph {
+  sequence: string;
+  /** Tracks that sound, in the sequence's order: what the level meters show. */
+  tracks: AudioTrackInfo[];
+  /** Sorted by start. */
+  voices: AudioVoice[];
+  duration: number;
+}
+
+export interface EvaluateAudioOptions {
+  /** False for media that cannot be read now: its clips are silent. */
+  available?: (media: string) => boolean;
+}
+
+interface AudioComponent {
+  enabled?: boolean;
+  gain?: number;
+  pan?: number;
+  channels?: ChannelMap;
+  stream?: number;
+  keys?: Record<string, Key[]>;
+}
+
+interface FadeComponent {
+  in?: number;
+  out?: number;
+  inCurve?: FadeCurve;
+  outCurve?: FadeCurve;
+}
+
+const find = <T>(clip: Clip, type: string) =>
+  (clip.components as { type: string }[]).find((c) => c.type === type) as T | undefined;
+
+export function evaluateAudio(
+  project: Project,
+  sequenceId: string,
+  options: EvaluateAudioOptions = {},
+): AudioGraph {
+  const sequence = project.sequences.find((s) => s.id === sequenceId);
+  if (!sequence) throw new RangeError(`No sequence ${sequenceId}`);
+  const available = options.available ?? (() => true);
+  const soloing = sequence.tracks.some((t) => t.solo && (t.kind === "audio" || t.kind === "video"));
+  const tracks: AudioTrackInfo[] = [];
+  const voices: AudioVoice[] = [];
+  for (const track of sequence.tracks) {
+    if (track.kind !== "audio" && track.kind !== "video") continue;
+    if (track.muted || (soloing && !track.solo)) continue;
+    const index = tracks.length;
+    tracks.push({ id: track.id, name: track.name, kind: track.kind });
+    for (const clip of track.clips) {
+      if (!clip.enabled || clip.media === undefined || clip.speed !== 1) continue;
+      const media = project.media.find((m) => m.id === clip.media);
+      if (!media?.audio || !available(media.id)) continue;
+      const sound = find<AudioComponent>(clip, "audio");
+      if (sound?.enabled === false) continue;
+      const fade = find<FadeComponent>(clip, "audioFade");
+      const gainKeys = sound?.keys?.["gain"];
+      const panKeys = sound?.keys?.["pan"];
+      voices.push({
+        clip: clip.id,
+        track: index,
+        media: media.id,
+        stream: Math.min(sound?.stream ?? 0, media.audio.streams - 1),
+        in: clip.in,
+        start: clip.start,
+        end: clipEnd(clip),
+        gain: sound?.gain ?? 0,
+        ...(gainKeys?.length ? { gainKeys } : {}),
+        pan: sound?.pan ?? 0,
+        ...(panKeys?.length ? { panKeys } : {}),
+        channels: sound?.channels ?? "stereo",
+        fadeIn: Math.min(fade?.in ?? 0, clip.duration),
+        fadeOut: Math.min(fade?.out ?? 0, clip.duration),
+        fadeInCurve: fade?.inCurve ?? "linear",
+        fadeOutCurve: fade?.outCurve ?? "linear",
+      });
+    }
+  }
+  voices.sort((a, b) => a.start - b.start || a.track - b.track);
+  return { sequence: sequence.id, tracks, voices, duration: sequenceDuration(sequence) };
+}
+
+/** Changes exactly when what the mix plays changes (not the names of tracks). */
+export function audioGraphHash(graph: AudioGraph): string {
+  return stableHash([graph.duration, graph.tracks.length, graph.voices]);
+}
+
+/**
+ * The part of the hash that decides which samples are decoded: media, streams and timing. When it
+ * is unchanged, a playing mix can take new volumes, pans and fades without restarting.
+ */
+export function audioSourcesHash(graph: AudioGraph): string {
+  return stableHash([
+    graph.duration,
+    graph.voices.map((v) => [v.media, v.stream, v.in, v.start, v.end]),
+  ]);
+}

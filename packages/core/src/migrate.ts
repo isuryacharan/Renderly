@@ -103,7 +103,33 @@ export function upgrade2to3(document: Record<string, unknown>): Record<string, u
   };
 }
 
-const UPGRADES: Record<number, Upgrade> = { 1: upgrade1to2, 2: upgrade2to3 };
+/**
+ * 3 → 4: every track has a `solo` flag (off) and every media item's audio says how many streams
+ * it has (one). Audio, fade and link components are new, not changed.
+ */
+export function upgrade3to4(document: Record<string, unknown>): Record<string, unknown> {
+  const list = (value: unknown) => (Array.isArray(value) ? value : []);
+  return {
+    ...document,
+    media: list(document["media"]).map((media: unknown) =>
+      isObject(media) && isObject(media["audio"]) && !("streams" in media["audio"])
+        ? { ...media, audio: { ...media["audio"], streams: 1 } }
+        : media,
+    ),
+    sequences: list(document["sequences"]).map((sequence: unknown) =>
+      !isObject(sequence)
+        ? sequence
+        : {
+            ...sequence,
+            tracks: list(sequence["tracks"]).map((track: unknown) =>
+              isObject(track) && !("solo" in track) ? { ...track, solo: false } : track,
+            ),
+          },
+    ),
+  };
+}
+
+const UPGRADES: Record<number, Upgrade> = { 1: upgrade1to2, 2: upgrade2to3, 3: upgrade3to4 };
 
 export function migrate(raw: unknown): MigrateResult {
   const invalid = (path: string, message: string): MigrateResult => ({

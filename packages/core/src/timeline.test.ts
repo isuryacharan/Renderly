@@ -4,6 +4,7 @@ import "./timeline-commands";
 import "./sequence-commands";
 import "./basic-commands";
 import "./keyframe-commands";
+import "./audio-commands";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
@@ -51,6 +52,7 @@ const track = (trackId: string, kind: Track["kind"], clips: Clip[], magnetic = f
   locked: false,
   hidden: false,
   muted: false,
+  solo: false,
   magnetic,
   clips,
 });
@@ -59,7 +61,7 @@ const track = (trackId: string, kind: Track["kind"], clips: Clip[], magnetic = f
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 3,
+    version: 4,
     id: id("pj"),
     name: "Timeline",
     revision: 0,
@@ -663,6 +665,8 @@ const editArb = fc.tuple(
     "lock",
     "freeze",
     "fps",
+    "link",
+    "unlinked",
     "undo",
   ),
   pickArb,
@@ -743,6 +747,16 @@ function toCommand(
           id: id(`z${serial.toString(32).replace(/[ilou]/g, "x")}`),
         },
       };
+    case "link": {
+      const pair = some();
+      if (pair.length < 2) return "undo";
+      return {
+        type: "clip.link",
+        payload: { clips: pair, group: id(`g${serial.toString(32).replace(/[ilou]/g, "x")}`) },
+      };
+    }
+    case "unlinked":
+      return { type: "clip.move", payload: { clips: some(), delta: amount, linked: false } };
     case "fps": {
       const rates: [number, number][] = [
         [24, 1],
@@ -800,6 +814,7 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "clip.delete",
     "clip.rippleDelete",
     "clip.freeze",
+    "clip.link",
     "sequence.set",
     "track.closeGap",
   ])

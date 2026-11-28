@@ -29,7 +29,7 @@ const item = (id: string, extra: Partial<MediaItem> = {}): MediaItem => ({
   fingerprint: { size: 1000, modified: 1, head: "sha256-abc" },
   duration: 705_600_000,
   video: { width: 1280, height: 720, fps: [15, 1], codec: "vp9", rotation: 0 },
-  audio: { sampleRate: 22_050, channels: 1, codec: "opus" },
+  audio: { sampleRate: 22_050, channels: 1, codec: "opus", streams: 1 },
   ...extra,
 });
 

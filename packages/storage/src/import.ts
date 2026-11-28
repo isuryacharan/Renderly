@@ -137,6 +137,7 @@ export function mediaItem(
             sampleRate: audioRate,
             channels: Math.min(32, Math.max(1, probe.audio.channels)),
             codec: probe.audio.codec,
+            streams: Math.max(1, probe.audio.streams),
           },
         }
       : {}),

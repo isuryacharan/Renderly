@@ -4,6 +4,8 @@ export * from "./time";
 export { createId, deriveId, ID_LENGTH, ID_PATTERN, type RandomBytes } from "./ids";
 export {
   BLEND_MODES,
+  CHANNEL_MAPS,
+  FADE_CURVES,
   componentDefaults,
   componentSchema,
   componentTypes,
@@ -12,6 +14,8 @@ export {
   Keys,
   registerComponent,
   type BlendMode,
+  type ChannelMap,
+  type FadeCurve,
 } from "./components";
 export {
   Background,
@@ -91,7 +95,18 @@ export {
   SplitClips,
   deleteClips,
   TrimClips,
+  withLinked,
 } from "./timeline-commands";
+export { Crossfade, DetachAudio, LinkClips, UnlinkClips } from "./audio-commands";
+export {
+  audioGraphHash,
+  audioSourcesHash,
+  evaluateAudio,
+  type AudioGraph,
+  type AudioTrackInfo,
+  type AudioVoice,
+  type EvaluateAudioOptions,
+} from "./evaluate-audio";
 export { SetSequence } from "./sequence-commands";
 export { newProject, type NewProjectOptions } from "./new-project";
 export { AddKeyframes, EaseKeyframe, MoveKeyframe, RemoveKeyframes } from "./keyframe-commands";

@@ -8,6 +8,7 @@ import {
   serialiseProject,
   upgrade1to2,
   upgrade2to3,
+  upgrade3to4,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
@@ -68,8 +69,13 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 and version 2 projects to exactly the current fixture", () => {
-    for (const old of [v1, v2]) {
+  const v3 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v3.project.json"),
+    "utf8",
+  );
+
+  it("upgrade version 1, 2 and 3 projects to exactly the current fixture", () => {
+    for (const old of [v1, v2, v3]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
       expect(serialiseProject(result.project)).toBe(fixture);
@@ -91,6 +97,19 @@ describe("upgrades", () => {
       blur: 0.5,
     });
     expect(upgraded.sequences[0]?.tracks[0]?.clips[0]?.components[0]?.["fit"]).toBe("fit");
+    expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("3 → 4 adds track solo and media audio streams, without touching the input", () => {
+    const document = JSON.parse(v3) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    const upgraded = upgrade3to4(document) as {
+      media: { audio?: { streams?: number } }[];
+      sequences: { tracks: { solo?: boolean }[] }[];
+    };
+    expect(upgraded.media[0]?.audio?.streams).toBe(1);
+    expect(upgraded.media[1]?.audio).toBeUndefined();
+    expect(upgraded.sequences[0]?.tracks.every((t) => t.solo === false)).toBe(true);
     expect(JSON.stringify(document)).toBe(before);
   });
 
@@ -174,10 +193,10 @@ describe("invalid documents fail with a path and a reason", () => {
   });
 
   it("refuses a project from a newer version instead of half-loading it", () => {
-    expect(migrate(changed("version", setTo(4)))).toEqual({
+    expect(migrate(changed("version", setTo(5)))).toEqual({
       ok: false,
       reason: "newer",
-      version: 4,
+      version: 5,
     });
   });
 

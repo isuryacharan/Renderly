@@ -8,6 +8,10 @@
 //
 // Commands that create clips without being told their ids (the right half of a split or an
 // overwrite) derive them from the original clip's id and the cut time, so replays match.
+//
+// Linked clips (a `link` component with the same group: a video clip and its detached sound)
+// move, trim, split and delete together unless the payload says `linked: false`. A moved clip's
+// partners take the same time offset but stay on their tracks; each trims within its own limits.
 
 import type { Draft } from "immer";
 import { z } from "zod";
@@ -49,6 +53,38 @@ function locateClip(project: DProject, id: string) {
   }
   throw new CommandError("not-found", `No clip ${id}`, "clips");
 }
+
+const linkGroup = (clip: Clip | DClip): string | undefined =>
+  (clip.components as Record<string, unknown>[]).find((c) => c["type"] === "link")?.["group"] as
+    string | undefined;
+
+/** `ids` and every clip linked to one of them, in the same sequence; the given ones first. */
+export function withLinked(project: Project | DProject, ids: readonly string[]): string[] {
+  const groups = new Set<string>();
+  const sequences = new Set<unknown>();
+  for (const sequence of project.sequences)
+    for (const track of sequence.tracks)
+      for (const clip of track.clips)
+        if (ids.includes(clip.id)) {
+          const group = linkGroup(clip);
+          if (group) groups.add(group);
+          sequences.add(sequence);
+        }
+  const out = [...ids];
+  if (groups.size === 0) return out;
+  for (const sequence of project.sequences) {
+    if (!sequences.has(sequence)) continue;
+    for (const track of sequence.tracks)
+      for (const clip of track.clips) {
+        const group = linkGroup(clip);
+        if (group && groups.has(group) && !out.includes(clip.id)) out.push(clip.id);
+      }
+  }
+  return out;
+}
+
+/** Whether a command edits linked partners too (the default). */
+const Linked = z.boolean().default(true);
 
 /** All clips of a list, which must share one sequence. */
 function locateClips(project: DProject, ids: readonly string[]) {
@@ -111,6 +147,10 @@ function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DCli
   right.duration = clipEnd(clip) - t;
   right.in = clip.in + Math.round(offset * clip.speed);
   shiftKeys(right, offset);
+  // The right half is linked to its partners' right halves (split at the same time), not to the
+  // left halves: its group is derived from the old one and the cut time.
+  const link = (right.components as Record<string, unknown>[]).find((c) => c["type"] === "link");
+  if (link) link["group"] = deriveId(`${String(link["group"])}@${t}`);
   clip.duration = offset;
   track.clips.splice(track.clips.indexOf(clip) + 1, 0, right);
   return right as DClip;
@@ -244,6 +284,7 @@ export const AddTrack = defineCommand({
       locked: false,
       hidden: false,
       muted: false,
+      solo: false,
       magnetic,
       clips: [],
     });
@@ -272,6 +313,7 @@ export const SetTrackFlags = defineCommand({
       locked: z.boolean().optional(),
       hidden: z.boolean().optional(),
       muted: z.boolean().optional(),
+      solo: z.boolean().optional(),
       /** Turning this on closes every gap on the track. */
       magnetic: z.boolean().optional(),
     })
@@ -287,6 +329,7 @@ export const SetTrackFlags = defineCommand({
       if (flags.locked !== undefined) track.locked = flags.locked;
       if (flags.hidden !== undefined) track.hidden = flags.hidden;
       if (flags.muted !== undefined) track.muted = flags.muted;
+      if (flags.solo !== undefined) track.solo = flags.solo;
       if (flags.magnetic !== undefined) track.magnetic = flags.magnetic;
       if (closesGaps) pack(track);
     }
@@ -388,9 +431,11 @@ export const MoveClips = defineCommand({
     /** Track offset: +1 moves each clip to the next track of the same sequence. */
     tracks: z.int().default(0),
     mode: Mode.default("overwrite"),
+    linked: Linked,
   }),
   label: ({ clips }) => `Move ${plural(clips.length, "clip")}`,
-  apply: (project, { clips, delta: rawDelta, tracks: trackOffset, mode }) => {
+  apply: (project, { clips: named, delta: rawDelta, tracks: trackOffset, mode, linked }) => {
+    const clips = linked ? withLinked(project, named) : named;
     const found = locateClips(project, clips);
     const sequence = found[0]?.sequence;
     if (!sequence) return;
@@ -402,7 +447,9 @@ export const MoveClips = defineCommand({
     const moving = new Set(clips);
     const groups = new Map<DTrack, { clips: Clip[]; index: number }>();
     for (const { track, clip } of found) {
-      const target = sequence.tracks[sequence.tracks.indexOf(track) + trackOffset];
+      // Partners keep their tracks: only the clips named change track.
+      const offset = named.includes(clip.id) ? trackOffset : 0;
+      const target = sequence.tracks[sequence.tracks.indexOf(track) + offset];
       if (!target) throw new CommandError("rejected", "No track to move to", "tracks");
       if (target.kind !== track.kind)
         throw new CommandError("rejected", `cannot move to a ${target.kind} track`, "tracks");
@@ -431,10 +478,12 @@ export const TrimClips = defineCommand({
     edge: z.enum(["start", "end"]),
     /** Flicks to move the edge by (positive is later). Stops at the source and at neighbours. */
     delta: z.int(),
+    linked: Linked,
   }),
   label: ({ clips }) => `Trim ${plural(clips.length, "clip")}`,
-  apply: (project, { clips, edge, delta }) => {
-    for (const { sequence, track, clip } of locateClips(project, clips)) {
+  apply: (project, { clips, edge, delta, linked }) => {
+    const all = linked ? withLinked(project, clips) : clips;
+    for (const { sequence, track, clip } of locateClips(project, all)) {
       const frame = frameOf(sequence);
       const step = snap(delta, frame);
       const index = track.clips.indexOf(clip);
@@ -464,11 +513,12 @@ export const TrimClips = defineCommand({
 
 export const SplitClips = defineCommand({
   type: "clip.split",
-  payload: z.strictObject({ clips: IdList, t: Flicks }),
+  payload: z.strictObject({ clips: IdList, t: Flicks, linked: Linked }),
   label: ({ clips }) => `Split ${plural(clips.length, "clip")}`,
-  apply: (project, { clips, t }) => {
+  apply: (project, { clips, t, linked }) => {
     let cut = 0;
-    for (const { sequence, track, clip } of locateClips(project, clips)) {
+    const all = linked ? withLinked(project, clips) : clips;
+    for (const { sequence, track, clip } of locateClips(project, all)) {
       const at = snap(t, frameOf(sequence));
       if (clip.start < at && at < clipEnd(clip)) {
         splitAt(project, track, clip, at);
@@ -541,18 +591,19 @@ export function deleteClips(project: DProject, ids: readonly string[]): void {
 
 export const DeleteClips = defineCommand({
   type: "clip.delete",
-  payload: z.strictObject({ clips: IdList }),
+  payload: z.strictObject({ clips: IdList, linked: Linked }),
   label: ({ clips }) => `Delete ${plural(clips.length, "clip")}`,
-  apply: (project, { clips }) => deleteClips(project, clips),
+  apply: (project, { clips, linked }) =>
+    deleteClips(project, linked ? withLinked(project, clips) : clips),
 });
 
 /** Deletes clips and closes the space each one took on its own track. */
 export const RippleDeleteClips = defineCommand({
   type: "clip.rippleDelete",
-  payload: z.strictObject({ clips: IdList }),
+  payload: z.strictObject({ clips: IdList, linked: Linked }),
   label: ({ clips }) => `Ripple delete ${plural(clips.length, "clip")}`,
-  apply: (project, { clips }) => {
-    const found = locateClips(project, clips);
+  apply: (project, { clips, linked }) => {
+    const found = locateClips(project, linked ? withLinked(project, clips) : clips);
     const removed = new Map<DTrack, { start: number; end: number }[]>();
     for (const { track, clip } of found) {
       const list = removed.get(track) ?? [];
