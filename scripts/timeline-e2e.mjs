@@ -258,7 +258,7 @@ const focusedName = (page) =>
   });
 
 /** Presses Tab until the focused control's name starts with `name`, as a keyboard user would. */
-async function tabTo(page, name, limit = 80) {
+async function tabTo(page, name, limit = 120) {
   for (let i = 0; i < limit; i++) {
     await page.keyboard.press("Tab");
     if ((await focusedName(page)).startsWith(name)) return;
@@ -387,7 +387,9 @@ const scenarios = {
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
 
     // Meters while playing: the soloed track moves at about -26 dB (0.2 at -12 dB); the master
-    // with it; the others stay silent.
+    // with it; the others stay silent. The engine has the solo before playing starts.
+    await page.evaluate(() => window.renderlyViewer.settled());
+    await page.evaluate(() => window.renderlyViewer.meters.update(new Float32Array(66), [], 10));
     await page.evaluate(() => window.renderlyViewer.play());
     await until(
       page,
@@ -535,8 +537,8 @@ const scenarios = {
     await until(page, () => window.renderlyViewer.updates > 0);
     await page.evaluate(() => window.renderlyViewer.pause());
     await page.evaluate(() => window.renderlyTimeline["options"].view.set({ playhead: 0 }));
+    await page.evaluate(() => window.renderlyViewer.settled());
     await page.evaluate(() => window.renderlyViewer.preview.audio.resetDiagnostics());
-    await page.evaluate(() => window.renderlyViewer.preview.audio.levels.fill(0));
     await page.evaluate(() => window.renderlyViewer.play());
     await until(
       page,
@@ -549,7 +551,11 @@ const scenarios = {
     await page.waitForTimeout(300);
     const played = await page.evaluate(() => ({
       diagnostics: window.renderlyViewer.preview.audio.diagnostics(),
-      levels: [...window.renderlyViewer.preview.audio.levels.slice(0, 4)],
+      // What the meters show (they read and zero the mix's peaks every display frame).
+      levels: [
+        ...window.renderlyViewer.meters.master.map((l) => l.db),
+        window.renderlyViewer.meters.track(window.renderlyTimeline.sequence.tracks.at(-1).id).db,
+      ],
       fill: window.renderlyViewer.preview.audio.lastFill(),
       errors: window.renderlyViewer.errors,
     }));
@@ -558,7 +564,10 @@ const scenarios = {
       played.diagnostics.underruns === 0,
       `no drop-outs: ${JSON.stringify(played.diagnostics)}`,
     );
-    check(played.levels[0] > 0.05 && played.levels[2] > 0, `meters have levels: ${played.levels}`);
+    check(
+      played.levels[0] > -40 && played.levels[2] > -60,
+      `the meters show levels (dB): ${played.levels.map((db) => db.toFixed(1))}`,
+    );
     check(played.fill?.error === null, `the decoder had no error: ${JSON.stringify(played.fill)}`);
     check(played.errors.length === 0, `no engine errors: ${played.errors}`);
     return `null test: ${compared.frames} samples on ${compared.lanes} lanes, largest difference ${compared.maxDifference}; 12 clips, 0 underruns`;

@@ -177,6 +177,21 @@ export class EngineLink {
     }
   }
 
+  /**
+   * Resolves once the engine has everything the project says: no update in flight and nothing
+   * changed since the last one (tests, before they play or compare).
+   */
+  async settled(): Promise<void> {
+    for (;;) {
+      while (this.syncing || !this.loaded) {
+        if (this.closed) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await this.sync();
+      if (!this.syncing && !this.again) return;
+    }
+  }
+
   private async syncOnce(): Promise<void> {
     const sequence = this.sequence();
     if (!sequence) return;
@@ -276,6 +291,7 @@ export class EngineLink {
     seconds: number,
   ): Promise<{ frames: number; lanes: number; maxDifference: number; peak: number }> {
     if (!import.meta.env.DEV) throw new Error("compareMix is a development hook");
+    await this.settled();
     const mix = this.mix;
     if (!mix) throw new Error("Nothing to mix yet");
     await this.pause();
