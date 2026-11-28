@@ -80,6 +80,23 @@
     { "name": "flip-y", "tabler": "flip-horizontal", "usage": "Mirror top to bottom" },
     { "name": "rotate", "tabler": "rotate-clockwise", "usage": "Turn a quarter clockwise" },
     { "name": "freeze", "tabler": "snowflake", "usage": "Freeze frame: hold one frame as a still" },
+    { "name": "solo", "tabler": "headphones", "usage": "Solo a track: hear only soloed tracks" },
+    {
+      "name": "detach-audio",
+      "tabler": "arrows-split-2",
+      "usage": "Detach a video clip's sound to an audio track"
+    },
+    {
+      "name": "link-clips",
+      "tabler": "link",
+      "usage": "Link clips so they move and trim together"
+    },
+    {
+      "name": "unlink-clips",
+      "tabler": "unlink",
+      "usage": "Unlink clips so each edits on its own"
+    },
+    { "name": "crossfade", "tabler": "arrows-cross", "usage": "Crossfade two overlapping clips" },
     {
       "name": "safe-area",
       "tabler": "focus-centered",

@@ -11,7 +11,8 @@
 // S2.3: blend mode, crop and fit from the inspector; a 9:16 canvas keeps the picture centred and
 // the clips unchanged; a blurred background fills the bars; freeze frame, mirror and rotate.
 // S2.4: the null test (the AudioWorklet's mix equals export's, sample for sample) and twelve
-// clips playing together without a drop-out, a volume change reaching the mix while playing.
+// clips playing together without a drop-out, a volume change reaching the mix while playing;
+// waveforms (and the cache on reopening), detach, volume from the inspector, solo and meters.
 // S1.8: the viewer plays what the timeline says (transport, frame step, cuts, loop), edits during
 // playback reach the engine within a frame and never break it, and trimming shows the edge frame.
 // The media lab makes the test files (see media-e2e.mjs).
@@ -313,6 +314,128 @@ async function playbackProject(context, name) {
 }
 
 const scenarios = {
+  async "audio: waveforms (cached for reopening), detach, volume, solo and meters"({ context }) {
+    const page = await playbackProject(context, "Sound");
+    const waveforms = () =>
+      page.evaluate(() => {
+        const w = window.renderlyTimeline["options"].waveforms;
+        const media = window.renderlyTimeline["project"].media;
+        const peaks = media.map((m) => w.get(m));
+        return {
+          settled: w.settled,
+          cacheHits: w.cacheHits,
+          computed: w.computed,
+          complete: peaks.map((p) => p?.complete ?? false),
+          loudest: peaks.map((p) => (p ? Math.max(...p.levels[0]) : -1)),
+        };
+      });
+    await until(page, () => window.renderlyTimeline["options"].waveforms.settled, null, {
+      timeout: 20_000,
+    });
+    const first = await waveforms();
+    check(first.complete.every(Boolean), `every waveform is complete: ${JSON.stringify(first)}`);
+    // The test files hold a 440 Hz tone at 0.2: peaks of about 51 of 255.
+    check(
+      first.loudest.every((p) => p >= 45 && p <= 58),
+      `the waveform has the tone's level: ${first.loudest}`,
+    );
+
+    // Detach the first clip's sound from the toolbar: a new audio track with a linked clip.
+    const bottom = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+    );
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id] }),
+      bottom,
+    );
+    await page.click('button[aria-label^="Detach audio"]');
+    await until(page, () =>
+      window.renderlyTimeline.sequence.tracks.some((t) => t.kind === "audio" && t.clips.length > 0),
+    );
+    const detached = await page.evaluate(() => {
+      const track = window.renderlyTimeline.sequence.tracks.find((t) => t.kind === "audio");
+      return { track: track.id, clip: track.clips[0].id };
+    });
+
+    // Its volume from the inspector, then solo its track from the header.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
+      detached.clip,
+    );
+    const volume = page.locator('section[aria-label="Audio"] input[aria-label="Volume value"]');
+    await volume.fill("-12");
+    await volume.press("Enter");
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === id)
+          ?.components.find((c) => c.type === "audio")?.gain === -12,
+      detached.clip,
+    );
+    await page.click('button[aria-label^="Solo A"]');
+    await until(
+      page,
+      (id) => window.renderlyTimeline.sequence.tracks.find((t) => t.id === id)?.solo,
+      detached.track,
+    );
+    await page.screenshot({ path: "test-results/audio-inspector-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: "test-results/audio-inspector-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+
+    // Meters while playing: the soloed track moves at about -26 dB (0.2 at -12 dB); the master
+    // with it; the others stay silent.
+    await page.evaluate(() => window.renderlyViewer.play());
+    await until(
+      page,
+      (limit) => window.renderlyTimeline["options"].view.get().playhead > limit,
+      1.5 * SECOND,
+      { timeout: 15_000 },
+    );
+    const meters = await page.evaluate((solo) => {
+      const m = window.renderlyViewer.meters;
+      const others = window.renderlyTimeline.sequence.tracks
+        .filter((t) => t.id !== solo)
+        .map((t) => m.track(t.id).db);
+      return { master: m.master.map((l) => l.db), solo: m.track(solo).db, others };
+    }, detached.track);
+    await page.screenshot({ path: "test-results/audio-meters.png" });
+    await page.evaluate(() => window.renderlyViewer.pause());
+    check(
+      meters.solo > -32 && meters.solo < -20,
+      `the soloed track's meter is at its level: ${JSON.stringify(meters)}`,
+    );
+    check(meters.master[0] > -32, `the master meter moves: ${JSON.stringify(meters)}`);
+    check(
+      meters.others.every((db) => db <= -59),
+      `tracks not soloed are silent: ${JSON.stringify(meters)}`,
+    );
+
+    // Reopening reads the waveforms from the project's cache.
+    await page.reload();
+    await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+      timeout: 20_000,
+    });
+    const reopened = Date.now();
+    await until(
+      page,
+      () => {
+        const t = window.renderlyTimeline;
+        const w = t["options"].waveforms;
+        t["project"].media.forEach((m) => w.get(m));
+        return w.settled && w.cacheHits === t["project"].media.length;
+      },
+      null,
+      { timeout: 10_000 },
+    );
+    const after = await waveforms();
+    check(after.computed === 0, `nothing computed again on reopening: ${JSON.stringify(after)}`);
+    return `waveforms at ${first.loudest.join(", ")} of 255; reopened from the cache in ${Date.now() - reopened} ms; meters solo ${meters.solo.toFixed(1)} dB`;
+  },
+
   async "audio: preview and export mix the same samples; twelve clips play without a drop-out"({
     context,
   }) {

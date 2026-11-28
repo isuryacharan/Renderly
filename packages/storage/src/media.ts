@@ -93,6 +93,52 @@ export async function readThumbnail(project: Dir, mediaId: string): Promise<File
   }
 }
 
+// --- waveform peaks (cache/peaks: safe to delete, computed again when missing) ---
+
+const PEAKS_MAGIC = 0x314b5052; // "RPK1", little-endian
+
+/**
+ * The cache file name for a media item's peaks: from its fingerprint (size, modified time, the hash
+ * of its head), so the same file gives the same peaks whichever project or id it has.
+ */
+export function peaksKey(item: Pick<MediaItem, "fingerprint">, stream = 0): string {
+  const { size, modified, head } = item.fingerprint;
+  return `${size}-${modified}-${head.replace(/[^A-Za-z0-9]/g, "")}-${stream}`;
+}
+
+/** Saves a file's complete peaks: a small header (magic, peaks per second), then one byte each. */
+export async function savePeaks(
+  project: Dir,
+  key: string,
+  peaksPerSecond: number,
+  peaks: Uint8Array,
+): Promise<void> {
+  const dir = await subdir(await subdir(project, "cache"), "peaks");
+  const header = new Uint32Array([PEAKS_MAGIC, peaksPerSecond]);
+  const writable = await (
+    await dir.getFileHandle(`${key}.peaks`, { create: true })
+  ).createWritable();
+  await writable.write(new Blob([header, peaks as Uint8Array<ArrayBuffer>]));
+  await writable.close();
+}
+
+/** A file's saved peaks, or null when there are none (or they were saved at another rate). */
+export async function readPeaks(
+  project: Dir,
+  key: string,
+  peaksPerSecond: number,
+): Promise<Uint8Array | null> {
+  try {
+    const dir = await subdir(await subdir(project, "cache", false), "peaks", false);
+    const bytes = await (await (await dir.getFileHandle(`${key}.peaks`)).getFile()).arrayBuffer();
+    const header = new Uint32Array(bytes, 0, 2);
+    if (header[0] !== PEAKS_MAGIC || header[1] !== peaksPerSecond) return null;
+    return new Uint8Array(bytes, 8);
+  } catch {
+    return null;
+  }
+}
+
 // --- resolving ---
 
 export type OfflineReason =

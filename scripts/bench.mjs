@@ -380,6 +380,55 @@ const scenarios = {
   },
 
   /**
+   * S2.4: waveform peaks of a two-hour file, through the probe worker as the editor computes
+   * them: how soon the first part is there (it appears progressively), how long all of it takes,
+   * and how fast the saved peaks read back from the project cache (reopening).
+   */
+  async waveform(context) {
+    const page = await openPage(context, PREVIEW);
+    const result = await page.evaluate(async () => {
+      const R = window.previewResults;
+      const file = await (await fetch("/__test-media/file/h_audio_2h.m4a")).blob();
+      const prober = R.createProber(1);
+      const started = performance.now();
+      let firstMs = null;
+      let chunks = 0;
+      const parts = [];
+      try {
+        const length = await prober.peaks(file, (chunk) => {
+          firstMs ??= performance.now() - started;
+          chunks++;
+          parts.push(chunk);
+        }).done;
+        const totalMs = performance.now() - started;
+        const peaks = new Uint8Array(length);
+        for (const part of parts) peaks.set(part.peaks, part.start);
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("bench-peaks", { create: true });
+        await R.savePeaks(dir, "two-hours", 200, peaks);
+        const reading = performance.now();
+        const read = await R.readPeaks(dir, "two-hours", 200);
+        const reopenMs = performance.now() - reading;
+        await root.removeEntry("bench-peaks", { recursive: true });
+        return {
+          seconds: length / 200,
+          chunks,
+          firstMs: Math.round(firstMs),
+          totalMs: Math.round(totalMs),
+          reopenMs: Math.round(reopenMs * 10) / 10,
+          sameAfterReopen:
+            read !== null && read.length === peaks.length && read.every((v, i) => v === peaks[i]),
+          loudest: peaks.reduce((m, v) => Math.max(m, v), 0),
+        };
+      } finally {
+        prober.close();
+      }
+    });
+    await page.close();
+    return result;
+  },
+
+  /**
    * S2.4: an hour-long mix of twelve tracks (clips with fades, keyed volume and pans), exported
    * as sound only, with the JS memory of the page and its workers sampled as it goes. After the
    * caches fill, the only growth allowed is the MP4 index, which a standard (not fragmented) MP4
@@ -537,6 +586,12 @@ function compare(r) {
       "faster than real time",
       `${r.export.timesRealTime}× real time`,
       r.export.timesRealTime > 1,
+    ),
+    row(
+      "Waveform of a two-hour file appears progressively (S2.4)",
+      "first part < 1 s; reopened from the cache < 100 ms",
+      `first part ${r.waveform.firstMs} ms, all ${(r.waveform.totalMs / 1000).toFixed(1)} s in ${r.waveform.chunks} parts; reopened in ${r.waveform.reopenMs} ms${r.waveform.sameAfterReopen ? "" : " (different!)"}`,
+      r.waveform.firstMs < 1000 && r.waveform.reopenMs < 100 && r.waveform.sameAfterReopen,
     ),
     row(
       "One-hour mix of 12 tracks exports with flat memory (S2.4)",

@@ -47,6 +47,8 @@ const media = {
     bitrate: "8M",
     gop: 120,
   },
+  // Two hours of sound only, beeping once a second: waveform peaks of a long file (S2.4).
+  "h_audio_2h.m4a": { seconds: 7200, audioOnly: true },
   // Phone-style portrait clips: `size` is the upright picture. The coded frames are landscape and
   // the file carries a clockwise display rotation, as phones record them. "TOP" marks the top.
   "c_portrait_rot90_h264_20s.mp4": {
@@ -169,12 +171,39 @@ mkdirSync(outDir, { recursive: true });
 copyFileSync(systemFont, join(outDir, "timecode-font.ttf"));
 const wanted = process.argv.slice(2);
 const nvenc = hasNvenc();
+/** Sound only: the same beeping sine, AAC in an M4A. */
+function generateAudio(name, { seconds }) {
+  execFileSync(
+    "ffmpeg",
+    [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-stats",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      `sine=frequency=440:beep_factor=4:sample_rate=48000:duration=${seconds}`,
+      "-c:a",
+      "aac",
+      "-b:a",
+      "128k",
+      join(outDir, name),
+    ],
+    { stdio: "inherit", cwd: outDir },
+  );
+}
+
 for (const [name, spec] of Object.entries(media)) {
   if (wanted.length > 0 && !wanted.includes(name)) continue;
   if (existsSync(join(outDir, name))) {
     console.log(`exists: ${name}`);
     continue;
   }
-  console.log(`generating ${name} (${nvenc ? "NVENC" : "libx264"})`);
-  generate(name, spec, nvenc);
+  console.log(
+    `generating ${name} (${spec.audioOnly ? "sound only" : nvenc ? "NVENC" : "libx264"})`,
+  );
+  if (spec.audioOnly) generateAudio(name, spec);
+  else generate(name, spec, nvenc);
 }

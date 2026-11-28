@@ -15,6 +15,8 @@ import { ActionButton, actionItem, useActions } from "../actions/react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MediaStatus } from "../editor/media-status";
 import { onThemeChange, resolvedTheme } from "../theme";
+import { LevelMeter } from "./LevelMeter";
+import type { MeterState } from "./meters";
 import { EngineLink } from "./link";
 import { ViewerOverlay } from "./overlay";
 
@@ -38,6 +40,9 @@ const ZOOMS: { label: string; zoom: number | null; action: string }[] = [
 
 const hex = (color: string) => Number.parseInt(color.replace("#", ""), 16);
 
+/** The master meter shows the left and right sides. */
+const masterLevels = (state: MeterState) => state.master;
+
 export function Viewer({
   store,
   project,
@@ -60,6 +65,7 @@ export function Viewer({
   const stage = useRef<HTMLDivElement>(null);
   const overlay = useRef<ViewerOverlay | null>(null);
   const linkNow = useRef<EngineLink | null>(null);
+  const [meterLink] = useState(() => () => linkNow.current);
   const [overlays, setOverlays] = useState({ safeArea: false, thirds: false });
   const toast = useToast();
   const latestToast = useRef(toast);
@@ -234,6 +240,12 @@ export function Viewer({
         <ActionButton id="playback.nextCut" />
         <ActionButton id="playback.loop" />
         <span className="r-toolbar__spacer" />
+        <LevelMeter
+          link={meterLink}
+          levels={masterLevels}
+          className="viewer__meter"
+          label="Master level, left and right"
+        />
         <span className="viewer__duration r-tabular" aria-label="Duration">
           {sequence && fps ? formatTimecode(sequenceDuration(sequence), fps) : ""}
         </span>

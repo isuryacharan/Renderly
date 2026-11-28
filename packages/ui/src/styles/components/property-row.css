@@ -28,7 +28,7 @@
 
 .r-property-row {
   display: grid;
-  grid-template-columns: 68px minmax(0, 1fr) 60px auto var(--control-sm);
+  grid-template-columns: 68px minmax(0, 1fr) 64px auto var(--control-sm);
   align-items: center;
   gap: var(--space-8);
   height: var(--control-sm);

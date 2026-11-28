@@ -28,6 +28,7 @@ import {
   type ViewerView,
 } from "@renderly/engine";
 import type { MediaStatus } from "../editor/media-status";
+import { MeterState } from "./meters";
 
 /** Refreshes to wait for a play request to take effect before giving up (about 2 s at 60 Hz). */
 const START_TIMEOUT_REFRESHES = 120;
@@ -41,6 +42,11 @@ export class EngineLink {
   private graph: SequenceGraph | null = null;
   /** The mix last sent to the engine (the null test renders it again through export). */
   private mix: MixPlan | null = null;
+  /** Ids of the tracks that sound, in the mix's order: which meter is which. */
+  private soundTracks: string[] = [];
+  private lastMeterAt = 0;
+  /** What the level meters show, read from the mix once per display frame. */
+  readonly meters = new MeterState();
   /** The playhead as the engine last reported it, so its echo in the view store is ignored. */
   private engineTime: number | null = null;
   private seekChain: Promise<unknown> = Promise.resolve();
@@ -109,9 +115,15 @@ export class EngineLink {
         () => this.sync(),
       ),
     );
-    const loop = () => {
+    const loop = (now: number) => {
       this.frameId = requestAnimationFrame(loop);
       this.follow();
+      this.meters.update(
+        this.preview.audio.levels,
+        this.soundTracks,
+        Math.min(0.1, (now - (this.lastMeterAt || now)) / 1000),
+      );
+      this.lastMeterAt = now;
     };
     this.frameId = requestAnimationFrame(loop);
   }
@@ -201,6 +213,7 @@ export class EngineLink {
     // The mix plays the sequence's sound, every track of it (S2.4), over the same sources.
     const mix = planMix(sound, source, OUTPUT_SAMPLE_RATE);
     this.mix = mix;
+    this.soundTracks = sound.tracks.map((t) => t.id);
     const started = performance.now();
     const before = this.preview.readPlayhead();
     const loaded = await this.preview.update(

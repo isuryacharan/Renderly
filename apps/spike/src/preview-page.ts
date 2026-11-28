@@ -17,11 +17,13 @@ import {
   type RenderStats,
 } from "@renderly/engine";
 import {
+  createProber,
   FLICKS_PER_SECOND,
   flicksToSeconds,
   type Endpoint,
   type MediaInput,
 } from "@renderly/media";
+import { readPeaks, savePeaks } from "@renderly/storage";
 import { beepOnsets } from "./beeps";
 import { routeThroughProject, type ProjectCheck } from "./project-load";
 import { layerList, shortClipList, stressList } from "./stress";
@@ -312,6 +314,9 @@ const results = {
   layerList,
   exportTest,
   planMix,
+  createProber,
+  readPeaks,
+  savePeaks,
   parityTest,
   scrubTest,
   FLICKS_PER_SECOND,

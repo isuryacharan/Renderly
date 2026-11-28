@@ -11,6 +11,7 @@ import {
   valueAt,
   type Clip,
   type Key,
+  type Track,
 } from "@renderly/core";
 import type { Action, ActionContext } from "./registry";
 
@@ -62,6 +63,41 @@ function freezeSource(ctx: ActionContext): Clip | null {
 
 /** How long a new freeze frame holds. */
 const FREEZE_SECONDS = 2;
+
+/** Selected clips in the current sequence, with their tracks. */
+function selectedClips(ctx: ActionContext): { clip: Clip; track: Track }[] {
+  const selected = new Set(ctx.view.get().selection);
+  return (
+    sequenceOf(ctx)?.tracks.flatMap((track) =>
+      track.clips.filter((clip) => selected.has(clip.id)).map((clip) => ({ clip, track })),
+    ) ?? []
+  );
+}
+
+const isLinked = (clip: Clip) =>
+  clip.components.some((c) => (c as { type: string }).type === "link");
+
+/** Selected video clips whose own sound can be detached. */
+function detachable(ctx: ActionContext): Clip[] {
+  const media = new Map(ctx.store.project.media.map((m) => [m.id, m]));
+  return selectedClips(ctx)
+    .filter(({ clip, track }) => {
+      if (track.kind !== "video" || track.locked || clip.media === undefined) return false;
+      const sound = clip.components.find((c) => (c as { type: string }).type === "audio") as
+        { enabled?: boolean } | undefined;
+      return media.get(clip.media)?.audio !== undefined && sound?.enabled !== false;
+    })
+    .map(({ clip }) => clip);
+}
+
+/** Two selected clips that overlap in time, earlier first: what a crossfade needs. */
+function crossfadePair(ctx: ActionContext): [Clip, Clip] | null {
+  const chosen = selectedClips(ctx).map(({ clip }) => clip);
+  if (chosen.length !== 2) return null;
+  const [a, b] = [...chosen].sort((x, y) => x.start - y.start) as [Clip, Clip];
+  const overlap = Math.min(a.start + a.duration, b.start + b.duration) - b.start;
+  return overlap > 0 && b.start + b.duration > a.start + a.duration ? [a, b] : null;
+}
 
 /** Moves the playhead (pausing first), by frames or to a time. */
 /**
@@ -404,6 +440,88 @@ export const EDITOR_ACTIONS: Action[] = [
           time: t,
         },
       });
+    },
+  },
+  {
+    id: "clip.detachAudio",
+    label: "Detach audio: move the selected clips' sound to an audio track",
+    group: "Timeline",
+    icon: "detach-audio",
+    enabled: (ctx) => writable(ctx) && detachable(ctx).length > 0,
+    run: (ctx) => {
+      const clips = detachable(ctx);
+      const sequence = sequenceOf(ctx);
+      if (!sequence || clips.length === 0) return;
+      // The first unlocked audio track free where every clip is; a new one when there is none.
+      const free = sequence.tracks.find(
+        (track) =>
+          track.kind === "audio" &&
+          !track.locked &&
+          clips.every((clip) =>
+            track.clips.every(
+              (c) => c.start + c.duration <= clip.start || c.start >= clip.start + clip.duration,
+            ),
+          ),
+      );
+      const track = free?.id ?? createId();
+      ctx.store.transaction("Detach audio", () => {
+        if (!free)
+          ctx.store.dispatch({
+            type: "track.add",
+            payload: { sequence: sequence.id, id: track, kind: "audio" },
+          });
+        return ctx.store.dispatch({
+          type: "audio.detach",
+          payload: {
+            clips: clips.map((c) => c.id),
+            track,
+            ids: clips.map(() => createId()),
+            groups: clips.map(() => createId()),
+          },
+        }).ok;
+      });
+    },
+  },
+  {
+    id: "clip.link",
+    label: "Link or unlink the selected clips",
+    group: "Timeline",
+    icon: "link-clips",
+    enabled: (ctx) => {
+      const chosen = selectedClips(ctx);
+      return writable(ctx) && (chosen.some(({ clip }) => isLinked(clip)) || chosen.length >= 2);
+    },
+    pressed: (ctx) => {
+      const chosen = selectedClips(ctx);
+      return chosen.length > 0 && chosen.every(({ clip }) => isLinked(clip));
+    },
+    run: (ctx) => {
+      const clips = selectedClips(ctx).map(({ clip }) => clip);
+      if (clips.some(isLinked))
+        ctx.store.dispatch({
+          type: "clip.unlink",
+          payload: { clips: clips.filter(isLinked).map((c) => c.id) },
+        });
+      else if (clips.length >= 2)
+        ctx.store.dispatch({
+          type: "clip.link",
+          payload: { clips: clips.map((c) => c.id), group: createId() },
+        });
+    },
+  },
+  {
+    id: "audio.crossfade",
+    label: "Crossfade the two selected clips over their overlap",
+    group: "Timeline",
+    icon: "crossfade",
+    enabled: (ctx) => writable(ctx) && crossfadePair(ctx) !== null,
+    run: (ctx) => {
+      const pair = crossfadePair(ctx);
+      if (pair)
+        ctx.store.dispatch({
+          type: "audio.crossfade",
+          payload: { clips: [pair[0].id, pair[1].id] },
+        });
     },
   },
   {
