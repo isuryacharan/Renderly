@@ -155,6 +155,8 @@ export class TimelineView {
   private box: { x0: number; y0: number; x1: number; y1: number } | null = null;
   private follow = true;
   private readonly thumbs: Thumbnails;
+  /** Scratch for one clip's waveform bar heights, reused every draw. */
+  private waveBars = new Float32Array(0);
   private readonly textWidths = new Map<string, number>();
   /** The project's media by id, rebuilt each draw. */
   private mediaById = new Map<string, MediaItem>();
@@ -1280,19 +1282,34 @@ export class TimelineView {
       return;
     }
     const perSecond = 705_600_000;
+    // One outline for the whole clip, along the top of the bars and back along the bottom: one
+    // shape fills much faster than a rectangle per pixel.
+    const bars =
+      this.waveBars.length >= to - from
+        ? this.waveBars
+        : (this.waveBars = new Float32Array(to - from));
     for (let x = from; x < to; x++) {
       const t0 = xToTime(view, x) - clip.start;
       const t1 = t0 + view.zoom;
       const s0 = (clip.in + t0 * clip.speed) / perSecond;
       const s1 = (clip.in + t1 * clip.speed) / perSecond;
       const peak = peaks.peakBetween(s0, Math.max(s1, s0 + 1 / perSecond));
-      if (peak < 0) {
-        ctx.fillRect(x, mid, 1, 1);
-        continue;
-      }
-      const bar = Math.max(0.5, (peak / 255) * half);
-      ctx.fillRect(x, mid - bar, 1, bar * 2);
+      bars[x - from] = peak < 0 ? 0.5 : Math.max(0.5, (peak / 255) * half);
     }
+    ctx.beginPath();
+    ctx.moveTo(from, mid - (bars[0] ?? 0.5));
+    for (let x = from; x < to; x++) {
+      const bar = bars[x - from] ?? 0.5;
+      ctx.lineTo(x, mid - bar);
+      ctx.lineTo(x + 1, mid - bar);
+    }
+    for (let x = to - 1; x >= from; x--) {
+      const bar = bars[x - from] ?? 0.5;
+      ctx.lineTo(x + 1, mid + bar);
+      ctx.lineTo(x, mid + bar);
+    }
+    ctx.closePath();
+    ctx.fill();
   }
 
   private drawClip(
