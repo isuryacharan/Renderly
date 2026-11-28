@@ -378,6 +378,111 @@ const scenarios = {
       timesRealTime: Math.round((seconds / result.exportSeconds) * 10) / 10,
     };
   },
+
+  /**
+   * S2.4: an hour-long mix of twelve tracks (clips with fades, keyed volume and pans), exported
+   * as sound only, with the JS memory of the page and its workers sampled as it goes. After the
+   * caches fill, the only growth allowed is the MP4 index, which a standard (not fragmented) MP4
+   * keeps until the end: about 25-30 MB per hour of audio, measured (2026-11-29).
+   */
+  async mix(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 300 : 3600;
+    const result = await page.evaluate(
+      async ({ seconds, F }) => {
+        const R = window.previewResults;
+        const sources = [
+          { url: "/__test-media/file/e_1080p60_h264_12min.mp4" },
+          { url: "/__test-media/file/b_1080p60_h264_1min.mp4" },
+        ];
+        const voices = [];
+        for (let track = 0; track < 12; track++) {
+          const length = track % 3 === 0 ? 50 : 600; // the 1-minute file gives 50 s clips
+          for (let start = 0; start < seconds; start += length) {
+            const end = Math.min(seconds, start + length);
+            voices.push({
+              clip: `c${track}-${start}`,
+              track,
+              media: track % 3 === 0 ? "b" : "e",
+              stream: 0,
+              in: ((track * 7) % 10) * F,
+              start: start * F,
+              end: end * F,
+              gain: -18,
+              ...(track % 4 === 1
+                ? {
+                    gainKeys: [
+                      { t: 0, v: -30, ease: "linear" },
+                      { t: 20 * F, v: -12, ease: "auto" },
+                    ],
+                  }
+                : {}),
+              pan: ((track % 5) - 2) / 2,
+              channels: track % 2 ? "mono" : "stereo",
+              fadeIn: F,
+              fadeOut: 2 * F,
+              fadeInCurve: "equalPower",
+              fadeOutCurve: "sCurve",
+            });
+          }
+        }
+        voices.sort((a, b) => a.start - b.start || a.track - b.track);
+        const graph = {
+          sequence: "s",
+          tracks: Array.from({ length: 12 }, (_, i) => ({ id: `t${i}`, name: "", kind: "audio" })),
+          voices,
+          duration: seconds * F,
+        };
+        const mix = R.planMix(graph, (media) => (media === "e" ? 0 : 1), 48_000);
+        const settings = {
+          width: 320,
+          height: 180,
+          fps: 30,
+          videoBitrate: 1e6,
+          audioBitrate: 192e3,
+          audioOnly: true,
+        };
+        // JS memory of the page and its workers together (the export worker's heap is not
+        // reported on its own), sampled through the export. Each measurement is taken after a
+        // garbage collection, so it is what is really held.
+        const samples = [];
+        let sampling = true;
+        const sample = async () => {
+          while (sampling) {
+            const m = await performance.measureUserAgentSpecificMemory();
+            samples.push(Math.round(m.bytes / 1e5) / 10);
+            await new Promise((r) => setTimeout(r, 1000));
+          }
+        };
+        const sampler = sample();
+        const ex = await R.exportTest(sources, [], settings, "bench-mix.m4a", undefined, mix);
+        sampling = false;
+        await sampler;
+        const root = await navigator.storage.getDirectory();
+        await root.removeEntry("bench-mix.m4a").catch(() => {});
+        // Compared from a quarter of the way in: the decoders' and sources' caches fill first.
+        const settle = Math.max(1, Math.floor(samples.length / 4));
+        return {
+          ok: ex.result.ok,
+          error: ex.result.ok ? null : (ex.result.message ?? ex.result.reason),
+          lanes: mix.lanes.length,
+          exportSeconds: ex.result.seconds,
+          samples: samples.length,
+          memoryEarlyMB: samples[settle] ?? null,
+          memoryEndMB: samples.at(-1) ?? null,
+          memoryPeakMB: samples.length ? Math.max(...samples) : null,
+          memoryMB: samples,
+        };
+      },
+      { seconds, F },
+    );
+    await page.close();
+    return {
+      mixSeconds: seconds,
+      ...result,
+      timesRealTime: Math.round((seconds / result.exportSeconds) * 10) / 10,
+    };
+  },
 };
 
 /** Spec §6.4 targets, with what each result is compared against. */
@@ -432,6 +537,16 @@ function compare(r) {
       "faster than real time",
       `${r.export.timesRealTime}× real time`,
       r.export.timesRealTime > 1,
+    ),
+    row(
+      "One-hour mix of 12 tracks exports with flat memory (S2.4)",
+      "after warm-up, growth ≤ the MP4 index (40 MB per hour)",
+      r.mix.ok
+        ? `${r.mix.lanes} lanes, ${r.mix.timesRealTime}× real time; JS memory ${r.mix.memoryEarlyMB} → ${r.mix.memoryEndMB} MB (peak ${r.mix.memoryPeakMB})`
+        : `failed: ${r.mix.error}`,
+      r.mix.ok &&
+        r.mix.memoryEndMB !== null &&
+        r.mix.memoryEndMB <= r.mix.memoryEarlyMB + (40 * r.mix.mixSeconds) / 3600,
     ),
     row(
       "Cold start to interactive",

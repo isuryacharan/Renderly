@@ -137,6 +137,8 @@ export type ToRenderer =
       cuts: Cut[];
       size: Size;
       canvasBackground?: BackgroundSettings;
+      /** The sequence's length when sound runs past the last picture; playback stops there. */
+      end?: Flicks;
     }
   /** How the picture sits in the canvas, and the colour around it (0xRRGGBB). */
   | { type: "view"; view: ViewerView; background: number }

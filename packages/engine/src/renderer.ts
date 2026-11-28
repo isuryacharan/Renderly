@@ -192,6 +192,8 @@ export function serveRenderer(scope: RendererScope): void {
   /** How the picture sits in the canvas, and the colour around it. */
   let view: ViewerView = { zoom: null, pan: { x: 0, y: 0 } };
   let background = 0x000000;
+  /** Where the sound ends, when it runs past the last picture: playback goes on to there. */
+  let soundEnd = 0;
   /** The sequence's background (behind the clips; `background` is the viewer's, around them). */
   let canvasBackground: BackgroundSettings = BLACK_BACKGROUND;
   /** Written every refresh: [playhead, playing (1 or 0), refresh count]. Read by the main thread. */
@@ -852,7 +854,7 @@ export function serveRenderer(scope: RendererScope): void {
   /** Moves playback to timeline time `time`: schedules decoders and shows each layer's frame. */
   function advance(time: number, now: number): void {
     playhead = time;
-    if (playhead >= timeline.duration) {
+    if (playhead >= Math.max(timeline.duration, soundEnd)) {
       stopPlayback();
       return;
     }
@@ -1203,7 +1205,12 @@ export function serveRenderer(scope: RendererScope): void {
     } else {
       await showExact(playhead);
     }
-    return { sources: results, cuts: usable, duration: timeline.duration, refresh: appliedAt };
+    return {
+      sources: results,
+      cuts: usable,
+      duration: Math.max(timeline.duration, soundEnd),
+      refresh: appliedAt,
+    };
   }
 
   async function handle(message: ToRenderer): Promise<void> {
@@ -1222,6 +1229,7 @@ export function serveRenderer(scope: RendererScope): void {
         resize(message.size);
         return;
       case "load":
+        soundEnd = 0;
         post({
           type: "loaded",
           id: message.id,
@@ -1229,6 +1237,7 @@ export function serveRenderer(scope: RendererScope): void {
         });
         return;
       case "update":
+        soundEnd = message.end ?? 0;
         post({
           type: "loaded",
           id: message.id,

@@ -1,8 +1,9 @@
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- Vite's ambient `?worker&url` module type, needed by every package that imports this file
 /// <reference path="./vite-env.d.ts" />
 // Main-thread side of audio playback. The AudioContext must live here (it does not exist in
-// workers); after setup the main thread only forwards play and stop and, every 100 ms, writes
-// the output-time mapping into the clock buffer.
+// workers); after setup the main thread only forwards play, stop and new mix levels and, every
+// 100 ms, writes the output-time mapping into the clock buffer. The mix itself runs in the
+// AudioWorklet, from one ring per lane that the decode worker fills.
 
 import type { Flicks, MediaInput } from "@renderly/media";
 import {
@@ -12,13 +13,13 @@ import {
   type ToAudioDecoder,
 } from "./audio-decoder";
 import { ClockBuffer } from "./clock";
-import type { AudioCut } from "./cut-frames";
+import { toFrames } from "./cut-frames";
+import { laneRings } from "./lane-mix";
+import type { MixPlan } from "./mix";
+import { METER_SLOTS } from "./playback-core";
 import processorUrl from "./processor?worker&url";
 import { PROCESSOR_NAME, type ToProcessor } from "./processor-protocol";
-import { AudioRing } from "./ring";
 
-/** Ring size: enough to ride out a busy decode worker, small enough to stay cheap. */
-const RING_SECONDS = 2;
 const MAPPING_INTERVAL_MS = 100;
 
 export interface FillResult {
@@ -33,10 +34,21 @@ export interface AudioOutput {
   /** Opens every source's audio; one result per source. */
   load(sources: MediaInput[]): Promise<AudioOpenResult[]>;
   /**
-   * Starts session `session` at timeline time `from` over `cuts`. It plays once the render
+   * Starts session `session` at timeline time `from`, mixing `plan`. It plays once the render
    * worker sets the go flag.
    */
-  play(session: number, from: Flicks, cuts: AudioCut[]): void;
+  play(session: number, from: Flicks, plan: MixPlan): void;
+  /** New volumes, pans and fades for the session playing; `plan` must read the same samples. */
+  update(session: number, plan: MixPlan): void;
+  /**
+   * Peak levels since they were last zeroed: [master left, master right, track 0, ...]. The meters
+   * read them once per display frame and zero them.
+   */
+  readonly levels: Float32Array;
+  /** Test hook: the next session's mix, `seconds` long, from its first sample. */
+  captureNext(
+    seconds: number,
+  ): () => { first: number; left: Float32Array; right: Float32Array } | null;
   /** Fades out and stops. */
   stop(): void;
   diagnostics(): ReturnType<ClockBuffer["diagnostics"]>;
@@ -51,10 +63,11 @@ export async function createAudioOutput(): Promise<AudioOutput> {
   const context = new AudioContext({ sampleRate: OUTPUT_SAMPLE_RATE, latencyHint: "interactive" });
   await context.audioWorklet.addModule(processorUrl);
   const clock = new ClockBuffer();
+  const meters = new SharedArrayBuffer(METER_SLOTS * 4);
   const node = new AudioWorkletNode(context, PROCESSOR_NAME, {
     numberOfInputs: 0,
     outputChannelCount: [2],
-    processorOptions: { clock: clock.buffer },
+    processorOptions: { clock: clock.buffer, meters },
   });
   node.connect(context.destination);
   const toProcessor = (message: ToProcessor) => node.port.postMessage(message);
@@ -66,7 +79,6 @@ export async function createAudioOutput(): Promise<AudioOutput> {
   const toDecoder = (message: ToAudioDecoder) => worker.postMessage(message);
   let nextId = 1;
   const pending = new Map<number, (results: AudioOpenResult[] | Error) => void>();
-  let channels = 2;
   let lastFill: FillResult | null = null;
   worker.onmessage = (event: MessageEvent<FromAudioDecoder>) => {
     const message = event.data;
@@ -100,15 +112,40 @@ export async function createAudioOutput(): Promise<AudioOutput> {
         toDecoder({ type: "load", id, sources });
       });
       if (results instanceof Error) throw results;
-      channels = Math.max(1, ...results.map((result) => (result.ok ? result.channels : 1)));
       return results;
     },
-    play(session, from, cuts) {
+    play(session, from, plan) {
       void context.resume();
-      const capacity = RING_SECONDS * OUTPUT_SAMPLE_RATE;
-      const ring = AudioRing.create(channels, capacity);
-      toProcessor({ type: "start", session, ring: ring.buffer, channels, capacity });
-      toDecoder({ type: "fill", session, ring: ring.buffer, channels, capacity, from, cuts });
+      const rings = laneRings(plan, OUTPUT_SAMPLE_RATE);
+      const lanes = rings.map((ring) => ({ ring: ring.buffer, capacity: ring.capacity }));
+      const first = toFrames(from, OUTPUT_SAMPLE_RATE);
+      toProcessor({ type: "start", session, lanes, plan, first });
+      toDecoder({
+        type: "fill",
+        session,
+        from,
+        lanes: lanes.map((lane, i) => ({ ...lane, cuts: plan.lanes[i] ?? [] })),
+      });
+    },
+    update(session, plan) {
+      toProcessor({ type: "update", session, plan });
+    },
+    levels: new Float32Array(meters),
+    captureNext(seconds) {
+      const frames = Math.round(seconds * OUTPUT_SAMPLE_RATE);
+      const header = new SharedArrayBuffer(8);
+      const left = new SharedArrayBuffer(frames * 4);
+      const right = new SharedArrayBuffer(frames * 4);
+      toProcessor({ type: "capture", header, left, right });
+      const counts = new Int32Array(header);
+      return () =>
+        Atomics.load(counts, 0) < frames
+          ? null
+          : {
+              first: Atomics.load(counts, 1),
+              left: new Float32Array(left).slice(),
+              right: new Float32Array(right).slice(),
+            };
     },
     stop() {
       toProcessor({ type: "stop" });

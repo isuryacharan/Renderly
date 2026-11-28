@@ -23,3 +23,5 @@ export {
   type ReferenceLayer,
 } from "./reference";
 export { blurPlan, hexColor } from "./blend";
+// The mix (S2.4), for callers that plan it: the editor and the tests.
+export { OUTPUT_SAMPLE_RATE, planMix, type MixPlan } from "@renderly/audio";

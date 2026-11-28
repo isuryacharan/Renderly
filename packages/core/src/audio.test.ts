@@ -273,3 +273,14 @@ describe("volume and pan keyframes", () => {
     ]);
   });
 });
+
+describe("moving onto a linked partner's track", () => {
+  it("is refused when the clips would overlap, found by the timeline fuzz test", () => {
+    const { ok, fails } = setup();
+    // a [0,4) on V1 and p [1,2) on V2, linked: moving a down onto V2 would cover p.
+    ok({ type: "clip.link", payload: { clips: [id("ca"), id("cp")], group: id("g3") } });
+    expect(
+      fails({ type: "clip.move", payload: { clips: [id("ca")], delta: 0, tracks: 1 } })?.code,
+    ).toBe("rejected");
+  });
+});

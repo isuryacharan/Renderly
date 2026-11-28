@@ -6,7 +6,16 @@
 //
 // Jobs follow the shared job protocol: progress, cancel, typed result.
 
-import { AudioRing, OUTPUT_SAMPLE_RATE, serveAudioDecoder } from "@renderly/audio";
+import {
+  LaneMix,
+  laneRings,
+  OUTPUT_SAMPLE_RATE,
+  padTo,
+  planFromCuts,
+  serveAudioDecoder,
+  toFrames,
+  type MixPlan,
+} from "@renderly/audio";
 import {
   DecodeClient,
   FLICKS_PER_SECOND,
@@ -54,6 +63,8 @@ export interface ExportSettings {
   audioBitrate: number;
   /** What fills the frame behind the clips; black when left out. */
   background?: BackgroundSettings;
+  /** Sound only: no video track (the pictures are not rendered). */
+  audioOnly?: boolean;
 }
 
 export type ExportResult =
@@ -77,8 +88,19 @@ export type ToExporter =
       sources: MediaInput[];
       cuts: Cut[];
       settings: ExportSettings;
+      /** The sound; left out, layer 0's unmuted cuts at full volume. */
+      mix?: MixPlan;
     }
   | { type: "cancel"; id: number }
+  /** Null test: mixes `frames` samples from timeline time `from` exactly as export would. */
+  | {
+      type: "render-audio";
+      id: number;
+      sources: MediaInput[];
+      mix: MixPlan;
+      from: number;
+      frames: number;
+    }
   /** Parity test: composite one frame exactly as export would, and return its pixels. */
   | {
       type: "render-frame";
@@ -100,11 +122,11 @@ export type FromExporter =
     }
   | { type: "done"; id: number; result: ExportResult }
   | { type: "frame"; id: number; pixels: Uint8Array; width: number; height: number }
+  | { type: "audio"; id: number; left: Float32Array; right: Float32Array }
   | { type: "error"; id: number; message: string };
 
 const PROGRESS_INTERVAL_MS = 500;
 const AUDIO_CHUNK = 1024;
-const AUDIO_RING_SECONDS = 2;
 const EXPORT_GPU_CEILING = 1536 * 1024 * 1024;
 
 interface Slot {
@@ -374,6 +396,7 @@ export function serveExporter(endpoint: Endpoint): void {
     sources: MediaInput[],
     cuts: Cut[],
     settings: ExportSettings,
+    mix?: MixPlan,
   ): Promise<ExportResult> {
     const startedAt = performance.now();
     const heapStart = heapMB();
@@ -384,73 +407,62 @@ export function serveExporter(endpoint: Endpoint): void {
       format: new Mp4OutputFormat({ fastStart: false }),
       target: new StreamTarget(writable as unknown as WritableStream),
     });
-    const video = new VideoSampleSource({
-      codec: "avc",
-      bitrate: settings.videoBitrate,
-      keyFrameInterval: 2,
-    });
-    output.addVideoTrack(video, { frameRate: settings.fps });
+    const video = settings.audioOnly
+      ? null
+      : new VideoSampleSource({
+          codec: "avc",
+          bitrate: settings.videoBitrate,
+          keyFrameInterval: 2,
+        });
+    if (video) output.addVideoTrack(video, { frameRate: settings.fps });
 
-    // Audio: the bottom layer's cuts, decoded by the same code as playback into a small ring.
-    const audioCuts = cuts.filter((cut) => (cut.layer ?? 0) === 0 && !cut.muted);
-    const audioChannel = new MessageChannel();
-    serveAudioDecoder(audioChannel.port1 as unknown as Endpoint);
-    const audioPort = audioChannel.port2;
-    const loaded = new Promise<{ ok: boolean; channels?: number }[]>((resolve) => {
-      audioPort.onmessage = (
-        event: MessageEvent<{ type: string; results?: { ok: boolean; channels?: number }[] }>,
-      ) => {
-        if (event.data.type === "loaded") resolve(event.data.results ?? []);
-      };
-    });
-    audioPort.postMessage({ type: "load", id: 1, sources });
-    const audioResults = await loaded;
-    const channels = Math.max(1, ...audioResults.map((r) => (r.ok ? (r.channels ?? 1) : 1)));
-    const hasAudio = audioResults.some((r) => r.ok);
+    // Audio: the same mix as playback (lane-mix.ts), decoded by the same code into one ring per
+    // lane and mixed in fixed chunks.
+    const given =
+      mix ??
+      planFromCuts(
+        cuts.filter((cut) => (cut.layer ?? 0) === 0 && !cut.muted),
+        OUTPUT_SAMPLE_RATE,
+      );
+    // The export runs to the end of the pictures or of the sound, whichever is later.
+    const duration = Math.max(
+      job.timeline.duration,
+      ...given.lanes.flat().map((cut) => cut.start + (cut.out - cut.in)),
+    );
+    const plan = padTo(given, duration);
+    const sound = await startMix(sources, plan, 0, AUDIO_CHUNK);
     let audio: AudioSampleSource | null = null;
-    let ring: AudioRing | null = null;
-    if (hasAudio) {
+    if (sound.mix) {
       audio = new AudioSampleSource({ codec: "aac", bitrate: settings.audioBitrate });
       output.addAudioTrack(audio);
-      ring = AudioRing.create(channels, AUDIO_RING_SECONDS * OUTPUT_SAMPLE_RATE);
-      audioPort.postMessage({
-        type: "fill",
-        session: 1,
-        ring: ring.buffer,
-        channels,
-        capacity: ring.capacity,
-        from: 0,
-        cuts: audioCuts,
-      });
     }
 
     const frameFlicks = FLICKS_PER_SECOND / settings.fps;
-    const total = Math.ceil(job.timeline.duration / frameFlicks);
-    const totalSamples = Math.round(
-      (job.timeline.duration * OUTPUT_SAMPLE_RATE) / FLICKS_PER_SECOND,
-    );
+    const total = Math.ceil(duration / frameFlicks);
+    const totalSamples = Math.round((duration * OUTPUT_SAMPLE_RATE) / FLICKS_PER_SECOND);
     let samplesWritten = 0;
-    const planes = Array.from({ length: channels }, () => new Float32Array(AUDIO_CHUNK));
+    const planes = [new Float32Array(AUDIO_CHUNK), new Float32Array(AUDIO_CHUNK)];
     const isCancelled = () => cancelled === id;
 
     /** Encodes audio up to timeline sample `until`, in fixed chunks. */
     const writeAudioUntil = async (until: number) => {
-      if (!audio || !ring) return;
+      const mixing = sound.mix;
+      if (!audio || !mixing) return;
       while (samplesWritten < until && !isCancelled()) {
         const want = Math.min(AUDIO_CHUNK, until - samplesWritten);
-        while (ring.readable < want && !ring.complete && !isCancelled()) {
-          await new Promise((resolve) => setTimeout(resolve, 2));
+        let count = await mixChunk(mixing, planes, want, sound.state, isCancelled);
+        if (count === 0) {
+          // Past the end of the sound: silence.
+          for (const plane of planes) plane.fill(0, 0, want);
+          count = want;
         }
-        const got = ring.read(planes, 0, Math.min(want, ring.readable));
-        const count = got > 0 ? got : want; // past the end of the audio: silence
-        if (got === 0) for (const plane of planes) plane.fill(0, 0, count);
-        const data = new Float32Array(count * channels);
-        for (let c = 0; c < channels; c++)
-          data.set((planes[c] as Float32Array).subarray(0, count), c * count);
+        const data = new Float32Array(count * 2);
+        data.set((planes[0] as Float32Array).subarray(0, count), 0);
+        data.set((planes[1] as Float32Array).subarray(0, count), count);
         const sample = new AudioSample({
           data,
           format: "f32-planar",
-          numberOfChannels: channels,
+          numberOfChannels: 2,
           sampleRate: OUTPUT_SAMPLE_RATE,
           timestamp: samplesWritten / OUTPUT_SAMPLE_RATE,
         });
@@ -462,19 +474,21 @@ export function serveExporter(endpoint: Endpoint): void {
 
     let lastProgress = 0;
     try {
-      await job.openSources();
+      if (video) await job.openSources();
       await output.start();
       for (let k = 0; k < total; k++) {
         if (isCancelled()) break;
-        const t = k * frameFlicks;
-        await job.render(t);
-        const frame = new VideoFrame(job.canvas, {
-          timestamp: Math.round((k * 1e6) / settings.fps),
-          duration: Math.round(1e6 / settings.fps),
-        });
-        const sample = new VideoSample(frame);
-        await video.add(sample);
-        sample.close();
+        if (video) {
+          const t = k * frameFlicks;
+          await job.render(t);
+          const frame = new VideoFrame(job.canvas, {
+            timestamp: Math.round((k * 1e6) / settings.fps),
+            duration: Math.round(1e6 / settings.fps),
+          });
+          const sample = new VideoSample(frame);
+          await video.add(sample);
+          sample.close();
+        }
         await writeAudioUntil(
           Math.min(totalSamples, Math.round(((k + 1) * OUTPUT_SAMPLE_RATE) / settings.fps)),
         );
@@ -520,9 +534,95 @@ export function serveExporter(endpoint: Endpoint): void {
         message: error instanceof Error ? error.message : String(error),
       };
     } finally {
-      audioPort.postMessage({ type: "stop" });
-      audioPort.close();
+      sound.close();
       job.dispose();
+    }
+  }
+
+  /**
+   * Opens the sources' audio and starts filling one ring per lane of `plan` from timeline time
+   * `from`. `mix` is null when nothing sounds.
+   */
+  async function startMix(sources: MediaInput[], plan: MixPlan, from: number, chunk: number) {
+    const channel = new MessageChannel();
+    serveAudioDecoder(channel.port1 as unknown as Endpoint);
+    const port = channel.port2;
+    const state: { error: string | null } = { error: null };
+    const loaded = new Promise<{ ok: boolean }[]>((resolve, reject) => {
+      port.onmessage = (
+        event: MessageEvent<{ type: string; results?: { ok: boolean }[]; message?: string }>,
+      ) => {
+        if (event.data.type === "loaded") resolve(event.data.results ?? []);
+        else if (event.data.type === "error") {
+          state.error = event.data.message ?? "Audio decoding failed";
+          reject(new Error(state.error));
+        }
+      };
+    });
+    port.postMessage({ type: "load", id: 1, sources });
+    const results = await loaded;
+    const sounds = plan.lanes.some((lane) => lane.some((cut) => results[cut.source]?.ok));
+    const close = () => {
+      port.postMessage({ type: "stop" });
+      port.close();
+      channel.port1.close();
+    };
+    if (!sounds) return { mix: null, close, state };
+    const rings = laneRings(plan, OUTPUT_SAMPLE_RATE);
+    port.postMessage({
+      type: "fill",
+      session: 1,
+      from,
+      lanes: rings.map((ring, i) => ({
+        ring: ring.buffer,
+        capacity: ring.capacity,
+        cuts: plan.lanes[i] ?? [],
+      })),
+    });
+    return {
+      mix: new LaneMix(rings, plan, toFrames(from, OUTPUT_SAMPLE_RATE), chunk),
+      close,
+      state,
+    };
+  }
+
+  /** Mixes up to `frames` frames once every lane has them (or has ended); 0 when all have ended. */
+  async function mixChunk(
+    mix: LaneMix,
+    out: Float32Array[],
+    frames: number,
+    state: { error: string | null },
+    stop: () => boolean = () => false,
+  ): Promise<number> {
+    while (mix.available() < frames && !mix.done && !stop()) {
+      if (state.error) throw new Error(`Audio: ${state.error}`);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    return mix.mix(out, frames);
+  }
+
+  /** The null test's export side: `frames` mixed samples from `from`, as export makes them. */
+  async function renderAudio(sources: MediaInput[], plan: MixPlan, from: number, frames: number) {
+    const sound = await startMix(sources, plan, from, AUDIO_CHUNK);
+    const left = new Float32Array(frames);
+    const right = new Float32Array(frames);
+    try {
+      const planes = [new Float32Array(AUDIO_CHUNK), new Float32Array(AUDIO_CHUNK)];
+      for (let done = 0; sound.mix && done < frames;) {
+        const got = await mixChunk(
+          sound.mix,
+          planes,
+          Math.min(AUDIO_CHUNK, frames - done),
+          sound.state,
+        );
+        if (got === 0) break;
+        left.set((planes[0] as Float32Array).subarray(0, got), done);
+        right.set((planes[1] as Float32Array).subarray(0, got), done);
+        done += got;
+      }
+      return { left, right };
+    } finally {
+      sound.close();
     }
   }
 
@@ -564,7 +664,14 @@ export function serveExporter(endpoint: Endpoint): void {
         }));
         return;
       case "start":
-        exportJob(message.id, message.file, message.sources, message.cuts, message.settings).then(
+        exportJob(
+          message.id,
+          message.file,
+          message.sources,
+          message.cuts,
+          message.settings,
+          message.mix,
+        ).then(
           (result) => post({ type: "done", id: message.id, result }),
           (error: unknown) =>
             post({
@@ -576,6 +683,13 @@ export function serveExporter(endpoint: Endpoint): void {
         return;
       case "cancel":
         cancelled = message.id;
+        return;
+      case "render-audio":
+        renderAudio(message.sources, message.mix, message.from, message.frames).then(
+          ({ left, right }) =>
+            post({ type: "audio", id: message.id, left, right }, [left.buffer, right.buffer]),
+          (error: unknown) => post({ type: "error", id: message.id, message: String(error) }),
+        );
         return;
       case "render-frame":
         renderFrame(message.sources, message.cuts, message.settings, message.time).then(

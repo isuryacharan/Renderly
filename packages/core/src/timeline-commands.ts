@@ -460,6 +460,13 @@ export const MoveClips = defineCommand({
       group.clips.push(copy);
       groups.set(target, group);
     }
+    // A clip moved onto the track of one of its linked partners must not land on it.
+    for (const group of groups.values()) {
+      const sorted = [...group.clips].sort((x, y) => x.start - y.start);
+      for (let i = 1; i < sorted.length; i++)
+        if ((sorted[i] as Clip).start < clipEnd(sorted[i - 1] as Clip))
+          throw new CommandError("rejected", "The moved clips would overlap each other", "tracks");
+    }
     // Magnetic insertion points are chosen against the clips that stay, before anything moves.
     for (const [target, group] of groups) {
       const first = Math.min(...group.clips.map((c) => c.start));
