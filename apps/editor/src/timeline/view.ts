@@ -50,7 +50,11 @@ import {
   type View,
 } from "./geometry";
 import { thumbKey, Thumbnails, type ThumbRequest } from "./thumbnails";
-import type { Waveforms } from "./waveforms";
+import type { Peaks, Waveforms } from "./waveforms";
+
+/** Waveform pictures kept, and the widest clip (CSS pixels) drawn through one. */
+const WAVE_CACHE_ENTRIES = 400;
+const WAVE_CACHE_MAX_WIDTH = 4096;
 
 export type Tool = "select" | "blade";
 
@@ -157,6 +161,8 @@ export class TimelineView {
   private readonly thumbs: Thumbnails;
   /** Scratch for one clip's waveform bar heights, reused every draw. */
   private waveBars = new Float32Array(0);
+  /** Clips' waveforms drawn once (renderWaveform), least recently used first. */
+  private readonly waveCache = new Map<string, OffscreenCanvas>();
   private readonly textWidths = new Map<string, number>();
   /** The project's media by id, rebuilt each draw. */
   private mediaById = new Map<string, MediaItem>();
@@ -1281,6 +1287,37 @@ export class TimelineView {
       ctx.fillRect(from, mid, Math.max(1, to - from), 1);
       return;
     }
+    // Drawn once into a small picture of the whole clip and reused while nothing it shows changes
+    // (scrolling, playback, selection): filling hundreds of bars every frame costs more.
+    const clipWidth = clip.duration / view.zoom;
+    const height = bottom - top;
+    if (media && clipWidth <= WAVE_CACHE_MAX_WIDTH && height > 0) {
+      const key = [
+        media.id,
+        sound?.stream ?? 0,
+        clip.in,
+        clip.speed,
+        clip.duration,
+        view.zoom,
+        height,
+        this.dpr,
+        peaks.filled,
+        this.theme,
+      ].join(":");
+      let image = this.waveCache.get(key);
+      if (image) {
+        this.waveCache.delete(key);
+      } else {
+        image = this.renderWaveform(peaks, clip, clipWidth, height, view.zoom);
+        if (this.waveCache.size >= WAVE_CACHE_ENTRIES) {
+          const oldest = this.waveCache.keys().next().value;
+          if (oldest !== undefined) this.waveCache.delete(oldest);
+        }
+      }
+      this.waveCache.set(key, image);
+      ctx.drawImage(image, timeToX(view, clip.start), top, clipWidth, height);
+      return;
+    }
     const perSecond = 705_600_000;
     // One outline for the whole clip, along the top of the bars and back along the bottom: one
     // shape fills much faster than a rectangle per pixel.
@@ -1310,6 +1347,48 @@ export class TimelineView {
     }
     ctx.closePath();
     ctx.fill();
+  }
+
+  /** A clip's whole waveform as a picture `width` × `height` (CSS pixels) at the display's density. */
+  private renderWaveform(
+    peaks: Peaks,
+    clip: Clip,
+    width: number,
+    height: number,
+    zoom: number,
+  ): OffscreenCanvas {
+    const image = new OffscreenCanvas(
+      Math.max(1, Math.ceil(width * this.dpr)),
+      Math.max(1, Math.ceil(height * this.dpr)),
+    );
+    const g = image.getContext("2d");
+    if (!g) return image;
+    g.scale(this.dpr, this.dpr);
+    g.fillStyle = colors[this.theme].onClip;
+    const mid = height / 2;
+    const half = Math.max(1, height / 2 - 2);
+    const columns = Math.ceil(width);
+    const perSecond = 705_600_000;
+    const bar = (c: number) => {
+      const s0 = (clip.in + c * zoom * clip.speed) / perSecond;
+      const s1 = (clip.in + (c + 1) * zoom * clip.speed) / perSecond;
+      const peak = peaks.peakBetween(s0, Math.max(s1, s0 + 1 / perSecond));
+      return peak < 0 ? 0.5 : Math.max(0.5, (peak / 255) * half);
+    };
+    const bars = Float32Array.from({ length: columns }, (_, c) => bar(c));
+    g.beginPath();
+    g.moveTo(0, mid - (bars[0] ?? 0.5));
+    for (let c = 0; c < columns; c++) {
+      g.lineTo(c, mid - (bars[c] ?? 0.5));
+      g.lineTo(c + 1, mid - (bars[c] ?? 0.5));
+    }
+    for (let c = columns - 1; c >= 0; c--) {
+      g.lineTo(c + 1, mid + (bars[c] ?? 0.5));
+      g.lineTo(c, mid + (bars[c] ?? 0.5));
+    }
+    g.closePath();
+    g.fill();
+    return image;
   }
 
   private drawClip(
