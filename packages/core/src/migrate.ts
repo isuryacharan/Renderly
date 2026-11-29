@@ -199,6 +199,14 @@ export function upgrade8to9(document: Record<string, unknown>): Record<string, u
   return { ...document };
 }
 
+/**
+ * 9 → 10 (S3.3, transitions): nothing stored changes. The `transitionOut` component is new; the
+ * packs a transition uses are pinned in the project's `packs` like an effect's.
+ */
+export function upgrade9to10(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -208,6 +216,7 @@ const UPGRADES: Record<number, Upgrade> = {
   6: upgrade6to7,
   7: upgrade7to8,
   8: upgrade8to9,
+  9: upgrade9to10,
 };
 
 export function migrate(raw: unknown): MigrateResult {

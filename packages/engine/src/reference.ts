@@ -16,16 +16,24 @@
 // the frame (keyed and graded), the effects run over that picture, then its mask, opacity and
 // blend apply, as compositor.ts does. The reference has no shader runtime of its own: a test
 // gives it each item's CPU version (`ReferenceEffect`).
+//
+// Transitions (S3.3): a layer with a transition draws its two clips whole (effects, mask and
+// opacity, no blend) into pictures of their own, runs the transition's CPU version over them and
+// puts the result over the composite with the clips' shared blend mode (normal otherwise), as
+// compositor.ts does. `transitionReference` is the CPU version of the simple built-in transitions
+// (crossfade, dip, wipe, slide), written from their definitions, not from their shaders.
 
-import type {
-  BackgroundSettings,
-  BlendMode,
-  EffectUse,
-  KeyValues,
-  MaskValues,
+import {
+  transitionClock,
+  type BackgroundSettings,
+  type BlendMode,
+  type EffectUse,
+  type KeyValues,
+  type MaskValues,
+  type TransitionUse,
 } from "@renderly/core";
 import { BLACK_BACKGROUND, BLUR_TAPS, blurPlan, fillZoom, hexColor } from "./blend";
-import type { Transform } from "./timeline";
+import type { CutPair, Transform } from "./timeline";
 import { LUMA, grainNoise, isNoGrade, planGrade, toEncoded, toLinear, type Grade } from "./grade";
 import type { LutData } from "./grade-shader";
 
@@ -184,7 +192,87 @@ export interface ReferenceLayer {
   seed?: number;
   /** Time since the clip started, in flicks (its pack effects animate with it). */
   clipTime?: number;
+  /**
+   * A transition from this layer's clip into `to` at timeline time `t` of its window (S3.3).
+   * `to`'s own `transition` is ignored.
+   */
+  transition?: { to: ReferenceLayer; pair: CutPair; t: number };
 }
+
+/**
+ * The CPU version of a transition for the reference: the two clips' whole pictures (premultiplied,
+ * output size) and the eased progress in, the result out; null when it has none.
+ */
+export type ReferenceTransition = (
+  use: TransitionUse,
+  progress: number,
+  from: Image,
+  to: Image,
+) => Image | null;
+
+const DIRECTIONS = ["left", "right", "up", "down"] as const;
+
+/**
+ * The simple built-in transitions on the CPU (builtin.transitions: crossfade, dip, wipe, slide),
+ * from their definitions; null for any other item. Directions are those the pictures move in; v
+ * runs down here (rows top first), so "up" is -v.
+ */
+export const transitionReference: ReferenceTransition = (use, progress, from, to) => {
+  if (use.pack !== "builtin.transitions") return null;
+  const { width, height } = from;
+  const p = progress;
+  const out = new Float32Array(width * height * 4);
+  const at = (image: Image, o: number) => Array.from(image.data.subarray(o, o + 4));
+  const mixed = (a: number[], b: number[], w: number) => a.map((v, c) => v + ((b[c] ?? 0) - v) * w);
+  const param = (key: string, fallback: unknown) => use.params[key] ?? fallback;
+  const direction = DIRECTIONS.indexOf(
+    param("direction", use.item === "wipe" ? "right" : "left") as never,
+  );
+  // The direction in v-down coordinates.
+  const [dx, dy] = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ][Math.max(0, direction)] as [number, number];
+  for (let py = 0; py < height; py++)
+    for (let px = 0; px < width; px++) {
+      const o = (py * width + px) * 4;
+      const u = (px + 0.5) / width;
+      const v = (py + 0.5) / height;
+      const a = at(from, o);
+      const b = at(to, o);
+      let c: number[];
+      if (p <= 0) c = a;
+      else if (p >= 1) c = b;
+      else if (use.item === "crossfade") c = mixed(a, b, p);
+      else if (use.item === "dip") {
+        const [r, g, bl] = hexColor(String(param("color", "#000000")));
+        const colour = [r, g, bl, 1];
+        c = p < 0.5 ? mixed(a, colour, p * 2) : mixed(colour, b, p * 2 - 1);
+      } else if (use.item === "wipe") {
+        const d = (u - 0.5) * dx + (v - 0.5) * dy + 0.5;
+        const soft = Math.max(Number(param("softness", 0.1)) * 0.25, 0.001);
+        const edge = -soft + (1 + 2 * soft) * p;
+        const k = clamp01((d - (edge - soft)) / (2 * soft));
+        c = mixed(a, b, 1 - k * k * (3 - 2 * k));
+      } else if (use.item === "slide") {
+        const push = param("mode", "push") === "push";
+        const inside = (x: number, y: number) => x >= 0 && x <= 1 && y >= 0 && y <= 1;
+        const qa = push ? [u - dx * p, v - dy * p] : [u, v];
+        const qb = [u + dx * (1 - p), v + dy * (1 - p)];
+        const sa = inside(qa[0] ?? 0, qa[1] ?? 0)
+          ? sampleBilinear(from, qa[0] ?? 0, qa[1] ?? 0)
+          : [0, 0, 0, 0];
+        const sb = inside(qb[0] ?? 0, qb[1] ?? 0)
+          ? sampleBilinear(to, qb[0] ?? 0, qb[1] ?? 0)
+          : [0, 0, 0, 0];
+        c = sb.map((x, k) => x + (sa[k] ?? 0) * (1 - (sb[3] ?? 0)));
+      } else return null;
+      out.set(c, o);
+    }
+  return { width, height, data: out };
+};
 
 /**
  * The CPU version of a pack effect for the reference: `picture` (premultiplied, output size) in,
@@ -523,6 +611,8 @@ export function referenceComposite(
   background: BackgroundSettings = BLACK_BACKGROUND,
   /** CPU versions of the pack effects the layers use. */
   effect?: ReferenceEffect,
+  /** CPU versions of the transitions the layers use. */
+  transition: ReferenceTransition = transitionReference,
 ): Image {
   const bottom = layers[0];
   let data: Float32Array;
@@ -534,7 +624,29 @@ export function referenceComposite(
     for (let o = 0; o < data.length; o += 4) data.set([r, g, b, 1], o);
   }
   for (const layer of layers) {
-    const { image, transform, box } = layer;
+    const { transform } = layer;
+    if (layer.transition && !layer.adjustment) {
+      const tr = layer.transition;
+      const whole = (l: ReferenceLayer): Image => {
+        const picture = new Float32Array(width * height * 4);
+        drawLayer(
+          picture,
+          width,
+          height,
+          { ...l, transform: { ...l.transform, blend: "normal" } },
+          effect,
+        );
+        return { width, height, data: picture };
+      };
+      const { progress } = transitionClock(tr.pair, tr.pair.use, tr.t);
+      const from = whole(layer);
+      const to = whole(tr.to);
+      const result = transition(tr.pair.use, progress, from, to) ?? (progress < 0.5 ? from : to);
+      const mode = transform.blend === tr.to.transform.blend ? transform.blend : "normal";
+      for (let o = 0; o < data.length; o += 4)
+        combine(data, o, Array.from(result.data.subarray(o, o + 4)), mode);
+      continue;
+    }
     if (transform.opacity <= 0) continue;
     if (layer.adjustment) {
       const effects = effect !== undefined && transform.effects.length > 0;
@@ -559,6 +671,22 @@ export function referenceComposite(
           (below.data[o] ?? 0) + ((after.data[o] ?? 0) - (below.data[o] ?? 0)) * transform.opacity;
       continue;
     }
+    drawLayer(data, width, height, layer, effect);
+  }
+  return { width, height, data };
+}
+
+/** Puts one clip's layer over `data` (a frame of `width` × `height`), as the compositor does. */
+function drawLayer(
+  data: Float32Array,
+  width: number,
+  height: number,
+  layer: ReferenceLayer,
+  effect: ReferenceEffect | undefined,
+): void {
+  {
+    const { image, transform, box } = layer;
+    if (transform.opacity <= 0) return;
     const grading = graded(layer);
     const share = box ?? [1, 1];
     // A clip with effects: placed in the frame (keyed and graded), then through its effects.
@@ -619,7 +747,6 @@ export function referenceComposite(
         );
       }
   }
-  return { width, height, data };
 }
 
 /** Puts premultiplied `s` over the composite at offset `o` with `mode`. */

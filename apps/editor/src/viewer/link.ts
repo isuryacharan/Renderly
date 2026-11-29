@@ -12,6 +12,7 @@
 
 import type { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
+import { transitionLibrary } from "../effects/transitions";
 import {
   audioGraphHash,
   cutPoints,
@@ -28,6 +29,7 @@ import {
 } from "@renderly/core";
 import {
   cutsFromGraph,
+  effectDataKey,
   OUTPUT_SAMPLE_RATE,
   planMix,
   type EffectItemData,
@@ -137,6 +139,20 @@ export class EngineLink {
     };
     pushEffects();
     this.cleanup.push(effectLibrary.subscribe(pushEffects));
+    // Transitions (S3.3) run on the same runtime, through the same channel. They are the app's
+    // own (`builtin.transitions`), so they keep a set of their own: the effects' clean-up above
+    // takes away what the effect library does not list.
+    const sentTransitions = new Set<string>();
+    const pushTransitions = () => {
+      for (const item of transitionLibrary.all()) {
+        const key = effectDataKey(item);
+        if (sentTransitions.has(key)) continue;
+        sentTransitions.add(key);
+        preview.setEffectItem(key, item);
+      }
+    };
+    pushTransitions();
+    this.cleanup.push(transitionLibrary.subscribe(pushTransitions));
     preview.onEffectError((key, message) => {
       effectLibrary.reportError(key, message);
       this.onError(message);

@@ -7,6 +7,11 @@
 // its own decoder stream. A freeze frame is a run of its own that shows one source frame (`in`)
 // for its whole length. A cut at another speed (S2.5) carries its timing (core timemap.ts): it
 // covers `timing.duration` of the timeline, and source and timeline times map through it.
+//
+// Transitions (S3.3): what a transition reads beyond what its layer shows (the incoming clip
+// before the cut, the outgoing clip after it) are cuts on a layer of their own, above every real
+// layer, each carrying its transition (`pair`). They decode like any layer but are never drawn on
+// their own: `frameDraws` pairs each with its layer's draw into one transition draw.
 
 import {
   IDENTITY_TRANSFORM,
@@ -17,6 +22,7 @@ import {
   type ClipTiming,
   type LayerTransform,
   type TransformKeys,
+  type TransitionUse,
 } from "@renderly/core";
 import type { Flicks } from "@renderly/media";
 
@@ -66,6 +72,26 @@ export interface Cut {
    * it grades everything below its layer with its transform's grade, mixed by its opacity.
    */
   adjustment?: boolean;
+  /** Timeline time of the clip's own start, when the cut is a piece of it played elsewhere. */
+  origin?: Flicks;
+  /** A transition's piece: the layer it pairs with and the transition (see the top). */
+  pair?: CutPair;
+}
+
+/** A transition, as the pieces it reads carry it. */
+export interface CutPair {
+  /** The layer the transition draws on (its track's). */
+  layer: number;
+  start: Flicks;
+  /** The cut: before it the layer shows the outgoing clip, after it the incoming one. */
+  at: Flicks;
+  end: Flicks;
+  use: TransitionUse;
+}
+
+/** A transition in a timeline: its layer, the layer its pieces play on, and the transition. */
+export interface TimelineTransition extends CutPair {
+  pieces: number;
 }
 
 export interface Run {
@@ -82,18 +108,30 @@ export interface Run {
   freeze?: true;
   /** At a speed other than 1 (see `Cut`). */
   timing?: ClipTiming;
+  /** See `Cut`. */
+  origin?: Flicks;
+  pair?: CutPair;
 }
+
+/** Clip time at timeline time `t` within `run`. */
+const clipTimeOf = (run: Run, t: Flicks) => t - (run.origin ?? run.start);
 
 /** A run's transform at timeline time `t`: animated fields evaluated, the rest as set. */
 export function runTransformAt(run: Run, t: Flicks): Transform {
   return run.keys || hasEffectKeys(run.transform)
-    ? transformAt(run.transform, run.keys, t - run.start)
+    ? transformAt(run.transform, run.keys, clipTimeOf(run, t))
     : run.transform;
 }
 
-/** True when a run's picture changes with time on the same source frame: keys, grain, effects. */
+/**
+ * True when a run's picture changes with time on the same source frame: keys, grain, effects, or
+ * a transition it takes part in.
+ */
 export const runAnimates = (run: Run) =>
-  run.keys !== undefined || run.transform.grade.grain > 0 || run.transform.effects.length > 0;
+  run.keys !== undefined ||
+  run.transform.grade.grain > 0 ||
+  run.transform.effects.length > 0 ||
+  run.pair !== undefined;
 
 const sameTransform = (a: Transform, b: Transform) =>
   (Object.keys(IDENTITY) as (keyof Transform)[]).every((key) =>
@@ -120,6 +158,9 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       last &&
       !last.keys &&
       !cut.keys &&
+      !last.pair &&
+      !cut.pair &&
+      cut.origin === undefined &&
       // Effects count time from their clip's start: each clip with effects is a run of its own.
       transform.effects.length === 0 &&
       !last.freeze &&
@@ -146,6 +187,8 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(cut.keys ? { keys: cut.keys } : {}),
         ...(cut.freeze ? { freeze: true as const } : {}),
         ...(cut.timing ? { timing: cut.timing } : {}),
+        ...(cut.origin !== undefined ? { origin: cut.origin } : {}),
+        ...(cut.pair ? { pair: cut.pair } : {}),
       });
     }
   }
@@ -219,6 +262,8 @@ export interface Timeline {
   layers: { layer: number; ids: number[] }[];
   /** Adjustment layers: nothing to decode, drawn as passes over what is below. */
   adjustments: { layer: number; runs: Run[] }[];
+  /** Transitions, by their start (see the top). */
+  transitions: TimelineTransition[];
   duration: Flicks;
 }
 
@@ -239,7 +284,7 @@ export function adjustmentDraws(
         transform: runTransformAt(run, t),
         adjustment: true as const,
         seed: grainSeed(t),
-        clipTime: t - run.start,
+        clipTime: clipTimeOf(run, t),
       });
   }
   return draws;
@@ -247,7 +292,62 @@ export function adjustmentDraws(
 
 /** A drawing layer's run at `t`, as a draw for the compositor. */
 export function runDraw(layer: number, run: Run, t: Flicks) {
-  return { layer, transform: runTransformAt(run, t), seed: grainSeed(t), clipTime: t - run.start };
+  return {
+    layer,
+    transform: runTransformAt(run, t),
+    seed: grainSeed(t),
+    clipTime: clipTimeOf(run, t),
+  };
+}
+
+/** What `frameDraws` takes and gives: a compositor draw (compositor.ts `LayerDraw`). */
+export interface FrameDraw {
+  layer: number;
+  transform: Transform;
+  adjustment?: boolean;
+  seed?: number;
+  clipTime?: number;
+  /** A transition: `from` and `to` drawn into it, at its progress (S3.3). */
+  transition?: { from: FrameDraw; to: FrameDraw; pair: CutPair; t: Flicks };
+}
+
+/**
+ * Every draw of a frame at `t`, bottom first: the drawing layers' runs (`draws`, what each caller
+ * has decoded), the adjustment layers, and transitions. A transition replaces its layer's draw
+ * with one that holds both clips (the layer's and its piece's, which is the outgoing clip before
+ * the cut and the incoming one after it); pieces are never drawn on their own. Preview, scrubbing,
+ * export and golden frames all build the frame here.
+ */
+export function frameDraws(
+  timeline: Timeline,
+  draws: readonly FrameDraw[],
+  t: Flicks,
+): FrameDraw[] {
+  const all = [...draws, ...adjustmentDraws(timeline, t)].sort((a, b) => a.layer - b.layer);
+  if (timeline.transitions.length === 0) return all;
+  const pieces = new Set(timeline.transitions.map((tr) => tr.pieces));
+  const out: FrameDraw[] = [];
+  for (const draw of all) {
+    if (pieces.has(draw.layer)) continue;
+    const pair = draw.adjustment
+      ? undefined
+      : timeline.transitions.find((tr) => tr.layer === draw.layer && tr.start <= t && t < tr.end);
+    const piece = pair && all.find((d) => d.layer === pair.pieces);
+    if (!pair || !piece) {
+      out.push(draw);
+      continue;
+    }
+    const [from, to] = t < pair.at ? [draw, piece] : [piece, draw];
+    const plain: CutPair = {
+      layer: pair.layer,
+      start: pair.start,
+      at: pair.at,
+      end: pair.end,
+      use: pair.use,
+    };
+    out.push({ ...draw, transition: { from, to, pair: plain, t } });
+  }
+  return out;
 }
 
 /** True when the adjustment layers look different at `a` and `b` (other runs, keys, or grain). */
@@ -289,11 +389,19 @@ export function toTimeline(cuts: readonly Cut[]): Timeline {
   const adjustments = [...adjusting.keys()]
     .sort((a, b) => a - b)
     .map((layer) => ({ layer, runs: toRuns(adjusting.get(layer) ?? []) }));
+  const transitions: TimelineTransition[] = [];
+  for (const cut of cuts) {
+    const pair = cut.pair;
+    if (!pair || transitions.some((tr) => tr.layer === pair.layer && tr.start === pair.start))
+      continue;
+    transitions.push({ ...pair, pieces: cut.layer ?? 0 });
+  }
+  transitions.sort((a, b) => a.start - b.start || a.layer - b.layer);
   const duration = [...runs, ...adjustments.flatMap((a) => a.runs)].reduce(
     (end, run) => Math.max(end, run.end),
     0,
   );
-  return { runs, layers, adjustments, duration };
+  return { runs, layers, adjustments, transitions, duration };
 }
 
 function layerRuns(timeline: Timeline, ids: number[]): Run[] {

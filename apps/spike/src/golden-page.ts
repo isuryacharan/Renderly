@@ -22,6 +22,7 @@ import {
   runTransformAt,
   testPattern,
   toTransform,
+  type EffectItemData,
   type Image,
   type LutData,
   type ReferenceEffect,
@@ -34,6 +35,7 @@ import {
   referenceEffect,
   type EffectPacks,
 } from "./golden-effects";
+import { loadTransitions, transitionCases, transitionChecks } from "./golden-transitions";
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -515,11 +517,13 @@ function png(rgba: Uint8ClampedArray): string {
 
 /** Pack effects (S3.2), loaded before the page says it is ready. */
 let packs: EffectPacks | null = null;
+/** builtin.transitions (S3.3). */
+let transitions: EffectItemData[] = [];
 let effect: ReferenceEffect | undefined;
 /** Effects the compositor reported it cannot run, by key: the readable message. */
 const effectErrors: Record<string, string> = {};
 const gpuOptions = () => ({
-  effects: packs?.items ?? [],
+  effects: [...(packs?.items ?? []), ...transitions],
   onEffectError: (key: string, message: string) => (effectErrors[key] = message),
 });
 
@@ -603,9 +607,11 @@ function determinism(frames = 12) {
   return results;
 }
 
-void loadPacks().then(
-  (loaded) => {
+void Promise.all([loadPacks(), loadTransitions()]).then(
+  ([loaded, builtinTransitions]) => {
     packs = loaded;
+    transitions = builtinTransitions;
+    Object.assign(CASES, transitionCases(base, negative, letterboxed(0.6)));
     effect = referenceEffect(loaded);
     Object.assign(CASES, effectCases(loaded, base, overlay, negative));
     Object.assign(window, {
@@ -613,6 +619,16 @@ void loadPacks().then(
         cases: () => Object.keys(CASES),
         run,
         determinism,
+        transitions: () =>
+          transitionChecks(
+            transitions,
+            base,
+            negative,
+            letterboxed(0.6),
+            WIDTH,
+            HEIGHT,
+            gpuOptions(),
+          ),
         effectErrors: () => ({ ...effectErrors }),
         keys: () => ({ broken: `${loaded.broken.pack}/${loaded.broken.item.id}@1.0.0` }),
       },

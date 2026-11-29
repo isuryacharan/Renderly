@@ -1123,6 +1123,238 @@ const scenarios = {
     return `effect mean change ${changed.mean.toFixed(1)}, export max difference ${parity?.max}, ${ms} ms per frame`;
   },
 
+  async "transitions: pick one in the inspector, exact ends, preview equals export, drag the badge, apply to all"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Transitions");
+    const FADE = "builtin.transitions/crossfade@1.0.0";
+    const DIP = "builtin.transitions/dip@1.0.0";
+    await until(page, (key) => window.renderlyTransitions?.get(key) !== undefined, FADE);
+    // Only the bottom track: A (p1) from 0 to 4 s, then B (p2) from 4 to 8 s.
+    const ids = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const upper = t.sequence.tracks[1].clips[0].id;
+      t["options"].store.dispatch({ type: "clip.delete", payload: { clips: [upper] } });
+      const [a, b] = t.sequence.tracks[0].clips;
+      return { a: a.id, b: b.id };
+    });
+    const transitionOf = (clip) =>
+      page.evaluate(
+        (clip) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === clip)
+            ?.components.find((c) => c.type === "transitionOut") ?? null,
+        clip,
+      );
+    let frames = 0;
+    const frame = (t, exported = false) =>
+      page.evaluate(
+        async ({ t, name, exported }) => {
+          await window.renderlyViewer.settled();
+          window.transitionFrames ??= {};
+          window.transitionFrames[name] = exported
+            ? await window.renderlyExports.exportPixels(t)
+            : await window.renderlyViewer.preview.readFrame(t);
+          return name;
+        },
+        { t, name: `frame ${frames++}`, exported },
+      );
+    const difference = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const x = window.transitionFrames[a];
+          const y = window.transitionFrames[b];
+          if (x.length !== y.length) return { mean: Infinity, max: Infinity };
+          let sum = 0;
+          let max = 0;
+          for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            sum += d;
+            max = Math.max(max, d);
+          }
+          return { mean: sum / x.length, max };
+        },
+        { a, b },
+      );
+    /** Mean of the red, green and blue values of a kept frame. */
+    const brightness = (a) =>
+      page.evaluate((a) => {
+        const x = window.transitionFrames[a];
+        let sum = 0;
+        for (let i = 0; i < x.length; i += 4) sum += x[i] + x[i + 1] + x[i + 2];
+        return sum / ((x.length / 4) * 3);
+      }, a);
+    const S = SECOND;
+    const plain = {
+      start: await frame(3 * S),
+      middle: await frame(3.5 * S),
+      after: await frame(4 * S),
+    };
+
+    // Pick the crossfade for the cut after A in the inspector: an overlap of its default 1 s.
+    await page.evaluate(
+      (id) =>
+        window.renderlyTimeline["options"].view.set({
+          selection: [id],
+          playhead: 3.5 * 705_600_000,
+        }),
+      ids.a,
+    );
+    await page.selectOption("#inspector-transition", FADE);
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.some((c) => c.type === "transitionOut");
+      },
+      ids.a,
+    );
+    const fade = await transitionOf(ids.a);
+    check(
+      fade.pack === "builtin.transitions" &&
+        fade.item === "crossfade" &&
+        fade.overlap &&
+        fade.duration === S,
+      `stored: ${JSON.stringify(fade)}`,
+    );
+    const packs = await page.evaluate(() => window.renderlyTimeline["project"].packs.length);
+    check(packs === 0, "the app's own pack is not pinned");
+
+    // Progress 0 is exactly the outgoing clip, the middle a mix, and after the cut the incoming one.
+    const start = await difference(await frame(3 * S), plain.start);
+    check(start.max <= 1, `at the window's start the picture is A's (max ${start.max})`);
+    const middle = await frame(3.5 * S);
+    const mixed = await difference(middle, plain.middle);
+    check(mixed.mean > 1, `in the middle it is a mix (mean ${mixed.mean.toFixed(2)} from A alone)`);
+    // Half way it is half way between the two pictures.
+    const toB = await difference(middle, plain.after);
+    const apart = await difference(plain.middle, plain.after);
+    check(
+      Math.abs(toB.mean - apart.mean / 2) < 0.15 * apart.mean,
+      `half way between A and B (${toB.mean.toFixed(2)} from B, ${apart.mean.toFixed(2)} apart)`,
+    );
+    const after = await difference(await frame(4 * S), plain.after);
+    check(after.max <= 1, `at the cut the picture is B's (max ${after.max})`);
+    // Preview equals export.
+    const parity = await difference(await frame(3.5 * S, true), middle);
+    check(parity.max === 0, `preview and export agree mid-transition: ${JSON.stringify(parity)}`);
+
+    // The length from its property row (seconds), snapped to frames.
+    const length = page
+      .getByRole("region", { name: "Transition" })
+      .getByRole("textbox", { name: "Duration value" });
+    await length.fill("0.5");
+    await length.press("Enter");
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.find((c) => c.type === "transitionOut")?.duration === 352_800_000;
+      },
+      ids.a,
+    );
+
+    // Drag the badge's start edge 40 px to the left: one undo step, a longer transition.
+    const box = await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      const clip = t.clipBox(t.sequence.tracks[0].clips[0].id);
+      return { x: t.pageX(3.5 * S), y: clip.y + clip.height / 2, perPixel: t["viewport"].zoom };
+    }, S);
+    const undoBefore = await page.evaluate(
+      () => window.renderlyTimeline["options"].store.undoLabels.length,
+    );
+    await drag(page, box.x + 2, box.y, box.x - 38, box.y);
+    const longer = await transitionOf(ids.a);
+    const expected = 0.5 * S + 40 * box.perPixel;
+    check(
+      Math.abs(longer.duration - expected) <= 2 * box.perPixel + S / 30,
+      `dragged to ${(longer.duration / S).toFixed(3)} s (about ${(expected / S).toFixed(3)} s)`,
+    );
+    const undoAfter = await page.evaluate(
+      () => window.renderlyTimeline["options"].store.undoLabels.length,
+    );
+    check(undoAfter === undoBefore + 1, `the drag is one undo step (${undoAfter - undoBefore})`);
+    // The viewer at rest in the middle of the transition (the frame reads above left the
+    // engine's layers elsewhere).
+    await page.evaluate(async (S) => {
+      window.renderlyTimeline["options"].view.set({ playhead: 3.6 * S });
+      await window.renderlyViewer.settled();
+    }, S);
+    await until(page, () => !window.renderlyViewer.preview.readPlayhead().playing);
+    await page.waitForTimeout(500);
+    await page.locator('section[aria-label="Transition"]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/transitions-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "test-results/transitions-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+
+    // Dip to black at the cut: the frame on the cut is the colour.
+    await page.selectOption("#inspector-transition", DIP);
+    await page.selectOption("#inspector-transition-placement", "cut");
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        const t = clip?.components.find((c) => c.type === "transitionOut");
+        return t?.item === "dip" && t.overlap === false;
+      },
+      ids.a,
+    );
+    const dip = await transitionOf(ids.a);
+    check(dip.duration === longer.duration, "choosing another transition keeps the length");
+    const black = await brightness(await frame(4 * S));
+    check(black < 2, `the frame on the cut is black (mean ${black.toFixed(2)})`);
+
+    // Apply to all: a third clip makes a second cut; one step puts the dip on both, one undo
+    // takes it off both.
+    await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 8 * S, t.sequence.tracks[0].id);
+    }, S);
+    await until(page, () => window.renderlyTimeline.sequence.tracks[0].clips.length === 3);
+    const before = await page.evaluate(() =>
+      JSON.stringify(window.renderlyTimeline.sequence.tracks[0]),
+    );
+    // With A selected, its transition is the one applied.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id] }),
+      ids.a,
+    );
+    await page.getByRole("button", { name: "Apply to all cuts" }).click();
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.some((c) => c.type === "transitionOut");
+      },
+      ids.b,
+    );
+    const onB = await transitionOf(ids.b);
+    check(onB.item === "dip" && onB.overlap === false, `B has the dip: ${JSON.stringify(onB)}`);
+    const label = await page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels[0]);
+    check(label === "Apply dip to all cuts", `one undo step: ${label}`);
+    await page.evaluate(() => window.renderlyActions.run("edit.undo"));
+    const undone = await page.evaluate(() =>
+      JSON.stringify(window.renderlyTimeline.sequence.tracks[0]),
+    );
+    check(undone === before, "one undo takes it off every cut");
+
+    // Playing through both cuts raises no engine error.
+    await page.evaluate(
+      (S) => window.renderlyTimeline["options"].view.set({ playhead: 2.5 * S }),
+      S,
+    );
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    await until(page, (S) => window.renderlyTimeline["options"].view.get().playhead > 5 * S, S, {
+      timeout: 15_000,
+    });
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    const engineErrors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
+    return `ends max ${start.max}/${after.max}, middle mean ${mixed.mean.toFixed(1)}, export max ${parity.max}, dip on the cut ${black.toFixed(1)}`;
+  },
   async "masks and chroma key: eyedropper at fit and at 200% panned, matte view, mask handles"({
     context,
   }) {

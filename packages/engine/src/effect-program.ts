@@ -9,7 +9,15 @@
 // in, so preview (which refreshes between frames) shows exactly what export renders, and frame N
 // is the same however it was reached (the determinism rule, AGENTS rule 4).
 
-import { flicksPerFrame, FLICKS_PER_SECOND, type EffectUse, type Rate } from "@renderly/core";
+import {
+  flicksPerFrame,
+  FLICKS_PER_SECOND,
+  transitionClock,
+  type EffectUse,
+  type Rate,
+  type TransitionUse,
+  type TransitionWindow,
+} from "@renderly/core";
 import {
   bakeCurve,
   bakeGradient,
@@ -39,19 +47,23 @@ import {
   type ParamValue,
   type Slot,
   type Target,
+  type TransitionItem,
 } from "@renderly/packs";
 
 /**
- * A pack effect as the engine is given it: plain data, so it crosses to the render and export
- * workers. It comes from a pack the validator accepted (`LoadedItem` of type "effect").
+ * A pack effect or transition as the engine is given it: plain data, so it crosses to the render
+ * and export workers. It comes from a pack the validator accepted (`LoadedItem` of type "effect",
+ * or "transition" with `kind` "transition").
  */
 export interface EffectItemData {
+  /** "transition" for a transition item (S3.3); an effect when left out. */
+  kind?: "effect" | "transition";
   pack: string;
   version: string;
   /** The pack's content hash (what the project pins). */
   hash: string;
   /** The item file, as the validator parsed it (defaults filled in). */
-  item: EffectItem;
+  item: EffectItem | TransitionItem;
   /** Each pass's shader file, from the pack root, in pass order. */
   passFiles: readonly string[];
   /** Shader sources by path from the pack root. */
@@ -79,6 +91,8 @@ export interface EffectProgram {
   key: string;
   /** The pack's content hash the program was built from (absent for the app's own items). */
   hash?: string;
+  /** "transition": its passes read `u_from`, `u_to` and `u_progress` instead of `u_source`. */
+  kind: "effect" | "transition";
   name: string;
   slot: Slot;
   params: readonly Param[];
@@ -93,12 +107,16 @@ export interface EffectProgram {
 }
 
 /** A shaped expression's variables: the parameters expressions can read, and the host values. */
-function variablesOf(item: EffectItem): string[] {
+function variablesOf(item: EffectItem | TransitionItem, kind: "effect" | "transition"): string[] {
   return [
     ...item.params.filter((p) => EXPRESSION_TYPES.includes(p.type)).map((p) => p.key),
-    ...expressionHostVariables("effect"),
+    ...expressionHostVariables(kind),
   ];
 }
+
+/** An item's slot: an effect's own, "stylize" for a transition (which has none). */
+const slotOf = (item: EffectItem | TransitionItem): Slot =>
+  "slot" in item ? item.slot : "stylize";
 
 function parseAll(
   uniforms: Readonly<Record<string, string>> | undefined,
@@ -119,14 +137,15 @@ export function buildProgram(
   data: EffectItemData,
 ): { ok: true; program: EffectProgram } | { ok: false; message: string } {
   const item = data.item;
+  const kind = data.kind ?? "effect";
   try {
-    const variables = variablesOf(item);
+    const variables = variablesOf(item, kind);
     const passes = item.passes.map((pass, index) => {
       const file = data.passFiles[index];
       const author = file === undefined ? undefined : data.shaders[file];
       if (file === undefined || author === undefined)
         throw new Error(`pass ${index + 1} has no shader`);
-      const { source, authorStartLine } = fragmentSource("effect", item, index, author);
+      const { source, authorStartLine } = fragmentSource(kind, item, index, author);
       return {
         file,
         source,
@@ -148,8 +167,9 @@ export function buildProgram(
       program: {
         key: effectDataKey(data),
         hash: data.hash,
+        kind,
         name: item.name,
-        slot: item.slot,
+        slot: slotOf(item),
         params: item.params,
         targets: item.targets,
         passes,
@@ -220,12 +240,29 @@ export interface HostValues {
   width: number;
   height: number;
   seed: number;
+  /** Transitions only: the eased progress, 0 to 1. */
+  progress?: number;
 }
 
 /** The host values a use of an effect has at a clip time, at an output size. */
 export function hostValues(use: EffectUse, clipTime: number, width: number, height: number) {
   const { frame, time } = effectClock(clipTime, use.rate);
   return { frame, time, width, height, seed: use.seed >>> 0 };
+}
+
+/**
+ * The host values of a transition at timeline time `t` in its window, at an output size: frames
+ * and seconds since the window's start, and the eased progress (core `transitionClock`).
+ */
+export function transitionHostValues(
+  window: Pick<TransitionWindow, "start" | "end">,
+  use: TransitionUse,
+  t: number,
+  width: number,
+  height: number,
+): HostValues {
+  const { frame, time, progress } = transitionClock(window, use, t);
+  return { frame, time, width, height, seed: use.seed >>> 0, progress };
 }
 
 /** What a parameter's uniform `p_<key>` holds for a stored value (format.md, "Types"). */
@@ -275,6 +312,7 @@ export function expressionVariables(
   out["frame"] = host.frame;
   out["width"] = host.width;
   out["height"] = host.height;
+  if (program.kind === "transition") out["progress"] = host.progress ?? 0;
   return out;
 }
 
@@ -305,6 +343,8 @@ export function passUniforms(
     u_random: { kind: "float", value: random01(host.seed >>> 0, host.frame >>> 0) },
     u_targetSize: { kind: "vec2", value: targetSize },
   };
+  if (program.kind === "transition")
+    out["u_progress"] = { kind: "float", value: host.progress ?? 0 };
   for (const param of program.params)
     out[`p_${param.key}`] = paramUniformValue(param, values[param.key] ?? paramDefault(param));
   const variables = expressionVariables(program, values, host);
@@ -398,6 +438,48 @@ export function sourceHash(text: string): string {
     h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h1 >>> 15);
   }
   return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}:${text.length}`;
+}
+
+/** The transition items of a pack the validator accepted, as the engine is given them. */
+export function transitionItemsOf(pack: LoadedPack, hash: string): EffectItemData[] {
+  return pack.items.flatMap((item) =>
+    item.type === "transition"
+      ? [
+          {
+            kind: "transition" as const,
+            pack: pack.manifest.id,
+            version: pack.manifest.version,
+            hash,
+            item: item.def,
+            passFiles: item.compiled.passFiles,
+            shaders: item.compiled.shaders,
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * Loads a pack from its files (validated, hashed) and returns its transition items, or the
+ * problems. `builtin` allows the app's own `builtin.` namespace (its hash is then "": the app's
+ * packs are not pinned).
+ */
+export async function loadTransitionPack(
+  files: Readonly<Record<string, Uint8Array | string>>,
+  options: { builtin?: boolean } = {},
+): Promise<{ ok: true; items: EffectItemData[] } | { ok: false; problems: string[] }> {
+  const result = await loadPackFromFiles(files, { allowBuiltin: options.builtin === true });
+  if (!result.ok)
+    return {
+      ok: false,
+      problems: result.issues
+        .filter((i) => i.severity === "error")
+        .map((i) => `${i.file}${i.line ? ` line ${i.line}` : ""} ${i.path}: ${i.message}`),
+    };
+  const hash = result.pack.manifest.id.startsWith("builtin.")
+    ? ""
+    : await packContentHash(fileMapSource(files));
+  return { ok: true, items: transitionItemsOf(result.pack, hash) };
 }
 
 /** The effect items of a pack the validator accepted, as the engine is given them. */

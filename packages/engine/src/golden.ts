@@ -71,13 +71,19 @@ export function renderGoldenFrames(
   }
 }
 
+/** A transition's incoming clip goes on layer PIECES + i, out of the way of the real layers. */
+const PIECES = 1000;
+
 function drawFrame(
   renderer: THREE.WebGLRenderer,
   compositor: Compositor,
   copy: Pass,
   layers: readonly ReferenceLayer[],
 ): Uint8Array {
-  layers.forEach(({ image, box, adjustment, lut, transform }, layer) => {
+  const upload = (
+    layer: number,
+    { image, box, adjustment, lut, transform }: ReferenceLayer,
+  ): void => {
     if (lut && transform.lut) compositor.setLut(transform.lut, lut);
     if (adjustment) return;
     if (box) compositor.setPictureBox(layer, box);
@@ -102,15 +108,32 @@ function drawFrame(
     (copy.uniforms["tImage"] as THREE.IUniform).value = texture;
     copy.run(renderer, target);
     texture.dispose();
+  };
+  const draw = (layer: number, { transform, adjustment, seed, clipTime }: ReferenceLayer) => ({
+    layer,
+    transform,
+    ...(adjustment ? { adjustment } : {}),
+    ...(seed === undefined ? {} : { seed }),
+    ...(clipTime === undefined ? {} : { clipTime }),
+  });
+  layers.forEach((l, layer) => {
+    upload(layer, l);
+    if (l.transition) upload(PIECES + layer, l.transition.to);
   });
   compositor.composite(
-    layers.map(({ transform, adjustment, seed, clipTime }, layer) => ({
-      layer,
-      transform,
-      ...(adjustment ? { adjustment } : {}),
-      ...(seed === undefined ? {} : { seed }),
-      ...(clipTime === undefined ? {} : { clipTime }),
-    })),
+    layers.map((l, layer) => {
+      const tr = l.transition;
+      if (!tr || l.adjustment) return draw(layer, l);
+      return {
+        ...draw(layer, l),
+        transition: {
+          from: draw(layer, l),
+          to: draw(PIECES + layer, tr.to),
+          pair: tr.pair,
+          t: tr.t,
+        },
+      };
+    }),
   );
   const pixels = compositor.readPixels();
   if (!pixels) throw new Error("Nothing composited");

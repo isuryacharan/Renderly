@@ -1,0 +1,13 @@
+{
+  "id": "digital-glitch",
+  "name": "Digital Glitch",
+  "description": "A corrupted cut: shifted slices, frame jumps, blocks of the other clip, posterised and inverted blocks, colour split, scanlines and noise.",
+  "category": "glitch",
+  "tags": ["glitch", "digital", "datamosh"],
+  "shader": "glsl300es",
+  "defaultDuration": 0.7,
+  "overlap": true,
+  "easing": "linear",
+  "params": [{ "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 1 }],
+  "passes": [{ "frag": "digital-glitch.frag", "inputs": ["from", "to"], "target": "out" }]
+}

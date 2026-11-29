@@ -9,7 +9,7 @@ import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 9;
+export const CURRENT_VERSION = 10;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -285,6 +285,15 @@ function buildProjectSchema() {
                   path: [...path, "components", k, "lut"],
                   message: "refers to no LUT of the project",
                 });
+              if ((component as { type: string }).type === "transitionOut") {
+                const transition = component as { pack: string; version: string };
+                if (!transition.pack.startsWith("builtin.") && !packKeys.has(packKey(transition)))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "pack"],
+                    message: `refers to ${transition.pack}@${transition.version}, which is not in the project's packs`,
+                  });
+              }
               if ((component as { type: string }).type === "effect") {
                 const effect = component as { id: string; pack: string; version: string };
                 if (effectIds.has(effect.id))

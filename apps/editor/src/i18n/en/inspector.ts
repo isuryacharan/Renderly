@@ -219,4 +219,26 @@ export const inspector = {
   "inspector.speed.curveLabel":
     "Speed curve: {points}. Drag a point, double-click to add or remove one.",
   "inspector.speed.curvePoint": "{percent}% at {speed}×",
+  // The transition out of a clip (S3.3).
+  "inspector.transition": "Transition",
+  "inspector.transition.item": "Into next",
+  "inspector.transition.none": "None (cut)",
+  "inspector.transition.noCut":
+    "No clip starts where this one ends: there is no cut to put a transition on.",
+  "inspector.transition.waiting":
+    "The clip after this one has moved: the transition plays again when a clip meets this one.",
+  "inspector.transition.oneClip": "Select one clip to choose the transition into the next.",
+  "inspector.transition.duration": "Duration",
+  "inspector.transition.placement": "Placement",
+  "inspector.transition.overlap": "Overlap",
+  "inspector.transition.atCut": "At the cut",
+  "inspector.transition.easing": "Easing",
+  "inspector.transition.easing.linear": "Linear",
+  "inspector.transition.easing.easeIn": "Ease in",
+  "inspector.transition.easing.easeOut": "Ease out",
+  "inspector.transition.easing.easeInOut": "Ease in and out",
+  "inspector.transition.easing.custom": "Custom curve",
+  "inspector.transition.missing": "Missing: {name}",
+  "inspector.transition.applyToAll": "Apply to all cuts",
+  "inspector.transition.remove": "Remove",
 } as const;

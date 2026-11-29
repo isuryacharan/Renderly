@@ -256,7 +256,8 @@ export const DeleteSide = defineCommand({
 /** A clip's components as they must match for two halves to be one again. */
 function comparable(clip: Clip | DClip): string {
   const list = (clip.components as Record<string, unknown>[])
-    .filter((c) => c["type"] !== "link")
+    // A transition sits on the clip's end: the joined clip takes the right half's.
+    .filter((c) => c["type"] !== "link" && c["type"] !== "transitionOut")
     .map((c) => {
       const rest: Record<string, unknown> = { ...c };
       delete rest["keys"];
@@ -338,6 +339,11 @@ function join(
     }
     if (component["type"] === "audioFade" && other) component["out"] = other["out"];
   }
+  const ownTransition = leftList.findIndex((c) => c["type"] === "transitionOut");
+  if (ownTransition >= 0) leftList.splice(ownTransition, 1);
+  const rightTransition = rightList.find((c) => c["type"] === "transitionOut");
+  if (rightTransition)
+    leftList.push(JSON.parse(JSON.stringify(rightTransition)) as Record<string, unknown>);
   left.duration += right.duration;
   track.clips.splice(track.clips.indexOf(right), 1);
 }

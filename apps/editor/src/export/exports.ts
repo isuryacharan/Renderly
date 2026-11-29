@@ -13,6 +13,7 @@ import {
 import { createExporter, type ExportSettings } from "@renderly/engine";
 import type { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
+import { transitionLibrary } from "../effects/transitions";
 import type { MediaStatus } from "../editor/media-status";
 import { blamedEncoders, rememberEncoders } from "./memory";
 import { toSettings, type ExportChoice, type ExportRange } from "./options";
@@ -58,13 +59,10 @@ export class Exports {
       const state = this.status.get(media);
       return state?.status === "online" && !state.unsupported ? state.file : null;
     };
-    return snapshotForExport(
-      this.store.project,
-      id,
-      fileOf,
-      this.luts.all(),
-      effectLibrary.used(this.store.project),
-    );
+    return snapshotForExport(this.store.project, id, fileOf, this.luts.all(), {
+      ...effectLibrary.used(this.store.project),
+      ...transitionLibrary.used(this.store.project),
+    });
   }
 
   /** Starts a video, sound or GIF export of `range` (null: all of it) into `file`. */

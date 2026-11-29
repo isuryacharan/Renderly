@@ -14,6 +14,7 @@ import {
   snapTargets,
   sourceOffset,
   speedCurveOf,
+  trackTransitions,
   type Clip,
   type Command,
   type LabelColor,
@@ -76,6 +77,10 @@ const DRAG_THRESHOLD = 3;
 const MARKER_HALF = 5;
 const MARKER_HEIGHT = 11;
 const MARKER_GRAB = 6;
+/** A transition's badge on its cut (S3.3): its height, least width, and the grab zone at its ends. */
+const BADGE_HEIGHT = 14;
+const BADGE_MIN = 12;
+const BADGE_GRAB = 4;
 
 type Drag =
   | { kind: "scrub" }
@@ -99,6 +104,18 @@ type Drag =
       payload: unknown;
     }
   | { kind: "scrollbar"; startX: number; startT: number }
+  | {
+      /** Resizing a transition from one end of its badge (S3.3). */
+      kind: "transition";
+      clip: string;
+      edge: "start" | "end";
+      overlap: boolean;
+      startT: number;
+      /** Its length when grabbed. */
+      from: number;
+      gesture: Gesture | null;
+      payload: unknown;
+    }
   | {
       kind: "pending-move" | "move";
       startX: number;
@@ -583,6 +600,25 @@ export class TimelineView {
 
     const rows = this.rows;
     const cy = this.contentY(y);
+    const badge = this.tool === "blade" ? null : this.transitionAt(x, cy);
+    if (badge) {
+      // A click selects the clip the transition belongs to (its inspector section shows); an end
+      // of the badge drags its length.
+      this.select([badge.clip]);
+      if (badge.zone === "body" || readOnly || badge.locked) return;
+      this.capture(e);
+      this.drag = {
+        kind: "transition",
+        clip: badge.clip,
+        edge: badge.zone,
+        overlap: badge.overlap,
+        startT: xToTime(view, x),
+        from: badge.duration,
+        gesture: null,
+        payload: null,
+      };
+      return;
+    }
     const hit = hitClip(rows, view, x, cy);
 
     if (this.tool === "blade") {
@@ -750,6 +786,25 @@ export class TimelineView {
         this.invalidate();
         return;
       }
+      case "transition": {
+        if (!drag.gesture) {
+          if (Math.abs(t - drag.startT) / view.zoom < DRAG_THRESHOLD) return;
+          drag.gesture = this.begin("transition-length", "transition.set");
+          if (!drag.gesture) {
+            this.drag = null;
+            return;
+          }
+        }
+        // An overlap ends at the cut and grows to the left; one across the cut grows both ways.
+        const moved = t - drag.startT;
+        const change = drag.overlap ? -moved : (drag.edge === "start" ? -2 : 2) * moved;
+        const frame = this.frame();
+        const duration = Math.max(frame, Math.round((drag.from + change) / frame) * frame);
+        const payload = { clips: [drag.clip], duration };
+        if (drag.gesture.preview(payload).ok) drag.payload = payload;
+        this.invalidate();
+        return;
+      }
       case "scrollbar": {
         const total = this.scrollTotal();
         this.follow = false;
@@ -871,7 +926,8 @@ export class TimelineView {
       (drag.kind === "move" ||
         drag.kind === "trim" ||
         drag.kind === "key" ||
-        drag.kind === "marker") &&
+        drag.kind === "marker" ||
+        drag.kind === "transition") &&
       drag.gesture
     ) {
       if (drag.payload === null) drag.gesture.cancel();
@@ -902,7 +958,8 @@ export class TimelineView {
       (drag.kind === "move" ||
         drag.kind === "trim" ||
         drag.kind === "key" ||
-        drag.kind === "marker") &&
+        drag.kind === "marker" ||
+        drag.kind === "transition") &&
       drag.gesture
     )
       drag.gesture.cancel();
@@ -929,6 +986,12 @@ export class TimelineView {
         this.invalidate();
       }
       this.canvas.style.cursor = "crosshair";
+      return;
+    }
+    const badge = this.transitionAt(x, this.contentY(y));
+    if (badge) {
+      this.canvas.style.cursor =
+        badge.zone === "body" || badge.locked || this.options.readOnly() ? "pointer" : "ew-resize";
       return;
     }
     const hit = hitClip(this.rows, this.viewport, x, this.contentY(y));
@@ -1362,6 +1425,7 @@ export class TimelineView {
         ctx.fill(narrow[1] as Path2D);
         ctx.globalAlpha = 1;
       }
+      this.drawTransitions(sequence, row, y, view, selected);
     }
 
     if (this.floating) {
@@ -1431,6 +1495,76 @@ export class TimelineView {
     }
 
     this.drawScrollbar(view);
+  }
+
+  /**
+   * Where a transition's badge sits on its row: its window on the timeline (at least BADGE_MIN
+   * wide, centred on the window), across the middle of the clips.
+   */
+  private badgeBox(window: { start: number; end: number }, row: Row, view: View) {
+    const x0 = timeToX(view, window.start);
+    const x1 = timeToX(view, window.end);
+    const grow = Math.max(0, BADGE_MIN - (x1 - x0)) / 2;
+    const top = row.y + Math.round((row.height - BADGE_HEIGHT) / 2);
+    return { x0: x0 - grow, x1: x1 + grow, top, bottom: top + BADGE_HEIGHT };
+  }
+
+  /** The transition badge under (x, content y), with the part of it: an end, or the body. */
+  private transitionAt(x: number, cy: number) {
+    const sequence = this.sequence;
+    if (!sequence) return null;
+    const row = rowAt(this.rows, cy);
+    if (!row || row.track.kind !== "video") return null;
+    for (const window of trackTransitions(sequence, row.track)) {
+      const box = this.badgeBox(window, row, this.viewport);
+      if (x < box.x0 || x > box.x1 || cy < box.top || cy > box.bottom) continue;
+      const zone: "start" | "end" | "body" =
+        x - box.x0 <= BADGE_GRAB ? "start" : box.x1 - x <= BADGE_GRAB ? "end" : "body";
+      // An overlap ends at the cut: only its start edge changes its length.
+      const overlap = window.transition.overlap;
+      return {
+        clip: window.from,
+        zone: overlap && zone === "end" ? ("body" as const) : zone,
+        overlap,
+        duration: window.end - window.start,
+        locked: row.track.locked,
+      };
+    }
+    return null;
+  }
+
+  /** The transitions on a video row, as badges on their cuts (marks on clips: the selection colour). */
+  private drawTransitions(
+    sequence: Sequence,
+    row: Row,
+    rowY: number,
+    view: View,
+    selected: ReadonlySet<string>,
+  ): void {
+    if (row.track.kind !== "video") return;
+    const { ctx } = this;
+    const c = colors[this.theme];
+    for (const window of trackTransitions(sequence, row.track)) {
+      const box = this.badgeBox(window, row, view);
+      if (box.x1 < 0 || box.x0 > this.width) continue;
+      const y = rowY + (box.top - row.y);
+      const w = box.x1 - box.x0;
+      ctx.beginPath();
+      ctx.roundRect(box.x0, y, w, BADGE_HEIGHT, radius.radiusSm);
+      ctx.globalAlpha = selected.has(window.from) ? 1 : 0.85;
+      ctx.fillStyle = c.selection;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = c.selectionEdge;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      // The cut inside it, and the icon when there is room.
+      const cut = timeToX(view, window.at);
+      ctx.fillStyle = c.selectionEdge;
+      ctx.fillRect(Math.round(cut) - 0.5, y + 2, 1, BADGE_HEIGHT - 4);
+      if (w >= BADGE_HEIGHT + 4)
+        drawIcon(ctx, "crossfade", box.x0 + 3, y + 2, BADGE_HEIGHT - 4, c.selectionEdge);
+    }
   }
 
   private font(style: keyof typeof textStyles): string {

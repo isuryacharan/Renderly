@@ -1,8 +1,8 @@
 export { createPreview, testSeekDelayMs } from "./preview";
 export { DECODER_POOL_SIZE } from "./preview";
 export type { LoadedTimeline, OpenedMedia, Preview } from "./preview";
-export { IDENTITY, runTransformAt, toTransform } from "./timeline";
-export type { Cut, Run, Transform, TransformInput } from "./timeline";
+export { IDENTITY, frameDraws, runTransformAt, toTimeline, toTransform } from "./timeline";
+export type { Cut, CutPair, Run, Transform, TransformInput } from "./timeline";
 export type { LoadResult } from "./protocol";
 export type { LayerStats, RenderStats } from "./protocol";
 export { fitUvScale, pictureBox, viewRect } from "./layout";
@@ -15,14 +15,19 @@ export { cutsFromGraph } from "./project";
 export { renderGolden, renderGoldenFrames, type GoldenOptions } from "./golden";
 export {
   buildProgram,
+  bloomAmount,
   bySlot,
   effectClock,
   effectDataKey,
   effectItemsOf,
   hostValues,
   loadEffectPack,
+  loadTransitionPack,
   paramValue,
   passUniforms,
+  resolvedParams,
+  transitionHostValues,
+  transitionItemsOf,
   type EffectItemData,
   type EffectProgram,
 } from "./effect-program";
@@ -41,8 +46,10 @@ export {
   testPattern,
   type Difference,
   type Image,
+  transitionReference,
   type ReferenceEffect,
   type ReferenceLayer,
+  type ReferenceTransition,
 } from "./reference";
 export { blurPlan, hexColor } from "./blend";
 // The mix (S2.4), for callers that plan it: the editor and the tests.

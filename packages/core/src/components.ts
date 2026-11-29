@@ -342,5 +342,40 @@ registerComponent("effect", {
   params: z.record(z.string(), EffectParamValue).default({}),
 });
 
+/** Named easings of a transition's progress (the pack format's, docs/packs/format.md). */
+export const TRANSITION_EASINGS = ["linear", "easeIn", "easeOut", "easeInOut"] as const;
+
+/** How a transition's progress runs: a named easing or a cubic Bézier [x1, y1, x2, y2]. */
+export const TransitionEasing = z.union([
+  z.enum(TRANSITION_EASINGS),
+  z.tuple([z.number().min(0).max(1), z.number(), z.number().min(0).max(1), z.number()]),
+]);
+export type TransitionEasing = z.infer<typeof TransitionEasing>;
+
+/**
+ * A transition from this clip into the clip that starts where it ends on its track (version 10,
+ * spec §7): one per clip, on the outgoing clip, so it moves, trims and deletes with it.
+ * - `pack`, `item`, `version`: the transition item, pinned like an effect's (the project's
+ *   `packs` lists every pack but the app's own `builtin.` ones, with its content hash).
+ * - `duration`: flicks, whole frames of the sequence. The evaluator shortens it where the clips
+ *   around the cut are too short (transitions.ts).
+ * - `overlap`: true, the incoming clip starts under the outgoing clip's last `duration` (read from
+ *   before its in-point, so nothing moves: clips stay end to end, magnetic tracks stay packed),
+ *   and the two sounds crossfade; false, the transition sits across the cut, half on each side,
+ *   reading past the outgoing clip's end and before the incoming clip's start.
+ * - `easing`: how progress runs; from the item when added.
+ * - `params`: stored values by parameter key, as an effect's (not keyframed: a transition is short
+ *   and its parameters shape the whole of it).
+ */
+registerComponent("transitionOut", {
+  pack: z.string().min(1).max(64),
+  item: z.string().min(1).max(64),
+  version: z.string().regex(/^\d+\.\d+\.\d+$/, "must be MAJOR.MINOR.PATCH"),
+  duration: z.int().positive(),
+  overlap: z.boolean().default(true),
+  easing: TransitionEasing.default("linear"),
+  params: z.record(z.string(), EffectParamValue).default({}),
+});
+
 /** Component types a clip may hold more than one of. */
 export const REPEATABLE_COMPONENTS: readonly string[] = ["effect"];

@@ -1,0 +1,17 @@
+{
+  "id": "ascii-decode",
+  "name": "ASCII Decode",
+  "description": "The outgoing clip breaks down into coloured text characters, scrambles into falling digital rain while the picture changes, and resolves into the incoming clip.",
+  "category": "glitch",
+  "tags": ["ascii", "text", "digital"],
+  "shader": "glsl300es",
+  "defaultDuration": 1.6,
+  "overlap": true,
+  "easing": "linear",
+  "params": [
+    { "key": "size", "type": "range", "min": 0.5, "max": 2, "default": 1 },
+    { "key": "color", "type": "color", "default": "#4dff8c" }
+  ],
+  "bloom": "progress > 0 ? (progress < 1 ? sin(progress * PI) * 0.25 : 0) : 0",
+  "passes": [{ "frag": "ascii-decode.frag", "inputs": ["from", "to"], "target": "out" }]
+}

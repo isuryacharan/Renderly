@@ -37,16 +37,47 @@ const effectsOfClip = (clip: Clip | DClip) =>
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** Drops packs from the project's list that no effect uses (the app's own packs never list). */
-function dropUnusedPack(project: Draft<Project>, pack: string, version: string): void {
+/**
+ * Drops packs from the project's list that no effect or transition uses (the app's own packs never
+ * list).
+ */
+export function dropUnusedPack(project: Draft<Project>, pack: string, version: string): void {
   const used = project.sequences.some((s) =>
     s.tracks.some((t) =>
       t.clips.some((c) =>
-        effectsOfClip(c).some((e) => e["pack"] === pack && e["version"] === version),
+        (c.components as Component[]).some(
+          (e) =>
+            (e["type"] === "effect" || e["type"] === "transitionOut") &&
+            e["pack"] === pack &&
+            e["version"] === version,
+        ),
       ),
     ),
   );
   if (!used) project.packs = project.packs.filter((p) => !(p.id === pack && p.version === version));
+}
+
+/**
+ * Pins a pack in the project's list with its content hash (AGENTS rule 7), for an effect or a
+ * transition about to use it. The app's own `builtin.` packs are never listed.
+ */
+export function pinPack(
+  project: Draft<Project>,
+  pack: string,
+  version: string,
+  hash: string | undefined,
+): void {
+  if (pack.startsWith("builtin.")) return;
+  if (!hash)
+    throw new CommandError("rejected", "A pack item needs the pack's content hash", "hash");
+  const pinned = project.packs.find((p) => p.id === pack && p.version === version);
+  if (pinned && pinned.hash !== hash)
+    throw new CommandError(
+      "rejected",
+      `The project already uses another copy of ${pack}@${version}; a published version never changes`,
+      "hash",
+    );
+  if (!pinned) project.packs.push({ id: pack, version, hash });
 }
 
 /** Puts an effect on clips, after their other effects. */
@@ -66,18 +97,7 @@ export const AddEffect = defineCommand({
   }),
   label: ({ clips, item }) => `Add ${item}${clips.length > 1 ? ` to ${clips.length} clips` : ""}`,
   apply: (project, { clips, id, pack, item, version, hash, params }) => {
-    if (!pack.startsWith("builtin.")) {
-      if (!hash)
-        throw new CommandError("rejected", "A pack effect needs the pack's content hash", "hash");
-      const pinned = project.packs.find((p) => p.id === pack && p.version === version);
-      if (pinned && pinned.hash !== hash)
-        throw new CommandError(
-          "rejected",
-          `The project already uses another copy of ${pack}@${version}; a published version never changes`,
-          "hash",
-        );
-      if (!pinned) project.packs.push({ id: pack, version, hash });
-    }
+    pinPack(project, pack, version, hash);
     for (const clipId of clips) {
       const clip = unlocked(project, clipId);
       if (effectsOfClip(clip).some((e) => e["id"] === id))
