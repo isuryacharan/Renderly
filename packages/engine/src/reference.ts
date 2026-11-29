@@ -410,7 +410,8 @@ export function referenceComposite(
               (uv[1] - (0.5 - 0.5 * share[1])) / share[1],
             ],
             (share[0] * width) / (share[1] * height),
-            [Math.floor(uv[0] * width), Math.floor(uv[1] * height)],
+            // The output pixel, rows from the bottom as gl_FragCoord counts them.
+            [px, height - 1 - py],
           );
         const s = sampled.map((v) => v * transform.opacity);
         const o = (py * width + px) * 4;

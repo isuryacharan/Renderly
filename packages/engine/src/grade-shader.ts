@@ -61,7 +61,8 @@ float grainNoise(ivec2 p, int seed) {
 
 /**
  * Grades straight colour c (0..1). pos is where the pixel is in the graded picture (0..1, y
- * down), aspect its width / height (for the vignette), pixel its integer position (for grain).
+ * down), aspect its width / height (for the vignette), pixel the output pixel (for grain, which
+ * stays put on screen like film grain).
  */
 vec3 gradeColor(vec3 c, vec2 pos, float aspect, ivec2 pixel) {
   c = clamp(c, 0.0, 1.0);

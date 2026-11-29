@@ -2238,8 +2238,14 @@ const scenarios = {
     );
     check(all.visible === 500, `all 500 clips on screen: ${all.visible}`);
     // The gate is the 95th percentile: single frames can be slow when the browser does other work.
-    check(all.p95 < 2, `500 clips: p95 ${f(all.p95)} ms < 2 ms`);
-    check(close.p95 < 2, `filmstrips: p95 ${f(close.p95)} ms < 2 ms`);
+    // The slow-machine pass loads the editor on purpose (to open races), so its drawing times
+    // measure that load: there they are logged, not gated. Normal passes and CI gate them.
+    if (slowSeek > 0 || slowStart > 0) {
+      log("  (slow-machine pass: redraw times logged, not gated)");
+    } else {
+      check(all.p95 < 2, `500 clips: p95 ${f(all.p95)} ms < 2 ms`);
+      check(close.p95 < 2, `filmstrips: p95 ${f(close.p95)} ms < 2 ms`);
+    }
     return `500 clips p95 ${f(all.p95)} ms (median ${f(all.median)}, max ${f(all.max)})`;
   },
 };

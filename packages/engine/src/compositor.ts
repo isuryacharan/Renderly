@@ -74,7 +74,9 @@ bool layerAt(out vec4 color) {
   if (uGradeOn == 1 && color.a > 0.0) {
     vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
     float aspect = (uBox.x * uSize.x) / (uBox.y * uSize.y);
-    vec3 graded = gradeColor(color.rgb / color.a, picture, aspect, ivec2(p * uSize));
+    // Grain is seeded by the output pixel: an exact integer on every GPU (a position in the
+    // layer, turned or scaled, can round onto its neighbour and get other noise).
+    vec3 graded = gradeColor(color.rgb / color.a, picture, aspect, ivec2(gl_FragCoord.xy));
     color = vec4(graded * color.a, color.a);
   }
   color *= uOpacity;

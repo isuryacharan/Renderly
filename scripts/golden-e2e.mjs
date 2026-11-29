@@ -17,6 +17,8 @@ const arg = (name, fallback) => {
   return i > 0 ? process.argv[i + 1] : fallback;
 };
 const channel = arg("browser", "msedge");
+// --software: render with SwiftShader, the software GPU CI has, instead of this machine's GPU.
+const software = process.argv.includes("--software");
 const root = join(import.meta.dirname, "..");
 const PORT = 5184;
 const BASE = `http://localhost:${PORT}`;
@@ -90,9 +92,13 @@ const saveImage = (path, dataUrl) =>
   writeFileSync(path, Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64"));
 
 async function main() {
-  log(`starting dev server; browser: ${channel}`);
+  log(`starting dev server; browser: ${channel}${software ? " (software GPU)" : ""}`);
   const server = await startServer();
-  const browser = await chromium.launch({ channel, headless: true });
+  const browser = await chromium.launch({
+    channel,
+    headless: true,
+    ...(software ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } : {}),
+  });
   let failed = 0;
   try {
     const page = await browser.newPage();
