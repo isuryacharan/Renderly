@@ -19,6 +19,7 @@ import {
   PropertyChoice,
   PropertyRow,
   PropertySection,
+  Select,
   useToast,
 } from "@renderly/ui/react";
 import { useRef, useState, useSyncExternalStore } from "react";
@@ -153,23 +154,18 @@ export function ColourSection({
         onReset={lut.reset}
       >
         <PropertyChoice label={t("inspector.lut")} id="inspector-lut">
-          <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
-            <select
-              id="inspector-lut"
-              value={chosen ?? ""}
-              disabled={readOnly}
-              onChange={(event) => lut.setNow("lut", event.target.value)}
-            >
-              {chosen === null && <option value="">{t("inspector.mixed")}</option>}
-              <option value="">{t("inspector.none")}</option>
-              {project.luts.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
-            <Icon name="chevron-down" />
-          </div>
+          <Select
+            id="inspector-lut"
+            size="sm"
+            value={chosen}
+            placeholder={t("inspector.mixed")}
+            disabled={readOnly}
+            options={[
+              { value: "", label: t("inspector.none") },
+              ...project.luts.map((l) => ({ value: l.id, label: l.name })),
+            ]}
+            onChange={(id) => lut.setNow("lut", id)}
+          />
         </PropertyChoice>
         <div className="inspector__toggles">
           <Button size="sm" disabled={readOnly} onClick={() => picker.current?.click()}>
@@ -234,35 +230,26 @@ export function ColourSection({
           </div>
         ))}
         <PropertyChoice label={t("inspector.preset")} id="inspector-adjust-preset">
-          <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
-            <select
-              id="inspector-adjust-preset"
-              value=""
-              disabled={readOnly || presets.length === 0}
-              onChange={(event) => {
-                const preset = presets.find((p) => p.name === event.target.value);
-                if (preset)
-                  applyValues(
-                    store,
-                    adjust.ids,
-                    preset.values,
-                    t("inspector.adjust.applyPresetStep", { name: preset.name }),
-                  );
-              }}
-            >
-              <option value="">
-                {presets.length
-                  ? t("inspector.adjust.applyPreset")
-                  : t("inspector.adjust.noPresets")}
-              </option>
-              {presets.map((p) => (
-                <option key={p.name} value={p.name}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <Icon name="chevron-down" />
-          </div>
+          <Select
+            id="inspector-adjust-preset"
+            size="sm"
+            value={null}
+            placeholder={
+              presets.length ? t("inspector.adjust.applyPreset") : t("inspector.adjust.noPresets")
+            }
+            disabled={readOnly || presets.length === 0}
+            options={presets.map((p) => ({ value: p.name, label: p.name }))}
+            onChange={(name) => {
+              const preset = presets.find((p) => p.name === name);
+              if (preset)
+                applyValues(
+                  store,
+                  adjust.ids,
+                  preset.values,
+                  t("inspector.adjust.applyPresetStep", { name: preset.name }),
+                );
+            }}
+          />
         </PropertyChoice>
         <div className="inspector__toggles">
           <Button size="sm" disabled={readOnly || clips.length !== 1} onClick={() => setNaming("")}>

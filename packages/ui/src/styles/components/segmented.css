@@ -72,6 +72,22 @@
   font-weight: 600;
 }
 
+/* Small tabs: inside a panel's body (the inspector), in `small` type and closer together. When
+   they do not fit they scroll sideways; the focused tab is always scrolled into view. */
+.r-tabs--sm {
+  gap: var(--space-12);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.r-tabs--sm > [role="tab"] {
+  padding: var(--space-6) 0;
+  font-size: 12px;
+}
+/* The focus ring sits inside, so the scrolling tab row does not clip it. */
+.r-tabs--sm > [role="tab"]:focus-visible {
+  outline-offset: -2px;
+}
+
 /* Icon-only options: square, each with a tooltip that names it (see components/icon.md). The
    descendant selectors above let each button sit inside its tooltip wrapper. */
 .r-segmented--icons button {

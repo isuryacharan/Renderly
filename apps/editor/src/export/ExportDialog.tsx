@@ -10,7 +10,7 @@ import {
   snapToFrame,
   type Rate,
 } from "@renderly/core";
-import { Button, Dialog, Icon, NumericField, Tabs } from "@renderly/ui/react";
+import { Button, Dialog, Icon, NumericField, Select, Tabs } from "@renderly/ui/react";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import {
   encoderRecord,
@@ -259,22 +259,7 @@ export function ExportDialog({
         <label className="r-label" htmlFor={field}>
           {label}
         </label>
-        <div className="r-field">
-          <select
-            id={field}
-            value={String(value)}
-            onChange={(event) => {
-              const picked = options.find((o) => String(o.value) === event.target.value);
-              if (picked) onChange(picked.value);
-            }}
-          >
-            {options.map((o) => (
-              <option key={String(o.value)} value={String(o.value)} disabled={o.disabled}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <Select id={field} value={value} options={options} onChange={onChange} />
       </>
     );
   };

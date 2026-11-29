@@ -462,6 +462,15 @@ body {
   display: grid;
   gap: var(--space-12);
 }
+/* The tabs and the chosen tab's sections; the tab row may scroll sideways in a narrow panel. */
+.inspector > .r-tabs {
+  min-width: 0;
+}
+.inspector__panel {
+  display: grid;
+  gap: var(--space-12);
+  min-width: 0;
+}
 .inspector__subject {
   overflow: hidden;
   margin: 0;

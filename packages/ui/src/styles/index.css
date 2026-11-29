@@ -10,6 +10,7 @@
 @import "./components/choice.css";
 @import "./components/segmented.css";
 @import "./components/menu.css";
+@import "./components/select.css";
 @import "./components/property-row.css";
 @import "./components/curve-editor.css";
 @import "./components/overlay.css";

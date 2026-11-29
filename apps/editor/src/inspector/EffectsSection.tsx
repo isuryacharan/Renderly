@@ -26,6 +26,7 @@ import {
   PropertyChoice,
   PropertyRow,
   PropertySection,
+  Select,
   useToast,
   type EasePreset,
   type KeyframeState,
@@ -91,24 +92,17 @@ export function EffectsSection({
       ) : (
         <>
           <PropertyChoice label={t("inspector.effects.add")} id="inspector-effect-add">
-            <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
-              <select
-                id="inspector-effect-add"
-                value=""
-                disabled={readOnly || items.length === 0}
-                onChange={(event) => add(event.target.value)}
-              >
-                <option value="">
-                  {items.length ? t("inspector.effects.choose") : t("inspector.effects.noneKnown")}
-                </option>
-                {items.map((item) => (
-                  <option key={effectDataKey(item)} value={effectDataKey(item)}>
-                    {item.item.name}
-                  </option>
-                ))}
-              </select>
-              <Icon name="chevron-down" />
-            </div>
+            <Select
+              id="inspector-effect-add"
+              size="sm"
+              value={null}
+              placeholder={
+                items.length ? t("inspector.effects.choose") : t("inspector.effects.noneKnown")
+              }
+              disabled={readOnly || items.length === 0}
+              options={items.map((item) => ({ value: effectDataKey(item), label: item.item.name }))}
+              onChange={add}
+            />
           </PropertyChoice>
           {effectsOf(clip).map((effect, index, all) => (
             <EffectBlock
@@ -514,21 +508,14 @@ function ParamControl({
     case "select":
       return (
         <PropertyChoice label={label} id={id}>
-          <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
-            <select
-              id={id}
-              value={value as string}
-              disabled={readOnly}
-              onChange={(event) => setNow(event.target.value)}
-            >
-              {param.options.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-            <Icon name="chevron-down" />
-          </div>
+          <Select
+            id={id}
+            size="sm"
+            value={value as string}
+            disabled={readOnly}
+            options={param.options}
+            onChange={setNow}
+          />
         </PropertyChoice>
       );
     case "color": {
@@ -583,22 +570,17 @@ function ParamControl({
     case "image":
       return (
         <PropertyChoice label={label} id={id}>
-          <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
-            <select
-              id={id}
-              value={value as string}
-              disabled={readOnly}
-              onChange={(event) => setNow(event.target.value)}
-            >
-              <option value="">{t("inspector.effects.image.none")}</option>
-              {images.map((path) => (
-                <option key={path} value={path}>
-                  {path.split("/").pop()}
-                </option>
-              ))}
-            </select>
-            <Icon name="chevron-down" />
-          </div>
+          <Select
+            id={id}
+            size="sm"
+            value={value as string}
+            disabled={readOnly}
+            options={[
+              { value: "", label: t("inspector.effects.image.none") },
+              ...images.map((path) => ({ value: path, label: path.split("/").pop() ?? path })),
+            ]}
+            onChange={setNow}
+          />
         </PropertyChoice>
       );
   }

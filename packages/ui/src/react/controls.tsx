@@ -135,16 +135,26 @@ export interface TabsProps {
   tabs: { id: string; label: string }[];
   value: string;
   onChange: (id: string) => void;
+  /** Prefix of the tabs' ids: tab `x` is `${id}-x`, for a panel's aria-labelledby. */
+  id?: string;
+  /** The id of the panel the current tab shows (its aria-controls). */
+  controls?: string;
+  /** "sm": inside a panel's body, such as the inspector. */
+  size?: "sm" | "md";
 }
 
-/** Tab ids for the panels: `tabId(prefix, id)` labels the matching role="tabpanel". */
-export function Tabs({ label, tabs, value, onChange }: TabsProps) {
-  const prefix = useId();
+/**
+ * Tabs that switch a panel's content. Left and Right move between them (and show the tab),
+ * Home and End go to the ends; only the current tab is in the Tab order.
+ */
+export function Tabs({ label, tabs, value, onChange, id, controls, size = "md" }: TabsProps) {
+  const own = useId();
+  const prefix = id ?? own;
   const list = useRef<HTMLDivElement>(null);
   return (
     <div
       ref={list}
-      className="r-tabs"
+      className={size === "sm" ? "r-tabs r-tabs--sm" : "r-tabs"}
       role="tablist"
       aria-label={label}
       onKeyDown={(event) => {
@@ -172,6 +182,7 @@ export function Tabs({ label, tabs, value, onChange }: TabsProps) {
           data-tab={tab.id}
           id={`${prefix}-${tab.id}`}
           aria-selected={tab.id === value}
+          aria-controls={tab.id === value ? controls : undefined}
           tabIndex={tab.id === value ? 0 : -1}
           onClick={() => onChange(tab.id)}
         >
