@@ -35,6 +35,14 @@
   --clip-audio: #2b6b5c;
   --clip-text: #8a5a2b;
   --clip-effect: #6a3f8a;
+  --label-red: #8f2f3a;
+  --label-orange: #8f4a1c;
+  --label-yellow: #7a6510;
+  --label-green: #356b2a;
+  --label-teal: #1d6670;
+  --label-blue: #34489c;
+  --label-purple: #6e3a8f;
+  --label-pink: #8f3566;
   --on-clip: #ffffff;
   --scrim: rgba(0, 0, 0, 0.5);
   --shadow-popover: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.5);

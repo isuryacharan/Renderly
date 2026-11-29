@@ -124,6 +124,42 @@
     { "name": "list", "tabler": "list", "usage": "Show items as a list with details" },
     { "name": "relink", "tabler": "link", "usage": "Point offline media at its file again" },
 
+    { "name": "marker", "tabler": "bookmark", "usage": "Add or edit a marker on the timeline" },
+    { "name": "history", "tabler": "history", "usage": "The undo history" },
+    { "name": "copy", "tabler": "clipboard-copy", "usage": "Copy clips" },
+    { "name": "cut", "tabler": "cut", "usage": "Cut clips: copy them and take them away" },
+    { "name": "paste", "tabler": "clipboard", "usage": "Paste clips at the playhead" },
+    {
+      "name": "paste-attributes",
+      "tabler": "brush",
+      "usage": "Paste chosen settings of a copied clip onto other clips"
+    },
+    { "name": "label", "tabler": "tag", "usage": "A clip's colour label" },
+    { "name": "rejoin", "tabler": "arrows-join", "usage": "Rejoin a cut into one clip" },
+    {
+      "name": "delete-left",
+      "tabler": "arrow-left-bar",
+      "usage": "Delete the part of clips before the playhead"
+    },
+    {
+      "name": "delete-right",
+      "tabler": "arrow-right-bar",
+      "usage": "Delete the part of clips after the playhead"
+    },
+    { "name": "mark-in", "tabler": "arrow-bar-to-right", "usage": "Set the in mark" },
+    { "name": "mark-out", "tabler": "arrow-bar-to-left", "usage": "Set the out mark" },
+    { "name": "clear-range", "tabler": "eraser", "usage": "Clear the in and out marks" },
+    {
+      "name": "insert-mode",
+      "tabler": "row-insert-bottom",
+      "usage": "Drops insert and push later clips along, instead of overwriting"
+    },
+    {
+      "name": "source-preview",
+      "tabler": "eye-search",
+      "usage": "Show a library item in the viewer without adding it"
+    },
+
     { "name": "video", "tabler": "movie", "usage": "Video clips and tracks" },
     { "name": "audio", "tabler": "music", "usage": "Audio clips and tracks" },
     { "name": "text", "tabler": "typography", "usage": "Text clips and tracks" },

@@ -185,3 +185,4 @@ export {
   type Key,
   type KeyValue,
 } from "./keyframes";
+export { sourcePreview } from "./source-preview";

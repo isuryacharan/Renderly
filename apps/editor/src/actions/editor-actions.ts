@@ -13,6 +13,7 @@ import {
   type Key,
   type Track,
 } from "@renderly/core";
+import { EDITING_ACTIONS } from "./editing-actions";
 import type { Action, ActionContext } from "./registry";
 
 const writable = (ctx: ActionContext) => !ctx.readOnly;
@@ -526,11 +527,11 @@ export const EDITOR_ACTIONS: Action[] = [
   },
   {
     id: "timeline.delete",
-    label: "Delete the selected clips",
+    label: "Delete the selected clips or markers",
     group: "Timeline",
     icon: "delete",
     keys: ["Delete", "Backspace"],
-    enabled: editSelection,
+    enabled: (ctx) => writable(ctx) && (ctx.timeline?.canDeleteSelection ?? false),
     run: (ctx) => ctx.timeline?.deleteSelected(false),
   },
   {
@@ -817,6 +818,8 @@ export const EDITOR_ACTIONS: Action[] = [
       if (media) ctx.bin?.remove(media);
     },
   },
+
+  ...EDITING_ACTIONS,
 ];
 
 /** The media item an action is for: given, or the focused bin item. */

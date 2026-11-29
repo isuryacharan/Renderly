@@ -10,6 +10,7 @@ import { ActionButton, ActionsProvider, ShortcutsDialog } from "../actions/react
 import { Actions } from "../actions/registry";
 import { openRoot, reconnectFolder, saveLastProject, type Place } from "../places";
 import { navigate } from "../route";
+import { EditingDialogs } from "./EditingDialogs";
 import { Layout } from "./Layout";
 import { MediaStatus } from "./media-status";
 
@@ -155,8 +156,16 @@ function Frame({
       view.select((s) => s.selection, refresh),
       view.select((s) => s.playing, refresh),
       view.select((s) => s.loop, refresh),
-      // Freeze frame needs a video clip under the playhead: refresh only when that changes.
-      view.select(() => actions.isEnabled("clip.freeze"), refresh),
+      view.select((s) => s.source, refresh),
+      // Freeze frame, delete either side, rejoin and the marks depend on the playhead: refresh only
+      // when one of them changes.
+      view.select(
+        () =>
+          ["clip.freeze", "timeline.deleteLeft", "clip.rejoin", "timeline.markOut", "marker.edit"]
+            .map((id) => actions.isEnabled(id))
+            .join(),
+        refresh,
+      ),
     ];
     return () => stops.forEach((stop) => stop());
   }, [actions, session, view]);
@@ -183,6 +192,7 @@ function Frame({
           <h1 className="r-toolbar__title text-body-strong">{project.name}</h1>
           <ActionButton id="edit.undo" />
           <ActionButton id="edit.redo" />
+          <ActionButton id="edit.history" />
           <span className="r-toolbar__spacer" />
           <SaveStatus role={role} save={save} />
           <ActionButton id="help.shortcuts" />
@@ -234,6 +244,7 @@ function Frame({
           status={status}
         />
         <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        <EditingDialogs store={session.store} project={project} view={view} />
       </div>
     </ActionsProvider>
   );

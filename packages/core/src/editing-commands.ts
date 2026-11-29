@@ -368,12 +368,14 @@ export const MarkRange = defineCommand({
       throw new CommandError("not-found", `No sequence ${payload.sequence}`, "sequence");
     const frame = flicksPerFrame(sequence.fps);
     const snap = (t: number) => Math.round(t / frame) * frame;
-    const next = { ...(sequence.range ?? {}) };
-    for (const side of ["in", "out"] as const) {
-      const value = payload[side];
-      if (value === null) delete next[side];
-      else if (value !== undefined) next[side] = snap(value);
-    }
+    const pick = (value: number | null | undefined, kept: number | undefined) =>
+      value === null ? undefined : value === undefined ? kept : snap(value);
+    const from = pick(payload.in, sequence.range?.in);
+    const to = pick(payload.out, sequence.range?.out);
+    const next: { in?: number; out?: number } = {
+      ...(from === undefined ? {} : { in: from }),
+      ...(to === undefined ? {} : { out: to }),
+    };
     if (next.in !== undefined && next.out !== undefined && next.in >= next.out)
       throw new CommandError(
         "rejected",
