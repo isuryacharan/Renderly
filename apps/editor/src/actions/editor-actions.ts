@@ -12,6 +12,7 @@ import {
   type Clip,
   type Key,
   type Track,
+  markedRange,
 } from "@renderly/core";
 import { EDITING_ACTIONS } from "./editing-actions";
 import type { Action, ActionContext } from "./registry";
@@ -146,7 +147,12 @@ export const EDITOR_ACTIONS: Action[] = [
     icon: "export",
     keys: ["Mod+E"],
     enabled: (ctx) => (ctx.exports ?? null) !== null && hasClips(ctx),
-    run: (ctx) => ctx.exports?.open(),
+    run: (ctx) => {
+      // The timeline's in and out marks (S2.9), when set, are the range offered first.
+      const sequence = sequenceOf(ctx);
+      const marked = sequence?.range?.in !== undefined || sequence?.range?.out !== undefined;
+      ctx.exports?.open(sequence && marked ? { range: markedRange(sequence) } : undefined);
+    },
   },
   {
     id: "export.frame",
