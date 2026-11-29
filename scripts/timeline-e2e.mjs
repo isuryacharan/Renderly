@@ -188,6 +188,7 @@ const state = (page) =>
       tracks: t.sequence.tracks.map((track) => ({
         id: track.id,
         kind: track.kind,
+        magnetic: track.magnetic,
         clips: track.clips.map((c) => ({
           id: c.id,
           start: c.start,
@@ -1347,6 +1348,13 @@ const scenarios = {
       `ripple delete pulled k2 back to 1 s: ${JSON.stringify(c)}`,
     );
 
+    // V1 is the main track, magnetic, so a nudge could not leave a gap: turn that off from its
+    // header, by keyboard, for the free edits below.
+    await tabTo(page, "Stop V1 closing up");
+    await keys("Enter");
+    await until(page, () => window.renderlyTimeline.sequence.tracks[0].magnetic === false);
+    await tabTo(page, "Timeline tracks");
+
     // Trim k2's end to the playhead at 2 s, nudge it a frame later and back.
     await keys("Shift+ArrowRight", "Shift+ArrowRight", "Shift+ArrowRight");
     await until(
@@ -1463,6 +1471,9 @@ const scenarios = {
     check(s.tracks.length === 1 && s.tracks[0].kind === "video", "the drop made a video track");
     const [a] = clips(s);
     check(a?.start === 0 && a.duration === 4 * SECOND, `a sits at 0 for 4 s: ${JSON.stringify(a)}`);
+    // The first video track is the main track, magnetic; these edits are on a free track.
+    await page.click('button[aria-label^="Stop V1 closing up"]');
+    await until(page, () => window.renderlyTimeline.sequence.tracks[0].magnetic === false);
     const area = await tracks.boundingBox();
     const at5 = (await pageX(page, 5 * SECOND)) - area.x;
     await dropMedia(page, 1, at5, 60);
@@ -1470,7 +1481,7 @@ const scenarios = {
     const b = clips(s).find((c) => c.id !== a.id);
     check(b && Math.abs(b.start - 5 * SECOND) <= 2 * FRAME, `b near 5 s: ${b?.start / SECOND}`);
     check(b.start % FRAME === 0, "b starts on a frame");
-    check(s.undo.length === 2, `two undo steps after two drops: ${s.undo}`);
+    check(s.undo.length === 3, `two drops and the magnetic switch, three undo steps: ${s.undo}`);
 
     // Move b left so it lands next to a: one undo step, snapped to a's end.
     let r = await box(page, b.id);
@@ -1480,7 +1491,7 @@ const scenarios = {
     s = await state(page);
     const moved = clips(s).find((c) => c.id === b.id);
     check(moved.start === 4 * SECOND, `b snapped to a's end: ${moved.start / SECOND}`);
-    check(s.undo.length === 3 && s.undo[0] === "Move 1 clip", `one step: ${s.undo}`);
+    check(s.undo.length === 4 && s.undo[0] === "Move 1 clip", `one step: ${s.undo}`);
 
     // Escape in the middle of a drag puts it back and leaves no undo step.
     const before = s;
@@ -1545,7 +1556,100 @@ const scenarios = {
     for (let i = 0; i < steps; i++) await page.keyboard.press("Control+z");
     s = await state(page);
     check(clips(s).length === 0 && s.tracks.length === 0, "undo returns to the empty timeline");
-    return `${steps} undo steps for 2 drops, move, trim, split, delete, ripple delete, blade`;
+    return `${steps} undo steps for 2 drops, the magnetic switch, move, trim, split, delete, ripple delete, blade`;
+  },
+
+  async "main track: the first video track is magnetic; drops close up, deletes ripple, the header switches it"({
+    context,
+  }) {
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      await mediaLab.makeClip("a.webm", 4, "a");
+      await mediaLab.makeClip("b.webm", 3, "b");
+      const folder = await mediaLab.createProject("Main");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["a.webm", "b.webm"]);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+    const tracks = page.locator(".timeline__tracks");
+    const layout = async () =>
+      clips(await state(page)).map((c) => [c.start / SECOND, (c.start + c.duration) / SECOND]);
+
+    // The first drop makes V1, the main track: magnetic, and its header button says so.
+    await dropMedia(page, 0, 3, 60);
+    let s = await state(page);
+    check(s.tracks.length === 1 && s.tracks[0].magnetic, "the first video track is magnetic");
+    check(
+      (await page.getAttribute('button[aria-label^="Stop V1 closing up"]', "aria-pressed")) ===
+        "true",
+      "the header's magnet button is pressed",
+    );
+    // b dropped at about 7 s, past a gap: it closes up against a.
+    const area = await tracks.boundingBox();
+    await dropMedia(page, 1, (await pageX(page, 7 * SECOND)) - area.x, 60);
+    check(
+      JSON.stringify(await layout()) ===
+        JSON.stringify([
+          [0, 4],
+          [4, 7],
+        ]),
+      `b closes up against a: ${JSON.stringify(await layout())}`,
+    );
+    await page.screenshot({ path: "test-results/main-track-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "test-results/main-track-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+
+    // Deleting a ripples b back to 0.
+    const a = clips(await state(page)).find((c) => c.start === 0);
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id] }),
+      a.id,
+    );
+    await page.click('button[aria-label^="Delete the selected clips"]');
+    check(
+      JSON.stringify(await layout()) === JSON.stringify([[0, 3]]),
+      `deleting a moves b to 0: ${JSON.stringify(await layout())}`,
+    );
+
+    // Switched off, a drop can leave a gap; switched on again, the gap closes (one undo step each).
+    await page.click('button[aria-label^="Stop V1 closing up"]');
+    await until(page, () => window.renderlyTimeline.sequence.tracks[0].magnetic === false);
+    await dropMedia(page, 0, (await pageX(page, 6 * SECOND)) - area.x, 60);
+    const free = await layout();
+    check(
+      free.length === 2 && free[1][0] > 5,
+      `off, the drop keeps its gap: ${JSON.stringify(free)}`,
+    );
+    await page.click('button[aria-label^="Make V1 magnetic"]');
+    await until(page, () => window.renderlyTimeline.sequence.tracks[0].magnetic === true);
+    check(
+      JSON.stringify(await layout()) ===
+        JSON.stringify([
+          [0, 3],
+          [3, 7],
+        ]),
+      `on again, the gap closes: ${JSON.stringify(await layout())}`,
+    );
+    await page.keyboard.press("Control+z");
+    check(
+      JSON.stringify(await layout()) === JSON.stringify(free),
+      "one undo step puts the gap back",
+    );
+    // A second video track is not magnetic.
+    await page.click('button[aria-label^="Add a video track"]');
+    s = await state(page);
+    check(
+      s.tracks.filter((t) => t.kind === "video").length === 2 &&
+        s.tracks.filter((t) => t.magnetic).length === 0,
+      `only the first video track starts magnetic: ${JSON.stringify(s.tracks.map((t) => [t.kind, t.magnetic]))}`,
+    );
+    return "drops close up, a delete ripples, the switch closes gaps in one undo step";
   },
 
   async "box select scrolls at the edge, and snapping shows a guide"({ context }) {

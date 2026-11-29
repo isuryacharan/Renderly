@@ -955,7 +955,15 @@ export class TimelineView {
   addTrack(kind: Track["kind"]): void {
     const sequence = this.sequence;
     if (!sequence) return;
-    this.dispatch({ type: "track.add", payload: { sequence: sequence.id, id: createId(), kind } });
+    this.dispatch({
+      type: "track.add",
+      payload: {
+        sequence: sequence.id,
+        id: createId(),
+        kind,
+        magnetic: isMainTrack(sequence, kind),
+      },
+    });
   }
 
   /** Moves the playhead and lets the view follow it. */
@@ -1053,7 +1061,12 @@ export class TimelineView {
         const kind = media.video ? "video" : "audio";
         const added = this.options.store.dispatch({
           type: "track.add",
-          payload: { sequence: sequence.id, id: track, kind },
+          payload: {
+            sequence: sequence.id,
+            id: track,
+            kind,
+            magnetic: isMainTrack(sequence, kind),
+          },
         });
         if (!added.ok) return ((error = added.error.message), false);
       }
@@ -1651,6 +1664,14 @@ export class TimelineView {
     }
     return lo === 0 ? "" : `${text.slice(0, lo)}…`;
   }
+}
+
+/**
+ * The first video track a sequence gets is its main track: magnetic, so clips on it always sit
+ * end to end and edits ripple. Any track can be switched either way from its header.
+ */
+function isMainTrack(sequence: Sequence, kind: Track["kind"]): boolean {
+  return kind === "video" && !sequence.tracks.some((track) => track.kind === "video");
 }
 
 function clipColor(c: (typeof colors)[ThemeId], kind: Track["kind"]): string {

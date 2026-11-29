@@ -103,7 +103,7 @@ export function Timeline({
 
   const setFlags = (
     track: Track,
-    flags: Partial<Pick<Track, "locked" | "hidden" | "muted" | "solo">>,
+    flags: Partial<Pick<Track, "locked" | "hidden" | "muted" | "solo" | "magnetic">>,
   ) => {
     const result = session.store.dispatch({
       type: "track.set",
@@ -194,6 +194,19 @@ export function Timeline({
                           pressed={track.muted}
                           disabled={readOnly}
                           onClick={() => setFlags(track, { muted: !track.muted })}
+                        />
+                      )}
+                      {(track.kind === "audio" || track.kind === "video") && (
+                        <IconButtonPressed
+                          icon="magnetic"
+                          label={
+                            track.magnetic
+                              ? `Stop ${name} closing up (clips may have gaps)`
+                              : `Make ${name} magnetic (clips close up, edits ripple)`
+                          }
+                          pressed={track.magnetic}
+                          disabled={readOnly || track.locked}
+                          onClick={() => setFlags(track, { magnetic: !track.magnetic })}
                         />
                       )}
                       {(track.kind === "audio" || track.kind === "video") && (
