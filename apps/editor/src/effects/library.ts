@@ -19,6 +19,7 @@ import {
 } from "@renderly/engine";
 import {
   hashOf,
+  matchesPin,
   packBytes,
   pinKey,
   savePack,
@@ -105,7 +106,12 @@ export class EffectLibrary {
     const first = loaded.items[0];
     if (!first) return [];
     const pin = { id: first.pack, version: first.version, hash: await hashOf(files) };
-    if (keep && this.cache) await savePack(this.cache, pin, files).catch(() => undefined);
+    if (keep && this.cache) {
+      // A copy already kept is never written again (a pack version never changes in place).
+      const kept = await this.cache.read(pin).catch(() => null);
+      if (!kept || !(await matchesPin(pin, kept)))
+        await savePack(this.cache, pin, files).catch(() => undefined);
+    }
     this.files.set(pinKey(pin), files);
     for (const item of loaded.items) {
       const key = effectDataKey(item);
