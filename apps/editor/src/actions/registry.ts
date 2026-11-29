@@ -79,6 +79,8 @@ export interface LayoutApi {
   saveAs(): void;
   remove(name: string): void;
   saved(): readonly string[];
+}
+
 /** Preview quality and the performance HUD (S2.11). */
 export interface PreviewApi {
   hud: boolean;
