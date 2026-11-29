@@ -4,6 +4,7 @@
 // the sample count of a cut is end - start on that grid. Rounding each cut's length separately
 // instead would drift by up to half a sample per cut.
 
+import type { ClipTiming } from "@renderly/core/timemap";
 import type { Flicks } from "@renderly/media";
 
 /**
@@ -12,13 +13,23 @@ import type { Flicks } from "@renderly/media";
  */
 const FLICKS_PER_SECOND = 705_600_000;
 
-/** A cut as the audio side sees it: source time [in, out) at timeline time `start`. */
+/**
+ * A cut as the audio side sees it: source time [in, out) at timeline time `start`. At a speed
+ * other than 1 it has the clip's timing (`out - in` is its span, shown in `timing.duration`) and
+ * whether it keeps its pitch.
+ */
 export interface AudioCut {
   source: number;
   in: Flicks;
   out: Flicks;
   start: Flicks;
+  timing?: ClipTiming;
+  keepPitch?: boolean;
 }
+
+/** Where a cut ends on the timeline. */
+export const cutEnd = (cut: AudioCut): Flicks =>
+  cut.start + (cut.timing ? cut.timing.duration : cut.out - cut.in);
 
 export interface CutFrames {
   /** First timeline sample to write for this cut. */
@@ -36,7 +47,7 @@ export function toFrames(time: Flicks, rate: number): number {
 /** The samples of `cut` from timeline time `from` on, or null if the cut ends before it. */
 export function cutFrames(cut: AudioCut, from: Flicks, rate: number): CutFrames | null {
   const a = toFrames(cut.start, rate);
-  const b = toFrames(cut.start + (cut.out - cut.in), rate);
+  const b = toFrames(cutEnd(cut), rate);
   const begin = Math.max(a, toFrames(from, rate));
   if (begin >= b) return null;
   return {

@@ -54,6 +54,8 @@ export type ToWorker =
   | { type: "open"; id: number; input: MediaInput; maxFramesInFlight: number }
   /** `paceMs`: minimum gap between decode submissions (see range-decode.ts); 0 or absent: none. */
   | { type: "play"; id: number; from: Flicks; to: Flicks; paceMs?: number }
+  /** Changes the pace of play `id` (when the stream it prepared starts playing). */
+  | { type: "pace"; id: number; paceMs: number }
   | { type: "seek"; id: number; time: Flicks; mode: SeekMode }
   /** Ends the current play or seek. */
   | { type: "stop"; id: number }

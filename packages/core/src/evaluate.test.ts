@@ -51,7 +51,7 @@ const media = (mediaId: string) => ({
 function fixture(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 4,
+    version: 5,
     id: id("pj"),
     name: "Evaluate",
     revision: 0,
@@ -137,6 +137,40 @@ describe("evaluateSequence", () => {
     expect(frameAt(graph, s(4.5)).layers[0]?.sourceTime).toBe(s(10));
     expect(frameAt(graph, s(3.2)).hash).toBe(frameAt(graph, s(4.5)).hash); // only the still shows
     expect(graph.skipped).toEqual([]);
+  });
+
+  it("reads clips at other speeds through their time map, constant or curved", () => {
+    const project = fixture();
+    const b = project.sequences[0]?.tracks[0]?.clips[1];
+    if (!b) throw new Error("no clip");
+    // b [2,5) from 10 s at 2×: 6 s of source.
+    b.speed = 2;
+    let graph = evaluateSequence(project, SEQ);
+    let clip = graph.layers[0]?.clips[1];
+    expect(clip?.timing).toEqual({ duration: s(3), span: s(6) });
+    expect([clip?.in, clip?.out, clip?.duration]).toEqual([s(10), s(16), s(3)]);
+    expect(frameAt(graph, s(3.5)).layers[0]?.sourceTime).toBe(s(13));
+    // A curve: 2× over the first half of the source, 0.5× over the second (log-linear between).
+    b.speed = s(6) / s(3);
+    b.components.push({
+      type: "speed",
+      keepPitch: true,
+      curve: [
+        { x: 0, v: 2 },
+        { x: 0.5, v: 2 },
+        { x: 0.5000001, v: 0.5 },
+        { x: 1, v: 0.5 },
+      ],
+    } as never);
+    graph = evaluateSequence(project, SEQ);
+    clip = graph.layers[0]?.clips[1];
+    expect(clip?.timing?.curve).toHaveLength(4);
+    const times = [2, 2.5, 3, 3.5, 4, 4.5, 4.99].map(
+      (t) => frameAt(graph, s(t)).layers[0]?.sourceTime ?? 0,
+    );
+    for (let i = 1; i < times.length; i++) expect(times[i]).toBeGreaterThan(times[i - 1] ?? 0);
+    expect(times[0]).toBe(s(10));
+    expect(graphHash(graph)).not.toBe(graphHash(evaluateSequence(fixture(), SEQ)));
   });
 
   it("animates the crop's edges from their keys", () => {

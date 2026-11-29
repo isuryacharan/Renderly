@@ -23,4 +23,4 @@ export {
   type MixVoice,
 } from "./mix";
 export { LANE_CHANNELS, LaneMix, laneRings, padTo, planFromCuts } from "./lane-mix";
-export { toFrames } from "./cut-frames";
+export { cutEnd, toFrames } from "./cut-frames";

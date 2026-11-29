@@ -5,13 +5,15 @@
 //   sound, unless it was detached). Hidden video tracks still sound; muted tracks do not.
 // - When any track of the sequence is soloed, only soloed tracks sound.
 // - Disabled clips, clips whose `audio` component is off, media without sound or that cannot be
-//   read, and freeze frames (speed 0) are silent. Other speeds wait for S2.5.
+//   read, and freeze frames (speed 0) are silent.
+// - Clips at other speeds carry their timing (timemap.ts) and whether they keep their pitch.
 
 import type { ChannelMap, FadeCurve } from "./components";
 import { stableHash } from "./evaluate";
 import type { Key } from "./keyframes";
 import type { Clip, Project, Track } from "./schema";
-import { clipEnd, sequenceDuration } from "./timeline";
+import { clipEnd, clipTiming, sequenceDuration } from "./timeline";
+import type { ClipTiming } from "./timemap";
 
 export interface AudioVoice {
   clip: string;
@@ -20,10 +22,13 @@ export interface AudioVoice {
   media: string;
   /** Which of the file's audio streams. */
   stream: number;
-  /** Source time at `start`; the voice plays timeline [start, end) at speed 1. */
+  /** Source time at `start`; the voice plays timeline [start, end), at speed 1 without `timing`. */
   in: number;
   start: number;
   end: number;
+  /** How time runs when the speed is not 1, and whether the sound keeps its pitch then. */
+  timing?: ClipTiming;
+  keepPitch?: boolean;
   /** Decibels, and its keys in clip time when animated. */
   gain: number;
   gainKeys?: Key[];
@@ -94,7 +99,7 @@ export function evaluateAudio(
     const index = tracks.length;
     tracks.push({ id: track.id, name: track.name, kind: track.kind });
     for (const clip of track.clips) {
-      if (!clip.enabled || clip.media === undefined || clip.speed !== 1) continue;
+      if (!clip.enabled || clip.media === undefined || clip.speed === 0) continue;
       const media = project.media.find((m) => m.id === clip.media);
       if (!media?.audio || !available(media.id)) continue;
       const sound = find<AudioComponent>(clip, "audio");
@@ -102,6 +107,9 @@ export function evaluateAudio(
       const fade = find<FadeComponent>(clip, "audioFade");
       const gainKeys = sound?.keys?.["gain"];
       const panKeys = sound?.keys?.["pan"];
+      const timing = clipTiming(clip);
+      const timed = timing.curve !== undefined || timing.span !== clip.duration;
+      const speed = find<{ keepPitch?: boolean }>(clip, "speed");
       voices.push({
         clip: clip.id,
         track: index,
@@ -110,6 +118,7 @@ export function evaluateAudio(
         in: clip.in,
         start: clip.start,
         end: clipEnd(clip),
+        ...(timed ? { timing, keepPitch: speed?.keepPitch ?? true } : {}),
         gain: sound?.gain ?? 0,
         ...(gainKeys?.length ? { gainKeys } : {}),
         pan: sound?.pan ?? 0,
@@ -138,6 +147,14 @@ export function audioGraphHash(graph: AudioGraph): string {
 export function audioSourcesHash(graph: AudioGraph): string {
   return stableHash([
     graph.duration,
-    graph.voices.map((v) => [v.media, v.stream, v.in, v.start, v.end]),
+    graph.voices.map((v) => [
+      v.media,
+      v.stream,
+      v.in,
+      v.start,
+      v.end,
+      v.timing ?? null,
+      v.keepPitch ?? null,
+    ]),
   ]);
 }

@@ -126,6 +126,7 @@ export const size = {
   trackVideo: 72,
   trackAudio: 48,
   trackAux: 40,
+  curveEditor: 120,
 } as const;
 
 export const fonts = {

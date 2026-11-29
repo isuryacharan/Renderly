@@ -2,7 +2,7 @@
 // machine's GPU and writes one JSON file of results next to the spec §6.4 targets.
 //
 //   node scripts/bench.mjs [--browser msedge|chrome] [--out bench-results/<file>.json] [--quick]
-//                          [--fail-on-miss] [--project]
+//                          [--fail-on-miss] [--project] [--only <scenario>]
 //
 // Needs the test media (node scripts/make-test-media.mjs) and a GPU. Starts its own dev server.
 // --quick shortens the long runs (for trying the runner, not for recorded results).
@@ -20,6 +20,8 @@ const arg = (name, fallback) => {
   return i > 0 ? process.argv[i + 1] : fallback;
 };
 const quick = process.argv.includes("--quick");
+// --only NAME: run the scenarios whose name contains NAME (targets are then not compared).
+const onlyScenario = arg("only", null);
 // --project: every edit list is built as a real project and played through the evaluator and the
 // engine's in-place update, as the editor does (S1.8). The results file records it.
 const viaProject = process.argv.includes("--project");
@@ -299,6 +301,66 @@ const scenarios = {
     );
     await page.close();
     return result;
+  },
+
+  /**
+   * Clips at other speeds (S2.5): 1080p60 and 4K60 played at 0.25×, 2× and 4× through their time
+   * map after 2 s at 1×, sound kept in pitch. Faster speeds decode that many more frames a second.
+   */
+  async speed(context) {
+    const page = await openPage(context, PREVIEW);
+    const timelineSeconds = quick ? 5 : 10;
+    const runs = [];
+    for (const file of ["b_1080p60_h264_1min.mp4", "a_4k60_h264_120mbps_7min.mp4"])
+      for (const speed of [0.25, 2, 4]) {
+        const result = await page.evaluate(
+          async ({ file, speed, timelineSeconds, F }) => {
+            const R = window.previewResults;
+            const duration = timelineSeconds * F;
+            const span = Math.round(duration * speed);
+            // Two seconds at 1× first, so the fast clip's decoder is prepared while the picture
+            // plays, as in the editor.
+            const lead = { source: 0, in: 0, out: 2 * F, start: 0 };
+            const cut = {
+              source: 0,
+              in: 4 * F,
+              out: 4 * F + span,
+              start: 2 * F,
+              timing: { duration, span },
+            };
+            await window.preview.load([{ url: "/__test-media/file/" + file }], [lead, cut]);
+            R.history.length = 0;
+            window.preview.audio.resetDiagnostics();
+            window.preview.play(0);
+            await new Promise((r) => setTimeout(r, (timelineSeconds + 2) * 1000 + 1500));
+            const h = R.history.filter((x) => x.presented > 0);
+            const l = h.at(-1);
+            await R.pause();
+            const fps = h
+              .slice(2)
+              .filter((x) => x.playing)
+              .map((x) => x.fps);
+            return {
+              presented: l.presented,
+              dropped: l.dropped,
+              late: l.late,
+              fpsMin: Math.min(...fps),
+              outOfSync: l.sync.outOfSync,
+              syncChecks: l.sync.checks,
+              underruns: window.preview.audio.diagnostics().underruns,
+              // Where the picture fell out of sync (timeline seconds), to tell a cut from a run.
+              offAt: h
+                .filter((x, i) => i > 0 && x.sync.outOfSync > h[i - 1].sync.outOfSync)
+                .map((x) => Math.round((x.playhead / F) * 100) / 100),
+            };
+          },
+          { file, speed, timelineSeconds, F },
+        );
+        log(`  ${file} at ${speed}×: ${JSON.stringify(result)}`);
+        runs.push({ file, speed, ...result });
+      }
+    await page.close();
+    return { timelineSeconds, runs };
   },
 
   /** A 4-second drag with a seek request on every display frame, after a warm-up drag. */
@@ -604,6 +666,20 @@ function compare(r) {
         r.mix.memoryEndMB <= r.mix.memoryEarlyMB + (40 * r.mix.mixSeconds) / 3600,
     ),
     row(
+      "Clips at 0.25×, 2× and 4× stay in sync after a cut (S2.5)",
+      "1080p60 at all three and 4K60 at 0.25×: 0 refreshes out of sync; no audio drop-outs anywhere; 4K60 (120 Mbps) at 2× and 4× reported (decode-bound; proxies, M6)",
+      r.speed.runs
+        .map(
+          (x) =>
+            `${x.file.slice(0, 1)} ${x.speed}×: ${x.outOfSync}/${x.syncChecks} off, ${x.presented} shown, ${x.dropped} not shown`,
+        )
+        .join("; "),
+      r.speed.runs.every(
+        (x) =>
+          x.underruns === 0 && (x.outOfSync === 0 || (x.file.startsWith("a_4k") && x.speed > 1)),
+      ),
+    ),
+    row(
       "Cold start to interactive",
       "< 2 s on a warm cache",
       `${r.coldStart.readyMs} ms (spike page)`,
@@ -645,6 +721,7 @@ async function main() {
 
     const results = {};
     for (const [name, scenario] of Object.entries(scenarios)) {
+      if (onlyScenario && !name.includes(onlyScenario)) continue;
       log("running", name);
       const started = Date.now();
       try {

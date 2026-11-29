@@ -74,8 +74,13 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1, 2 and 3 projects to exactly the current fixture", () => {
-    for (const old of [v1, v2, v3]) {
+  const v4 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v4.project.json"),
+    "utf8",
+  );
+
+  it("upgrade version 1, 2, 3 and 4 projects to exactly the current fixture", () => {
+    for (const old of [v1, v2, v3, v4]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
       expect(serialiseProject(result.project)).toBe(fixture);
@@ -111,6 +116,40 @@ describe("upgrades", () => {
     expect(upgraded.media[1]?.audio).toBeUndefined();
     expect(upgraded.sequences[0]?.tracks.every((t) => t.solo === false)).toBe(true);
     expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("round-trips the version 5 speed component and refuses a bad curve", () => {
+    const document = JSON.parse(fixture) as {
+      sequences: {
+        tracks: { clips: { speed: number; components: Record<string, unknown>[] }[] }[];
+      }[];
+    };
+    const clip = document.sequences[0]?.tracks[0]?.clips[0];
+    if (!clip) throw new Error("fixture has no clip");
+    clip.speed = 0.8;
+    clip.components.push({
+      type: "speed",
+      keepPitch: false,
+      curve: [
+        { x: 0, v: 2 },
+        { x: 0.5, v: 0.25 },
+        { x: 1, v: 1 },
+      ],
+    });
+    const text = `${JSON.stringify(document, null, 2)}
+`;
+    const result = parseProject(text);
+    if (!result.ok) throw new Error(JSON.stringify(result));
+    expect(serialiseProject(result.project)).toBe(text);
+    const bad = JSON.parse(text) as typeof document;
+    const speed = bad.sequences[0]?.tracks[0]?.clips[0]?.components.at(-1);
+    if (!speed) throw new Error("no component");
+    speed["curve"] = [
+      { x: 0, v: 2 },
+      { x: 0.5, v: 20 },
+      { x: 1, v: 1 },
+    ];
+    expect(problems(migrate(bad))[0]?.message).toMatch(/speeds must be/);
   });
 
   it("round-trips the version 3 additions: blend, crop, fill, a background and a freeze frame", () => {
@@ -193,10 +232,10 @@ describe("invalid documents fail with a path and a reason", () => {
   });
 
   it("refuses a project from a newer version instead of half-loading it", () => {
-    expect(migrate(changed("version", setTo(5)))).toEqual({
+    expect(migrate(changed("version", setTo(6)))).toEqual({
       ok: false,
       reason: "newer",
-      version: 5,
+      version: 6,
     });
   });
 

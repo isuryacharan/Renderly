@@ -29,6 +29,7 @@ export function cutsFromGraph(
         muted: layer.muted || clip.freeze === true,
         ...(clip.keys ? { keys: clip.keys } : {}),
         ...(clip.freeze ? { freeze: true } : {}),
+        ...(clip.timing ? { timing: clip.timing } : {}),
       });
     }
   });

@@ -7,6 +7,7 @@
 // Jobs follow the shared job protocol: progress, cancel, typed result.
 
 import {
+  cutEnd,
   LaneMix,
   laneRings,
   OUTPUT_SAMPLE_RATE,
@@ -45,6 +46,7 @@ import { Presenter } from "./present";
 import {
   runIdAt,
   sourceTime,
+  timelineDuration,
   timelineTime,
   toTimeline,
   wantedRuns,
@@ -287,7 +289,7 @@ export function serveExporter(endpoint: Endpoint): void {
         stream.queue.push({
           decoded,
           time: timelineTime(run, decoded.time),
-          duration: decoded.duration,
+          duration: timelineDuration(run, decoded.time, decoded.duration),
         });
         stream.wake?.();
       });
@@ -425,10 +427,7 @@ export function serveExporter(endpoint: Endpoint): void {
         OUTPUT_SAMPLE_RATE,
       );
     // The export runs to the end of the pictures or of the sound, whichever is later.
-    const duration = Math.max(
-      job.timeline.duration,
-      ...given.lanes.flat().map((cut) => cut.start + (cut.out - cut.in)),
-    );
+    const duration = Math.max(job.timeline.duration, ...given.lanes.flat().map(cutEnd));
     const plan = padTo(given, duration);
     const sound = await startMix(sources, plan, 0, AUDIO_CHUNK);
     let audio: AudioSampleSource | null = null;

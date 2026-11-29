@@ -282,6 +282,27 @@ export class EngineLink {
   }
 
   /**
+   * Test hook: plays `seconds` from `from` and returns the mix the AudioWorklet computed (left
+   * side), with the timeline sample of its first frame. Development builds only.
+   */
+  async captureMix(from: number, seconds: number): Promise<{ first: number; left: Float32Array }> {
+    if (!import.meta.env.DEV) throw new Error("captureMix is a development hook");
+    await this.settled();
+    await this.pause();
+    this.view.set({ playhead: from });
+    const read = this.preview.audio.captureNext(seconds);
+    this.play();
+    let captured = read();
+    for (let i = 0; i < 4 * (seconds + 10) * 10 && !captured; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      captured = read();
+    }
+    await this.pause();
+    if (!captured) throw new Error("The preview did not record the mix");
+    return { first: captured.first, left: captured.left };
+  }
+
+  /**
    * Test hook (the null test): plays `seconds` from `from`, recording the mix the AudioWorklet
    * computed, then mixes the same range through the export path and compares them sample by
    * sample. Development builds only.

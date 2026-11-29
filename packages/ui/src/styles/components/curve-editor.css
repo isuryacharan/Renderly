@@ -1,0 +1,13 @@
+/* Curve editor (docs/design-system/components/curve-editor.md): a canvas in an inspector section. */
+
+.r-curve-editor {
+  display: block;
+  width: 100%;
+  height: var(--curve-editor);
+  margin-block: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--field);
+  cursor: crosshair;
+  touch-action: none;
+}

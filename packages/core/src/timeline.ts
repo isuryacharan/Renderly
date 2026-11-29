@@ -12,12 +12,31 @@
 
 import type { Clip, Project, Sequence, Track } from "./schema";
 import { flicksPerFrame } from "./time";
+import { sourceOffset, type ClipTiming, type CurvePoint } from "./timemap";
 
 export const clipEnd = (clip: Pick<Clip, "start" | "duration">) => clip.start + clip.duration;
 
 /** Source time a clip covers: its duration times its speed. */
 export const sourceSpan = (clip: Pick<Clip, "duration" | "speed">) =>
   Math.round(clip.duration * clip.speed);
+
+/** A clip's speed curve (its `speed` component's), when it has one. */
+export function speedCurveOf(clip: Pick<Clip, "components">): CurvePoint[] | undefined {
+  const speed = (clip.components as { type: string; curve?: CurvePoint[] }[]).find(
+    (c) => c.type === "speed",
+  );
+  return speed?.curve;
+}
+
+/** How a clip's time runs (timemap.ts). A freeze frame has a span of 0. */
+export function clipTiming(clip: Pick<Clip, "duration" | "speed" | "components">): ClipTiming {
+  const curve = clip.speed > 0 ? speedCurveOf(clip) : undefined;
+  return { duration: clip.duration, span: sourceSpan(clip), ...(curve ? { curve } : {}) };
+}
+
+/** Source flicks from a clip's `in` at clip time `t` (from its start), rounded. */
+export const sourceAt = (clip: Pick<Clip, "duration" | "speed" | "components">, t: number) =>
+  Math.round(sourceOffset(clipTiming(clip), t));
 
 /** The end of the last clip on any track; 0 when the sequence is empty. */
 export function sequenceDuration(sequence: Sequence): number {

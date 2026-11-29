@@ -56,7 +56,11 @@ const mediaLab = {
   },
 
   /** Encodes a short WebM (VP9 picture with a frame counter, Opus tone) into outside/<path>. */
-  async makeClip(path: string, seconds = 1, label = path): Promise<number> {
+  /**
+   * A test clip: frames numbered and coloured, and a 440 Hz tone at 0.2, or with `beeps` silence
+   * with a 20 ms 1 kHz beep at 0.5 at every whole second (sync checks).
+   */
+  async makeClip(path: string, seconds = 1, label = path, beeps = false): Promise<number> {
     const canvas = new OffscreenCanvas(320, 180);
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("No 2D context");
@@ -89,7 +93,11 @@ const mediaLab = {
     });
     const samples = buffer.getChannelData(0);
     for (let i = 0; i < samples.length; i++)
-      samples[i] = 0.2 * Math.sin((2 * Math.PI * 440 * i) / rate);
+      samples[i] = beeps
+        ? i % rate < rate / 50
+          ? 0.5 * Math.sin((2 * Math.PI * 1000 * i) / rate)
+          : 0
+        : 0.2 * Math.sin((2 * Math.PI * 440 * i) / rate);
     await audio.add(buffer);
     await output.finalize();
     const bytes = target.buffer;

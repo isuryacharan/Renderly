@@ -17,8 +17,8 @@ const graph: SequenceGraph = {
       track: "v1",
       muted: true,
       clips: [
-        { clip: "a", media: "m1", in: 10, out: 110, start: 0, transform: T },
-        { clip: "b", media: "m2", in: 0, out: 50, start: 100, transform: T },
+        { clip: "a", media: "m1", in: 10, out: 110, start: 0, duration: 100, transform: T },
+        { clip: "b", media: "m2", in: 0, out: 50, start: 100, duration: 50, transform: T },
       ],
     },
     {
@@ -31,6 +31,7 @@ const graph: SequenceGraph = {
           in: 0,
           out: 20,
           start: 30,
+          duration: 20,
           transform: { ...T, scaleX: 0.5, scaleY: 0.5 },
         },
       ],
