@@ -215,6 +215,8 @@ export function serveRenderer(scope: RendererScope): void {
   let playhead = 0;
   /** Colour lookup tables by id, kept to hand them to a new compositor. */
   const luts = new Map<string, LutData>();
+  /** The layer whose matte the viewer shows instead of the picture (S2.7), or null. */
+  let matte: number | null = null;
   /** The playhead of the last composite: adjustment layers recomposite when they change. */
   let composedAt = 0;
   let dirty = false;
@@ -310,6 +312,8 @@ export function serveRenderer(scope: RendererScope): void {
       gpu.compositor.setLut(id, lut);
       gpu.scrubCompositor.setLut(id, lut);
     }
+    gpu.compositor.setMatte(matte);
+    gpu.scrubCompositor.setMatte(matte);
     setCanvasBackground(canvasBackground);
     resize(size);
     const pool = ports.map((port) => ({
@@ -1288,6 +1292,29 @@ export function serveRenderer(scope: RendererScope): void {
         // A new LUT changes the picture on screen; while playing, the next refresh shows it.
         if (!playing) composite();
         return;
+      case "matte":
+        matte = message.layer;
+        gpu?.compositor.setMatte(matte);
+        gpu?.scrubCompositor.setMatte(matte);
+        // Composites cached for scrubbing show the other view.
+        gpu?.cache.clear();
+        if (!playing) composite();
+        return;
+      case "pick": {
+        const index = timeline.layers.findIndex(({ layer }) => layer === message.layer);
+        const state = layers[index];
+        const color =
+          gpu && !contextLost && state && state.currentRun >= 0 && state.shown
+            ? gpu.compositor.pickSource(
+                message.layer,
+                runTransformAt(runOf(state.currentRun), playhead),
+                message.x,
+                message.y,
+              )
+            : null;
+        post({ type: "picked", id: message.id, color });
+        return;
+      }
       case "load":
         soundEnd = 0;
         post({

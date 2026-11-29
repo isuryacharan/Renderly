@@ -32,6 +32,12 @@ export interface ViewerApi {
   safeArea: boolean;
   thirds: boolean;
   setOverlay(overlay: { safeArea?: boolean; thirds?: boolean }): void;
+  /** The matte view: the selected clip's alpha as grey (S2.7). */
+  matte: boolean;
+  setMatte(on: boolean): void;
+  /** The eyedropper is waiting for a click on the picture (S2.7). */
+  picking: boolean;
+  setPicking(on: boolean): void;
 }
 
 export interface ActionContext {

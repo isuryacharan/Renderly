@@ -41,6 +41,41 @@ const ZOOMS: { label: string; zoom: number | null; action: string }[] = [
 
 const hex = (color: string) => Number.parseInt(color.replace("#", ""), 16);
 
+/**
+ * The eyedropper's pick: the one selected picture clip's own colour under `point` of the frame
+ * becomes its key colour, and its key is turned on, as one undo step. Returns why it could not.
+ */
+async function pickKeyColour(
+  store: ProjectStore,
+  view: ViewStore,
+  link: EngineLink | null,
+  point: { x: number; y: number },
+): Promise<string | null> {
+  if (!link) return "The preview is not ready yet.";
+  const id = view.get().sequence;
+  const sequence = store.project.sequences.find((s) => s.id === id) ?? store.project.sequences[0];
+  const selected = new Set(view.get().selection);
+  const clips =
+    sequence?.tracks
+      .filter((track) => track.kind === "video" && !track.locked)
+      .flatMap((track) => track.clips)
+      .filter((clip) => selected.has(clip.id)) ?? [];
+  const clip = clips[0];
+  if (clips.length !== 1 || !clip) return "Select one clip to pick its key colour.";
+  const picked = await link.pickKeyColour(clip.id, point.x, point.y);
+  if (!picked.ok) return picked.reason;
+  const set = (field: string, value: unknown) =>
+    store.dispatch({
+      type: "component.setMany",
+      payload: { clips: [clip.id], component: "chromaKey", field, value },
+    }).ok;
+  const done = store.transaction(
+    "Pick key colour",
+    () => set("color", picked.color) && set("enabled", true),
+  );
+  return done ? null : "The key colour could not be set.";
+}
+
 /** The master meter shows the left and right sides. */
 const masterLevels = (state: MeterState) => state.master;
 
@@ -70,6 +105,8 @@ export function Viewer({
   const linkNow = useRef<EngineLink | null>(null);
   const [meterLink] = useState(() => () => linkNow.current);
   const [overlays, setOverlays] = useState({ safeArea: false, thirds: false });
+  const [matte, setMatte] = useState(false);
+  const [picking, setPicking] = useState(false);
   const toast = useToast();
   const latestToast = useRef(toast);
   latestToast.current = toast;
@@ -91,14 +128,24 @@ export function Viewer({
         },
         ...overlays,
         setOverlay: (change) => setOverlays((current) => ({ ...current, ...change })),
+        matte,
+        setMatte,
+        picking,
+        setPicking,
       },
     });
     if (overlay.current) {
       overlay.current.safeArea = overlays.safeArea;
       overlay.current.thirds = overlays.thirds;
+      overlay.current.picking = picking;
       overlay.current.invalidate();
     }
-  }, [actions, zoom, overlays]);
+  }, [actions, zoom, overlays, matte, picking]);
+
+  // The matte view goes through the engine: the selected clip's layer drawn as its alpha.
+  useEffect(() => {
+    link?.setMatteView(matte);
+  }, [link, matte]);
 
   // Handles over the picture: move, scale and rotate the selected clips.
   useEffect(() => {
@@ -110,6 +157,13 @@ export function Viewer({
       readOnly: () => actions.ctx.readOnly,
       onError: (message) => latestToast.current(message, { kind: "danger" }),
       pause: () => void linkNow.current?.pause(),
+      onPick: (point) => {
+        setPicking(false);
+        void pickKeyColour(store, view, linkNow.current, point).then((problem) => {
+          if (problem) latestToast.current(problem);
+        });
+      },
+      onPickCancel: () => setPicking(false),
     });
     overlay.current = created;
     if (import.meta.env.DEV) window.renderlyOverlay = created;
@@ -190,6 +244,7 @@ export function Viewer({
       <div className="r-panel__header viewer__header">
         <h2 className="text-body-strong viewer__title">Viewer</h2>
         <span className="r-toolbar__spacer" />
+        <ActionButton id="viewer.matte" />
         <ActionButton id="viewer.safeArea" />
         <ActionButton id="viewer.thirds" />
         <MenuButton
@@ -209,7 +264,7 @@ export function Viewer({
         ref={stage}
         className={`viewer__stage${zoom === null ? "" : " viewer__stage--zoomed"}`}
         onPointerDown={(event) => {
-          if (zoom === null || !link) return;
+          if (zoom === null || !link || picking) return;
           const start = { x: event.clientX, y: event.clientY, pan: { ...pan.current } };
           const ratio = devicePixelRatio || 1;
           const target = event.currentTarget;

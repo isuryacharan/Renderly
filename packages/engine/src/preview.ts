@@ -63,6 +63,13 @@ export interface Preview {
   setView(view: ViewerView, background: number): void;
   /** Gives the renderer a colour lookup table clips name by `id`, or takes it away (null). */
   setLut(id: string, lut: LutData | null): void;
+  /** Shows `layer`'s matte (its alpha as grey) instead of the picture; null shows the picture. */
+  setMatte(layer: number | null): void;
+  /**
+   * The colour of `layer`'s own picture (before its key, grade and mask) at the point (x, y) of
+   * the frame, 0..1 from the top left, as shown now: 8-bit straight RGBA, or null.
+   */
+  pickSource(layer: number, x: number, y: number): Promise<[number, number, number, number] | null>;
   /** The playhead and whether it is playing, as of the renderer's last refresh. Cheap. */
   readPlayhead(): { time: Flicks; playing: boolean; refreshes: number };
   play(from: Flicks): void;
@@ -284,6 +291,17 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
     },
     setView: (view, background) => send({ type: "view", view, background }),
     setLut: (id, lut) => send({ type: "lut", id, lut }),
+    setMatte: (layer) => send({ type: "matte", layer }),
+    async pickSource(layer, x, y) {
+      const reply = await request<Extract<Reply, { type: "picked" }>>((id) => ({
+        type: "pick",
+        id,
+        layer,
+        x,
+        y,
+      }));
+      return reply.color;
+    },
     readPlayhead: () => ({
       time: playheadView[0] ?? 0,
       playing: playheadView[1] === 1,

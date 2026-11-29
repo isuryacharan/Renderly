@@ -339,6 +339,30 @@ export const EDITOR_ACTIONS: Action[] = [
     pressed: (ctx) => ctx.viewer?.thirds ?? false,
     run: (ctx) => ctx.viewer?.setOverlay({ thirds: !ctx.viewer.thirds }),
   },
+  {
+    id: "viewer.matte",
+    label: "Show the selected clip's matte",
+    group: "Viewer",
+    icon: "matte",
+    keys: ["Shift+M"],
+    enabled: (ctx) => ctx.viewer !== null && ctx.link !== null,
+    pressed: (ctx) => ctx.viewer?.matte ?? false,
+    run: (ctx) => ctx.viewer?.setMatte(!ctx.viewer.matte),
+  },
+  {
+    id: "viewer.pickKeyColour",
+    label: "Pick the key colour from the viewer",
+    group: "Viewer",
+    icon: "eyedropper",
+    // One picture clip: the eyedropper samples its own picture.
+    enabled: (ctx) =>
+      writable(ctx) &&
+      ctx.viewer !== null &&
+      ctx.link !== null &&
+      pictureSelection(ctx).length === 1,
+    pressed: (ctx) => ctx.viewer?.picking ?? false,
+    run: (ctx) => ctx.viewer?.setPicking(!ctx.viewer.picking),
+  },
 
   // --- timeline ---
   {
