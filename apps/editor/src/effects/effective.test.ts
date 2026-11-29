@@ -26,6 +26,13 @@ describe("the items a project runs with", () => {
     expect(effectiveItems(map(installed), map(resolved), pins).get(key(resolved))).toBe(resolved);
   });
 
+  it("keeps the installed object when the project's copy is the same one", () => {
+    const installed = item("1.0.0", "sha256-A");
+    const resolved = item("1.0.0", "sha256-A");
+    const pins = [{ id: "test.pack", version: "1.0.0", hash: "sha256-A" }];
+    expect(effectiveItems(map(installed), map(resolved), pins).get(key(installed))).toBe(installed);
+  });
+
   it("never uses a resolved copy for a version the project no longer pins with that hash", () => {
     const resolved = item("1.0.0", "sha256-A");
     expect(effectiveItems(new Map(), map(resolved), []).size).toBe(0);

@@ -23,8 +23,14 @@ export function effectiveItems(
     const hash = pinHash.get(packVersion(item.pack, item.version));
     if (hash === undefined || hash === item.hash) out.set(key, item);
   }
+  // The project's resolved copy, unless the installed one is the same (same hash: same files; the
+  // installed object is kept so the renderer is not handed the item again).
   for (const [key, item] of pinned)
-    if (pinHash.get(packVersion(item.pack, item.version)) === item.hash) out.set(key, item);
+    if (
+      pinHash.get(packVersion(item.pack, item.version)) === item.hash &&
+      out.get(key)?.hash !== item.hash
+    )
+      out.set(key, item);
   return out;
 }
 
