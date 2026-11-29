@@ -67,6 +67,7 @@ import { Presenter } from "./present";
 import {
   runIdAt,
   sourceTime,
+  shownTime,
   timelineDuration,
   timelineTime,
   toTimeline,
@@ -265,6 +266,8 @@ export function serveExporter(endpoint: Endpoint): void {
     readonly infos: (Extract<OpenResult, { ok: true }> | null)[] = [];
     /** Per layer index: the run and frame interval in its target. */
     readonly shown: ({ run: number; time: number; duration: number } | null)[];
+    /** Per layer index, under FPS lag: the run and hold start its picture is for. */
+    readonly held: (string | null)[];
 
     constructor(
       readonly sources: MediaInput[],
@@ -273,6 +276,7 @@ export function serveExporter(endpoint: Endpoint): void {
     ) {
       this.timeline = toTimeline(cuts);
       this.shown = this.timeline.layers.map(() => null);
+      this.held = this.timeline.layers.map(() => null);
       this.canvas = new OffscreenCanvas(settings.width, settings.height);
       this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvas,
@@ -297,6 +301,8 @@ export function serveExporter(endpoint: Endpoint): void {
     }
 
     async openSources(): Promise<void> {
+      // Pack effects' images are decoded before the first frame, so every frame has them.
+      await this.compositor.effectsReady();
       // The first decoder opens every source once to learn sizes and rotation.
       const slot = slots[0];
       if (!slot) throw new Error("Exporter has no decoders");
@@ -433,9 +439,16 @@ export function serveExporter(endpoint: Endpoint): void {
           continue;
         }
         const frame = await this.frameAt(id, t);
+        const run = this.timeline.runs[id] as Run;
+        // FPS lag: the picture of a hold stays until the next hold starts (fps-lag.ts).
+        const held = run.hold ? `${id}:${shownTime(run, t)}` : null;
+        if (held !== null && held === this.held[i] && this.shown[i]?.run === id) {
+          frame?.decoded.release();
+          continue;
+        }
+        this.held[i] = held;
         if (!frame) continue; // the uploaded frame still covers t
         try {
-          const run = this.timeline.runs[id] as Run;
           const info = this.infos[run.source];
           const target = this.compositor.layerTarget(layer);
           if (info && target)

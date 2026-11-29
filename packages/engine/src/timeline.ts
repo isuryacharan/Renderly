@@ -15,10 +15,12 @@ import {
   sourceOffset,
   transformAt,
   type ClipTiming,
+  type EffectUse,
   type LayerTransform,
   type TransformKeys,
 } from "@renderly/core";
 import type { Flicks } from "@renderly/media";
+import { heldTime, holdOf, type Hold } from "./fps-lag";
 
 /**
  * How a layer is drawn: core's `LayerTransform`. `x` and `y` place the anchor as a fraction of the
@@ -82,6 +84,8 @@ export interface Run {
   freeze?: true;
   /** At a speed other than 1 (see `Cut`). */
   timing?: ClipTiming;
+  /** FPS lag (fps-lag.ts): the picture holds frames; only on a run of one clip with effects. */
+  hold?: Hold;
 }
 
 /** A run's transform at timeline time `t`: animated fields evaluated, the rest as set. */
@@ -135,6 +139,7 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       last.end = end;
     } else {
       const { source, in: inTime, out } = cut;
+      const hold = holdOf(transform);
       runs.push({
         source,
         in: inTime,
@@ -146,6 +151,7 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(cut.keys ? { keys: cut.keys } : {}),
         ...(cut.freeze ? { freeze: true as const } : {}),
         ...(cut.timing ? { timing: cut.timing } : {}),
+        ...(hold ? { hold } : {}),
       });
     }
   }
@@ -194,9 +200,18 @@ export function plan(runs: readonly Run[], t: Flicks, options: PlanOptions): num
   return wanted;
 }
 
+/**
+ * The frame of the sequence (as a timeline time) whose picture `run` shows at `t`: `t` itself, or
+ * the start of its hold under FPS lag.
+ */
+export function shownTime(run: Run, t: Flicks): Flicks {
+  return run.hold ? heldTime(run.hold, run.start, t) : t;
+}
+
 /** Source time shown at timeline time `t` within `run`. */
 export function sourceTime(run: Run, t: Flicks): Flicks {
   if (run.freeze) return run.in;
+  t = shownTime(run, t);
   if (run.timing) return run.in + Math.round(sourceOffset(run.timing, t - run.start));
   return run.in + (t - run.start);
 }
@@ -248,6 +263,42 @@ export function adjustmentDraws(
 /** A drawing layer's run at `t`, as a draw for the compositor. */
 export function runDraw(layer: number, run: Run, t: Flicks) {
   return { layer, transform: runTransformAt(run, t), seed: grainSeed(t), clipTime: t - run.start };
+}
+
+/**
+ * The preview override (S3.4, spec §3.4 "Hover preview"): one more effect on one clip, shown by
+ * the preview renderer only, while the person hovers an item in the library. It is not part of the
+ * project, the edit list or any command: the editor sends it straight to the renderer, which adds
+ * it to that clip's draw. Export never receives one.
+ */
+export interface PreviewOverride {
+  /** The clip's drawing layer (its index in the edit list's layers), and its span on it. */
+  layer: number;
+  start: Flicks;
+  end: Flicks;
+  /** The clip is an adjustment layer's. */
+  adjustment: boolean;
+  use: EffectUse;
+}
+
+/**
+ * `draws` at timeline time `t` with the override's effect added to the draw it names (after the
+ * clip's own effects, as a newly added effect would be), timed from that clip's start. The same
+ * compositor then draws it: the override is data for the one render path, not a path of its own.
+ */
+export function withOverride<
+  D extends { layer: number; transform: Transform; adjustment?: boolean; clipTime?: number },
+>(draws: readonly D[], override: PreviewOverride | null, t: Flicks): D[] {
+  if (!override || t < override.start || t >= override.end) return [...draws];
+  return draws.map((draw) =>
+    draw.layer === override.layer && (draw.adjustment === true) === override.adjustment
+      ? {
+          ...draw,
+          transform: { ...draw.transform, effects: [...draw.transform.effects, override.use] },
+          clipTime: t - override.start,
+        }
+      : draw,
+  );
 }
 
 /** True when the adjustment layers look different at `a` and `b` (other runs, keys, or grain). */

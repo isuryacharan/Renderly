@@ -19,7 +19,7 @@ import {
 import { startDecodeWorker, type Flicks, type MediaInput, type OpenResult } from "@renderly/media";
 import type { PreviewScale, Size, ViewerView } from "./layout";
 import type { FromRenderer, LoadResult, RenderStats, ToRenderer } from "./protocol";
-import type { Cut } from "./timeline";
+import type { Cut, PreviewOverride } from "./timeline";
 
 export interface OpenedMedia {
   video: OpenResult;
@@ -68,6 +68,11 @@ export interface Preview {
   setMatte(layer: number | null): void;
   /** Gives the renderer a pack effect clips name by `key` (pack/item@version), or takes it away. */
   setEffectItem(key: string, item: EffectItemData | null): void;
+  /**
+   * The hover preview (S3.4): shows one more effect on one clip, in this preview only (no command,
+   * nothing saved, never exported); null ends it and the picture is as before.
+   */
+  setPreviewEffect(override: PreviewOverride | null): void;
   /** A pack effect cannot run (its shader does not compile; it is skipped): once per effect. */
   onEffectError(listener: (key: string, message: string) => void): void;
   /**
@@ -303,6 +308,7 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
     setLut: (id, lut) => send({ type: "lut", id, lut }),
     setMatte: (layer) => send({ type: "matte", layer }),
     setEffectItem: (key, item) => send({ type: "effect-item", key, item }),
+    setPreviewEffect: (override) => send({ type: "preview-effect", override }),
     onEffectError: (listener) => void effectErrorListeners.push(listener),
     async pickSource(layer, x, y) {
       const reply = await request<Extract<Reply, { type: "picked" }>>((id) => ({

@@ -1,8 +1,10 @@
 export { createPreview, testSeekDelayMs } from "./preview";
 export { DECODER_POOL_SIZE } from "./preview";
 export type { LoadedTimeline, OpenedMedia, Preview } from "./preview";
-export { IDENTITY, runTransformAt, toTransform } from "./timeline";
-export type { Cut, Run, Transform, TransformInput } from "./timeline";
+export { IDENTITY, runTransformAt, toTransform, withOverride } from "./timeline";
+export type { Cut, PreviewOverride, Run, Transform, TransformInput } from "./timeline";
+export { heldFrame, heldTime, holdOf, shownHold, FPS_LAG_ITEM, FPS_LAG_PACK } from "./fps-lag";
+export type { Hold } from "./fps-lag";
 export type { LoadResult } from "./protocol";
 export type { LayerStats, RenderStats } from "./protocol";
 export { fitUvScale, pictureBox, viewRect } from "./layout";
@@ -23,6 +25,7 @@ export {
   loadEffectPack,
   paramValue,
   passUniforms,
+  unitToHex,
   type EffectItemData,
   type EffectProgram,
 } from "./effect-program";

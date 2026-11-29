@@ -43,12 +43,15 @@ import {
   runTransformAt,
   adjustmentDraws,
   adjustmentsChange,
+  shownTime,
   sourceTime,
   timelineDuration,
   timelineTime,
   toTimeline,
   wantedRuns,
+  withOverride,
   type Cut,
+  type PreviewOverride,
   type Run,
   type Timeline,
 } from "./timeline";
@@ -111,6 +114,11 @@ interface LayerState {
   late: number;
   keyframes: number;
   lastKeyframeAt: number;
+  /**
+   * Under FPS lag: the run and hold start (`run:time`) the picture in the target is for, so the
+   * frames of the rest of the hold are passed over.
+   */
+  heldFor: string | null;
 }
 
 const STATS_INTERVAL_MS = 1000;
@@ -182,6 +190,7 @@ const newLayerState = (): LayerState => ({
   late: 0,
   keyframes: 0,
   lastKeyframeAt: -Infinity,
+  heldFor: null,
 });
 
 export function serveRenderer(scope: RendererScope): void {
@@ -228,6 +237,8 @@ export function serveRenderer(scope: RendererScope): void {
   };
   /** The layer whose matte the viewer shows instead of the picture (S2.7), or null. */
   let matte: number | null = null;
+  /** The hover preview's extra effect on one clip (S3.4), or null. Preview only. */
+  let override: PreviewOverride | null = null;
   /** The playhead of the last composite: adjustment layers recomposite when they change. */
   let composedAt = 0;
   let dirty = false;
@@ -318,7 +329,11 @@ export function serveRenderer(scope: RendererScope): void {
       renderer,
       uploader: new FrameUploader(renderer),
       presenter: new Presenter(renderer),
-      compositor: new Compositor(renderer, budget, "", reportEffect),
+      compositor: new Compositor(renderer, budget, "", reportEffect, () => {
+        // An effect's images arrived: redraw the picture with them.
+        gpu?.cache.clear();
+        if (!playing) composite();
+      }),
       cache: new FrameCache(renderer, budget),
       scrubCompositor: new Compositor(renderer, budget, "scrub ", reportEffect),
       fastUploader: new FrameUploader(renderer, false),
@@ -540,7 +555,11 @@ export function serveRenderer(scope: RendererScope): void {
       return [runDraw(layer, runOf(state.currentRun), playhead)];
     });
     gpu.compositor.composite(
-      [...draws, ...adjustmentDraws(timeline, playhead)].sort((a, b) => a.layer - b.layer),
+      withOverride(
+        [...draws, ...adjustmentDraws(timeline, playhead)].sort((a, b) => a.layer - b.layer),
+        override,
+        playhead,
+      ),
     );
     composedAt = playhead;
     display = null;
@@ -575,6 +594,7 @@ export function serveRenderer(scope: RendererScope): void {
       }
       const time = timelineTime(run, decoded.time);
       show(i, decoded, id, time, timelineDuration(run, decoded.time, decoded.duration));
+      state.heldFor = run.hold ? `${id}:${shownTime(run, t)}` : null;
       if (i === 0) bottom = time;
     }
     composite();
@@ -703,7 +723,11 @@ export function serveRenderer(scope: RendererScope): void {
         return current < 0 ? [] : [runDraw(l, runOf(current), scrubTarget)];
       });
       gpu.scrubCompositor.composite(
-        [...draws, ...adjustmentDraws(timeline, scrubTarget)].sort((a, b) => a.layer - b.layer),
+        withOverride(
+          [...draws, ...adjustmentDraws(timeline, scrubTarget)].sort((a, b) => a.layer - b.layer),
+          override,
+          scrubTarget,
+        ),
       );
       display = gpu.scrubCompositor.texture;
       dirty = true;
@@ -954,8 +978,14 @@ export function serveRenderer(scope: RendererScope): void {
       state.dropped += pick.dropped.length;
       if (state.cutAt !== null) droppedAtCuts += pick.dropped.length;
       const frame = pick.frame;
-      if (frame) {
+      // FPS lag: the picture of a hold stays until the next hold starts.
+      const run = runOf(id);
+      const held = run.hold ? `${id}:${shownTime(run, playhead)}` : null;
+      if (frame && held !== null && held === state.heldFor && state.shown?.run === id) {
+        frame.decoded.release();
+      } else if (frame) {
         if (state.cutAt !== null) firstFrameOfCut(state, frame, now);
+        state.heldFor = held;
         if (show(i, frame.decoded, frame.run, frame.time, frame.duration)) {
           if (i === 0) firstShown ??= frame.time;
           state.presented++;
@@ -965,18 +995,21 @@ export function serveRenderer(scope: RendererScope): void {
           state.dropped++;
         }
       } else if (
-        !state.shown ||
-        state.shown.run !== id ||
-        playhead >= state.shown.time + state.shown.duration
+        (held === null || held !== state.heldFor) &&
+        (!state.shown ||
+          state.shown.run !== id ||
+          playhead >= state.shown.time + state.shown.duration)
       ) {
         if (!stream.ended || stream.queue.length > 0) state.late++;
       }
     }
     // An animated layer changes every refresh, even on the same frame, and so does grain.
-    const animated = layers.some((state) => {
-      const run = runOf(state.currentRun);
-      return run !== undefined && runAnimates(run);
-    });
+    const animated =
+      (override !== null && playhead >= override.start && playhead < override.end) ||
+      layers.some((state) => {
+        const run = runOf(state.currentRun);
+        return run !== undefined && runAnimates(run);
+      });
     if (changed || animated || adjustmentsChange(timeline, composedAt, playhead)) composite();
     if (audioSession) checkSync();
   }
@@ -1322,6 +1355,12 @@ export function serveRenderer(scope: RendererScope): void {
         effectErrors.delete(message.key);
         gpu?.compositor.setEffectItem(message.key, message.item);
         gpu?.scrubCompositor.setEffectItem(message.key, message.item);
+        gpu?.cache.clear();
+        if (!playing) composite();
+        return;
+      case "preview-effect":
+        override = message.override;
+        // Composites cached for scrubbing do not have it (or still have it).
         gpu?.cache.clear();
         if (!playing) composite();
         return;

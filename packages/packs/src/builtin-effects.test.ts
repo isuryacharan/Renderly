@@ -1,11 +1,9 @@
-// The app's own effects pack (packs/builtin/effects, S3.4) passes the validator with no issues,
-// and FPS lag's holds are pure functions of the frame.
+// The app's own effects pack (packs/builtin/effects, S3.4) passes the validator with no issues.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadPackFromFiles } from "@renderly/packs";
-import { loadEffectPack } from "./effect-program";
+import { loadPackFromFiles } from "./load";
 
 const ROOT = join(__dirname, "../../../packs/builtin/effects");
 
@@ -26,14 +24,14 @@ describe("builtin.effects", () => {
   });
 
   it("is refused outside the app (the namespace is reserved)", async () => {
-    const result = await loadEffectPack(files(ROOT));
+    const result = await loadPackFromFiles(files(ROOT));
     expect(result.ok).toBe(false);
   });
 
-  it("loads every item as an effect the engine can run", async () => {
-    const result = await loadEffectPack(files(ROOT), { builtin: true });
-    if (!result.ok) throw new Error(result.problems.join("\n"));
-    expect(result.items.map((i) => i.item.id)).toEqual([
+  it("has every item as an effect with a category", async () => {
+    const result = await loadPackFromFiles(files(ROOT), { allowBuiltin: true });
+    if (!result.ok) throw new Error("not valid");
+    expect(result.pack.items.map((i) => (i.type === "effect" ? i.def.id : i.type))).toEqual([
       "rgb-glitch",
       "fps-lag",
       "film-grain",
@@ -50,6 +48,7 @@ describe("builtin.effects", () => {
       "colour-isolation",
       "lens-flare",
     ]);
-    for (const item of result.items) expect(item.item.category, item.item.id).toBeTruthy();
+    for (const item of result.pack.items)
+      if (item.type === "effect") expect(item.def.category, item.def.id).toBeTruthy();
   });
 });

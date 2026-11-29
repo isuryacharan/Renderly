@@ -9,7 +9,7 @@ import { z } from "zod";
 import { CommandError, defineCommand } from "./commands";
 import { EffectParamValue } from "./components";
 import { effectOn, keyAt } from "./keyframe-commands";
-import type { Key } from "./keyframes";
+import { colourToKey, isHexColour, type Key } from "./keyframes";
 import { Flicks, Id, type Clip, type Project } from "./schema";
 
 type DClip = Draft<Clip>;
@@ -157,7 +157,9 @@ export const SetEffect = defineCommand({
         holder = keyAt(effect, param, local, params[param]) as unknown as Record<string, unknown>;
         slot = "v";
       }
-      const next = JSON.parse(JSON.stringify(value)) as unknown;
+      let next = JSON.parse(JSON.stringify(value)) as unknown;
+      // A colour's keys hold its components (keyframes.ts).
+      if (slot === "v" && isHexColour(next)) next = colourToKey(next);
       if (index === undefined) {
         holder[slot] = next;
         continue;

@@ -10,7 +10,10 @@
 //   budgeted in the MemoryBudget; a ping-pong target is two pictures swapped after each pass that
 //   writes it. Every target is cleared before each use, so nothing carries from one frame to the
 //   next.
-// - Curves and gradients reach the shader as 256 × 1 textures (cached by their values).
+// - Curves and gradients reach the shader as 256 × 1 textures (cached by their values). Images
+//   (S3.4) are the item's own image files, decoded once when the item is given (upright in v_uv,
+//   premultiplied, display values); `ready()` resolves once every image is decoded, and export
+//   waits for it before its first frame.
 // - Bloom is the host's: the bright part of the result, halved, blurred both ways, added back.
 // - Each item's time on the GPU is measured with EXT_disjoint_timer_query_webgl2 when the browser
 //   has it, otherwise as CPU time around its passes; a moving average per item says when it is
@@ -142,6 +145,10 @@ interface ItemState {
   ms: number | null;
   /** The app's own items: uniforms of their own (bound by the step's `bind`). */
   extra?: () => Record<string, THREE.IUniform>;
+  /** The item's images by path from its item file, once decoded (image parameters). */
+  images: Map<string, THREE.Texture>;
+  /** Resolves once the item's images are decoded (or failed to). */
+  imagesReady: Promise<void>;
 }
 
 const EMPTY = new THREE.DataTexture(new Uint8Array(4), 1, 1);
@@ -184,6 +191,8 @@ export class EffectRuntime {
     private readonly name = "",
     /** Called once per effect that cannot run, with a readable reason. */
     private readonly onError?: (key: string, message: string) => void,
+    /** Called when an item's images have been decoded: what is on screen may change. */
+    private readonly onImages?: () => void,
   ) {
     this.gl = renderer.getContext() as WebGL2RenderingContext;
     this.timer = this.gl.getExtension("EXT_disjoint_timer_query_webgl2") as TimerExt | null;
@@ -199,7 +208,54 @@ export class EffectRuntime {
       this.items.set(key, this.newState(placeholder(data), built.message));
       return;
     }
-    this.items.set(key, this.newState(built.program, null));
+    const state = this.newState(built.program, null);
+    if (data.images && Object.keys(data.images).length > 0)
+      state.imagesReady = this.decodeImages(state, data.images);
+    this.items.set(key, state);
+  }
+
+  /** Decodes an item's images into textures; one that does not decode reads as empty. */
+  private async decodeImages(
+    state: ItemState,
+    images: Readonly<Record<string, Uint8Array>>,
+  ): Promise<void> {
+    await Promise.all(
+      Object.entries(images).map(async ([path, bytes]) => {
+        try {
+          const type = /\.png$/i.test(path)
+            ? "image/png"
+            : /\.webp$/i.test(path)
+              ? "image/webp"
+              : "image/jpeg";
+          const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type }), {
+            // Upright in v_uv (its origin is the bottom-left), premultiplied like every picture.
+            imageOrientation: "flipY",
+            premultiplyAlpha: "premultiply",
+            colorSpaceConversion: "none",
+          });
+          if (this.items.get(state.program.key) !== state) {
+            bitmap.close();
+            return;
+          }
+          const texture = new THREE.Texture(bitmap);
+          texture.flipY = false;
+          texture.premultiplyAlpha = false;
+          texture.colorSpace = THREE.NoColorSpace;
+          texture.minFilter = texture.magFilter = THREE.LinearFilter;
+          texture.generateMipmaps = false;
+          texture.needsUpdate = true;
+          state.images.set(path, texture);
+        } catch {
+          // An image that does not decode reads as empty, like an image never chosen.
+        }
+      }),
+    );
+    this.onImages?.();
+  }
+
+  /** Resolves once every item's images are decoded. */
+  async ready(): Promise<void> {
+    await Promise.all([...this.items.values()].map((state) => state.imagesReady));
   }
 
   /** Adds one of the app's own items (builtin-color.ts), with its own uniforms. */
@@ -209,7 +265,16 @@ export class EffectRuntime {
   }
 
   private newState(program: EffectProgram, error: string | null): ItemState {
-    return { program, error, passes: null, targets: new Map(), targetsFor: "", ms: null };
+    return {
+      program,
+      error,
+      passes: null,
+      targets: new Map(),
+      targetsFor: "",
+      ms: null,
+      images: new Map(),
+      imagesReady: Promise.resolve(),
+    };
   }
 
   /** The program for `key` when it can run: known, and compiled (compiles it the first time). */
@@ -305,7 +370,7 @@ export class EffectRuntime {
       const writes = pass.target === "out" ? null : state.targets.get(pass.target);
       const target = writes ? (writes[writes.length - 1] as THREE.WebGLRenderTarget) : out;
       const host = passUniforms(program, index, values, step.host, [target.width, target.height]);
-      for (const [name, value] of Object.entries(host)) this.setUniform(u, name, value);
+      for (const [name, value] of Object.entries(host)) this.setUniform(u, name, value, state);
       setValue(u, "u_source", source);
       for (const t of program.targets) {
         const list = state.targets.get(t.name);
@@ -320,7 +385,12 @@ export class EffectRuntime {
     return true;
   }
 
-  private setUniform(u: Record<string, THREE.IUniform>, name: string, value: UniformValue): void {
+  private setUniform(
+    u: Record<string, THREE.IUniform>,
+    name: string,
+    value: UniformValue,
+    state: ItemState,
+  ): void {
     const slot = u[name];
     if (!slot) return;
     switch (value.kind) {
@@ -343,8 +413,8 @@ export class EffectRuntime {
         slot.value = this.ramp(value.kind, value.key, value.data);
         return;
       case "image":
-        // Image parameters arrive with the effects library (S3.4); until then they read nothing.
-        slot.value = EMPTY;
+        // One of the item's own images, by its path from the item file; none reads as empty.
+        slot.value = state.images.get(value.ref) ?? EMPTY;
         return;
     }
   }
@@ -538,6 +608,10 @@ export class EffectRuntime {
     if (!state) return;
     this.releaseTargets(state);
     for (const pass of state.passes ?? []) pass.dispose();
+    for (const texture of state.images.values()) {
+      texture.dispose();
+      (texture.image as ImageBitmap | null)?.close?.();
+    }
     this.items.delete(key);
   }
 

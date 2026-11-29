@@ -6,7 +6,7 @@ import type { EffectStatus } from "./effect-runtime";
 import type { BackgroundSettings } from "@renderly/core";
 import type { Flicks, MediaInput, OpenResult } from "@renderly/media";
 import type { PreviewScale, Size, ViewerView } from "./layout";
-import type { Cut } from "./timeline";
+import type { Cut, PreviewOverride } from "./timeline";
 
 export interface LayerStats {
   layer: number;
@@ -155,6 +155,11 @@ export type ToRenderer =
   | { type: "lut"; id: string; lut: LutData | null }
   /** A pack effect clips name by `key` (pack/item@version), or null to forget it (S3.2). */
   | { type: "effect-item"; key: string; item: EffectItemData | null }
+  /**
+   * The hover preview (S3.4): one more effect on one clip, drawn by this renderer only; null
+   * ends it. Never part of the edit list, and the export worker has no such message.
+   */
+  | { type: "preview-effect"; override: PreviewOverride | null }
   /** The matte view (S2.7): shows `layer`'s alpha as grey instead of the picture; null ends it. */
   | { type: "matte"; layer: number | null }
   /**

@@ -320,14 +320,21 @@ export class Compositor {
     private readonly name = "",
     /** Called once for each pack effect that cannot run (it is skipped), with the reason. */
     onEffectError?: (key: string, message: string) => void,
+    /** Called when a pack effect's images have been decoded (S3.4): the picture may change. */
+    onEffectImages?: () => void,
   ) {
-    this.effects = new EffectRuntime(renderer, budget, name, onEffectError);
+    this.effects = new EffectRuntime(renderer, budget, name, onEffectError, onEffectImages);
     this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
   }
 
   /** Gives the compositor a pack effect clips name by `key`, or takes it away (null). */
   setEffectItem(key: string, data: EffectItemData | null): void {
     this.effects.setItem(key, data);
+  }
+
+  /** Resolves once every pack effect's images are decoded (export waits for it). */
+  effectsReady(): Promise<void> {
+    return this.effects.ready();
   }
 
   /** Effects that cannot run, and the time per frame of those that ran since the last call. */
