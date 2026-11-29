@@ -108,6 +108,8 @@ export class ViewerOverlay {
     if (!ctx) throw new Error("No 2D canvas");
     this.ctx = ctx;
     this.canvas.className = "viewer__overlay";
+    // A pointer surface over the picture (the canvas below it is the named image).
+    this.canvas.setAttribute("aria-hidden", "true");
     host.appendChild(this.canvas);
     const resize = new ResizeObserver(() => this.resize());
     resize.observe(host);

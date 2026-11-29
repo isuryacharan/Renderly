@@ -32,4 +32,5 @@ jobs:
       - run: pnpm test:timeline --browser chrome
       - run: pnpm test:golden --browser chrome
       - run: pnpm test:export --browser chrome
+      - run: pnpm test:app --browser chrome
       - run: pnpm build

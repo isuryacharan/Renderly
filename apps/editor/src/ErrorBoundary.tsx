@@ -5,7 +5,7 @@
 import { Button, Icon } from "@renderly/ui/react";
 import { Component, useState, type ErrorInfo, type ReactNode } from "react";
 import { t } from "./i18n";
-import { hasOpenProject, saveRecoveryCopy } from "./recovery";
+import { hasOpenProject, markCrashed, saveRecoveryCopy } from "./recovery";
 
 interface State {
   error: Error | null;
@@ -15,6 +15,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
   override state: State = { error: null };
 
   static getDerivedStateFromError(error: unknown): State {
+    markCrashed();
     return { error: error instanceof Error ? error : new Error(String(error)) };
   }
 

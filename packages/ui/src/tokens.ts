@@ -17,7 +17,7 @@ export const colors = {
     groove: "#3a3a3e",
     thumb: "#ffffff",
     border: "#333336",
-    borderStrong: "#6e6e73",
+    borderStrong: "#717176",
     text: "#ececee",
     textSecondary: "#a8a8ad",
     textTertiary: "#909095",

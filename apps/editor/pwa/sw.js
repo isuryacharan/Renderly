@@ -63,14 +63,16 @@ async function navigation(request) {
   try {
     return isolated(await fetch(request));
   } catch (error) {
-    const cached = await caches.match(page);
+    const cached = await caches.match(page, { ignoreVary: true });
     if (cached) return isolated(cached);
     throw error;
   }
 }
 
 async function asset(request) {
-  const cached = await caches.match(request);
+  // ignoreVary: servers send "Vary: Origin", and the page's module requests carry an Origin the
+  // install's requests did not.
+  const cached = await caches.match(request, { ignoreVary: true });
   if (cached) return isolated(cached);
   const response = await fetch(request);
   const url = new URL(request.url);

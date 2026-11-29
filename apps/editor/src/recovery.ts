@@ -15,12 +15,18 @@ interface OpenProject {
 }
 
 let open: OpenProject | null = null;
+/** Set by the error screen before the failed tree unmounts, so the editor's cleanup keeps it. */
+let crashed = false;
+
+export function markCrashed(): void {
+  crashed = true;
+}
 
 /** The editor says which project it has open; the returned function forgets it. */
 export function registerOpenProject(entry: OpenProject): () => void {
   open = entry;
   return () => {
-    if (open === entry) open = null;
+    if (open === entry && !crashed) open = null;
   };
 }
 
