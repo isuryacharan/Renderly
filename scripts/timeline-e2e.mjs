@@ -45,6 +45,8 @@ const slowdown = Number(arg("cpu-slowdown", "1"));
 const slowSeek = Number(arg("slow-seek", "0"));
 // --slow-start MS: the viewer's engine starts MS later, as on a slow machine.
 const slowStart = Number(arg("slow-start", "0"));
+// --software: render with SwiftShader, the software GPU CI has (slow drawing, as on CI).
+const software = process.argv.includes("--software");
 /** The query that slows the editor down, for pages opened on the editor. */
 const slowQuery = () => {
   const parts = [
@@ -3046,6 +3048,7 @@ const scenarios = {
       const S = 705_600_000;
       const F = S / 30;
       const ran = [];
+      let playing = 0;
       for (let i = 0; i < 40; i++) {
         if (!view.get().playing) {
           view.set({ playhead: 0 });
@@ -3087,9 +3090,10 @@ const scenarios = {
           });
         else result = store.dispatch({ type: "clip.delete", payload: { clips: [clip.id] } });
         ran.push(result.ok);
+        if (view.get().playing) playing++;
         await new Promise((r) => setTimeout(r, 100));
       }
-      return ran;
+      return { ran, playing };
     });
     await page.waitForTimeout(500);
     await page.evaluate(() => window.renderlyViewer.pause());
@@ -3102,12 +3106,18 @@ const scenarios = {
         stats: v.stats && { framesOutstanding: v.stats.framesOutstanding, queued: v.stats.queued },
       };
     });
-    const applied = done.filter(Boolean).length;
+    const applied = done.ran.filter(Boolean).length;
     const r = [...result.refreshes].sort((a, b) => a - b);
     const median = r[Math.floor(r.length / 2)];
     const worst = r[r.length - 1];
     check(applied >= 30, `most edits applied: ${applied} of 40`);
-    check(r.length >= 20, `edits reached the engine while it played: ${r.length}`);
+    // Updates coalesce (newest wins while one is in flight), so a slower machine sends fewer,
+    // larger ones for the same edits (CI's runner: 14 for 38 edits; here ~34). At least ten
+    // reaching a playing engine shows edits keep arriving; their timing is checked below.
+    check(
+      r.length >= 10,
+      `updates reached the engine while it played: ${r.length} (for ${done.playing} edits made while playing)`,
+    );
     check(result.errors.length === 0, `no engine errors: ${result.errors.join("; ")}`);
     check(median <= 1, `median edit shown on the next frame: ${median} refreshes`);
     check(
@@ -3128,7 +3138,17 @@ const scenarios = {
     let during = null;
     await drag(page, r.x + r.width - 2, y, r.x + r.width - 2 - oneSecond, y, {
       before: async () => {
-        await page.waitForTimeout(400);
+        // The engine shows the peeked frame once its exact seek lands: wait for it (a slow
+        // machine takes longer), then read both.
+        await until(
+          page,
+          () => {
+            const peek = window.renderlyTimeline["options"].view.get().peek;
+            return peek !== null && window.renderlyViewer.preview.readPlayhead().time === peek;
+          },
+          null,
+          { timeout: 10_000 },
+        ).catch(() => {});
         during = await page.evaluate(() => ({
           peek: window.renderlyTimeline["options"].view.get().peek,
           engine: window.renderlyViewer.preview.readPlayhead().time,
@@ -3243,7 +3263,11 @@ const scenarios = {
 async function main() {
   log(`starting dev server; browser: ${channel}${slowSeek ? `; seeks +${slowSeek} ms` : ""}`);
   const server = await startServer();
-  const browser = await chromium.launch({ channel, headless: true });
+  const browser = await chromium.launch({
+    channel,
+    headless: true,
+    ...(software ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } : {}),
+  });
   let failed = 0;
   try {
     for (const [name, run] of Object.entries(scenarios)) {
