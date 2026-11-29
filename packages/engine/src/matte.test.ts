@@ -71,6 +71,32 @@ describe("masks (reference)", () => {
     }
   });
 
+  it("keep a circle round in pixels on a wide picture, its diameter a share of the shorter side", () => {
+    // 200 × 100 px, diameter 0.5 of 100 px: radius 25 px about the centre (100, 50).
+    const circle = mask("circle", { width: 0.5, height: 0.9 });
+    expect(maskReference(circle, [0.5, 0.5], px)).toBe(1);
+    // The edge is 25 px away in every direction, across and down alike.
+    expect(maskReference(circle, [125 / 200, 0.5], px)).toBeCloseTo(0.5, 6);
+    expect(maskReference(circle, [0.5, 75 / 100], px)).toBeCloseTo(0.5, 6);
+    const diagonal = 25 / Math.SQRT2;
+    expect(maskReference(circle, [(100 + diagonal) / 200, (50 + diagonal) / 100], px)).toBeCloseTo(
+      0.5,
+      6,
+    );
+    expect(maskReference(circle, [127 / 200, 0.5], px)).toBe(0);
+    // Turning a circle changes nothing.
+    const turned = mask("circle", { width: 0.5, rotation: 37 });
+    for (const at of [
+      [0.61, 0.52],
+      [0.4, 0.7],
+      [0.55, 0.3],
+    ] as [number, number][])
+      expect(maskReference(turned, at, px)).toBeCloseTo(maskReference(circle, at, px), 9);
+    // On a tall picture the shorter side is the width.
+    expect(maskReference(circle, [0.5, (100 + 26) / 200], [100, 200])).toBe(0);
+    expect(maskReference(circle, [0.5, (100 + 24) / 200], [100, 200])).toBe(1);
+  });
+
   it("are half on at the edge, over one pixel when not feathered", () => {
     // The rectangle's right edge is at 0.75 of the width: 150 px.
     expect(maskReference(mask("rectangle"), [150 / 200, 0.5], px)).toBeCloseTo(0.5, 6);

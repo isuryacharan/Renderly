@@ -520,6 +520,10 @@ export function maskReference(mask: MaskValues, pos: [number, number], px: [numb
     case "mirror":
       d = Math.abs(qy) - hy;
       break;
+    case "circle":
+      // Round in pixels: the diameter is `width` of the shorter side.
+      d = Math.hypot(qx, qy) - Math.max(0.001, (mask.width * shorter) / 2);
+      break;
   }
   d -= mask.expand * shorter;
   const width = Math.max(mask.feather * shorter, 1);
