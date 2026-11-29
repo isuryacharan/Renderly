@@ -2,7 +2,7 @@
   "name": "@renderly/packs",
   "version": "0.0.0",
   "private": true,
-  "description": "The pack format: manifest and item schemas, parameters, host inputs, the shader prelude, the validator and loaders. No DOM, no GPU: runs in workers and tests.",
+  "description": "The pack format: manifest and item schemas, parameters and their expression language, host inputs, the shader prelude, the validator and loaders. No DOM, no GPU: runs in workers and tests.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
+    "fast-check": "^4.11.0",
     "typescript": "~6.0.3"
   }
 }

@@ -374,10 +374,11 @@ The `uniforms` field shapes parameter values into shader values with small, safe
   types table), and the host values `time` (seconds since the clip, or the transition, started),
   `frame`, `width` and `height` (the output size in pixels), and, in transitions, `progress`.
 - Expressions are evaluated by the app's core, not the GPU, once per frame. They have numbers,
-  arithmetic, parentheses and the functions in the expression language: `pow`, `mix`,
-  `clamp`, `smoothstep`, `logistic` and the other functions listed with the language in
-  `packages/packs/src/expr/`. There are no loops, no assignments, no I/O and no way to keep
-  state, and an expression has a size limit (`MAX_EXPRESSION_LENGTH`).
+  arithmetic, comparisons and `? :`, and a fixed list of functions (`pow`, `mix`, `clamp`,
+  `smoothstep`, `logistic` and more). The whole language, its functions and its limits (512
+  characters, 256 nodes, nesting 32) are in [expressions.md](expressions.md). There are no
+  loops, no assignments, no I/O and no way to keep state, and a value that is not finite
+  becomes 0.
 - `bloom` can be an expression too, such as `"intensity * 0.3"`.
 - A pass can have its own `uniforms`, shaped the same way, for values only that pass needs (for
   example the direction of one half of a two-pass blur). Their names must differ from the item's.

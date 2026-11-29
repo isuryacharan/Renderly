@@ -12,10 +12,4 @@ export * from "./validate";
 export * from "./version";
 export * from "./vocabulary";
 export * from "./zip";
-export {
-  evaluateExpression,
-  type Expr,
-  type ExprError,
-  MAX_EXPRESSION_LENGTH,
-  parseExpression,
-} from "./expr/index";
+export * from "./expr";
