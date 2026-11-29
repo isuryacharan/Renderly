@@ -1,0 +1,25 @@
+{
+  "id": "warm-film",
+  "name": "Warm film",
+  "description": "Lifted blacks, warm mid-tones and a soft roll-off in the highlights.",
+  "category": "looks",
+  "tags": ["look", "grade", "warm", "film", "golden"],
+  "slot": "grade",
+  "shader": "glsl300es",
+  "params": [
+    {
+      "key": "intensity",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 1
+    }
+  ],
+  "passes": [
+    {
+      "frag": "warm-film.frag",
+      "inputs": ["source"],
+      "target": "out"
+    }
+  ]
+}

@@ -120,6 +120,7 @@
     <div class="g-stage"><div class="g-icons"><div class="g-icon" title="Go to the home screen"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l-2 0l9 -9l9 9l-2 0"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-7"/><path d="M9 21v-6a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v6"/></svg><code>home</code></div>
       <div class="g-icon" title="More actions for the thing it sits on"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/></svg><code>more</code></div>
       <div class="g-icon" title="Create or add something new"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l0 14"/><path d="M5 12l14 0"/></svg><code>add</code></div>
+      <div class="g-icon" title="Mark a library item as a favourite (pressed when it is one)"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17.75l-6.172 3.245l1.179 -6.873l-5 -4.867l6.9 -1l3.086 -6.253l3.086 6.253l6.9 1l-5 4.867l1.179 6.873l-6.158 -3.245"/></svg><code>favourite</code></div>
       <div class="g-icon" title="Close a dialog, panel or toast"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6l-12 12"/><path d="M6 6l12 12"/></svg><code>close</code></div>
       <div class="g-icon" title="Done, saved, chosen"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5l10 -10"/></svg><code>check</code></div>
       <div class="g-icon" title="Search fields"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/><path d="M21 21l-6 -6"/></svg><code>search</code></div>
@@ -414,6 +415,34 @@
             <li class="r-bin__item"><div class="r-bin__thumb"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"/><path d="M13 17a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"/><path d="M9 17v-13h10v13"/><path d="M9 8h10"/></svg></div><div class="r-bin__text"><span class="r-bin__name">voice-over-01.wav</span><span class="r-bin__facts"><span class="r-bin__detail">1:20</span><span class="r-badge">PCM</span></span></div></li>
             <li class="r-bin__item"><div class="r-bin__thumb"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12"/><path d="M8 4l0 16"/><path d="M16 4l0 16"/><path d="M4 8l4 0"/><path d="M4 16l4 0"/><path d="M4 12l16 0"/><path d="M16 8l4 0"/><path d="M16 16l4 0"/></svg></div><div class="r-bin__text"><span class="r-bin__name">screen-recording.mkv</span><span class="r-bin__facts"><span class="r-bin__detail">2:03</span><span class="r-badge">AV1</span><span class="r-badge r-badge--danger"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>Cannot play</span></span></div></li>
           </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="g-section">
+    <h2 class="text-heading">Effects library</h2>
+    <p>The library panel's Effects tab: search, a filter, then tiles by category. The pictures here are stand-ins; in the app each is the effect rendered on the sample picture.</p>
+    <div class="g-stage" style="align-items:flex-start">
+      <div class="r-panel" style="width:280px">
+        <div class="r-panel__header r-panel__header--tabs">
+          <div class="r-tabs" role="tablist" aria-label="Library contents"><button role="tab" aria-selected="false">Media</button><button role="tab" aria-selected="true">Effects</button></div>
+        </div>
+        <div class="r-panel__body">
+          <div class="r-library">
+            <div class="r-library__toolbar">
+              <label class="r-field r-field--sm r-library__search"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/><path d="M21 21l-6 -6"/></svg><input type="search" aria-label="Search effects" placeholder="Search"></label>
+              <label class="r-field r-field--sm r-library__show"><select aria-label="Show"><option>All</option><option>Favourites</option><option>Recently used</option></select><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6l6 -6"/></svg></label>
+            </div>
+            <p class="r-library__hint text-small">Point at an effect to see it on the selected clip. Click to apply it, or drag it onto a clip or an effect track.</p>
+            <section class="r-library__group" aria-label="Looks">
+              <h3 class="r-library__heading text-caption">Looks</h3>
+              <ul class="r-library__items">
+                <li class="r-library__item"><button class="r-library__apply" aria-label="Apply Warm film"><span class="r-library__thumb" style="background:var(--clip-video)"></span><span class="r-library__name">Warm film</span></button><span class="r-library__actions" style="opacity:1"><button class="r-button r-button--icon r-button--sm r-library__favourite--on" aria-label="Favourite Warm film" aria-pressed="true"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17.75l-6.172 3.245l1.179 -6.873l-5 -4.867l6.9 -1l3.086 -6.253l3.086 6.253l6.9 1l-5 4.867l1.179 6.873l-6.158 -3.245"/></svg></button><button class="r-button r-button--icon r-button--sm" aria-label="Add Warm film at the playhead"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l0 14"/><path d="M5 12l14 0"/></svg></button></span></li>
+                <li class="r-library__item"><button class="r-library__apply" aria-label="Apply Broken"><span class="r-library__thumb"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 18a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m0 -12a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m-7 12a6 6 0 0 1 6 -6a6 6 0 0 1 -6 -6a6 6 0 0 1 -6 6a6 6 0 0 1 6 6"/></svg></span><span class="r-library__name">Broken</span><span class="r-badge r-badge--danger"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>Cannot run</span></button></li>
+              </ul>
+            </section>
+          </div>
         </div>
       </div>
     </div>

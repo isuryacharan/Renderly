@@ -1,0 +1,15 @@
+{
+  "id": "vignette",
+  "name": "Vignette",
+  "description": "Darkens the edges and corners of the frame, or tints them with a colour.",
+  "category": "film",
+  "tags": ["vignette", "edges", "dark", "frame"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    { "key": "amount", "type": "range", "min": 0, "max": 1, "default": 0.45 },
+    { "key": "softness", "type": "range", "min": 0, "max": 1, "default": 0.5 },
+    { "key": "color", "type": "color", "default": "#000000" }
+  ],
+  "passes": [{ "frag": "vignette.frag", "inputs": ["source"], "target": "out" }]
+}

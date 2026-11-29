@@ -1,0 +1,12 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "example.retro-vhs",
+  "version": "1.0.0",
+  "name": "Retro VHS",
+  "description": "A worn tape look: colour that bleeds sideways, tracking wobble and line noise.",
+  "author": { "name": "Renderly contributors" },
+  "license": "Apache-2.0",
+  "requires": { "renderly": ">=1.0", "inputs": [] },
+  "items": [{ "type": "effect", "path": "effects/retro-vhs/effect.json" }]
+}

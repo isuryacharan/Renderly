@@ -20,6 +20,24 @@
 // Keys and masks (S2.7, matte-shader.ts) are applied as the layer is sampled too, in the slot
 // order source → chroma key → grade → mask → opacity → blend. The matte view draws one layer's
 // alpha (after its key and mask, before its opacity) as grey on black, and nothing else.
+//
+// Pack effects (S3.2, effect-runtime.ts) on a clip run in the frame, between its colour and its
+// mask: source → chroma key → builtin.color (the LUT and adjust, fused into the sampling as
+// before) → the clip's pack effects in slot order (filter, adjust, grade, stylize; stylize in the
+// user's order) → mask → opacity → blend. The clip is first drawn as it sits in the frame (keyed
+// and graded, nothing else) into a picture of the output size, the effects run over that
+// picture, and the result is drawn with the clip's mask, opacity and blend mode. Effects so see
+// the clip as placed, at the output's resolution, like an adjustment layer over that clip alone,
+// and may spread past its edges (a glow). An adjustment layer runs its stack over everything
+// below it: builtin.color first (a runtime pass of its own), then its pack effects, mixed in by
+// its opacity.
+//
+// Transitions (S3.3): a transition draw holds its two clips. Each is drawn whole as it sits in the
+// frame (keyed, graded, through its effects, masked, at its opacity) into a picture of its own,
+// the transition item runs over the two (u_from, u_to), and the result is drawn over what is below
+// with the clips' blend mode when they share one (normal otherwise). Drawn into a cleared picture
+// and then over the composite, an opaque pixel keeps exactly the value a plain draw gives it, so a
+// transition that returns u_from at progress 0 (u_to at 1) shows exactly the plain clip there.
 
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
@@ -34,12 +52,28 @@ import {
 } from "./blend";
 import { makeTarget, Pass } from "./gpu";
 import { GRADE_GLSL, GradeTextures, gradeUniforms, type LutData } from "./grade-shader";
+import {
+  BUILTIN_COLOR,
+  BUILTIN_COLOR_KEY,
+  bindColor,
+  colorIsOn,
+  colorUniforms,
+} from "./builtin-color";
+import {
+  bySlot,
+  hostValues,
+  transitionHostValues,
+  usableProgram,
+  type EffectItemData,
+} from "./effect-program";
+import { EffectRuntime, type EffectStatus, type EffectStep } from "./effect-runtime";
+import { effectItemKey } from "@renderly/core";
 import type { Size } from "./layout";
 import { MATTE_GLSL, applyMatte, matteUniforms } from "./matte-shader";
 import { layerCoordinate } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { LruKeys } from "./scrub";
-import type { Transform } from "./timeline";
+import type { CutPair, Transform } from "./timeline";
 
 /** Composited frames kept for scrubbing. */
 export const FRAME_CACHE_ENTRIES = 12;
@@ -62,6 +96,8 @@ uniform float uOpacity;
 uniform vec2 uBox;       // share of the layer the picture covers, per axis (about the centre)
 uniform vec4 uCrop;      // left, top, right, bottom, as a fraction of the picture
 uniform int uMatte;      // 1: the layer's alpha as grey (the matte view)
+uniform int uProcessed;  // 1: the clip after its effects, in the frame (tProcessed)
+uniform sampler2D tProcessed;
 in vec2 vUv;
 out vec4 fragColor;
 
@@ -77,13 +113,20 @@ bool layerAt(out vec4 color) {
   q = vec2(c * q.x + s * q.y, -s * q.x + c * q.y);     // undo a clockwise rotation (y down)
   vec2 l = (q / (uScale * uSize) + uAnchor) * uFlip;  // layer, from its centre
   vec2 p = l + 0.5;
+  vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
+  if (uProcessed == 1) {
+    // Keyed, graded and through its effects already; effects may reach past the picture's edges.
+    color = texture(tProcessed, vUv);
+    if (uMaskOn == 1) color *= maskAt(picture, uBox * uSize);
+    color *= uOpacity;
+    return color.a > 0.0;
+  }
   vec2 lo = 0.5 - 0.5 * uBox + uCrop.xy * uBox;
   vec2 hi = 0.5 + 0.5 * uBox - uCrop.zw * uBox;
   if (any(lessThan(p, lo)) || any(greaterThan(p, hi))) return false;
   vec2 uv = vec2(p.x, 1.0 - p.y);
   color = sharpenedAt(tLayer, uv);
   if (uKeyOn == 1) color = keyed(tLayer, uv, color);
-  vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
   if (uGradeOn == 1 && color.a > 0.0) {
     float aspect = (uBox.x * uSize.x) / (uBox.y * uSize.y);
     // Grain is seeded by the output pixel: an exact integer on every GPU (a position in the
@@ -193,24 +236,15 @@ void main() {
   fragColor = c.a > 0.0 ? vec4(clamp(c.rgb / c.a, 0.0, 1.0), c.a) : vec4(0.0);
 }`;
 
-/** An adjustment layer: everything drawn so far, graded, mixed in by the layer's opacity. */
-const ADJUST = /* glsl */ `
+/** An adjustment layer: what its effects made of everything below, mixed in by its opacity. */
+const MIX = /* glsl */ `
 uniform sampler2D tBackdrop;
+uniform sampler2D tImage;
 uniform float uOpacity;
-uniform vec2 uSize;
-${GRADE_GLSL}
 in vec2 vUv;
 out vec4 fragColor;
 void main() {
-  vec4 b = sharpenedAt(tBackdrop, vUv);
-  vec4 plain = texture(tBackdrop, vUv);
-  if (b.a <= 0.0) {
-    fragColor = plain;
-    return;
-  }
-  vec3 graded = gradeColor(b.rgb / b.a, vec2(vUv.x, 1.0 - vUv.y), uSize.x / uSize.y,
-                           ivec2(gl_FragCoord.xy));
-  fragColor = mix(plain, vec4(graded * b.a, b.a), uOpacity);
+  fragColor = mix(texture(tBackdrop, vUv), texture(tImage, vUv), uOpacity);
 }`;
 
 export interface LayerDraw {
@@ -220,6 +254,10 @@ export interface LayerDraw {
   adjustment?: boolean;
   /** Varies the grain from frame to frame (the frame's index on the timeline). */
   seed?: number;
+  /** Time since the clip started, in flicks: what its pack effects animate with. */
+  clipTime?: number;
+  /** A transition between two clips at timeline time `t` (timeline.ts `frameDraws`). */
+  transition?: { from: LayerDraw; to: LayerDraw; pair: CutPair; t: number };
 }
 
 function mappingUniforms(): Record<string, THREE.IUniform> {
@@ -237,6 +275,8 @@ function mappingUniforms(): Record<string, THREE.IUniform> {
     uOpacity: { value: 1 },
     uBox: { value: new THREE.Vector2(1, 1) },
     uCrop: { value: new THREE.Vector4() },
+    uProcessed: { value: 0 },
+    tProcessed: { value: null },
   };
 }
 
@@ -275,13 +315,18 @@ export class Compositor {
   });
   /** The layer whose matte is shown instead of the picture (null: the picture). */
   private matte: number | null = null;
-  private readonly adjust = new Pass(ADJUST, {
-    ...gradeUniforms(),
+  private readonly mix = new Pass(MIX, {
     tBackdrop: { value: null },
+    tImage: { value: null },
     uOpacity: { value: 1 },
-    uSize: { value: new THREE.Vector2(2, 2) },
   });
   private readonly grades = new GradeTextures();
+  /** Pack effects and builtin.color as a pass (S3.2). */
+  private readonly effects: EffectRuntime;
+  /** A clip as it sits in the frame, keyed and graded: what its pack effects read. */
+  private placed: THREE.WebGLRenderTarget | null = null;
+  /** A transition's two clips, each drawn whole as it sits in the frame. */
+  private sides: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null = null;
   /** Layers refused a target because of the memory ceiling, since the last reset. */
   refused = 0;
 
@@ -290,7 +335,29 @@ export class Compositor {
     private readonly budget: MemoryBudget,
     /** Prefix for this compositor's budget entries, when there is more than one. */
     private readonly name = "",
-  ) {}
+    /** Called once for each pack effect that cannot run (it is skipped), with the reason. */
+    onEffectError?: (key: string, message: string) => void,
+    /** Called when a pack effect's images have been decoded (S3.4): the picture may change. */
+    onEffectImages?: () => void,
+  ) {
+    this.effects = new EffectRuntime(renderer, budget, name, onEffectError, onEffectImages);
+    this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
+  }
+
+  /** Gives the compositor a pack effect clips name by `key`, or takes it away (null). */
+  setEffectItem(key: string, data: EffectItemData | null): void {
+    this.effects.setItem(key, data);
+  }
+
+  /** Resolves once every pack effect's images are decoded (export waits for it). */
+  effectsReady(): Promise<void> {
+    return this.effects.ready();
+  }
+
+  /** Effects that cannot run, and the time per frame of those that ran since the last call. */
+  effectStatus(): EffectStatus[] {
+    return this.effects.status();
+  }
 
   get texture(): THREE.Texture | null {
     return this.output?.texture ?? null;
@@ -304,6 +371,9 @@ export class Compositor {
     this.output = null;
     this.releaseSpare();
     this.releaseBlur();
+    this.releasePlaced();
+    this.releaseSides();
+    this.effects.releaseTargetsAll();
     if (
       this.budget.reserve(`${this.name}composite`, halfFloatTargetBytes(size.width, size.height))
     ) {
@@ -370,29 +440,125 @@ export class Compositor {
     const bottom = draws.find((d) => this.layers.has(d.layer));
     if (this.background.kind === "blur" && bottom) this.drawBlurredFill(bottom.layer);
     for (const draw of draws) {
-      if (draw.adjustment) {
-        this.drawAdjustment(draw);
-        continue;
-      }
-      const target = this.layers.get(draw.layer);
-      const t = draw.transform;
-      if (!target || t.opacity <= 0) continue;
-      const mode = blendIndex(t.blend);
-      const spare = mode === 0 ? null : this.spareTarget();
-      const pass = spare ? this.blended : this.normal;
-      this.setMapping(pass.uniforms, target, draw);
-      this.grades.apply(pass.uniforms, t.grade, t.lut, t.lutIntensity, draw.seed ?? 0);
-      (pass.uniforms["uMatte"] as THREE.IUniform).value = 0;
-      if (spare) {
-        (pass.uniforms["tBackdrop"] as THREE.IUniform).value = this.output.texture;
-        (pass.uniforms["uMode"] as THREE.IUniform).value = mode;
-        pass.run(r, spare);
-        this.spare = this.output;
-        this.output = spare;
-      } else {
-        pass.run(r, this.output);
-      }
+      if (draw.adjustment) this.drawAdjustment(draw);
+      else if (draw.transition) this.drawTransition(draw);
+      else this.drawLayer(draw);
     }
+  }
+
+  /** One clip over the composite so far, with its effects, mask, opacity and blend mode. */
+  private drawLayer(draw: LayerDraw): void {
+    const target = this.layers.get(draw.layer);
+    const t = draw.transform;
+    if (!target || !this.output || t.opacity <= 0) return;
+    const processed = this.runClipEffects(target, draw);
+    this.drawPicture(target, draw, processed, blendIndex(t.blend), true);
+  }
+
+  /**
+   * Draws a layer into the composite through the mapping pass: from its own picture, or (with
+   * `processed`) from a picture of the frame already made of it. `own` false draws `processed`
+   * as it is (no mask, full opacity): a transition's result.
+   */
+  private drawPicture(
+    target: THREE.WebGLRenderTarget,
+    draw: LayerDraw,
+    processed: THREE.Texture | null,
+    mode: number,
+    own: boolean,
+  ): void {
+    if (!this.output) return;
+    const spare = mode === 0 ? null : this.spareTarget();
+    const pass = spare ? this.blended : this.normal;
+    this.setMapping(pass.uniforms, target, draw);
+    bindColor(this.grades, pass.uniforms, draw.transform, draw.seed ?? 0);
+    (pass.uniforms["uMatte"] as THREE.IUniform).value = 0;
+    (pass.uniforms["uProcessed"] as THREE.IUniform).value = processed ? 1 : 0;
+    (pass.uniforms["tProcessed"] as THREE.IUniform).value = processed;
+    if (!own) {
+      (pass.uniforms["uMaskOn"] as THREE.IUniform).value = 0;
+      (pass.uniforms["uOpacity"] as THREE.IUniform).value = 1;
+    }
+    if (spare) {
+      (pass.uniforms["tBackdrop"] as THREE.IUniform).value = this.output.texture;
+      (pass.uniforms["uMode"] as THREE.IUniform).value = mode;
+      pass.run(this.renderer, spare);
+      this.spare = this.output;
+      this.output = spare;
+    } else {
+      pass.run(this.renderer, this.output);
+    }
+  }
+
+  /**
+   * A transition (see the top): both clips drawn whole into pictures of their own, the item over
+   * the two, the result over the composite. When the item cannot run (unknown, does not compile,
+   * no memory) the nearer clip is drawn as a plain cut.
+   */
+  private drawTransition(draw: LayerDraw): void {
+    const tr = draw.transition;
+    const target = this.layers.get(draw.layer);
+    if (!tr || !target) return;
+    const { width, height } = this.size;
+    const host = transitionHostValues(tr.pair, tr.pair.use, tr.t, width, height);
+    // A pinned transition, like an effect, runs only from a copy with the pinned hash (S3.5).
+    const program = usableProgram(tr.pair.use, this.effects.program(effectItemKey(tr.pair.use)));
+    const sides = program?.kind === "transition" ? this.sideTargets() : null;
+    const result =
+      program &&
+      sides &&
+      this.drawWhole(tr.from, sides[0]) &&
+      this.drawWhole(tr.to, sides[1]) &&
+      this.effects.runTransition(
+        { program, params: tr.pair.use.params, host },
+        sides[0].texture,
+        sides[1].texture,
+        this.size,
+      );
+    if (!result) {
+      this.drawLayer((host.progress ?? 0) < 0.5 ? tr.from : tr.to);
+      return;
+    }
+    const a = tr.from.transform.blend;
+    this.drawPicture(target, draw, result, a === tr.to.transform.blend ? blendIndex(a) : 0, false);
+  }
+
+  /** Draws one clip whole (effects, mask, opacity; no blend) into a cleared picture of the frame. */
+  private drawWhole(draw: LayerDraw, into: THREE.WebGLRenderTarget): boolean {
+    const r = this.renderer;
+    const target = this.layers.get(draw.layer);
+    const processed = target ? this.runClipEffects(target, draw) : null;
+    r.setRenderTarget(into);
+    r.setClearColor(new THREE.Color(0, 0, 0), 0);
+    r.clear(true, false, false);
+    if (!target || draw.transform.opacity <= 0) return true;
+    const u = this.normal.uniforms;
+    this.setMapping(u, target, draw);
+    bindColor(this.grades, u, draw.transform, draw.seed ?? 0);
+    (u["uMatte"] as THREE.IUniform).value = 0;
+    (u["uProcessed"] as THREE.IUniform).value = processed ? 1 : 0;
+    (u["tProcessed"] as THREE.IUniform).value = processed;
+    this.normal.run(r, into);
+    return true;
+  }
+
+  /** The two pictures a transition's clips are drawn into; null past the memory ceiling. */
+  private sideTargets(): [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null {
+    if (this.sides) return this.sides;
+    const { width, height } = this.size;
+    if (!this.budget.reserve(`${this.name}transition`, 2 * halfFloatTargetBytes(width, height))) {
+      this.refused++;
+      return null;
+    }
+    this.sides = [makeTarget(width, height), makeTarget(width, height)];
+    return this.sides;
+  }
+
+  private releaseSides(): void {
+    if (!this.sides) return;
+    for (const target of this.sides) target.dispose();
+    this.sides = null;
+    this.budget.release(`${this.name}transition`);
   }
 
   /** The matte view: `draw`'s alpha as grey on black (black when the layer is not drawn). */
@@ -406,6 +572,7 @@ export class Compositor {
     this.setMapping(u, target, draw);
     // The grade does not change alpha: it is left out.
     (u["uGradeOn"] as THREE.IUniform).value = 0;
+    (u["uProcessed"] as THREE.IUniform).value = 0;
     (u["uMatte"] as THREE.IUniform).value = 1;
     this.normal.run(r, this.output);
     (u["uMatte"] as THREE.IUniform).value = 0;
@@ -442,20 +609,100 @@ export class Compositor {
     }
   }
 
-  /** Grades the composite so far into the second target, and swaps. */
+  /** The pack effects of a draw that can run, in slot order (the user's order within a slot). */
+  private packSteps(draw: LayerDraw): EffectStep[] {
+    const t = draw.transform;
+    const steps: (EffectStep & { slot: EffectStep["program"]["slot"] })[] = [];
+    for (const use of t.effects ?? []) {
+      const program = usableProgram(use, this.effects.program(effectItemKey(use)));
+      if (!program) continue;
+      steps.push({
+        program,
+        slot: program.slot,
+        params: use.params,
+        host: hostValues(use, draw.clipTime ?? 0, this.size.width, this.size.height),
+      });
+    }
+    return bySlot(steps);
+  }
+
+  /**
+   * Runs a clip's pack effects: draws the clip as it sits in the frame (keyed and graded) into the
+   * `placed` picture and runs the effects over it. The result, or null when there are none (or no
+   * memory for them), in which case the clip is drawn as before.
+   */
+  private runClipEffects(target: THREE.WebGLRenderTarget, draw: LayerDraw): THREE.Texture | null {
+    if (!draw.transform.effects?.length) return null;
+    const steps = this.packSteps(draw);
+    if (steps.length === 0) return null;
+    const placed = this.placedTarget();
+    if (!placed) return null;
+    const r = this.renderer;
+    r.setRenderTarget(placed);
+    r.setClearColor(new THREE.Color(0, 0, 0), 0);
+    r.clear(true, false, false);
+    const u = this.normal.uniforms;
+    this.setMapping(u, target, draw);
+    bindColor(this.grades, u, draw.transform, draw.seed ?? 0);
+    // Only the key and the colour: the mask and the opacity come after the effects.
+    (u["uMaskOn"] as THREE.IUniform).value = 0;
+    (u["uOpacity"] as THREE.IUniform).value = 1;
+    (u["uMatte"] as THREE.IUniform).value = 0;
+    (u["uProcessed"] as THREE.IUniform).value = 0;
+    this.normal.run(r, placed);
+    return this.effects.run(steps, placed.texture, this.size);
+  }
+
+  /** The picture a clip is placed in for its effects; null past the memory ceiling. */
+  private placedTarget(): THREE.WebGLRenderTarget | null {
+    if (this.placed) return this.placed;
+    const { width, height } = this.size;
+    if (!this.budget.reserve(`${this.name}placed`, halfFloatTargetBytes(width, height))) {
+      this.refused++;
+      return null;
+    }
+    this.placed = makeTarget(width, height);
+    return this.placed;
+  }
+
+  private releasePlaced(): void {
+    this.placed?.dispose();
+    this.placed = null;
+    this.budget.release(`${this.name}placed`);
+  }
+
+  /**
+   * An adjustment layer: builtin.color and its pack effects run over the composite so far, and
+   * the result is mixed in by its opacity into the second target, and the two swap.
+   */
   private drawAdjustment(draw: LayerDraw): void {
     const t = draw.transform;
     const output = this.output;
     if (!output || t.opacity <= 0) return;
-    const u = this.adjust.uniforms;
-    this.grades.apply(u, t.grade, t.lut, t.lutIntensity, draw.seed ?? 0);
-    if ((u["uGradeOn"] as THREE.IUniform).value === 0) return;
+    const steps: EffectStep[] = [];
+    const color = this.effects.program(BUILTIN_COLOR_KEY);
+    if (color && colorIsOn(this.grades, t))
+      steps.push({
+        program: color,
+        params: {},
+        host: { frame: 0, time: 0, width: this.size.width, height: this.size.height, seed: 0 },
+        bind: (u) => bindColor(this.grades, u, t, draw.seed ?? 0),
+      });
+    // builtin.color leads the adjust slot; the pack effects follow in slot order.
+    const ordered = bySlot([
+      ...steps.map((step) => ({ ...step, slot: step.program.slot })),
+      ...this.packSteps(draw).map((step) => ({ ...step, slot: step.program.slot })),
+    ]);
+    if (ordered.length === 0) return;
+    const result = this.effects.run(ordered, output.texture, this.size);
+    if (!result) return;
     const spare = this.spareTarget();
     if (!spare) return;
+    const u = this.mix.uniforms;
     (u["tBackdrop"] as THREE.IUniform).value = output.texture;
+    (u["tImage"] as THREE.IUniform).value = result;
     (u["uOpacity"] as THREE.IUniform).value = t.opacity;
-    (u["uSize"]?.value as THREE.Vector2).set(this.size.width, this.size.height);
-    this.adjust.run(this.renderer, spare);
+    this.mix.run(this.renderer, spare);
     this.spare = output;
     this.output = spare;
   }
@@ -571,6 +818,10 @@ export class Compositor {
     this.budget.release(`${this.name}composite`);
     this.releaseSpare();
     this.releaseBlur();
+    this.releasePlaced();
+    this.releaseSides();
+    this.effects.dispose();
+    this.grades.dispose();
     for (const pass of [
       this.normal,
       this.blended,
@@ -578,7 +829,7 @@ export class Compositor {
       this.blur,
       this.copy,
       this.pick,
-      this.adjust,
+      this.mix,
     ])
       pass.dispose();
   }

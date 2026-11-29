@@ -1,0 +1,28 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "builtin.effects",
+  "version": "1.0.0",
+  "name": "Renderly effects",
+  "description": "The effects that ship with Renderly: glitches, film textures, looks, light and time.",
+  "author": { "name": "Renderly contributors" },
+  "license": "Apache-2.0",
+  "requires": { "renderly": ">=1.0", "inputs": [] },
+  "items": [
+    { "type": "effect", "path": "effects/rgb-glitch/effect.json" },
+    { "type": "effect", "path": "effects/fps-lag/effect.json" },
+    { "type": "effect", "path": "effects/film-grain/effect.json" },
+    { "type": "effect", "path": "effects/light-leaks/effect.json" },
+    { "type": "effect", "path": "effects/dust-scratches/effect.json" },
+    { "type": "effect", "path": "effects/vhs-tape/effect.json" },
+    { "type": "effect", "path": "effects/vignette/effect.json" },
+    { "type": "effect", "path": "effects/cinema-bars/effect.json" },
+    { "type": "effect", "path": "effects/grades/warm-film.json" },
+    { "type": "effect", "path": "effects/grades/teal-orange.json" },
+    { "type": "effect", "path": "effects/grades/faded-vintage.json" },
+    { "type": "effect", "path": "effects/grades/noir.json" },
+    { "type": "effect", "path": "effects/grades/cyberpunk.json" },
+    { "type": "effect", "path": "effects/colour-isolation/effect.json" },
+    { "type": "effect", "path": "effects/lens-flare/effect.json" }
+  ]
+}

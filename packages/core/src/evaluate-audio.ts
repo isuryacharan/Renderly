@@ -11,8 +11,9 @@
 import type { ChannelMap, FadeCurve } from "./components";
 import { stableHash } from "./evaluate";
 import type { Key } from "./keyframes";
-import type { Clip, Project, Track } from "./schema";
+import type { Clip, Project, Sequence, Track } from "./schema";
 import { clipEnd, clipTiming, sequenceDuration } from "./timeline";
+import { trackTransitions } from "./transitions";
 import type { ClipTiming } from "./timemap";
 
 export interface AudioVoice {
@@ -131,8 +132,39 @@ export function evaluateAudio(
       });
     }
   }
+  crossfadeTransitions(sequence, voices);
   voices.sort((a, b) => a.start - b.start || a.track - b.track);
   return { sequence: sequence.id, tracks, voices, duration: sequenceDuration(sequence) };
+}
+
+/**
+ * Overlap transitions crossfade the two clips' sounds (S3.3), with equal power over the window: the
+ * outgoing clip fades out over its last `d`, and the incoming clip's sound starts `d` before its
+ * start, read from its head handle, fading in. An incoming clip without the handle (or at another
+ * speed) fades in from its start over `d` instead. The crossfade takes the place of the clips' own
+ * fades at that cut. At-cut transitions leave the sound as it is: it cuts at the cut.
+ */
+function crossfadeTransitions(sequence: Sequence, voices: AudioVoice[]): void {
+  for (const track of sequence.tracks) {
+    for (const window of trackTransitions(sequence, track)) {
+      if (window.end !== window.at) continue; // at the cut: no crossfade
+      const a = voices.find((v) => v.clip === window.from);
+      const b = voices.find((v) => v.clip === window.to);
+      const d = window.at - window.start;
+      if (a) {
+        a.fadeOut = d;
+        a.fadeOutCurve = "equalPower";
+      }
+      if (!b) continue;
+      const clip = track.clips.find((c) => c.id === b.clip);
+      if (clip && !b.timing && clip.speed === 1 && b.in >= d) {
+        b.start -= d;
+        b.in -= d;
+      }
+      b.fadeIn = d;
+      b.fadeInCurve = "equalPower";
+    }
+  }
 }
 
 /** Changes exactly when what the mix plays changes (not the names of tracks). */

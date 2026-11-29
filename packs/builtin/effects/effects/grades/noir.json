@@ -1,0 +1,25 @@
+{
+  "id": "noir",
+  "name": "Noir",
+  "description": "Black and white with deep shadows and bright highlights.",
+  "category": "looks",
+  "tags": ["look", "grade", "black-and-white", "mono", "noir", "contrast"],
+  "slot": "grade",
+  "shader": "glsl300es",
+  "params": [
+    {
+      "key": "intensity",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 1
+    }
+  ],
+  "passes": [
+    {
+      "frag": "noir.frag",
+      "inputs": ["source"],
+      "target": "out"
+    }
+  ]
+}

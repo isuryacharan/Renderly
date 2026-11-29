@@ -1,0 +1,25 @@
+{
+  "id": "cyberpunk",
+  "name": "Cyberpunk",
+  "description": "Cyan shadows, magenta highlights and strong colour.",
+  "category": "looks",
+  "tags": ["look", "grade", "neon", "cyan", "magenta", "night"],
+  "slot": "grade",
+  "shader": "glsl300es",
+  "params": [
+    {
+      "key": "intensity",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 1
+    }
+  ],
+  "passes": [
+    {
+      "frag": "cyberpunk.frag",
+      "inputs": ["source"],
+      "target": "out"
+    }
+  ]
+}

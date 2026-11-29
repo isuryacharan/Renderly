@@ -18,13 +18,25 @@ import {
   compare,
   referenceComposite,
   renderGolden,
+  renderGoldenFrames,
   runTransformAt,
   testPattern,
   toTransform,
+  type EffectItemData,
   type Image,
   type LutData,
+  type ReferenceEffect,
   type ReferenceLayer,
 } from "@renderly/engine";
+import {
+  determinismCases,
+  effectCases,
+  loadPacks,
+  referenceEffect,
+  type EffectPacks,
+} from "./golden-effects";
+import { loadTransitions, transitionCases, transitionChecks } from "./golden-transitions";
+import { builtinCases, builtinDeterminism, builtinReference, loadBuiltin } from "./golden-builtin";
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -504,6 +516,19 @@ function png(rgba: Uint8ClampedArray): string {
   return canvas.toDataURL("image/png");
 }
 
+/** Pack effects (S3.2), loaded before the page says it is ready, and the app's own (S3.4). */
+let packs: EffectPacks | null = null;
+/** builtin.transitions (S3.3). */
+let transitions: EffectItemData[] = [];
+let builtin: EffectItemData[] = [];
+let effect: ReferenceEffect | undefined;
+/** Effects the compositor reported it cannot run, by key: the readable message. */
+const effectErrors: Record<string, string> = {};
+const gpuOptions = () => ({
+  effects: [...(packs?.items ?? []), ...transitions, ...builtin],
+  onEffectError: (key: string, message: string) => (effectErrors[key] = message),
+});
+
 function run(name: string, tolerance: number, images = false) {
   const test = CASES[name];
   if (!test) throw new Error(`No case ${name}`);
@@ -513,8 +538,9 @@ function run(name: string, tolerance: number, images = false) {
     HEIGHT,
     test.layers,
     test.background,
+    gpuOptions(),
   );
-  const reference = referenceComposite(WIDTH, HEIGHT, test.layers, test.background);
+  const reference = referenceComposite(WIDTH, HEIGHT, test.layers, test.background, effect);
   const difference = compare(gpu, reference, tolerance);
   const result: Record<string, unknown> = { name, ...difference };
   if (images) {
@@ -541,7 +567,83 @@ function run(name: string, tolerance: number, images = false) {
   return result;
 }
 
-Object.assign(window, {
-  golden: { cases: () => Object.keys(CASES), run },
-  pageReadyAt: performance.now(),
-});
+const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) =>
+  a !== undefined && b !== undefined && a.length === b.length && a.every((v, i) => v === b[i]);
+
+/**
+ * The determinism check (AGENTS rule 4) for every built-in item and both packs: frame N rendered
+ * cold equals frame N after rendering frames 0 to N in turn, byte for byte. Also says whether the
+ * frames differ from each other (the item animates) and from the clip without effects.
+ */
+function determinism(frames = 12) {
+  if (!packs) throw new Error("packs are not loaded");
+  const results = [];
+  const cases = { ...determinismCases(packs, base, overlay), ...builtinDeterminism(builtin, base) };
+  for (const [name, at] of Object.entries(cases)) {
+    const canvas = () => document.createElement("canvas");
+    const cold = renderGolden(canvas(), WIDTH, HEIGHT, at(frames), undefined, gpuOptions());
+    const played = renderGoldenFrames(
+      canvas(),
+      WIDTH,
+      HEIGHT,
+      Array.from({ length: frames + 1 }, (_, n) => at(n)),
+      undefined,
+      gpuOptions(),
+    );
+    const plain = renderGolden(
+      canvas(),
+      WIDTH,
+      HEIGHT,
+      // Without its effects and its colour (builtin.color).
+      at(frames).map((l) => ({
+        ...l,
+        transform: { ...l.transform, effects: [], grade: NO_GRADE_VALUES, lut: "" },
+      })),
+    );
+    results.push({
+      name,
+      identical: same(cold, played[frames]),
+      animates: !same(played[0], played[frames]),
+      changesPicture: !same(cold, plain),
+    });
+  }
+  return results;
+}
+
+void Promise.all([loadPacks(), loadTransitions(), loadBuiltin()]).then(
+  ([loaded, builtinTransitions, own]) => {
+    packs = loaded;
+    transitions = builtinTransitions;
+    builtin = own;
+    Object.assign(CASES, transitionCases(base, negative, letterboxed(0.6)));
+    const packEffect = referenceEffect(loaded);
+    effect = (use, picture, clipTime) =>
+      builtinReference(own, use, picture) ?? packEffect(use, picture, clipTime);
+    Object.assign(CASES, effectCases(loaded, base, overlay, negative));
+    Object.assign(CASES, builtinCases(own, base, overlay));
+    Object.assign(window, {
+      golden: {
+        cases: () => Object.keys(CASES),
+        run,
+        determinism,
+        transitions: () =>
+          transitionChecks(
+            transitions,
+            base,
+            negative,
+            letterboxed(0.6),
+            WIDTH,
+            HEIGHT,
+            gpuOptions(),
+          ),
+        effectErrors: () => ({ ...effectErrors }),
+        keys: () => ({ broken: `${loaded.broken.pack}/${loaded.broken.item.id}@1.0.0` }),
+      },
+      pageReadyAt: performance.now(),
+    });
+  },
+  (error: unknown) => {
+    document.getElementById("results")?.append(String(error));
+    Object.assign(window, { goldenError: String(error), pageReadyAt: performance.now() });
+  },
+);

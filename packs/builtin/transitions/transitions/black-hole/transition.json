@@ -1,0 +1,14 @@
+{
+  "id": "black-hole",
+  "name": "Black Hole",
+  "description": "A black hole forms in front of the outgoing clip, bends it around an Einstein ring, swallows it and releases the incoming clip.",
+  "category": "cinematic",
+  "tags": ["space", "lens", "warp"],
+  "shader": "glsl300es",
+  "defaultDuration": 2,
+  "overlap": true,
+  "easing": "linear",
+  "params": [{ "key": "size", "type": "range", "min": 0.2, "max": 2, "default": 1 }],
+  "bloom": "progress > 0 ? (progress < 1 ? pow(sin(progress * PI), 2) * 0.3 : 0) : 0",
+  "passes": [{ "frag": "black-hole.frag", "inputs": ["from", "to"], "target": "out" }]
+}

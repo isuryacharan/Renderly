@@ -21,6 +21,13 @@
 // S2.10: the command palette (find, run, a disabled action refused), the keymap editor (a clash
 // keeps Save off, a browser key is refused, a rebinding survives a reload, presets, Reset all),
 // the shortcuts list follows the keymap (and prints), layout presets and a saved layout.
+// S3.5: a project folder copied to a clean profile opens and renders the same frame offline; a newer
+// pack version installed changes no clip until "update this clip" (one undo step); a pack missing
+// everywhere is passed through with its values kept, and comes back once installed.
+// S3.4: the effects library (hovering 50 items makes no revision and no undo step and never
+// reaches export; apply by click, "+" and a drop on a clip or an effect track; favourites,
+// recents, search, thumbnails) and a generated control for every parameter type (each edit lands
+// as a command and changes the picture; colours keyframed).
 // The media lab makes the test files (see media-e2e.mjs).
 //
 //   pnpm test:timeline                    installed Edge
@@ -889,6 +896,976 @@ const scenarios = {
       `reopened, the LUT and grade show the same: ${graded} → ${reopened}`,
     );
     return `grey ${grey}, inverted ${inverted}; below the adjustment layer ${corner}, above it ${middle}`;
+  },
+
+  async "pack effects: add from the inspector, parameters and keys, preview equals export, a broken shader is skipped"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Effects");
+    const VHS = "example.retro-vhs/retro-vhs@1.0.0";
+    await until(page, (key) => window.renderlyEffects?.get(key) !== undefined, VHS);
+    const ids = await page.evaluate(() => ({
+      bottom: window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+      upper: window.renderlyTimeline.sequence.tracks[1].clips[0].id,
+    }));
+    const effects = (clip) =>
+      page.evaluate(
+        (clip) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === clip)
+            ?.components.filter((c) => c.type === "effect") ?? [],
+        clip,
+      );
+    // Frames stay in the page (a full frame is millions of bytes): `frame` names one.
+    let frames = 0;
+    /** The preview's composite at `t` (after the engine has the project), kept in the page. */
+    const frame = (t, exported = false) =>
+      page.evaluate(
+        async ({ t, name, exported }) => {
+          await window.renderlyViewer.settled();
+          window.effectFrames ??= {};
+          window.effectFrames[name] = exported
+            ? await window.renderlyExports.exportPixels(t)
+            : await window.renderlyViewer.preview.readFrame(t);
+          return name;
+        },
+        { t, name: `frame ${frames++}`, exported },
+      );
+    /** Mean and largest difference of two kept frames, in 8-bit steps (sizes must match). */
+    const difference = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const x = window.effectFrames[a];
+          const y = window.effectFrames[b];
+          if (x.length !== y.length)
+            return { mean: Infinity, max: Infinity, sizes: [x.length, y.length] };
+          let sum = 0;
+          let max = 0;
+          for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            sum += d;
+            max = Math.max(max, d);
+          }
+          return { mean: sum / x.length, max };
+        },
+        { a, b },
+      );
+    const T = 0.5 * SECOND;
+    const plain = await frame(T);
+
+    // Add Retro VHS to the bottom clip from the inspector: stored with its pack pinned.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
+      ids.bottom,
+    );
+    await page.selectOption("#inspector-effect-add", VHS);
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.some((c) => c.type === "effect");
+      },
+      ids.bottom,
+    );
+    const [vhs] = await effects(ids.bottom);
+    check(vhs.pack === "example.retro-vhs" && vhs.item === "retro-vhs", JSON.stringify(vhs));
+    const pinned = await page.evaluate(() =>
+      window.renderlyTimeline["project"].packs.find((p) => p.id === "example.retro-vhs"),
+    );
+    check(/^sha256-/.test(pinned?.hash ?? ""), `the pack is pinned: ${JSON.stringify(pinned)}`);
+    const withEffect = await frame(T);
+    const changed = await difference(plain, withEffect);
+    check(changed.mean > 1, `the effect changes the picture (mean ${changed.mean.toFixed(2)})`);
+
+    // Preview equals export: the export path composites the same frame, byte for byte.
+    const parity = await difference(await frame(T, true), withEffect);
+    check(parity.max === 0, `preview and export agree: ${JSON.stringify(parity)}`);
+
+    // A parameter from its property row; then keyed: intensity 0 at 0 s, 100% at 1 s.
+    const intensity = page.locator('.inspector__effect input[aria-label="Intensity value"]');
+    await intensity.fill("0");
+    await intensity.press("Enter");
+    check((await effects(ids.bottom))[0].params.intensity === 0, "intensity 0 is stored");
+    const none = await frame(T);
+    check((await difference(none, withEffect)).mean > 0.3, "intensity changes the picture");
+    await page.locator('.inspector__effect button[aria-label="Add a Intensity keyframe"]').click();
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.find((c) => c.type === "effect")?.keys?.intensity?.length === 1;
+      },
+      ids.bottom,
+    );
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ playhead: t }),
+      SECOND,
+    );
+    await until(page, (t) => window.renderlyTimeline["options"].view.get().playhead === t, SECOND);
+    await intensity.fill("1");
+    await intensity.press("Enter");
+    const keyed = (await effects(ids.bottom))[0];
+    check(
+      JSON.stringify(keyed.keys?.intensity?.map((k) => [k.t, k.v])) ===
+        JSON.stringify([
+          [0, 0],
+          [SECOND, 1],
+        ]),
+      `two keys: ${JSON.stringify(keyed.keys)}`,
+    );
+    const atStart = await frame(0);
+    const atEnd = await frame(SECOND);
+    check((await difference(atEnd, atStart)).mean > 0.5, "the keyed intensity animates the effect");
+    // Turned off, the clip is drawn exactly as without the effect.
+    await page.click('.inspector__effect button[aria-label="Turn off"]');
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.find((c) => c.type === "effect")?.enabled === false;
+      },
+      ids.bottom,
+    );
+    const off = await difference(await frame(T), plain);
+    check(off.max === 0, `turned off, the picture is as without it (max ${off.max})`);
+    await page.click('.inspector__effect button[aria-label="Turn on"]');
+
+    // The time per frame is measured while it plays (GPU timer, or CPU time without one).
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    await until(page, (key) => typeof window.renderlyEffects.statusOf(key)?.ms === "number", VHS, {
+      timeout: 15_000,
+    });
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    const ms = await page.evaluate((key) => window.renderlyEffects.statusOf(key).ms, VHS);
+
+    // A pack whose shader does not compile: skipped (the clip draws as before), the reason with
+    // the author's file and line shown once, and no engine error.
+    const problems = await page.evaluate(() =>
+      window.renderlyEffects.add({
+        "pack.json": JSON.stringify({
+          format: "renderly-pack",
+          formatVersion: 1,
+          id: "test.broken",
+          version: "1.0.0",
+          name: "Broken",
+          author: { name: "Tests" },
+          license: "MIT",
+          items: [{ type: "effect", path: "fx/effect.json" }],
+        }),
+        "fx/effect.json": JSON.stringify({
+          id: "broken",
+          name: "Broken shader",
+          shader: "glsl300es",
+          passes: [{ frag: "broken.frag", inputs: ["source"], target: "out" }],
+        }),
+        "fx/broken.frag":
+          "void main() {\n  vec4 c = texture(u_source, v_uv);\n  o_color = c * notDeclared;\n}\n",
+      }),
+    );
+    check(
+      problems.length === 0,
+      `the broken pack validates (it compiles only at run time): ${problems}`,
+    );
+    await page.evaluate(
+      (id) =>
+        window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 2 * 705_600_000 }),
+      ids.upper,
+    );
+    const upperBefore = await frame(2 * SECOND);
+    // Every toast that says why, as it appears (toasts go away by themselves).
+    await page.evaluate(() => {
+      const seen = new Set();
+      window.brokenToasts = 0;
+      new MutationObserver(() => {
+        for (const toast of document.querySelectorAll(".r-toast"))
+          if (!seen.has(toast) && /broken\.frag/.test(toast.textContent ?? "")) {
+            seen.add(toast);
+            window.brokenToasts++;
+          }
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+    await page.selectOption("#inspector-effect-add", "test.broken/broken@1.0.0");
+    await until(page, () =>
+      [...document.querySelectorAll(".r-toast")].some((t) =>
+        /broken\.frag line 3/.test(t.textContent ?? ""),
+      ),
+    );
+    const message = await page.evaluate(
+      () => window.renderlyEffects.statusOf("test.broken/broken@1.0.0")?.error ?? "",
+    );
+    check(/fx\/broken\.frag line 3: .*notDeclared/.test(message), `the reason: ${message}`);
+    await until(page, () => document.querySelector(".inspector__effect .r-badge--danger") !== null);
+    const upperAfter = await frame(2 * SECOND);
+    check(
+      (await difference(upperAfter, upperBefore)).max === 0,
+      "the clip draws without the broken effect",
+    );
+    // Another edit does not show the message again.
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    await page.waitForTimeout(300);
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    const toasts = await page.evaluate(() => window.brokenToasts);
+    check(toasts === 1, `the reason shows once (${toasts})`);
+    const engineErrors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
+
+    await page.evaluate(
+      (id) =>
+        window.renderlyTimeline["options"].view.set({
+          selection: [id],
+          playhead: 0.5 * 705_600_000,
+        }),
+      ids.bottom,
+    );
+    await page.locator('section[aria-label="Effects"]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/effects-inspector-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "test-results/effects-inspector-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    return `effect mean change ${changed.mean.toFixed(1)}, export max difference ${parity?.max}, ${ms} ms per frame`;
+  },
+
+  async "transitions: pick one in the inspector, exact ends, preview equals export, drag the badge, apply to all"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Transitions");
+    const FADE = "builtin.transitions/crossfade@1.0.0";
+    const DIP = "builtin.transitions/dip@1.0.0";
+    await until(page, (key) => window.renderlyTransitions?.get(key) !== undefined, FADE);
+    // Only the bottom track: A (p1) from 0 to 4 s, then B (p2) from 4 to 8 s.
+    const ids = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const upper = t.sequence.tracks[1].clips[0].id;
+      t["options"].store.dispatch({ type: "clip.delete", payload: { clips: [upper] } });
+      const [a, b] = t.sequence.tracks[0].clips;
+      return { a: a.id, b: b.id };
+    });
+    const transitionOf = (clip) =>
+      page.evaluate(
+        (clip) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === clip)
+            ?.components.find((c) => c.type === "transitionOut") ?? null,
+        clip,
+      );
+    let frames = 0;
+    const frame = (t, exported = false) =>
+      page.evaluate(
+        async ({ t, name, exported }) => {
+          await window.renderlyViewer.settled();
+          window.transitionFrames ??= {};
+          window.transitionFrames[name] = exported
+            ? await window.renderlyExports.exportPixels(t)
+            : await window.renderlyViewer.preview.readFrame(t);
+          return name;
+        },
+        { t, name: `frame ${frames++}`, exported },
+      );
+    const difference = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const x = window.transitionFrames[a];
+          const y = window.transitionFrames[b];
+          if (x.length !== y.length) return { mean: Infinity, max: Infinity };
+          let sum = 0;
+          let max = 0;
+          for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            sum += d;
+            max = Math.max(max, d);
+          }
+          return { mean: sum / x.length, max };
+        },
+        { a, b },
+      );
+    /** Mean of the red, green and blue values of a kept frame. */
+    const brightness = (a) =>
+      page.evaluate((a) => {
+        const x = window.transitionFrames[a];
+        let sum = 0;
+        for (let i = 0; i < x.length; i += 4) sum += x[i] + x[i + 1] + x[i + 2];
+        return sum / ((x.length / 4) * 3);
+      }, a);
+    const S = SECOND;
+    const plain = {
+      start: await frame(3 * S),
+      middle: await frame(3.5 * S),
+      after: await frame(4 * S),
+    };
+
+    // Pick the crossfade for the cut after A in the inspector: an overlap of its default 1 s.
+    await page.evaluate(
+      (id) =>
+        window.renderlyTimeline["options"].view.set({
+          selection: [id],
+          playhead: 3.5 * 705_600_000,
+        }),
+      ids.a,
+    );
+    await page.selectOption("#inspector-transition", FADE);
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.some((c) => c.type === "transitionOut");
+      },
+      ids.a,
+    );
+    const fade = await transitionOf(ids.a);
+    check(
+      fade.pack === "builtin.transitions" &&
+        fade.item === "crossfade" &&
+        fade.overlap &&
+        fade.duration === S,
+      `stored: ${JSON.stringify(fade)}`,
+    );
+    const packs = await page.evaluate(() => window.renderlyTimeline["project"].packs.length);
+    check(packs === 0, "the app's own pack is not pinned");
+
+    // Progress 0 is exactly the outgoing clip, the middle a mix, and after the cut the incoming one.
+    const start = await difference(await frame(3 * S), plain.start);
+    check(start.max <= 1, `at the window's start the picture is A's (max ${start.max})`);
+    const middle = await frame(3.5 * S);
+    const mixed = await difference(middle, plain.middle);
+    check(mixed.mean > 1, `in the middle it is a mix (mean ${mixed.mean.toFixed(2)} from A alone)`);
+    // Half way it is half way between the two pictures.
+    const toB = await difference(middle, plain.after);
+    const apart = await difference(plain.middle, plain.after);
+    check(
+      Math.abs(toB.mean - apart.mean / 2) < 0.15 * apart.mean,
+      `half way between A and B (${toB.mean.toFixed(2)} from B, ${apart.mean.toFixed(2)} apart)`,
+    );
+    const after = await difference(await frame(4 * S), plain.after);
+    check(after.max <= 1, `at the cut the picture is B's (max ${after.max})`);
+    // Preview equals export.
+    const parity = await difference(await frame(3.5 * S, true), middle);
+    check(parity.max === 0, `preview and export agree mid-transition: ${JSON.stringify(parity)}`);
+
+    // The length from its property row (seconds), snapped to frames.
+    const length = page
+      .getByRole("region", { name: "Transition" })
+      .getByRole("textbox", { name: "Duration value" });
+    await length.fill("0.5");
+    await length.press("Enter");
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.find((c) => c.type === "transitionOut")?.duration === 352_800_000;
+      },
+      ids.a,
+    );
+
+    // Drag the badge's start edge 40 px to the left: one undo step, a longer transition.
+    const box = await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      const clip = t.clipBox(t.sequence.tracks[0].clips[0].id);
+      return { x: t.pageX(3.5 * S), y: clip.y + clip.height / 2, perPixel: t["viewport"].zoom };
+    }, S);
+    const undoBefore = await page.evaluate(
+      () => window.renderlyTimeline["options"].store.undoLabels.length,
+    );
+    await drag(page, box.x + 2, box.y, box.x - 38, box.y);
+    const longer = await transitionOf(ids.a);
+    const expected = 0.5 * S + 40 * box.perPixel;
+    check(
+      Math.abs(longer.duration - expected) <= 2 * box.perPixel + S / 30,
+      `dragged to ${(longer.duration / S).toFixed(3)} s (about ${(expected / S).toFixed(3)} s)`,
+    );
+    const undoAfter = await page.evaluate(
+      () => window.renderlyTimeline["options"].store.undoLabels.length,
+    );
+    check(undoAfter === undoBefore + 1, `the drag is one undo step (${undoAfter - undoBefore})`);
+    // The viewer at rest in the middle of the transition (the frame reads above left the
+    // engine's layers elsewhere).
+    await page.evaluate(async (S) => {
+      window.renderlyTimeline["options"].view.set({ playhead: 3.6 * S });
+      await window.renderlyViewer.settled();
+    }, S);
+    await until(page, () => !window.renderlyViewer.preview.readPlayhead().playing);
+    await page.waitForTimeout(500);
+    await page.locator('section[aria-label="Transition"]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/transitions-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "test-results/transitions-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+
+    // Dip to black at the cut: the frame on the cut is the colour.
+    await page.selectOption("#inspector-transition", DIP);
+    await page.selectOption("#inspector-transition-placement", "cut");
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        const t = clip?.components.find((c) => c.type === "transitionOut");
+        return t?.item === "dip" && t.overlap === false;
+      },
+      ids.a,
+    );
+    const dip = await transitionOf(ids.a);
+    check(dip.duration === longer.duration, "choosing another transition keeps the length");
+    const black = await brightness(await frame(4 * S));
+    check(black < 2, `the frame on the cut is black (mean ${black.toFixed(2)})`);
+
+    // Apply to all: a third clip makes a second cut; one step puts the dip on both, one undo
+    // takes it off both.
+    await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 8 * S, t.sequence.tracks[0].id);
+    }, S);
+    await until(page, () => window.renderlyTimeline.sequence.tracks[0].clips.length === 3);
+    const before = await page.evaluate(() =>
+      JSON.stringify(window.renderlyTimeline.sequence.tracks[0]),
+    );
+    // With A selected, its transition is the one applied.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id] }),
+      ids.a,
+    );
+    await page.getByRole("button", { name: "Apply to all cuts" }).click();
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.some((c) => c.type === "transitionOut");
+      },
+      ids.b,
+    );
+    const onB = await transitionOf(ids.b);
+    check(onB.item === "dip" && onB.overlap === false, `B has the dip: ${JSON.stringify(onB)}`);
+    const label = await page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels[0]);
+    check(label === "Apply dip to all cuts", `one undo step: ${label}`);
+    await page.evaluate(() => window.renderlyActions.run("edit.undo"));
+    const undone = await page.evaluate(() =>
+      JSON.stringify(window.renderlyTimeline.sequence.tracks[0]),
+    );
+    check(undone === before, "one undo takes it off every cut");
+
+    // Playing through both cuts raises no engine error.
+    await page.evaluate(
+      (S) => window.renderlyTimeline["options"].view.set({ playhead: 2.5 * S }),
+      S,
+    );
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    await until(page, (S) => window.renderlyTimeline["options"].view.get().playhead > 5 * S, S, {
+      timeout: 15_000,
+    });
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    const engineErrors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
+    return `ends max ${start.max}/${after.max}, middle mean ${mixed.mean.toFixed(1)}, export max ${parity.max}, dip on the cut ${black.toFixed(1)}`;
+  },
+  async "effects library: hover preview makes no revision, apply by click, + and drop, favourites, recents, search, thumbnails"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Library");
+    const ids = await page.evaluate(() => ({
+      bottom: window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+      upper: window.renderlyTimeline.sequence.tracks[1].clips[0].id,
+    }));
+    const store = () =>
+      page.evaluate(() => {
+        const s = window.renderlyTimeline["options"].store;
+        return {
+          revision: s.project.revision,
+          undo: s.undoLabels,
+          effects: s.project.sequences[0].tracks
+            .flatMap((t) => t.clips)
+            .flatMap((c) =>
+              c.components.filter((x) => x.type === "effect").map((e) => ({ clip: c.id, ...e })),
+            ),
+          committed: JSON.stringify(s.committed ?? s.project),
+        };
+      });
+    let frames = 0;
+    const frame = (t, exported = false) =>
+      page.evaluate(
+        async ({ t, name, exported }) => {
+          await window.renderlyViewer.settled();
+          window.libraryFrames ??= {};
+          window.libraryFrames[name] = exported
+            ? await window.renderlyExports.exportPixels(t)
+            : await window.renderlyViewer.preview.readFrame(t);
+          return name;
+        },
+        { t, name: `frame ${frames++}`, exported },
+      );
+    const difference = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const x = window.libraryFrames[a];
+          const y = window.libraryFrames[b];
+          if (x.length !== y.length) return { mean: Infinity, max: Infinity };
+          let sum = 0;
+          let max = 0;
+          for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            sum += d;
+            max = Math.max(max, d);
+          }
+          return { mean: sum / x.length, max };
+        },
+        { a, b },
+      );
+
+    // The Effects tab lists the app's own effects, by category, with thumbnails as they show.
+    await page.getByRole("tab", { name: "Effects" }).click();
+    const tiles = page.locator(".r-library__item");
+    await until(page, () => document.querySelectorAll(".r-library__item").length >= 16);
+    const count = await tiles.count();
+    const headings = await page.locator(".r-library__heading").allTextContents();
+    check(headings.length >= 5, `categories: ${headings.join(", ")}`);
+    await until(page, () => document.querySelectorAll(".r-library__thumb img").length >= 4, null, {
+      timeout: 30_000,
+    });
+
+    // Hover preview: the selected clip shows the item; no command, no undo step, nothing saved.
+    const T = 0.5 * SECOND;
+    await page.evaluate(
+      ({ id, t }) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: t }),
+      { id: ids.bottom, t: T },
+    );
+    const plain = await frame(T);
+    const before = await store();
+    const noir = page.locator('.r-library__item[data-key="builtin.effects/noir@1.0.0"]');
+    await noir.scrollIntoViewIfNeeded();
+    await noir.hover();
+    await until(page, () => window.renderlyViewer.previewing?.key === "builtin.effects/noir@1.0.0");
+    const hovered = await frame(T);
+    const shown = await difference(plain, hovered);
+    check(shown.mean > 2, `hovering Noir shows it on the clip (mean ${shown.mean.toFixed(1)})`);
+    // The export path never sees the hover: it renders the project as it is.
+    const exported = await frame(T, true);
+    const exportDiff = await difference(exported, plain);
+    check(exportDiff.max === 0, `export ignores the hover preview (max ${exportDiff.max})`);
+    // Through 50 items: the pointer moves over each tile in turn (around the list as needed).
+    let hovers = 0;
+    for (let i = 0; hovers < 50; i++) {
+      const tile = tiles.nth(i % count);
+      await tile.scrollIntoViewIfNeeded();
+      await tile.hover();
+      hovers++;
+    }
+    const lastKey = await tiles.nth((hovers - 1) % count).getAttribute("data-key");
+    await until(page, (key) => window.renderlyViewer.previewing?.key === key, lastKey);
+    // Leaving the panel puts the picture back.
+    await page.mouse.move(5, 5);
+    await until(page, () => window.renderlyViewer.previewing === null);
+    const after = await store();
+    check(
+      after.revision === before.revision,
+      `${hovers} hovers, revision ${before.revision} → ${after.revision}`,
+    );
+    check(
+      JSON.stringify(after.undo) === JSON.stringify(before.undo),
+      `the undo stack is unchanged (${after.undo.length} steps)`,
+    );
+    check(after.effects.length === 0, "no effect reached the project");
+    check(after.committed === before.committed, "the saved project is unchanged");
+    const back = await difference(await frame(T), plain);
+    check(back.max === 0, `leaving restores the picture (max ${back.max})`);
+
+    // A click applies the item to the selected clip: one command, one undo step, recently used.
+    await noir.click();
+    await until(page, () => window.renderlyTimeline["options"].store.project.revision > 0);
+    let now = await store();
+    check(
+      now.effects.length === 1 &&
+        now.effects[0].clip === ids.bottom &&
+        now.effects[0].item === "noir",
+      `click applies Noir: ${JSON.stringify(now.effects.map((e) => [e.clip, e.item]))}`,
+    );
+    check(now.undo.length === before.undo.length + 1, `one undo step (${now.undo[0]})`);
+    const applied = await difference(await frame(T), hovered);
+    check(applied.max <= 1, `the applied effect looks as its preview did (max ${applied.max})`);
+
+    // "+" at the playhead: on the top clip under it when nothing is selected.
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ selection: [], playhead: t }),
+      2.5 * SECOND,
+    );
+    const flare = page.locator('.r-library__item[data-key="builtin.effects/lens-flare@1.0.0"]');
+    await flare.scrollIntoViewIfNeeded();
+    await flare.hover();
+    await flare.getByRole("button", { name: "Add Lens flare at the playhead" }).click();
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[1].clips.find((c) => c.id === id);
+        return clip?.components.some((c) => c.type === "effect" && c.item === "lens-flare");
+      },
+      ids.upper,
+    );
+    check(true, "+ adds Lens flare to the top clip under the playhead");
+
+    // Favourites and recents (this browser's), and search.
+    await flare.getByRole("button", { name: "Favourite Lens flare" }).click();
+    check(
+      (await flare
+        .getByRole("button", { name: "Favourite Lens flare" })
+        .getAttribute("aria-pressed")) === "true",
+      "the star is pressed",
+    );
+    const show = page.getByRole("combobox", { name: "Show" });
+    await show.selectOption("favourites");
+    await until(page, () => document.querySelectorAll(".r-library__item").length === 1);
+    await show.selectOption("recent");
+    const recent = await page
+      .locator(".r-library__item")
+      .evaluateAll((els) => els.map((e) => e.getAttribute("data-key")));
+    check(
+      JSON.stringify(recent) ===
+        JSON.stringify(["builtin.effects/lens-flare@1.0.0", "builtin.effects/noir@1.0.0"]),
+      `recently used, newest first: ${recent.join(", ")}`,
+    );
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("renderly:library:v1")));
+    check(kept.favourites.includes("builtin.effects/lens-flare@1.0.0"), "favourites are kept");
+    await show.selectOption("all");
+    await page.getByRole("searchbox", { name: "Search effects" }).fill("vhs");
+    const found = await page.locator(".r-library__item .r-library__name").allTextContents();
+    check(
+      found.length === 2 && found.includes("VHS tape") && found.includes("Retro VHS"),
+      `search "vhs": ${found.join(", ")}`,
+    );
+    await page.getByRole("searchbox", { name: "Search effects" }).fill("");
+
+    // Drag onto a clip, and onto an effect track's empty stretch (a new adjustment layer).
+    const dropEffect = (key, x, y) =>
+      page.evaluate(
+        ({ key, x, y }) => {
+          const item = document.querySelector(
+            `.r-library__item[data-key="${key}"] .r-library__apply`,
+          );
+          const canvas = document.querySelector(".timeline__canvas");
+          const dataTransfer = new DataTransfer();
+          const at = { clientX: x, clientY: y };
+          const fire = (target, type, extra = {}) =>
+            target.dispatchEvent(
+              new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, ...extra }),
+            );
+          fire(item, "dragstart");
+          fire(canvas, "dragenter", at);
+          fire(canvas, "dragover", at);
+          fire(canvas, "drop", at);
+          fire(item, "dragend");
+        },
+        { key, x, y },
+      );
+    const target = await box(page, ids.bottom);
+    await dropEffect(
+      "builtin.effects/vignette@1.0.0",
+      target.x + target.width * 0.7,
+      target.y + target.height / 2,
+    );
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.some((c) => c.type === "effect" && c.item === "vignette");
+      },
+      ids.bottom,
+    );
+    check(true, "dropping Vignette on a clip applies it there");
+    await page.evaluate(() =>
+      window.renderlyTimeline["options"].store.dispatch({
+        type: "track.add",
+        payload: {
+          sequence: window.renderlyTimeline.sequence.id,
+          id: "fxtrack".padEnd(16, "0"),
+          kind: "effect",
+        },
+      }),
+    );
+    await until(page, () => window.renderlyTimeline.rows.some((r) => r.track.kind === "effect"));
+    const fxRow = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const row = t.rows.find((r) => r.track.kind === "effect");
+      const rect = t.canvas.getBoundingClientRect();
+      return { y: rect.top + 24 + row.y - t.scrollY + row.height / 2 };
+    });
+    const undoBefore = (await store()).undo.length;
+    await dropEffect("builtin.effects/film-grain@1.0.0", await pageX(page, 1 * SECOND), fxRow.y);
+    await until(page, () =>
+      window.renderlyTimeline.sequence.tracks
+        .filter((t) => t.kind === "effect")
+        .some((t) => t.clips.some((c) => c.components.some((x) => x.item === "film-grain"))),
+    );
+    now = await store();
+    check(
+      now.undo.length === undoBefore + 1,
+      `a new adjustment layer with the effect is one undo step (${now.undo[0]})`,
+    );
+
+    await noir.scrollIntoViewIfNeeded();
+    await page
+      .locator('section[aria-label="Library"]')
+      .screenshot({ path: "test-results/effects-library-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page
+      .locator('section[aria-label="Library"]')
+      .screenshot({ path: "test-results/effects-library-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    const engineErrors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
+    const thumbs = await page.locator(".r-library__thumb img").count();
+    return `${count} items, ${hovers} hovers with 0 revisions, preview mean change ${shown.mean.toFixed(1)}, ${thumbs} thumbnails`;
+  },
+
+  async "effect controls: every parameter type, edited through its control, lands as a command and changes the picture"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Controls");
+    const bottom = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+    );
+    // A pack with one parameter of every type, each changing the picture its own way; its images
+    // are drawn in the page (no files from elsewhere).
+    const problems = await page.evaluate(async () => {
+      const png = async (colour) => {
+        const canvas = new OffscreenCanvas(8, 8);
+        const g = canvas.getContext("2d");
+        g.fillStyle = colour;
+        g.fillRect(0, 0, 8, 8);
+        return new Uint8Array(
+          await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer(),
+        );
+      };
+      return window.renderlyEffects.add({
+        "pack.json": JSON.stringify({
+          format: "renderly-pack",
+          formatVersion: 1,
+          id: "test.controls",
+          version: "1.0.0",
+          name: "Controls",
+          author: { name: "Tests" },
+          license: "MIT",
+          items: [{ type: "effect", path: "fx/effect.json" }],
+        }),
+        "fx/effect.json": JSON.stringify({
+          id: "every-type",
+          name: "Every type",
+          shader: "glsl300es",
+          params: [
+            { key: "amount", type: "range", min: 0, max: 1, default: 0, label: "Amount" },
+            { key: "angle", type: "angle", default: 90, label: "Angle" },
+            { key: "center", type: "point", default: [0.5, 0.5], label: "Centre" },
+            { key: "invert", type: "toggle", default: false, label: "Invert" },
+            {
+              key: "mode",
+              type: "select",
+              default: "plain",
+              label: "Mode",
+              options: [
+                { value: "plain", label: "Plain" },
+                { value: "swap", label: "Swap" },
+              ],
+            },
+            { key: "color", type: "color", default: "#808080", label: "Tint" },
+            {
+              key: "curve",
+              type: "curve",
+              default: [
+                [0, 0],
+                [1, 1],
+              ],
+              label: "Curve",
+            },
+            {
+              key: "gradient",
+              type: "gradient",
+              default: [
+                { at: 0, color: "#000000" },
+                { at: 1, color: "#000000" },
+              ],
+              label: "Ramp",
+            },
+            { key: "image", type: "image", default: "a.png", label: "Picture" },
+          ],
+          passes: [{ frag: "every.frag", inputs: ["source"], target: "out" }],
+        }),
+        "fx/every.frag": `void main() {
+  vec4 s = rl_unpremultiply(texture(u_source, v_uv));
+  vec3 c = s.rgb;
+  c *= 1.0 - 0.5 * p_amount;
+  c.r += 0.25 * cos(p_angle);
+  c += 0.3 * (1.0 - smoothstep(0.0, 0.25, distance(v_uv, p_center)));
+  if (p_invert) c = 1.0 - c;
+  if (p_mode == 1) c = c.bgr;
+  c = mix(c, p_color.rgb, 0.3);
+  c.g = texture(p_curve, vec2(clamp(c.g, 0.0, 1.0), 0.5)).r;
+  c += texture(p_gradient, vec2(v_uv.x, 0.5)).rgb * 0.3;
+  vec4 im = texture(p_image, v_uv);
+  c = mix(c, im.rgb, 0.4 * im.a);
+  o_color = rl_premultiply(vec4(clamp(c, 0.0, 1.0), s.a));
+}
+`,
+        "fx/a.png": await png("#ff0000"),
+        "fx/b.png": await png("#0000ff"),
+      });
+    });
+    check(problems.length === 0, `the test pack loads: ${problems.join("; ")}`);
+    const KEY = "test.controls/every-type@1.0.0";
+    await page.evaluate(
+      (id) =>
+        window.renderlyTimeline["options"].view.set({
+          selection: [id],
+          playhead: 0.5 * 705_600_000,
+        }),
+      bottom,
+    );
+    await until(
+      page,
+      (key) =>
+        [...document.querySelectorAll("#inspector-effect-add option")].some((o) => o.value === key),
+      KEY,
+    );
+    await page.selectOption("#inspector-effect-add", KEY);
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.some((c) => c.type === "effect");
+      },
+      bottom,
+    );
+    const effect = () =>
+      page.evaluate((id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip.components.find((c) => c.type === "effect");
+      }, bottom);
+    const effectId = (await effect()).id;
+    const T = 0.5 * SECOND;
+    await page.evaluate(async (t) => {
+      await window.renderlyViewer.settled();
+      window.controlFrame = await window.renderlyViewer.preview.readFrame(t);
+      return true;
+    }, T);
+    /** After an edit: the stored value, and how much the picture changed since the last edit. */
+    const changed = (key) =>
+      page.evaluate(
+        async ({ t, id, key }) => {
+          await window.renderlyViewer.settled();
+          const next = await window.renderlyViewer.preview.readFrame(t);
+          const last = window.controlFrame;
+          let sum = 0;
+          for (let i = 0; i < next.length; i++) sum += Math.abs(next[i] - last[i]);
+          window.controlFrame = next;
+          const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+          const e = clip.components.find((c) => c.type === "effect");
+          return { mean: sum / next.length, value: e.params[key], keys: e.keys?.[key] };
+        },
+        { t: T, id: bottom, key },
+      );
+    const block = page.locator(".inspector__effect");
+    const results = [];
+    const expect = async (type, key, ok) => {
+      const got = await changed(key);
+      const pass = ok(got.value, got) && got.mean > 0.05;
+      check(
+        pass,
+        `${type}: ${JSON.stringify(got.value)} stored, picture mean change ${got.mean.toFixed(2)}`,
+      );
+      results.push(`${type} ${got.mean.toFixed(1)}`);
+    };
+
+    const number = async (label, value) => {
+      const field = block.locator(`input[aria-label="${label} value"]`);
+      await field.fill(String(value));
+      await field.press("Enter");
+    };
+    await number("Amount", 1);
+    await expect("range", "amount", (v) => v === 1);
+    await number("Angle", 0);
+    await expect("angle", "angle", (v) => v === 0);
+    await number("Centre X", 20);
+    await expect("point", "center", (v) => Array.isArray(v) && Math.abs(v[0] - 0.2) < 1e-9);
+    await block.getByRole("group", { name: "Invert" }).getByRole("button", { name: "On" }).click();
+    await expect("toggle", "invert", (v) => v === true);
+    await page.selectOption(`#inspector-effect-${effectId}-mode`, "swap");
+    await expect("select", "mode", (v) => v === "swap");
+    await page.locator(`#inspector-effect-${effectId}-color`).fill("#00ff40");
+    await expect("color", "color", (v) => v === "#00ff40");
+    // The curve: add a point (on the curve: no change yet), then lower it.
+    await block.getByRole("button", { name: "Add a point to Curve" }).click();
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip.components.find((c) => c.type === "effect").params.curve?.length === 3;
+      },
+      bottom,
+    );
+    await number("Value", 0.1);
+    await expect(
+      "curve",
+      "curve",
+      (v) => Array.isArray(v) && v.length === 3 && Math.abs(v[1][1] - 0.1) < 1e-9,
+    );
+    await page.locator(`#inspector-effect-${effectId}-gradient-stop-colour`).fill("#ffffff");
+    await expect("gradient", "gradient", (v) => Array.isArray(v) && v[0].color === "#ffffff");
+    await page.selectOption(`#inspector-effect-${effectId}-image`, "b.png");
+    await expect("image", "image", (v) => v === "b.png");
+    // Colours are keyframable: two keys, and the picture moves between them.
+    const keyButton = block.locator('button[aria-label="Add a Tint keyframe"]');
+    await keyButton.click();
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip.components.find((c) => c.type === "effect").keys?.color?.length === 1;
+      },
+      bottom,
+    );
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ playhead: t }),
+      1.5 * SECOND,
+    );
+    await until(
+      page,
+      (t) => window.renderlyTimeline["options"].view.get().playhead === t,
+      1.5 * SECOND,
+    );
+    await page.locator(`#inspector-effect-${effectId}-color`).fill("#ff0000");
+    const keyed = await effect();
+    check(
+      JSON.stringify(keyed.keys?.color?.map((k) => k.v)) ===
+        JSON.stringify([
+          [0, 1, 64 / 255],
+          [1, 0, 0],
+        ]),
+      `colour keys: ${JSON.stringify(keyed.keys?.color)}`,
+    );
+    const colourAt = (t) =>
+      page.evaluate(async (t) => {
+        await window.renderlyViewer.settled();
+        return Array.from((await window.renderlyViewer.preview.readFrame(t)).slice(0, 4));
+      }, t);
+    const early = await colourAt(0.5 * SECOND);
+    const late = await colourAt(1.5 * SECOND);
+    check(
+      JSON.stringify(early) !== JSON.stringify(late),
+      `the keyed colour animates: ${early} → ${late}`,
+    );
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ playhead: t }),
+      0.5 * SECOND,
+    );
+    await block.scrollIntoViewIfNeeded();
+    await page
+      .locator('section[aria-label="Inspector"]')
+      .screenshot({ path: "test-results/effect-controls-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page
+      .locator('section[aria-label="Inspector"]')
+      .screenshot({ path: "test-results/effect-controls-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    return results.join(", ");
   },
 
   async "masks and chroma key: eyedropper at fit and at 200% panned, matte view, mask handles"({
@@ -1766,7 +2743,8 @@ const scenarios = {
       const labels = new Set(window.renderlyActions.list().map((a) => a.label));
       const bars =
         ".r-toolbar, .r-panel__header, .viewer__transport, .timeline__corner, .r-bin__toolbar";
-      return [...document.querySelectorAll(`:is(${bars}) button`)]
+      // Tabs (the library's Media and Effects, S3.4) switch what a panel shows: not actions.
+      return [...document.querySelectorAll(`:is(${bars}) button:not([role="tab"])`)]
         .filter((b) => !b.hasAttribute("aria-haspopup"))
         .map((b) => ({
           label: b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "",
@@ -3269,6 +4247,347 @@ const scenarios = {
       check(close.p95 < 2, `filmstrips: p95 ${f(close.p95)} ms < 2 ms`);
     }
     return `500 clips p95 ${f(all.p95)} ms (median ${f(all.median)}, max ${f(all.max)})`;
+  },
+
+  async "pack portability: a copied project folder renders the same offline; updates are explicit; a missing pack passes through"({
+    context,
+  }) {
+    const T = 0.5 * SECOND;
+    const ITEM = "test.portable/tint@1.0.0";
+    /** A test pack only this check knows: it is in no app file, so only the project can carry it. */
+    const portable = (version, params, body) => ({
+      "pack.json": JSON.stringify({
+        format: "renderly-pack",
+        formatVersion: 1,
+        id: "test.portable",
+        version,
+        name: "Portable",
+        author: { name: "Tests" },
+        license: "MIT",
+        items: [{ type: "effect", path: "fx/effect.json" }],
+      }),
+      "fx/effect.json": JSON.stringify({
+        id: "tint",
+        name: "Portable tint",
+        shader: "glsl300es",
+        params,
+        passes: [{ frag: "tint.frag", inputs: ["source"], target: "out" }],
+      }),
+      "fx/tint.frag": `void main() {\n  vec4 c = texture(u_source, v_uv);\n  ${body}\n}\n`,
+    });
+    // 1.0.0 inverts; 1.1.0 (a different shader, a wider range and a new parameter) swaps channels.
+    const V1 = portable(
+      "1.0.0",
+      [{ key: "intensity", type: "range", min: 0, max: 1, default: 0.5 }],
+      "o_color = vec4(mix(c.rgb, vec3(c.a) - c.rgb, p_intensity), c.a);",
+    );
+    const V11 = portable(
+      "1.1.0",
+      [
+        { key: "intensity", type: "range", min: 0, max: 2, default: 1 },
+        { key: "amount", type: "range", min: 0, max: 1, default: 0.25 },
+      ],
+      "o_color = vec4(mix(c.rgb, c.bgr, clamp(p_intensity, 0.0, 1.0)), c.a);",
+    );
+    /** The composite at `t` once the engine and the project's packs are settled: its SHA-256. */
+    const digest = (page, t = T) =>
+      page.evaluate(async (t) => {
+        await window.renderlyProjectPacks?.settled();
+        await window.renderlyViewer.settled();
+        const data = await window.renderlyViewer.preview.readFrame(t);
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+        return `${data.length}:${[...hash].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+      }, t);
+    const effectOf = (page) =>
+      page.evaluate(
+        () =>
+          window.renderlyTimeline.sequence.tracks[0].clips[0].components.find(
+            (c) => c.type === "effect",
+          ) ?? null,
+      );
+    /** Polls `fn` in Node every 100 ms until it is true (a condition, never a fixed wait). */
+    const eventually = async (fn, what, timeout = 15_000) => {
+      const deadline = Date.now() + timeout;
+      while (!(await fn())) {
+        if (Date.now() > deadline) throw new Failure(`timed out waiting for ${what}`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    };
+    /**
+     * A project folder's files (base64 by path), read from browser storage. While the editor is
+     * open its saves come and go, so this is polled until what it shows is complete.
+     */
+    const readFolder = (page, folder) =>
+      page.evaluate(async (folder) => {
+        const opfs = await navigator.storage.getDirectory();
+        const projects = await opfs.getDirectoryHandle("projects");
+        const out = {};
+        const walk = async (dir, prefix) => {
+          for await (const entry of dir.values()) {
+            if (entry.kind === "directory") await walk(entry, `${prefix}${entry.name}/`);
+            else {
+              // A file being replaced while the editor saves (its swap file) may vanish mid-walk.
+              const file = await entry.getFile().catch(() => null);
+              if (!file) continue;
+              const bytes = new Uint8Array(await file.arrayBuffer());
+              let text = "";
+              for (let i = 0; i < bytes.length; i += 0x8000)
+                text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+              out[prefix + entry.name] = btoa(text);
+            }
+          }
+        };
+        await walk(await projects.getDirectoryHandle(folder), "");
+        return out;
+      }, folder);
+    /** Writes a project folder into a profile; says whether that profile had a pack cache. */
+    const writeFolder = (page, folder, files) =>
+      page.evaluate(
+        async ({ folder, files }) => {
+          const opfs = await navigator.storage.getDirectory();
+          const projects = await opfs.getDirectoryHandle("projects", { create: true });
+          const root = await projects.getDirectoryHandle(folder, { create: true });
+          for (const [path, base64] of Object.entries(files)) {
+            const parts = path.split("/");
+            let dir = root;
+            for (const part of parts.slice(0, -1))
+              dir = await dir.getDirectoryHandle(part, { create: true });
+            const text = atob(base64);
+            const bytes = new Uint8Array(text.length);
+            for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+            const handle = await dir.getFileHandle(parts.at(-1), { create: true });
+            const writable = await handle.createWritable();
+            await writable.write(bytes);
+            await writable.close();
+          }
+          const cached = await opfs.getDirectoryHandle("pack-cache").then(
+            () => true,
+            () => false,
+          );
+          return cached ? "has a cache" : "no cache";
+        },
+        { folder, files },
+      );
+    /** Opens the project in the editor once the engine has its edit list and its packs. */
+    const open = async (ctx, folder) => {
+      const page = await openEditor(ctx, folder);
+      await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
+      await until(page, () => window.renderlyProjectPacks !== undefined);
+      await until(
+        page,
+        () => window.renderlyViewer.updates > 0 && window.renderlyViewer.duration > 0,
+        null,
+        { timeout: 20_000 },
+      );
+      await page.evaluate(() => window.renderlyProjectPacks.settled());
+      return page;
+    };
+    /** A fresh browser context: empty storage, and no network but the dev server's app files. */
+    const blocked = [];
+    const cleanProfile = async () => {
+      const fresh = await context.browser().newContext({ viewport: { width: 1600, height: 900 } });
+      await fresh.route("**/*", (route) => {
+        const url = route.request().url();
+        if (url.startsWith(BASE)) return route.continue();
+        blocked.push(url);
+        return route.abort();
+      });
+      return fresh;
+    };
+    const clipId = (page) =>
+      page.evaluate(() => window.renderlyTimeline.sequence.tracks[0].clips[0].id);
+    const selectClip = async (page) => {
+      const id = await clipId(page);
+      await page.evaluate(
+        (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
+        id,
+      );
+    };
+    const shots = async (page, name) => {
+      await page.locator('section[aria-label="Effects"]').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `test-results/${name}-dark.png` });
+      await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+      await until(page, () => document.documentElement.getAttribute("data-theme") === "light");
+      await page.waitForTimeout(300); // the theme's colour transitions, for the picture only
+      await page.screenshot({ path: `test-results/${name}-light.png` });
+      await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    };
+    const versionIs = (page, version) =>
+      until(
+        page,
+        (version) =>
+          window.renderlyTimeline.sequence.tracks[0].clips[0].components.find(
+            (c) => c.type === "effect",
+          )?.version === version,
+        version,
+      );
+    const undoSteps = (page) =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+
+    // --- 1. A project with copied media and the test pack's effect. ---
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      await mediaLab.makeClip("port.webm", 2, "port");
+      const folder = await mediaLab.createProject("Portable");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["port.webm"], true);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    let page = await openEditor(context, folder);
+    await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      t.fit();
+    });
+    await until(
+      page,
+      () => window.renderlyViewer.updates > 0 && window.renderlyViewer.duration > 0,
+      null,
+      { timeout: 20_000 },
+    );
+    const plain = await digest(page);
+    const problems = await page.evaluate((files) => window.renderlyEffects.add(files), V1);
+    check(problems.length === 0, `the test pack is valid: ${problems}`);
+    await selectClip(page);
+    await page.selectOption("#inspector-effect-add", ITEM);
+    await versionIs(page, "1.0.0");
+    const effect = await effectOf(page);
+    const clip = await clipId(page);
+    await page.evaluate(
+      ({ clip, id }) =>
+        window.renderlyTimeline["options"].store.dispatch({
+          type: "effect.set",
+          payload: { clips: [clip], id, param: "intensity", value: 0.7 },
+        }),
+      { clip, id: effect.id },
+    );
+    const original = await digest(page);
+    check(original !== plain, "the effect changes the picture");
+    // Copied into the project folder when first used, and saved.
+    await eventually(async () => {
+      // A folder replaced mid-walk (a copy being written) reads as not there yet.
+      const files = await readFolder(page, folder).catch(() => ({}));
+      const project = files["project.json"] ? atob(files["project.json"]) : "";
+      return (
+        files["packs/test.portable@1.0.0/fx/tint.frag"] !== undefined &&
+        /"intensity":\s*0\.7/.test(project)
+      );
+    }, "the pack in packs/ and the saved project");
+    await page.close();
+    const reader = await openLab(context);
+    const files = await readFolder(reader, folder);
+    await reader.close();
+    const packFiles = Object.keys(files).filter((p) => p.startsWith("packs/"));
+    check(
+      packFiles.length === 3 && packFiles.every((p) => p.startsWith("packs/test.portable@1.0.0/")),
+      `the folder holds the pack: ${packFiles.join(", ")}`,
+    );
+
+    // --- 2. The folder in a clean profile, offline: the same frame, byte for byte. ---
+    let detail;
+    const second = await cleanProfile();
+    try {
+      const writer = await openLab(second);
+      check((await writeFolder(writer, folder, files)) === "no cache", "the profile starts clean");
+      await writer.close();
+      page = await open(second, folder);
+      const state = await page.evaluate(() =>
+        window.renderlyProjectPacks.stateOf("test.portable", "1.0.0"),
+      );
+      check(
+        state?.state === "ok" && state.from === "project",
+        `found in the project folder: ${JSON.stringify(state)}`,
+      );
+      const copied = await digest(page);
+      check(
+        copied === original,
+        `the copied project renders the same frame (${copied} vs ${original})`,
+      );
+
+      // --- 3. A newer version installed changes nothing; "update this clip" does; undo. ---
+      const later = await page.evaluate((files) => window.renderlyEffects.add(files), V11);
+      check(later.length === 0, `1.1.0 is valid: ${later}`);
+      check((await digest(page)) === original, "installing 1.1.0 leaves the pinned clip as it was");
+      check((await effectOf(page)).version === "1.0.0", "the clip stays on 1.0.0");
+      await selectClip(page);
+      await until(page, () => document.querySelector(".inspector__effect-update") !== null);
+      await shots(page, "pack-update");
+      const steps = await undoSteps(page);
+      await page.getByRole("button", { name: "Update this clip" }).click();
+      await versionIs(page, "1.1.0");
+      const updated = await effectOf(page);
+      check(
+        updated.params.intensity === 0.7,
+        `intensity still fits and is kept: ${JSON.stringify(updated.params)}`,
+      );
+      const pins = await page.evaluate(() =>
+        window.renderlyTimeline["project"].packs.map((p) => p.version),
+      );
+      check(JSON.stringify(pins) === '["1.1.0"]', `1.1.0 pinned, 1.0.0 dropped: ${pins}`);
+      check((await digest(page)) !== original, "the updated clip uses the new shader");
+      check((await undoSteps(page)) === steps + 1, "the update is one undo step");
+      await page.evaluate(() => window.renderlyActions.run("edit.undo"));
+      await versionIs(page, "1.0.0");
+      check((await digest(page)) === original, "undo restores the original frame byte for byte");
+      await page.close();
+      detail = `copied folder identical offline (${packFiles.length} pack files), update and undo`;
+    } finally {
+      await second.close();
+    }
+
+    // --- 4. Without packs/ and with no cache: missing, passed through, values kept. ---
+    const third = await cleanProfile();
+    try {
+      const writer = await openLab(third);
+      const withoutPacks = Object.fromEntries(
+        Object.entries(files).filter(([path]) => !path.startsWith("packs/")),
+      );
+      await writeFolder(writer, folder, withoutPacks);
+      await writer.close();
+      page = await open(third, folder);
+      const state = await page.evaluate(() =>
+        window.renderlyProjectPacks.stateOf("test.portable", "1.0.0"),
+      );
+      check(state?.state === "missing", `missing: ${JSON.stringify(state)}`);
+      check(
+        (await digest(page)) === plain,
+        "the missing effect is passed through (the plain frame)",
+      );
+      check((await effectOf(page)).params.intensity === 0.7, "its stored value is kept");
+      await selectClip(page);
+      await until(page, () =>
+        [...document.querySelectorAll(".inspector__effect .r-badge--warning")].some((b) =>
+          /Missing/.test(b.textContent ?? ""),
+        ),
+      );
+      await shots(page, "pack-missing");
+      await page.getByRole("button", { name: "Download missing effects again" }).click();
+      await until(page, () =>
+        [...document.querySelectorAll(".r-toast")].some((t) =>
+          /store is not available yet/.test(t.textContent ?? ""),
+        ),
+      );
+      check((await effectOf(page)).params.intensity === 0.7, "still kept after trying again");
+      // Installing the pack brings it back: found in the cache, copied into the folder.
+      await page.evaluate((files) => window.renderlyEffects.add(files), V1);
+      await until(
+        page,
+        () => window.renderlyProjectPacks.stateOf("test.portable", "1.0.0")?.state === "ok",
+      );
+      check((await digest(page)) === original, "back from the cache, the frame is the original");
+      await eventually(async () => {
+        const files = await readFolder(page, folder).catch(() => ({}));
+        return files["packs/test.portable@1.0.0/fx/tint.frag"] !== undefined;
+      }, "the pack copied into the project folder again");
+      await page.close();
+    } finally {
+      await third.close();
+    }
+    return `${detail}; missing passed through and restored; ${blocked.length} outside requests blocked`;
   },
 };
 

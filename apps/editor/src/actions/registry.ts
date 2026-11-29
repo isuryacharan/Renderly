@@ -90,6 +90,18 @@ export interface PreviewApi {
   setQuality(quality: "auto" | 1 | 0.5 | 0.25): void;
 }
 
+/** The open project's packs (S3.5): missing ones, and moving a clip's effect to a newer version. */
+export interface PacksApi {
+  /** Pinned packs found in neither the project folder, this browser's cache nor the store. */
+  missing(): readonly { id: string; version: string }[];
+  /** Why a pinned pack is missing (where it was looked for), or nothing when it is not. */
+  whyMissing(pack: string, version: string): readonly string[] | undefined;
+  /** Looks for the missing packs again; a message for each one still missing. */
+  retry(): Promise<string[]>;
+  /** Moves one clip's effect to the newest installed version; why not, or null. */
+  updateClip(clip: string, effect: string): string | null;
+}
+
 export interface ActionContext {
   store: ProjectStore;
   view: ViewStore;
@@ -116,6 +128,8 @@ export interface ActionContext {
   preview?: PreviewApi | null;
   /** Opens the first-run tour again (S2.11). */
   openTour?: (() => void) | undefined;
+  /** The open project's packs; attached by the editor frame (S3.5). */
+  packs?: PacksApi | null;
 }
 
 export interface Action {

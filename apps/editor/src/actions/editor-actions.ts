@@ -15,7 +15,9 @@ import {
   markedRange,
 } from "@renderly/core";
 import { EDITING_ACTIONS } from "./editing-actions";
+import { EFFECT_ACTIONS } from "./effect-actions";
 import { LAYOUT_ACTIONS } from "./layout-actions";
+import { TRANSITION_ACTIONS } from "./transition-actions";
 import type { Action, ActionContext } from "./registry";
 
 const writable = (ctx: ActionContext) => !ctx.readOnly;
@@ -910,8 +912,37 @@ export const EDITOR_ACTIONS: Action[] = [
     },
   },
 
+  // --- pack effects (S3.5) ---
+  {
+    id: "effects.redownload",
+    label: "Download missing effects again",
+    group: "Project",
+    icon: "import",
+    enabled: (ctx) => (ctx.packs?.missing().length ?? 0) > 0,
+    run: async (ctx) => {
+      for (const message of (await ctx.packs?.retry()) ?? []) ctx.notify?.(message);
+    },
+  },
+  {
+    id: "effects.updateClip",
+    needsArgs: true,
+    label: "Update this clip to the newer version",
+    group: "Edit",
+    icon: "refresh",
+    enabled: writable,
+    run: (ctx, args) => {
+      const clip = args?.["clip"];
+      const effect = args?.["effect"];
+      if (typeof clip !== "string" || typeof effect !== "string") return;
+      const problem = ctx.packs?.updateClip(clip, effect);
+      if (problem) ctx.notify?.(problem);
+    },
+  },
+
   ...EDITING_ACTIONS,
+  ...EFFECT_ACTIONS,
   ...LAYOUT_ACTIONS,
+  ...TRANSITION_ACTIONS,
 ];
 
 /** The job a jobs action is for (its id, given by the jobs list). */

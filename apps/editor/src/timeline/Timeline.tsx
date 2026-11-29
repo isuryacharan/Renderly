@@ -17,6 +17,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import type { MediaStatus } from "../editor/media-status";
 import { layoutRows, RULER_HEIGHT, TRACK_MAX_HEIGHT, TRACK_MIN_HEIGHT } from "./geometry";
 import { TimelineView } from "./view";
+import { applyEffect, applyOnNewAdjustment, currentSequence } from "../effects/apply";
 import { Waveforms } from "./waveforms";
 import { LevelMeter } from "../viewer/LevelMeter";
 
@@ -80,6 +81,27 @@ export function Timeline({
         actions.changed();
       },
       onEditMarker: (id) => actions.ctx.dialogs?.editMarker(id),
+      // A library effect dropped on a clip, or on an effect track's empty stretch (S3.4).
+      onEffectDrop: (key, target) => {
+        const report = (message: string) => latest.current.toast(message, { kind: "danger" });
+        if ("clip" in target) {
+          const result = applyEffect(session.store, key, [target.clip]);
+          if (result.ok) view.set({ selection: [target.clip] });
+          else report(result.message);
+          return;
+        }
+        const sequence = currentSequence(session.store, view);
+        if (!sequence) return;
+        const result = applyOnNewAdjustment(
+          session.store,
+          sequence,
+          target.track,
+          target.time,
+          key,
+        );
+        if (result.ok) view.set({ selection: [result.clip] });
+        else report(result.message);
+      },
     });
     draw = () => created.invalidate();
     setTimeline(created);

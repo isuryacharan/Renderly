@@ -1,0 +1,12 @@
+{
+  "id": "crossfade",
+  "name": "Crossfade",
+  "description": "The incoming clip fades in over the outgoing one.",
+  "category": "basic",
+  "tags": ["fade", "dissolve"],
+  "shader": "glsl300es",
+  "defaultDuration": 1,
+  "overlap": true,
+  "easing": "linear",
+  "passes": [{ "frag": "crossfade.frag", "inputs": ["from", "to"], "target": "out" }]
+}

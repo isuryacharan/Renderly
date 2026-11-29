@@ -96,6 +96,12 @@ steps.push({
   name: "export, software video",
   command: `pnpm test:export --browser ${browser} --software`,
 });
+// CI runs the accessibility check on a software GPU, where every focus-ring screenshot waits
+// for the viewer's frame (the M3 batch's hover previews made one wait over 30 s there).
+steps.push({
+  name: "accessibility, software GPU",
+  command: `pnpm test:app --browser ${browser} --software --only accessibility`,
+});
 steps.push({ name: "build", command: "pnpm build" });
 
 const start = from ? steps.findIndex((step) => step.name.includes(from)) : 0;

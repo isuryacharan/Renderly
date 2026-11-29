@@ -11,10 +11,29 @@
 // grade (the white-balance matrix and the tone curve, grade.ts) is shared, and has tests of its
 // own. So are the chroma key and the mask (S2.7, matte-shader.ts), in the same order: source →
 // key → grade → mask → opacity → blend.
+//
+// Pack effects (S3.2) come between the grade and the mask: a clip with effects is first placed in
+// the frame (keyed and graded), the effects run over that picture, then its mask, opacity and
+// blend apply, as compositor.ts does. The reference has no shader runtime of its own: a test
+// gives it each item's CPU version (`ReferenceEffect`).
+//
+// Transitions (S3.3): a layer with a transition draws its two clips whole (effects, mask and
+// opacity, no blend) into pictures of their own, runs the transition's CPU version over them and
+// puts the result over the composite with the clips' shared blend mode (normal otherwise), as
+// compositor.ts does. `transitionReference` is the CPU version of the simple built-in transitions
+// (crossfade, dip, wipe, slide), written from their definitions, not from their shaders.
 
-import type { BackgroundSettings, BlendMode, KeyValues, MaskValues } from "@renderly/core";
+import {
+  transitionClock,
+  type BackgroundSettings,
+  type BlendMode,
+  type EffectUse,
+  type KeyValues,
+  type MaskValues,
+  type TransitionUse,
+} from "@renderly/core";
 import { BLACK_BACKGROUND, BLUR_TAPS, blurPlan, fillZoom, hexColor } from "./blend";
-import type { Transform } from "./timeline";
+import type { CutPair, Transform } from "./timeline";
 import { LUMA, grainNoise, isNoGrade, planGrade, toEncoded, toLinear, type Grade } from "./grade";
 import type { LutData } from "./grade-shader";
 
@@ -64,6 +83,24 @@ export function layerCoordinate(
   py: number,
   box: readonly [number, number] = [1, 1],
 ): [number, number] | null {
+  const [u, v] = layerPosition(t, width, height, px, py);
+  const [bx, by] = box;
+  const left = 0.5 - bx / 2 + t.cropLeft * bx;
+  const right = 0.5 + bx / 2 - t.cropRight * bx;
+  const top = 0.5 - by / 2 + t.cropTop * by;
+  const bottom = 0.5 + by / 2 - t.cropBottom * by;
+  if (u < left || u > right || v < top || v > bottom) return null;
+  return [u, v];
+}
+
+/** Where output pixel (px, py) falls in layer `t`, as layer texture coordinates, anywhere. */
+export function layerPosition(
+  t: Transform,
+  width: number,
+  height: number,
+  px: number,
+  py: number,
+): [number, number] {
   // Pixels from the place the anchor is put.
   const dx = (px + 0.5) / width - 0.5 - t.x;
   const dy = (py + 0.5) / height - 0.5 - t.y;
@@ -76,15 +113,7 @@ export function layerCoordinate(
   // Undo the scale, add the anchor, mirror.
   qx = (rx / (t.scaleX * width) + t.anchorX) * (t.flipX ? -1 : 1);
   qy = (ry / (t.scaleY * height) + t.anchorY) * (t.flipY ? -1 : 1);
-  const u = qx + 0.5;
-  const v = qy + 0.5;
-  const [bx, by] = box;
-  const left = 0.5 - bx / 2 + t.cropLeft * bx;
-  const right = 0.5 + bx / 2 - t.cropRight * bx;
-  const top = 0.5 - by / 2 + t.cropTop * by;
-  const bottom = 0.5 + by / 2 - t.cropBottom * by;
-  if (u < left || u > right || v < top || v > bottom) return null;
-  return [u, v];
+  return [qx + 0.5, qy + 0.5];
 }
 
 type RGB = [number, number, number];
@@ -161,7 +190,95 @@ export interface ReferenceLayer {
   lut?: LutData;
   /** The grain's frame. */
   seed?: number;
+  /** Time since the clip started, in flicks (its pack effects animate with it). */
+  clipTime?: number;
+  /**
+   * A transition from this layer's clip into `to` at timeline time `t` of its window (S3.3).
+   * `to`'s own `transition` is ignored.
+   */
+  transition?: { to: ReferenceLayer; pair: CutPair; t: number };
 }
+
+/**
+ * The CPU version of a transition for the reference: the two clips' whole pictures (premultiplied,
+ * output size) and the eased progress in, the result out; null when it has none.
+ */
+export type ReferenceTransition = (
+  use: TransitionUse,
+  progress: number,
+  from: Image,
+  to: Image,
+) => Image | null;
+
+const DIRECTIONS = ["left", "right", "up", "down"] as const;
+
+/**
+ * The simple built-in transitions on the CPU (builtin.transitions: crossfade, dip, wipe, slide),
+ * from their definitions; null for any other item. Directions are those the pictures move in; v
+ * runs down here (rows top first), so "up" is -v.
+ */
+export const transitionReference: ReferenceTransition = (use, progress, from, to) => {
+  if (use.pack !== "builtin.transitions") return null;
+  const { width, height } = from;
+  const p = progress;
+  const out = new Float32Array(width * height * 4);
+  const at = (image: Image, o: number) => Array.from(image.data.subarray(o, o + 4));
+  const mixed = (a: number[], b: number[], w: number) => a.map((v, c) => v + ((b[c] ?? 0) - v) * w);
+  const param = (key: string, fallback: unknown) => use.params[key] ?? fallback;
+  const direction = DIRECTIONS.indexOf(
+    param("direction", use.item === "wipe" ? "right" : "left") as never,
+  );
+  // The direction in v-down coordinates.
+  const [dx, dy] = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ][Math.max(0, direction)] as [number, number];
+  for (let py = 0; py < height; py++)
+    for (let px = 0; px < width; px++) {
+      const o = (py * width + px) * 4;
+      const u = (px + 0.5) / width;
+      const v = (py + 0.5) / height;
+      const a = at(from, o);
+      const b = at(to, o);
+      let c: number[];
+      if (p <= 0) c = a;
+      else if (p >= 1) c = b;
+      else if (use.item === "crossfade") c = mixed(a, b, p);
+      else if (use.item === "dip") {
+        const [r, g, bl] = hexColor(String(param("color", "#000000")));
+        const colour = [r, g, bl, 1];
+        c = p < 0.5 ? mixed(a, colour, p * 2) : mixed(colour, b, p * 2 - 1);
+      } else if (use.item === "wipe") {
+        const d = (u - 0.5) * dx + (v - 0.5) * dy + 0.5;
+        const soft = Math.max(Number(param("softness", 0.1)) * 0.25, 0.001);
+        const edge = -soft + (1 + 2 * soft) * p;
+        const k = clamp01((d - (edge - soft)) / (2 * soft));
+        c = mixed(a, b, 1 - k * k * (3 - 2 * k));
+      } else if (use.item === "slide") {
+        const push = param("mode", "push") === "push";
+        const inside = (x: number, y: number) => x >= 0 && x <= 1 && y >= 0 && y <= 1;
+        const qa = push ? [u - dx * p, v - dy * p] : [u, v];
+        const qb = [u + dx * (1 - p), v + dy * (1 - p)];
+        const sa = inside(qa[0] ?? 0, qa[1] ?? 0)
+          ? sampleBilinear(from, qa[0] ?? 0, qa[1] ?? 0)
+          : [0, 0, 0, 0];
+        const sb = inside(qb[0] ?? 0, qb[1] ?? 0)
+          ? sampleBilinear(to, qb[0] ?? 0, qb[1] ?? 0)
+          : [0, 0, 0, 0];
+        c = sb.map((x, k) => x + (sa[k] ?? 0) * (1 - (sb[3] ?? 0)));
+      } else return null;
+      out.set(c, o);
+    }
+  return { width, height, data: out };
+};
+
+/**
+ * The CPU version of a pack effect for the reference: `picture` (premultiplied, output size) in,
+ * the effect's result out. `clipTime` is in flicks.
+ */
+export type ReferenceEffect = (use: EffectUse, picture: Image, clipTime: number) => Image;
 
 /** Trilinear sample of a LUT at colour c (0..1), as a linear-filtered 3D texture does. */
 function lutAt(lut: LutData, c: RGB): RGB {
@@ -474,12 +591,28 @@ function blurredFill(width: number, height: number, layer: ReferenceLayer, amoun
   return { width, height, data };
 }
 
+/** Runs a layer's pack effects over `picture` with `effect`; the picture itself without any. */
+function withEffects(
+  layer: ReferenceLayer,
+  picture: Image,
+  effect: ReferenceEffect | undefined,
+): Image {
+  let out = picture;
+  if (effect)
+    for (const use of layer.transform.effects) out = effect(use, out, layer.clipTime ?? 0);
+  return out;
+}
+
 /** Composites `layers` (bottom first) over the background, as the compositor does. */
 export function referenceComposite(
   width: number,
   height: number,
   layers: readonly ReferenceLayer[],
   background: BackgroundSettings = BLACK_BACKGROUND,
+  /** CPU versions of the pack effects the layers use. */
+  effect?: ReferenceEffect,
+  /** CPU versions of the transitions the layers use. */
+  transition: ReferenceTransition = transitionReference,
 ): Image {
   const bottom = layers[0];
   let data: Float32Array;
@@ -491,30 +624,98 @@ export function referenceComposite(
     for (let o = 0; o < data.length; o += 4) data.set([r, g, b, 1], o);
   }
   for (const layer of layers) {
-    const { image, transform, box } = layer;
-    if (transform.opacity <= 0) continue;
-    if (layer.adjustment) {
-      if (!graded(layer)) continue;
-      const below: Image = { width, height, data: data.slice() };
-      for (let py = 0; py < height; py++)
-        for (let px = 0; px < width; px++) {
-          const o = (py * width + px) * 4;
-          const u = (px + 0.5) / width;
-          const v = (py + 0.5) / height;
-          const plain = Array.from(below.data.subarray(o, o + 4));
-          const b = sharpenedSample(below, u, v, transform.grade.sharpen);
-          if ((b[3] ?? 0) <= 0) continue;
-          // The pass's pixel position counts rows from the bottom, as gl_FragCoord does.
-          const g = gradePremultiplied(b, layer, [u, v], width / height, [px, height - 1 - py]);
-          for (let c = 0; c < 4; c++)
-            data[o + c] = (plain[c] ?? 0) + ((g[c] ?? 0) - (plain[c] ?? 0)) * transform.opacity;
-        }
+    const { transform } = layer;
+    if (layer.transition && !layer.adjustment) {
+      const tr = layer.transition;
+      const whole = (l: ReferenceLayer): Image => {
+        const picture = new Float32Array(width * height * 4);
+        drawLayer(
+          picture,
+          width,
+          height,
+          { ...l, transform: { ...l.transform, blend: "normal" } },
+          effect,
+        );
+        return { width, height, data: picture };
+      };
+      const { progress } = transitionClock(tr.pair, tr.pair.use, tr.t);
+      const from = whole(layer);
+      const to = whole(tr.to);
+      const result = transition(tr.pair.use, progress, from, to) ?? (progress < 0.5 ? from : to);
+      const mode = transform.blend === tr.to.transform.blend ? transform.blend : "normal";
+      for (let o = 0; o < data.length; o += 4)
+        combine(data, o, Array.from(result.data.subarray(o, o + 4)), mode);
       continue;
     }
+    if (transform.opacity <= 0) continue;
+    if (layer.adjustment) {
+      const effects = effect !== undefined && transform.effects.length > 0;
+      if (!graded(layer) && !effects) continue;
+      const below: Image = { width, height, data: data.slice() };
+      const result = new Float32Array(below.data);
+      if (graded(layer))
+        for (let py = 0; py < height; py++)
+          for (let px = 0; px < width; px++) {
+            const o = (py * width + px) * 4;
+            const u = (px + 0.5) / width;
+            const v = (py + 0.5) / height;
+            const b = sharpenedSample(below, u, v, transform.grade.sharpen);
+            if ((b[3] ?? 0) <= 0) continue;
+            // The pass's pixel position counts rows from the bottom, as gl_FragCoord does.
+            const g = gradePremultiplied(b, layer, [u, v], width / height, [px, height - 1 - py]);
+            for (let c = 0; c < 4; c++) result[o + c] = g[c] ?? 0;
+          }
+      const after = withEffects(layer, { width, height, data: result }, effect);
+      for (let o = 0; o < data.length; o++)
+        data[o] =
+          (below.data[o] ?? 0) + ((after.data[o] ?? 0) - (below.data[o] ?? 0)) * transform.opacity;
+      continue;
+    }
+    drawLayer(data, width, height, layer, effect);
+  }
+  return { width, height, data };
+}
+
+/** Puts one clip's layer over `data` (a frame of `width` × `height`), as the compositor does. */
+function drawLayer(
+  data: Float32Array,
+  width: number,
+  height: number,
+  layer: ReferenceLayer,
+  effect: ReferenceEffect | undefined,
+): void {
+  {
+    const { image, transform, box } = layer;
+    if (transform.opacity <= 0) return;
     const grading = graded(layer);
     const share = box ?? [1, 1];
+    // A clip with effects: placed in the frame (keyed and graded), then through its effects.
+    const processed =
+      effect !== undefined && transform.effects.length > 0
+        ? withEffects(layer, placedPicture(width, height, layer), effect)
+        : null;
     for (let py = 0; py < height; py++)
       for (let px = 0; px < width; px++) {
+        if (processed) {
+          const at = layerPosition(transform, width, height, px, py);
+          const pos: [number, number] = [
+            (at[0] - (0.5 - 0.5 * share[0])) / share[0],
+            (at[1] - (0.5 - 0.5 * share[1])) / share[1],
+          ];
+          const o = (py * width + px) * 4;
+          let sampled = Array.from(processed.data.subarray(o, o + 4));
+          if (transform.mask) {
+            const m = maskReference(transform.mask, pos, [share[0] * width, share[1] * height]);
+            sampled = sampled.map((c) => c * m);
+          }
+          combine(
+            data,
+            o,
+            sampled.map((v) => v * transform.opacity),
+            transform.blend,
+          );
+          continue;
+        }
         const uv = layerCoordinate(transform, width, height, px, py, box);
         if (!uv) continue;
         let sampled = grading
@@ -538,24 +739,62 @@ export function referenceComposite(
           const m = maskReference(transform.mask, pos, [share[0] * width, share[1] * height]);
           sampled = sampled.map((c) => c * m);
         }
-        const s = sampled.map((v) => v * transform.opacity);
-        const o = (py * width + px) * 4;
-        const sa = s[3] ?? 0;
-        const ba = data[o + 3] ?? 0;
-        if (transform.blend === "normal") {
-          for (let c = 0; c < 4; c++) data[o + c] = (s[c] ?? 0) + (data[o + c] ?? 0) * (1 - sa);
-          continue;
-        }
-        if (sa <= 0) continue;
-        const cs = [0, 1, 2].map((c) => clamp01((s[c] ?? 0) / sa)) as RGB;
-        const cb = [0, 1, 2].map((c) => (ba > 0 ? clamp01((data[o + c] ?? 0) / ba) : 0)) as RGB;
-        const mixed = blendReference(transform.blend, cb, cs);
-        for (let c = 0; c < 3; c++)
-          data[o + c] =
-            (s[c] ?? 0) * (1 - ba) + (data[o + c] ?? 0) * (1 - sa) + sa * ba * (mixed[c] ?? 0);
-        data[o + 3] = sa + ba * (1 - sa);
+        combine(
+          data,
+          (py * width + px) * 4,
+          sampled.map((v) => v * transform.opacity),
+          transform.blend,
+        );
       }
   }
+}
+
+/** Puts premultiplied `s` over the composite at offset `o` with `mode`. */
+function combine(data: Float32Array, o: number, s: number[], mode: BlendMode): void {
+  const sa = s[3] ?? 0;
+  const ba = data[o + 3] ?? 0;
+  if (mode === "normal") {
+    for (let c = 0; c < 4; c++) data[o + c] = (s[c] ?? 0) + (data[o + c] ?? 0) * (1 - sa);
+    return;
+  }
+  if (sa <= 0) return;
+  const cs = [0, 1, 2].map((c) => clamp01((s[c] ?? 0) / sa)) as RGB;
+  const cb = [0, 1, 2].map((c) => (ba > 0 ? clamp01((data[o + c] ?? 0) / ba) : 0)) as RGB;
+  const mixed = blendReference(mode, cb, cs);
+  for (let c = 0; c < 3; c++)
+    data[o + c] =
+      (s[c] ?? 0) * (1 - ba) + (data[o + c] ?? 0) * (1 - sa) + sa * ba * (mixed[c] ?? 0);
+  data[o + 3] = sa + ba * (1 - sa);
+}
+
+/** A clip as it sits in the frame, keyed and graded, transparent elsewhere: what effects read. */
+function placedPicture(width: number, height: number, layer: ReferenceLayer): Image {
+  const { image, transform, box } = layer;
+  const share = box ?? [1, 1];
+  const grading = graded(layer);
+  const data = new Float32Array(width * height * 4);
+  for (let py = 0; py < height; py++)
+    for (let px = 0; px < width; px++) {
+      const uv = layerCoordinate(transform, width, height, px, py, box);
+      if (!uv) continue;
+      let sampled = grading
+        ? sharpenedSample(image, uv[0], uv[1], transform.grade.sharpen)
+        : sampleBilinear(image, uv[0], uv[1]);
+      if (transform.key) sampled = keyedSample(image, uv[0], uv[1], sampled, transform.key);
+      const pos: [number, number] = [
+        (uv[0] - (0.5 - 0.5 * share[0])) / share[0],
+        (uv[1] - (0.5 - 0.5 * share[1])) / share[1],
+      ];
+      if (grading)
+        sampled = gradePremultiplied(
+          sampled,
+          layer,
+          pos,
+          (share[0] * width) / (share[1] * height),
+          [px, height - 1 - py],
+        );
+      data.set(sampled.slice(0, 4), (py * width + px) * 4);
+    }
   return { width, height, data };
 }
 

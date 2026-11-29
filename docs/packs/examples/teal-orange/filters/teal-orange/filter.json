@@ -1,0 +1,8 @@
+{
+  "id": "teal-orange",
+  "name": "Teal and Orange",
+  "description": "Shadows lean teal, skin and highlights lean warm.",
+  "category": "cinematic",
+  "lut": "teal-orange.cube",
+  "intensity": 0.8
+}

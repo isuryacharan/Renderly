@@ -11,7 +11,8 @@ docs/design-system/preview/index.html
 *.md
 docs/design-system/preview/
 
-# Generated from packages/core/src/schema.ts
+# Generated from packages/core/src/schema.ts and packages/packs/src/manifest.ts
 docs/schema/
+docs/packs/schema/
 # Canonical project fixtures: their exact bytes are tested
 packages/core/fixtures/

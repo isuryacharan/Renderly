@@ -1,0 +1,47 @@
+{
+  "id": "lens-flare",
+  "name": "Lens flare",
+  "description": "A light in the lens: a glow, rays, a streak, a halo ring, ghosts and lit-up dirt.",
+  "category": "light",
+  "tags": ["flare", "light", "sun", "anamorphic", "glow"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    {
+      "key": "mode",
+      "type": "select",
+      "default": "fixed",
+      "label": "Light",
+      "options": [
+        { "value": "fixed", "label": "At a point" },
+        { "value": "sweep", "label": "Sweeping across" }
+      ]
+    },
+    { "key": "position", "type": "point", "default": [0.78, 0.2] },
+    {
+      "key": "lens",
+      "type": "select",
+      "default": "warm",
+      "label": "Lens",
+      "options": [
+        { "value": "warm", "label": "Golden hour" },
+        { "value": "cool", "label": "Daylight" },
+        { "value": "anamorphic", "label": "Anamorphic" },
+        { "value": "prism", "label": "Prism" }
+      ]
+    },
+    { "key": "intensity", "type": "range", "min": 0, "max": 2.5, "default": 1 },
+    { "key": "streak", "type": "range", "min": 0, "max": 1.5, "default": 0.6, "label": "Streak" },
+    { "key": "ghosts", "type": "range", "min": 0, "max": 1.5, "default": 0.7, "label": "Ghosts" },
+    { "key": "rays", "type": "range", "min": 0, "max": 1.5, "default": 0.5, "label": "Rays" },
+    { "key": "halo", "type": "range", "min": 0, "max": 1.5, "default": 0.5, "label": "Halo ring" },
+    { "key": "haze", "type": "range", "min": 0, "max": 1, "default": 0.35, "label": "Haze" },
+    { "key": "dirt", "type": "range", "min": 0, "max": 1, "default": 0.45, "label": "Lens dirt" },
+    { "key": "flicker", "type": "range", "min": 0, "max": 1, "default": 0.2, "label": "Flicker" }
+  ],
+  "uniforms": {
+    "u_flicker": "1.0 - flicker * 0.25 * (0.5 + 0.5 * sin(time * 31.0) * sin(time * 17.3 + 0.7))"
+  },
+  "bloom": "clamp(intensity, 0.0, 1.5) * 0.3",
+  "passes": [{ "frag": "flare.frag", "inputs": ["source"], "target": "out" }]
+}

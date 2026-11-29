@@ -1,0 +1,24 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "builtin.transitions",
+  "version": "1.0.0",
+  "name": "Transitions",
+  "description": "The transitions that ship with Renderly: crossfade, dip, wipe, slide and eight cinematic ones.",
+  "author": { "name": "Renderly contributors" },
+  "license": "Apache-2.0",
+  "items": [
+    { "type": "transition", "path": "transitions/crossfade/transition.json" },
+    { "type": "transition", "path": "transitions/dip/transition.json" },
+    { "type": "transition", "path": "transitions/wipe/transition.json" },
+    { "type": "transition", "path": "transitions/slide/transition.json" },
+    { "type": "transition", "path": "transitions/zoom-pull/transition.json" },
+    { "type": "transition", "path": "transitions/spin/transition.json" },
+    { "type": "transition", "path": "transitions/digital-glitch/transition.json" },
+    { "type": "transition", "path": "transitions/liquid-ink/transition.json" },
+    { "type": "transition", "path": "transitions/black-hole/transition.json" },
+    { "type": "transition", "path": "transitions/hyperspace/transition.json" },
+    { "type": "transition", "path": "transitions/ascii-decode/transition.json" },
+    { "type": "transition", "path": "transitions/fire-burn/transition.json" }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "example.soft-wipe",
+  "version": "1.0.0",
+  "name": "Soft Wipe",
+  "author": { "name": "Renderly contributors" },
+  "license": "MIT",
+  "items": [{ "type": "transition", "path": "transitions/soft-wipe/transition.json" }]
+}

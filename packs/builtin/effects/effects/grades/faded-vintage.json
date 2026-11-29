@@ -1,0 +1,25 @@
+{
+  "id": "faded-vintage",
+  "name": "Faded vintage",
+  "description": "Muted colour, warm paper whites and blacks that never reach black.",
+  "category": "looks",
+  "tags": ["look", "grade", "vintage", "faded", "retro", "matte"],
+  "slot": "grade",
+  "shader": "glsl300es",
+  "params": [
+    {
+      "key": "intensity",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 1
+    }
+  ],
+  "passes": [
+    {
+      "frag": "faded-vintage.frag",
+      "inputs": ["source"],
+      "target": "out"
+    }
+  ]
+}

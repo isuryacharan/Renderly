@@ -113,6 +113,40 @@ export const inspector = {
   "inspector.canvas.blur": "Blur",
 
   // Colour: the LUT, then the adjust controls in groups.
+  // Pack effects (S3.2): the effects a clip has, in order, and their parameters.
+  "inspector.effects": "Effects",
+  "inspector.effects.oneClip": "Select one clip to add or change its effects.",
+  "inspector.effects.add": "Add",
+  "inspector.effects.choose": "Add an effect…",
+  "inspector.effects.noneKnown": "No effects installed",
+  "inspector.effects.cannotRun": "Cannot run",
+  "inspector.effects.slow": "Slow: {ms} ms",
+  "inspector.effects.slowHint":
+    "This effect takes {ms} ms of each frame; playback may drop frames. Lower the preview quality or turn it off while editing.",
+  "inspector.effects.missing": "Missing",
+  "inspector.effects.missingHint":
+    "{pack} {version} was not found: {reasons}. Its settings are kept; the clip draws without it until the pack is back.",
+  "inspector.effects.newer":
+    "Version {version} is installed. This clip keeps {current} until you update it.",
+  "inspector.effects.update": "Update this clip",
+  "inspector.effects.earlier": "Move earlier",
+  "inspector.effects.later": "Move later",
+  "inspector.effects.turnOff": "Turn off",
+  "inspector.effects.turnOn": "Turn on",
+  "inspector.effects.remove": "Remove {name}",
+  "inspector.effects.keyStep": "Keyframe an effect",
+  "inspector.effects.reset": "Reset {name}",
+  "inspector.effects.curve.label": "{name}: a curve through {points}",
+  "inspector.effects.curve.add": "Add a point to {name}",
+  "inspector.effects.curve.remove": "Remove the selected point of {name}",
+  "inspector.effects.curve.x": "Point at",
+  "inspector.effects.curve.y": "Value",
+  "inspector.effects.gradient.label": "{name}: a gradient of {stops}",
+  "inspector.effects.gradient.add": "Add a stop to {name}",
+  "inspector.effects.gradient.remove": "Remove the selected stop of {name}",
+  "inspector.effects.gradient.at": "Stop at",
+  "inspector.effects.gradient.color": "Stop colour",
+  "inspector.effects.image.none": "None",
   "inspector.lut": "LUT",
   "inspector.lut.import": "Import .cube…",
   "inspector.lut.importLabel": "Import a .cube LUT",
@@ -196,4 +230,26 @@ export const inspector = {
   "inspector.speed.curveLabel":
     "Speed curve: {points}. Drag a point, double-click to add or remove one.",
   "inspector.speed.curvePoint": "{percent}% at {speed}×",
+  // The transition out of a clip (S3.3).
+  "inspector.transition": "Transition",
+  "inspector.transition.item": "Into next",
+  "inspector.transition.none": "None (cut)",
+  "inspector.transition.noCut":
+    "No clip starts where this one ends: there is no cut to put a transition on.",
+  "inspector.transition.waiting":
+    "The clip after this one has moved: the transition plays again when a clip meets this one.",
+  "inspector.transition.oneClip": "Select one clip to choose the transition into the next.",
+  "inspector.transition.duration": "Duration",
+  "inspector.transition.placement": "Placement",
+  "inspector.transition.overlap": "Overlap",
+  "inspector.transition.atCut": "At the cut",
+  "inspector.transition.easing": "Easing",
+  "inspector.transition.easing.linear": "Linear",
+  "inspector.transition.easing.easeIn": "Ease in",
+  "inspector.transition.easing.easeOut": "Ease out",
+  "inspector.transition.easing.easeInOut": "Ease in and out",
+  "inspector.transition.easing.custom": "Custom curve",
+  "inspector.transition.missing": "Missing: {name}",
+  "inspector.transition.applyToAll": "Apply to all cuts",
+  "inspector.transition.remove": "Remove",
 } as const;

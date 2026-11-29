@@ -12,6 +12,17 @@ void main() {
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }`;
 
+/** The vertex shader of pack passes: they read their texture coordinate as `v_uv`. */
+export const PASS_VERTEX = `#version 300 es
+in vec3 position;
+out vec2 v_uv;
+void main() {
+  v_uv = position.xy * 0.5 + 0.5;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}`;
+
+const withoutVersion = (source: string) => source.replace(/^#version[^\n]*\n/, "");
+
 /** One triangle that covers the whole viewport. */
 const fullScreen = new THREE.BufferGeometry();
 fullScreen.setAttribute(
@@ -25,16 +36,29 @@ export class Pass {
   readonly material: THREE.RawShaderMaterial;
   private readonly scene = new THREE.Scene();
 
-  /** `premultiplied`: blend over the target with premultiplied alpha instead of replacing it. */
+  /**
+   * `premultiplied`: blend over the target with premultiplied alpha instead of replacing it.
+   * `complete`: `fragment` is a whole shader with its own version line (a pack pass, assembled by
+   * the pack runtime), drawn with PASS_VERTEX.
+   */
   constructor(
     fragment: string,
     uniforms: Record<string, THREE.IUniform>,
-    options: { premultiplied?: boolean } = {},
+    options: { premultiplied?: boolean; complete?: boolean } = {},
   ) {
     this.material = new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: `precision highp float;\n${VERTEX}`,
-      fragmentShader: `precision highp float;\nprecision highp int;\n${fragment}`,
+      ...(options.complete
+        ? {
+            // three.js writes the version line itself, above its own defines.
+            glslVersion: THREE.GLSL3,
+            vertexShader: withoutVersion(PASS_VERTEX),
+            fragmentShader: withoutVersion(fragment),
+          }
+        : {
+            glslVersion: THREE.GLSL3,
+            vertexShader: `precision highp float;\n${VERTEX}`,
+            fragmentShader: `precision highp float;\nprecision highp int;\n${fragment}`,
+          }),
       uniforms,
       depthTest: false,
       depthWrite: false,

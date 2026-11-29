@@ -12,8 +12,12 @@ export {
   KEY_ANIMATABLE,
   MASK_ANIMATABLE,
   MASK_SHAPES,
+  TRANSITION_EASINGS,
+  TransitionEasing,
   componentDefaults,
   componentSchema,
+  EffectParamValue,
+  REPEATABLE_COMPONENTS,
   componentTypes,
   Ease,
   Keyframe,
@@ -22,6 +26,7 @@ export {
   type AdjustField,
   type BlendMode,
   type ChannelMap,
+  type EffectParamValue as EffectParam,
   type FadeCurve,
   type MaskShape,
 } from "./components";
@@ -41,7 +46,9 @@ export {
   type ProjectLut,
   Media,
   PackRef,
+  packKey,
   projectSchema,
+  type ProjectPack,
   type BackgroundSettings,
   type Clip,
   type MediaItem,
@@ -161,21 +168,42 @@ export { newProject, type NewProjectOptions } from "./new-project";
 export { AddKeyframes, EaseKeyframe, MoveKeyframe, RemoveKeyframes } from "./keyframe-commands";
 export { ImportMedia, RemoveMedia } from "./media-commands";
 export { AddLut, RemoveLuts } from "./colour-commands";
+export { AddEffect, MoveEffect, RemoveEffect, SetEffect, UpdateEffect } from "./effect-commands";
+export {
+  AddTransition,
+  ApplyTransitionToAll,
+  RemoveTransition,
+  SetTransition,
+} from "./transition-commands";
+export {
+  easeProgress,
+  trackTransitions,
+  transitionClock,
+  transitionOf,
+  transitionRoom,
+  type TransitionComponent,
+  type TransitionUse,
+  type TransitionWindow,
+} from "./transitions";
 export {
   cutPoints,
+  effectItemKey,
   evaluateSequence,
+  hasEffectKeys,
   frameAt,
   graphHash,
   IDENTITY_TRANSFORM,
   NO_GRADE_VALUES,
   stableHash,
   transformAt,
+  type EffectUse,
   type EvaluateOptions,
   type FrameGraph,
   type FrameLayer,
   type GradeValues,
   type GraphClip,
   type GraphLayer,
+  type GraphTransition,
   type KeyValues,
   type LayerTransform,
   type MaskValues,
@@ -184,7 +212,10 @@ export {
 } from "./evaluate";
 export {
   applyEase,
+  colourToKey,
   insertKey,
+  isHexColour,
+  keyToColour,
   shiftKeys as shiftKeyframes,
   valueAt,
   type EasePreset,

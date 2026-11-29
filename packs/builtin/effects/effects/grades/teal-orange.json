@@ -1,0 +1,25 @@
+{
+  "id": "teal-orange",
+  "name": "Teal and orange",
+  "description": "Shadows lean teal, skin and highlights lean orange, with a little more contrast.",
+  "category": "looks",
+  "tags": ["look", "grade", "teal", "orange", "cinematic", "blockbuster"],
+  "slot": "grade",
+  "shader": "glsl300es",
+  "params": [
+    {
+      "key": "intensity",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 1
+    }
+  ],
+  "passes": [
+    {
+      "frag": "teal-orange.frag",
+      "inputs": ["source"],
+      "target": "out"
+    }
+  ]
+}

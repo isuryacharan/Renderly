@@ -9,11 +9,13 @@ import {
   createId,
   clipTiming,
   flicksPerFrame,
+  FLICKS_PER_SECOND,
   isAdjustment,
   sequenceDuration,
   snapTargets,
   sourceOffset,
   speedCurveOf,
+  trackTransitions,
   type Clip,
   type Command,
   type LabelColor,
@@ -29,7 +31,7 @@ import { ICONS } from "@renderly/ui";
 import { colors, fonts, radius, spacing, textStyles, type ThemeId } from "@renderly/ui/tokens";
 import type { MediaStatus } from "../editor/media-status";
 import { onThemeChange, resolvedTheme } from "../theme";
-import { draggedMedia } from "./drag";
+import { draggedEffect, draggedMedia } from "./drag";
 import {
   CLIP_INSET,
   clampTrackHeight,
@@ -76,6 +78,10 @@ const DRAG_THRESHOLD = 3;
 const MARKER_HALF = 5;
 const MARKER_HEIGHT = 11;
 const MARKER_GRAB = 6;
+/** A transition's badge on its cut (S3.3): its height, least width, and the grab zone at its ends. */
+const BADGE_HEIGHT = 14;
+const BADGE_MIN = 12;
+const BADGE_GRAB = 4;
 
 type Drag =
   | { kind: "scrub" }
@@ -99,6 +105,18 @@ type Drag =
       payload: unknown;
     }
   | { kind: "scrollbar"; startX: number; startT: number }
+  | {
+      /** Resizing a transition from one end of its badge (S3.3). */
+      kind: "transition";
+      clip: string;
+      edge: "start" | "end";
+      overlap: boolean;
+      startT: number;
+      /** Its length when grabbed. */
+      from: number;
+      gesture: Gesture | null;
+      payload: unknown;
+    }
   | {
       kind: "pending-move" | "move";
       startX: number;
@@ -154,7 +172,15 @@ export interface TimelineOptions {
   waveforms?: Waveforms;
   /** A marker was double-clicked: open its editor. */
   onEditMarker?: (id: string) => void;
+  /**
+   * A library effect was dropped (S3.4): on a clip, or at a time on an effect track's empty
+   * stretch. Returns false when it cannot go there (the drag then shows no drop).
+   */
+  onEffectDrop?: (key: string, target: EffectDropTarget) => void;
 }
+
+/** Where a dragged library effect lands: a clip, or a time on an effect track. */
+export type EffectDropTarget = { clip: string } | { track: string; time: number };
 
 export class TimelineView {
   readonly canvas = document.createElement("canvas");
@@ -186,6 +212,8 @@ export class TimelineView {
   private snapLine: number | null = null;
   private bladeAt: number | null = null;
   private ghost: Ghost | null = null;
+  /** A library effect dragged over the timeline: what it would land on (S3.4). */
+  private effectGhost: { target: EffectDropTarget; row: Row; x0: number; x1: number } | null = null;
   /**
    * Clips being dragged onto a magnetic track: drawn where the pointer has them, over an outline
    * of the place they will land (a magnetic track packs them into a slot while dragging).
@@ -283,6 +311,7 @@ export class TimelineView {
     on("dragover", (e) => this.onDragOver(e));
     on("dragleave", () => {
       this.ghost = null;
+      this.effectGhost = null;
       this.snapLine = null;
       this.invalidate();
     });
@@ -583,6 +612,25 @@ export class TimelineView {
 
     const rows = this.rows;
     const cy = this.contentY(y);
+    const badge = this.tool === "blade" ? null : this.transitionAt(x, cy);
+    if (badge) {
+      // A click selects the clip the transition belongs to (its inspector section shows); an end
+      // of the badge drags its length.
+      this.select([badge.clip]);
+      if (badge.zone === "body" || readOnly || badge.locked) return;
+      this.capture(e);
+      this.drag = {
+        kind: "transition",
+        clip: badge.clip,
+        edge: badge.zone,
+        overlap: badge.overlap,
+        startT: xToTime(view, x),
+        from: badge.duration,
+        gesture: null,
+        payload: null,
+      };
+      return;
+    }
     const hit = hitClip(rows, view, x, cy);
 
     if (this.tool === "blade") {
@@ -750,6 +798,25 @@ export class TimelineView {
         this.invalidate();
         return;
       }
+      case "transition": {
+        if (!drag.gesture) {
+          if (Math.abs(t - drag.startT) / view.zoom < DRAG_THRESHOLD) return;
+          drag.gesture = this.begin("transition-length", "transition.set");
+          if (!drag.gesture) {
+            this.drag = null;
+            return;
+          }
+        }
+        // An overlap ends at the cut and grows to the left; one across the cut grows both ways.
+        const moved = t - drag.startT;
+        const change = drag.overlap ? -moved : (drag.edge === "start" ? -2 : 2) * moved;
+        const frame = this.frame();
+        const duration = Math.max(frame, Math.round((drag.from + change) / frame) * frame);
+        const payload = { clips: [drag.clip], duration };
+        if (drag.gesture.preview(payload).ok) drag.payload = payload;
+        this.invalidate();
+        return;
+      }
       case "scrollbar": {
         const total = this.scrollTotal();
         this.follow = false;
@@ -871,7 +938,8 @@ export class TimelineView {
       (drag.kind === "move" ||
         drag.kind === "trim" ||
         drag.kind === "key" ||
-        drag.kind === "marker") &&
+        drag.kind === "marker" ||
+        drag.kind === "transition") &&
       drag.gesture
     ) {
       if (drag.payload === null) drag.gesture.cancel();
@@ -902,7 +970,8 @@ export class TimelineView {
       (drag.kind === "move" ||
         drag.kind === "trim" ||
         drag.kind === "key" ||
-        drag.kind === "marker") &&
+        drag.kind === "marker" ||
+        drag.kind === "transition") &&
       drag.gesture
     )
       drag.gesture.cancel();
@@ -929,6 +998,12 @@ export class TimelineView {
         this.invalidate();
       }
       this.canvas.style.cursor = "crosshair";
+      return;
+    }
+    const badge = this.transitionAt(x, this.contentY(y));
+    if (badge) {
+      this.canvas.style.cursor =
+        badge.zone === "body" || badge.locked || this.options.readOnly() ? "pointer" : "ew-resize";
       return;
     }
     const hit = hitClip(this.rows, this.viewport, x, this.contentY(y));
@@ -1230,7 +1305,53 @@ export class TimelineView {
     };
   }
 
+  /**
+   * Where a dragged library effect would land: a picture clip or an adjustment layer under the
+   * pointer, or the empty stretch of an effect track under it.
+   */
+  private effectTarget(e: DragEvent): TimelineView["effectGhost"] {
+    if (!draggedEffect(e) || this.options.readOnly() || !this.options.onEffectDrop) return null;
+    const { x, y } = this.local(e);
+    const cy = this.contentY(y);
+    const row = rowAt(this.rows, cy);
+    if (!row || row.track.locked) return null;
+    const view = this.viewport;
+    const hit = hitClip(this.rows, view, x, cy);
+    const clip = hit?.clip;
+    if (clip) {
+      const takes =
+        (row.track.kind === "video" && clip.media !== undefined) ||
+        (row.track.kind === "effect" && clip.media === undefined && clip.sequence === undefined);
+      if (!takes) return null;
+      return {
+        target: { clip: clip.id },
+        row,
+        x0: timeToX(view, clip.start),
+        x1: timeToX(view, clipEnd(clip)),
+      };
+    }
+    if (row.track.kind !== "effect") return null;
+    const time = Math.max(0, this.snapFrame(xToTime(view, x)));
+    const next = row.track.clips.find((c) => c.start > time);
+    const end = Math.min(time + 5 * FLICKS_PER_SECOND, next?.start ?? Infinity);
+    return {
+      target: { track: row.track.id, time },
+      row,
+      x0: timeToX(view, time),
+      x1: timeToX(view, end),
+    };
+  }
+
   private onDragOver(e: DragEvent): void {
+    if (draggedEffect(e)) {
+      const target = this.effectTarget(e);
+      this.effectGhost = target;
+      this.invalidate();
+      if (!target) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      return;
+    }
     const ghost = this.dropTarget(e);
     if (!ghost) return;
     e.preventDefault();
@@ -1241,6 +1362,16 @@ export class TimelineView {
   }
 
   private onDrop(e: DragEvent): void {
+    const key = draggedEffect(e);
+    if (key) {
+      const target = this.effectTarget(e);
+      this.effectGhost = null;
+      this.invalidate();
+      if (!target) return;
+      e.preventDefault();
+      this.options.onEffectDrop?.(key, target.target);
+      return;
+    }
     const ghost = this.dropTarget(e);
     this.ghost = null;
     this.snapLine = null;
@@ -1362,6 +1493,7 @@ export class TimelineView {
         ctx.fill(narrow[1] as Path2D);
         ctx.globalAlpha = 1;
       }
+      this.drawTransitions(sequence, row, y, view, selected);
     }
 
     if (this.floating) {
@@ -1374,6 +1506,7 @@ export class TimelineView {
       ctx.globalAlpha = 1;
     }
     if (this.ghost) this.drawGhost(this.ghost, rows, view);
+    if (this.effectGhost) this.drawEffectGhost(this.effectGhost);
     if (this.drag?.kind === "move" && !this.floating) {
       const insert = this.dropMode(this.pointer.ctrl) === "insert";
       this.drawBadge(insert ? "Insert" : "Overwrite", this.pointer.x + 12, this.pointer.y + 14);
@@ -1431,6 +1564,76 @@ export class TimelineView {
     }
 
     this.drawScrollbar(view);
+  }
+
+  /**
+   * Where a transition's badge sits on its row: its window on the timeline (at least BADGE_MIN
+   * wide, centred on the window), across the middle of the clips.
+   */
+  private badgeBox(window: { start: number; end: number }, row: Row, view: View) {
+    const x0 = timeToX(view, window.start);
+    const x1 = timeToX(view, window.end);
+    const grow = Math.max(0, BADGE_MIN - (x1 - x0)) / 2;
+    const top = row.y + Math.round((row.height - BADGE_HEIGHT) / 2);
+    return { x0: x0 - grow, x1: x1 + grow, top, bottom: top + BADGE_HEIGHT };
+  }
+
+  /** The transition badge under (x, content y), with the part of it: an end, or the body. */
+  private transitionAt(x: number, cy: number) {
+    const sequence = this.sequence;
+    if (!sequence) return null;
+    const row = rowAt(this.rows, cy);
+    if (!row || row.track.kind !== "video") return null;
+    for (const window of trackTransitions(sequence, row.track)) {
+      const box = this.badgeBox(window, row, this.viewport);
+      if (x < box.x0 || x > box.x1 || cy < box.top || cy > box.bottom) continue;
+      const zone: "start" | "end" | "body" =
+        x - box.x0 <= BADGE_GRAB ? "start" : box.x1 - x <= BADGE_GRAB ? "end" : "body";
+      // An overlap ends at the cut: only its start edge changes its length.
+      const overlap = window.transition.overlap;
+      return {
+        clip: window.from,
+        zone: overlap && zone === "end" ? ("body" as const) : zone,
+        overlap,
+        duration: window.end - window.start,
+        locked: row.track.locked,
+      };
+    }
+    return null;
+  }
+
+  /** The transitions on a video row, as badges on their cuts (marks on clips: the selection colour). */
+  private drawTransitions(
+    sequence: Sequence,
+    row: Row,
+    rowY: number,
+    view: View,
+    selected: ReadonlySet<string>,
+  ): void {
+    if (row.track.kind !== "video") return;
+    const { ctx } = this;
+    const c = colors[this.theme];
+    for (const window of trackTransitions(sequence, row.track)) {
+      const box = this.badgeBox(window, row, view);
+      if (box.x1 < 0 || box.x0 > this.width) continue;
+      const y = rowY + (box.top - row.y);
+      const w = box.x1 - box.x0;
+      ctx.beginPath();
+      ctx.roundRect(box.x0, y, w, BADGE_HEIGHT, radius.radiusSm);
+      ctx.globalAlpha = selected.has(window.from) ? 1 : 0.85;
+      ctx.fillStyle = c.selection;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = c.selectionEdge;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      // The cut inside it, and the icon when there is room.
+      const cut = timeToX(view, window.at);
+      ctx.fillStyle = c.selectionEdge;
+      ctx.fillRect(Math.round(cut) - 0.5, y + 2, 1, BADGE_HEIGHT - 4);
+      if (w >= BADGE_HEIGHT + 4)
+        drawIcon(ctx, "crossfade", box.x0 + 3, y + 2, BADGE_HEIGHT - 4, c.selectionEdge);
+    }
   }
 
   private font(style: keyof typeof textStyles): string {
@@ -1589,6 +1792,29 @@ export class TimelineView {
       ...(ghost.row ? [] : ["new track"]),
     ];
     this.drawBadge(words.join(" · "), x0 + 4, y + 4);
+  }
+
+  /** Where a dragged library effect lands: a dashed outline in `selection` and what happens. */
+  private drawEffectGhost(ghost: NonNullable<TimelineView["effectGhost"]>): void {
+    const { ctx } = this;
+    const c = colors[this.theme];
+    const y = RULER_HEIGHT + ghost.row.y - this.scrollY + CLIP_INSET;
+    const h = ghost.row.height - CLIP_INSET * 2;
+    ctx.strokeStyle = c.selectionEdge;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(ghost.x0 + 1, y + 1, ghost.x1 - ghost.x0 - 2, h - 2, radius.radiusSm);
+    ctx.stroke();
+    ctx.strokeStyle = c.selection;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    this.drawBadge(
+      "clip" in ghost.target ? "Apply effect" : "New adjustment layer",
+      ghost.x0 + 4,
+      y + 4,
+    );
   }
 
   /** A small amber label (the drop mode) at (x, y), kept inside the canvas. */

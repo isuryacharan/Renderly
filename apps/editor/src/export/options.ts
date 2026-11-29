@@ -344,6 +344,8 @@ export interface SequenceBasis {
   fps: Rate;
   background: ExportSettings["background"];
   luts: ExportSettings["luts"];
+  /** Pack effects the clips use (S3.2). */
+  effects?: ExportSettings["effects"];
 }
 
 /** The engine's settings for a video, sound or GIF export of `range` (null: everything). */
@@ -355,6 +357,7 @@ export function toSettings(
   const common = {
     ...(basis.background ? { background: basis.background } : {}),
     ...(basis.luts ? { luts: basis.luts } : {}),
+    ...(basis.effects ? { effects: basis.effects } : {}),
     ...(range ? { range: { from: range.from, to: range.to } } : {}),
   };
   if (choice.kind === "gif") {

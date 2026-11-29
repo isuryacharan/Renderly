@@ -1,0 +1,134 @@
+/* The effects library (S3.4): search and a filter, then tiles by category.
+   Guidelines: docs/design-system/components/library.md */
+
+.r-library {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+.r-library__toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.r-library__search {
+  flex: 1;
+  min-width: 0;
+}
+.r-library__show {
+  flex: none;
+  max-width: 50%;
+}
+.r-library__hint,
+.r-library__empty {
+  margin: 0;
+  color: var(--text-tertiary);
+}
+.r-library__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.r-library__heading {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.r-library__items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A tile: the item's picture and name are one button (apply); favourite and "+" sit on the
+   picture's top-right corner, shown on hover and focus, and always for a favourite. */
+.r-library__item {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--radius-md);
+}
+.r-library__item:hover {
+  background: var(--surface-hover);
+}
+.r-library__apply {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  padding: 0 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+.r-library__apply:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.r-library__apply:disabled {
+  color: var(--text-disabled);
+}
+/* The thumbnail is the item on the sample picture: never stretched, tinted or dimmed. */
+.r-library__thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--viewer);
+  color: var(--text-tertiary);
+}
+.r-library__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.r-library__name {
+  overflow: hidden;
+  padding: 0 var(--space-4);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-library__apply .r-badge {
+  align-self: flex-start;
+  margin: 0 var(--space-4);
+}
+.r-library__actions {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+  display: flex;
+  gap: var(--space-2);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease);
+}
+.r-library__item:hover .r-library__actions,
+.r-library__actions:focus-within,
+.r-library__item:has(.r-library__favourite--on) .r-library__actions {
+  opacity: 1;
+}
+.r-library__actions .r-button {
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-popover);
+}
+.r-library__favourite--on {
+  color: var(--accent-text);
+}
+
+/* A panel header that holds tabs instead of a title (the library panel). */
+.r-panel__header--tabs {
+  align-items: stretch;
+}
+.r-panel__header--tabs .r-tabs {
+  border-bottom: 0;
+}
+.r-panel__header--tabs .r-tabs > [role="tab"] {
+  padding: 0;
+}

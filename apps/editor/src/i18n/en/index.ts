@@ -8,9 +8,20 @@ import { editor } from "./editor";
 import { exports } from "./export";
 import { home } from "./home";
 import { inspector } from "./inspector";
+import { library } from "./library";
 import { timeline } from "./timeline";
 
-export const areas = { app, home, editor, bin, inspector, export: exports, dialogs, timeline };
+export const areas = {
+  app,
+  home,
+  editor,
+  bin,
+  inspector,
+  export: exports,
+  dialogs,
+  timeline,
+  library,
+};
 
 export const en = {
   ...app,
@@ -21,4 +32,5 @@ export const en = {
   ...exports,
   ...dialogs,
   ...timeline,
+  ...library,
 } as const;

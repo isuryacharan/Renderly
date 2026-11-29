@@ -1,0 +1,13 @@
+{
+  "id": "dip",
+  "name": "Dip to Colour",
+  "description": "The outgoing clip fades to a colour, and the incoming clip fades up from it.",
+  "category": "basic",
+  "tags": ["fade", "black", "white"],
+  "shader": "glsl300es",
+  "defaultDuration": 1,
+  "overlap": false,
+  "easing": "linear",
+  "params": [{ "key": "color", "type": "color", "default": "#000000" }],
+  "passes": [{ "frag": "dip.frag", "inputs": ["from", "to"], "target": "out" }]
+}

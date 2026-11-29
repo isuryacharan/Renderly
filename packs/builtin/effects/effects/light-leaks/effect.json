@@ -1,0 +1,16 @@
+{
+  "id": "light-leaks",
+  "name": "Light leaks",
+  "description": "Warm glows drift in from the edges and pulse slowly, as when light reaches the film.",
+  "category": "film",
+  "tags": ["leak", "glow", "film", "warm", "light"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    { "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 0.6 },
+    { "key": "speed", "type": "range", "min": 0, "max": 4, "default": 1 },
+    { "key": "color", "type": "color", "default": "#ff7326" },
+    { "key": "secondaryColor", "type": "color", "default": "#ff3359" }
+  ],
+  "passes": [{ "frag": "leaks.frag", "inputs": ["source"], "target": "out" }]
+}

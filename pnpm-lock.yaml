@@ -47,6 +47,9 @@ importers:
       '@renderly/media':
         specifier: workspace:*
         version: link:../../packages/media
+      '@renderly/packs':
+        specifier: workspace:*
+        version: link:../../packages/packs
       '@renderly/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -93,6 +96,9 @@ importers:
       '@renderly/media':
         specifier: workspace:*
         version: link:../../packages/media
+      '@renderly/packs':
+        specifier: workspace:*
+        version: link:../../packages/packs
       '@renderly/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -156,6 +162,9 @@ importers:
       '@renderly/media':
         specifier: workspace:*
         version: link:../media
+      '@renderly/packs':
+        specifier: workspace:*
+        version: link:../packs
       mediabunny:
         specifier: ^1.66.4
         version: 1.66.4
@@ -180,6 +189,22 @@ importers:
         specifier: ~6.0.3
         version: 6.0.3
 
+  packages/packs:
+    dependencies:
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+      fast-check:
+        specifier: ^4.11.0
+        version: 4.11.0
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
+
   packages/storage:
     dependencies:
       '@renderly/core':
@@ -188,6 +213,9 @@ importers:
       '@renderly/media':
         specifier: workspace:*
         version: link:../media
+      '@renderly/packs':
+        specifier: workspace:*
+        version: link:../packs
     devDependencies:
       typescript:
         specifier: ~6.0.3
