@@ -38,6 +38,7 @@ import {
   runIdAt,
   runTransformAt,
   sourceTime,
+  timelineDuration,
   timelineTime,
   toTimeline,
   wantedRuns,
@@ -88,6 +89,8 @@ interface Stream {
   ended: boolean;
   stopped: boolean;
   stop: () => void;
+  /** Lifts the stream's pacing (once its run plays). */
+  unpace: () => void;
 }
 
 /** Per layer, indexed like `timeline.layers`. */
@@ -366,12 +369,14 @@ export function serveRenderer(scope: RendererScope): void {
       ended: false,
       stopped: false,
       stop: () => {},
+      unpace: () => {},
     };
     slot.stream = stream;
     slot.lastUsed = performance.now();
     streams.set(id, stream);
     const from = t > run.start ? sourceTime(run, t) : run.in;
-    // Unpaced only for runs under the playhead before the clock starts: nothing moves yet.
+    // Unpaced only for runs under the playhead before the clock starts: nothing moves yet. A paced
+    // stream is unpaced once its run plays (`advance`).
     const atPlayhead = t >= run.start && t < run.end;
     const paceMs = clockStart === null && atPlayhead ? 0 : PREPARE_PACE_MS;
     startStream(stream, run, from, paceMs).catch((error: unknown) => {
@@ -414,12 +419,20 @@ export function serveRenderer(scope: RendererScope): void {
           decoded,
           run: stream.run,
           time: timelineTime(run, decoded.time),
-          duration: decoded.duration,
+          duration: timelineDuration(run, decoded.time, decoded.duration),
         });
       },
       paceMs,
     );
     stream.stop = playback.stop;
+    // Paced to prepare it while something else plays; once its run plays it must keep up with
+    // the clock, which at speeds above 1× means more frames a second than the pace allows.
+    let paced = paceMs > 0;
+    stream.unpace = () => {
+      if (!paced) return;
+      paced = false;
+      playback.pace(0);
+    };
     await playback.done;
     stream.ended = true;
     // Everything is decoded and queued here: the decoder can prepare another run.
@@ -519,7 +532,7 @@ export function serveRenderer(scope: RendererScope): void {
         return bottom;
       }
       const time = timelineTime(run, decoded.time);
-      show(i, decoded, id, time, decoded.duration);
+      show(i, decoded, id, time, timelineDuration(run, decoded.time, decoded.duration));
       if (i === 0) bottom = time;
     }
     composite();
@@ -545,7 +558,15 @@ export function serveRenderer(scope: RendererScope): void {
           decoded.release();
           return;
         }
-        if (show(layerIndex, decoded, id, timelineTime(run, decoded.time), decoded.duration)) {
+        if (
+          show(
+            layerIndex,
+            decoded,
+            id,
+            timelineTime(run, decoded.time),
+            timelineDuration(run, decoded.time, decoded.duration),
+          )
+        ) {
           state.keyframes++;
           composite();
         }
@@ -606,7 +627,15 @@ export function serveRenderer(scope: RendererScope): void {
         }
         return;
       }
-      if (show(layerIndex, decoded, id, timelineTime(run, decoded.time), decoded.duration)) {
+      if (
+        show(
+          layerIndex,
+          decoded,
+          id,
+          timelineTime(run, decoded.time),
+          timelineDuration(run, decoded.time, decoded.duration),
+        )
+      ) {
         composite();
         scrubStats.updates++;
         scrubStats.exact++;
@@ -877,6 +906,7 @@ export function serveRenderer(scope: RendererScope): void {
         keyframeUpdate(i, id, playhead, now);
         continue;
       }
+      stream.unpace();
       const pick = stream.queue.take(playhead);
       for (const frame of pick.dropped) frame.decoded.release();
       state.dropped += pick.dropped.length;

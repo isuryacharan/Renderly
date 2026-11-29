@@ -5,11 +5,15 @@
 // same footage (same file and transform, next in = previous out, no gap) are merged into one
 // run, so the decoder plays straight through split points instead of seeking. Each run needs
 // its own decoder stream. A freeze frame is a run of its own that shows one source frame (`in`)
-// for its whole length.
+// for its whole length. A cut at another speed (S2.5) carries its timing (core timemap.ts): it
+// covers `timing.duration` of the timeline, and source and timeline times map through it.
 
 import {
   IDENTITY_TRANSFORM,
+  clipOffset,
+  sourceOffset,
   transformAt,
+  type ClipTiming,
   type LayerTransform,
   type TransformKeys,
 } from "@renderly/core";
@@ -54,6 +58,8 @@ export interface Cut {
   keys?: TransformKeys;
   /** A freeze frame: shows source time `in` for `out - in`. */
   freeze?: boolean;
+  /** At a speed other than 1: `out - in` is `timing.span`, shown in `timing.duration`. */
+  timing?: ClipTiming;
 }
 
 export interface Run {
@@ -68,6 +74,8 @@ export interface Run {
   keys?: TransformKeys;
   /** A freeze frame: shows source time `in` throughout. */
   freeze?: true;
+  /** At a speed other than 1 (see `Cut`). */
+  timing?: ClipTiming;
 }
 
 /** A run's transform at timeline time `t`: animated fields evaluated, the rest as set. */
@@ -87,7 +95,7 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
   const runs: Run[] = [];
   for (const cut of sorted) {
     if (cut.out <= cut.in) throw new RangeError(`Empty cut at ${cut.start}`);
-    const end = cut.start + (cut.out - cut.in);
+    const end = cut.start + (cut.timing ? cut.timing.duration : cut.out - cut.in);
     const last = runs[runs.length - 1];
     if (last && cut.start < last.end) throw new RangeError(`Cuts overlap at ${cut.start}`);
     const layer = cut.layer ?? 0;
@@ -98,6 +106,8 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       !cut.keys &&
       !last.freeze &&
       !cut.freeze &&
+      !last.timing &&
+      !cut.timing &&
       last.source === cut.source &&
       last.out === cut.in &&
       last.end === cut.start &&
@@ -117,6 +127,7 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         transform,
         ...(cut.keys ? { keys: cut.keys } : {}),
         ...(cut.freeze ? { freeze: true as const } : {}),
+        ...(cut.timing ? { timing: cut.timing } : {}),
       });
     }
   }
@@ -167,12 +178,20 @@ export function plan(runs: readonly Run[], t: Flicks, options: PlanOptions): num
 
 /** Source time shown at timeline time `t` within `run`. */
 export function sourceTime(run: Run, t: Flicks): Flicks {
-  return run.freeze ? run.in : run.in + (t - run.start);
+  if (run.freeze) return run.in;
+  if (run.timing) return run.in + Math.round(sourceOffset(run.timing, t - run.start));
+  return run.in + (t - run.start);
 }
 
 /** Timeline time of source time `s` within `run`. */
 export function timelineTime(run: Run, s: Flicks): Flicks {
+  if (run.timing) return run.start + Math.round(clipOffset(run.timing, s - run.in));
   return run.start + (s - run.in);
+}
+
+/** How long a source frame at `s` lasting `duration` shows on the timeline within `run`. */
+export function timelineDuration(run: Run, s: Flicks, duration: Flicks): Flicks {
+  return run.timing ? timelineTime(run, s + duration) - timelineTime(run, s) : duration;
 }
 
 /** All runs, grouped by layer. A run's id is its index in `runs`. */

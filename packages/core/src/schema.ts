@@ -9,7 +9,7 @@ import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 4;
+export const CURRENT_VERSION = 5;
 
 export const Id = z.string().regex(ID_PATTERN, "must be a 16-character id");
 export const Flicks = z.int().min(0);
@@ -86,7 +86,10 @@ function clipSchema() {
       duration: Duration,
       /** Source time at the clip's start. */
       in: Flicks,
-      /** Source time per timeline time. 0 holds the frame at `in`: a freeze frame. */
+      /**
+       * Source time per timeline time; with a speed curve (the `speed` component, version 5) its
+       * average, source span / duration. 0 holds the frame at `in`: a freeze frame.
+       */
       speed: z.number().min(0).default(1),
       enabled: z.boolean().default(true),
       components: z.array(componentSchema()).default([]),

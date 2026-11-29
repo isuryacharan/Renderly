@@ -66,7 +66,7 @@ const media = (mediaId: string, video: boolean, audio: { streams: number } | nul
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 4,
+    version: 5,
     id: id("pj"),
     name: "Audio",
     revision: 0,
@@ -155,6 +155,16 @@ describe("evaluateAudio", () => {
     if (a) a.speed = 0;
     expect(evaluateAudio(p, SEQ).voices.map((v) => v.clip)).toEqual([id("cm")]);
     expect(evaluateAudio(project(), SEQ, { available: (m) => m !== MUS }).voices).toHaveLength(1);
+  });
+
+  it("gives voices at other speeds their timing and whether they keep their pitch", () => {
+    const { ok, graph } = setup();
+    expect(graph().voices.every((v) => v.timing === undefined)).toBe(true);
+    ok({ type: "clip.speed", payload: { clips: [id("cm")], speed: 0.5, keepPitch: false } });
+    const voice = graph().voices.find((v) => v.clip === id("cm"));
+    expect(voice?.keepPitch).toBe(false);
+    expect((voice?.timing?.span ?? 0) * 2).toBe(voice?.timing?.duration);
+    expect(voice?.end).toBe((voice?.start ?? 0) + (voice?.timing?.duration ?? 0));
   });
 
   it("hashes sources apart from levels, so a level change keeps the decoded audio", () => {

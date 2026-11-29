@@ -1,0 +1,538 @@
+// The inspector's speed (S2.5): a constant speed or a speed curve, the clip's length, and whether
+// the sound keeps its pitch. Every change is the `clip.speed` command: a drag is one gesture (one
+// undo step), and the timeline ripples as the clip's length follows.
+//
+// The curve editor is a canvas (canvas for anything redrawn while dragging): speed on a log scale
+// from 0.1× to 10× over the clip's source. Its points are dragged, a double click adds a point
+// (the curve keeps its shape) or removes one, and the selected point's speed and position are
+// property rows, so the curve can be edited from the keyboard too.
+
+import {
+  MAX_SPEED,
+  MIN_SPEED,
+  SPEED_PRESETS,
+  curveLength,
+  sourceSpan,
+  speedAt,
+  speedCurveOf,
+  sourceOffset,
+  clipTiming,
+  FLICKS_PER_SECOND,
+  type Clip,
+  type CurvePoint,
+  type Gesture,
+  type ProjectStore,
+} from "@renderly/core";
+import { Icon, PropertyChoice, PropertyRow, PropertySection, useToast } from "@renderly/ui/react";
+import { colors, fonts, size } from "@renderly/ui/tokens";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useActions } from "../actions/react";
+import { onThemeChange, resolvedTheme } from "../theme";
+
+/** The closest two points may be moved together in the editor, as a fraction of the source. */
+const POINT_GAP = 0.01;
+const LOG_MIN = Math.log10(MIN_SPEED);
+const LOG_MAX = Math.log10(MAX_SPEED);
+const GRID = [0.1, 0.25, 0.5, 1, 2, 4, 10];
+
+function shared<T>(items: readonly T[]): T | null {
+  const first = items[0];
+  if (first === undefined) return null;
+  return items.every((item) => Object.is(item, first)) ? first : null;
+}
+
+const keepPitchOf = (clip: Clip) =>
+  (clip.components as { type: string; keepPitch?: boolean }[]).find((c) => c.type === "speed")
+    ?.keepPitch ?? true;
+
+const sameCurve = (a: CurvePoint[] | undefined, b: CurvePoint[] | undefined) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+type SpeedPayload = {
+  speed?: number;
+  curve?: CurvePoint[] | null;
+  keepPitch?: boolean;
+};
+
+/** Dispatching `clip.speed` for the selected clips, as one command or as a gesture. */
+function useSpeedCommand(store: ProjectStore, ids: string[], readOnly: boolean) {
+  const toast = useToast();
+  const actions = useActions();
+  const gesture = useRef<Gesture | null>(null);
+  const report = (result: { ok: boolean; error?: { message: string } }) => {
+    if (!result.ok && result.error) toast(result.error.message, { kind: "danger" });
+  };
+  const payload = (change: SpeedPayload) => ({ clips: ids, ...change });
+  return {
+    begin: () => {
+      if (readOnly) return;
+      if (actions.ctx.view.get().playing) actions.run("playback.pause");
+      try {
+        gesture.current = store.beginGesture("inspector:speed", "clip.speed");
+      } catch (error) {
+        toast(error instanceof Error ? error.message : String(error), { kind: "danger" });
+      }
+    },
+    preview: (change: SpeedPayload) => gesture.current?.preview(payload(change)),
+    commit: (change: SpeedPayload) => {
+      if (readOnly) return;
+      const running = gesture.current;
+      gesture.current = null;
+      report(
+        running
+          ? running.commit(payload(change))
+          : store.dispatch({ type: "clip.speed", payload: payload(change) }),
+      );
+    },
+    cancel: () => {
+      gesture.current?.cancel();
+      gesture.current = null;
+    },
+  };
+}
+
+export function SpeedSection({
+  store,
+  clips,
+  readOnly,
+}: {
+  store: ProjectStore;
+  clips: Clip[];
+  readOnly: boolean;
+}) {
+  const timed = clips.filter((clip) => clip.speed > 0);
+  const ids = timed.map((clip) => clip.id);
+  const command = useSpeedCommand(store, ids, readOnly);
+  const [selected, setSelected] = useState(0);
+  const view = useActions().ctx.view;
+  const playhead = useSyncExternalStore(
+    (listener) => view.select((s) => s.playhead, listener),
+    () => view.get().playhead,
+  );
+  if (timed.length === 0)
+    return (
+      <PropertySection title="Speed" resetDisabled onReset={() => {}}>
+        <p className="inspector__note text-small">
+          A freeze frame holds one frame: it has no speed.
+        </p>
+      </PropertySection>
+    );
+
+  const curves = timed.map((clip) => speedCurveOf(clip));
+  const curved = curves.some(Boolean);
+  const curve = curves.every((c) => sameCurve(c, curves[0])) ? curves[0] : undefined;
+  const speed = shared(timed.map((clip) => clip.speed));
+  const single = timed.length === 1 ? timed[0] : undefined;
+  const duration = shared(timed.map((clip) => clip.duration));
+  const keepPitch = shared(timed.map(keepPitchOf));
+  const preset = curve ? SPEED_PRESETS.find((p) => sameCurve(p.points, curve))?.id : undefined;
+  const isDefault = !curved && speed === 1 && keepPitch === true;
+  const point = curve?.[Math.min(selected, curve.length - 1)];
+  const index = curve ? Math.min(selected, curve.length - 1) : 0;
+
+  /** The curve with point `i` moved, kept between its neighbours. */
+  const moved = (points: CurvePoint[], i: number, change: Partial<CurvePoint>): CurvePoint[] => {
+    const next = points.map((p) => ({ ...p }));
+    const p = next[i] as CurvePoint;
+    if (change.v !== undefined) p.v = Math.min(MAX_SPEED, Math.max(MIN_SPEED, change.v));
+    if (change.x !== undefined && i > 0 && i < next.length - 1) {
+      const lo = (next[i - 1] as CurvePoint).x + POINT_GAP;
+      const hi = (next[i + 1] as CurvePoint).x - POINT_GAP;
+      p.x = Math.min(hi, Math.max(lo, change.x));
+    }
+    return next;
+  };
+
+  /** Clip time → source position (0..1) of the single selected clip, for the playhead mark. */
+  const marker = (() => {
+    if (!single) return null;
+    const t = playhead - single.start;
+    if (t < 0 || t > single.duration) return null;
+    const span = sourceSpan(single);
+    return span > 0 ? sourceOffset(clipTiming(single), t) / span : null;
+  })();
+
+  return (
+    <PropertySection
+      title="Speed"
+      resetDisabled={readOnly || isDefault}
+      onReset={() => command.commit({ speed: 1, keepPitch: true })}
+    >
+      <PropertyChoice label="Mode">
+        <div className="r-segmented r-segmented--sm" role="group" aria-label="Speed mode">
+          <button
+            type="button"
+            aria-pressed={!curved}
+            disabled={readOnly}
+            onClick={() => curved && command.commit({ curve: null })}
+          >
+            Constant
+          </button>
+          <button
+            type="button"
+            aria-pressed={curved}
+            disabled={readOnly}
+            onClick={() => {
+              if (curved) return;
+              // Start from the clip's speed, flat: the length stays as it is.
+              const v = Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed ?? 1));
+              command.commit({
+                curve: [
+                  { x: 0, v },
+                  { x: 1, v },
+                ],
+              });
+            }}
+          >
+            Curve
+          </button>
+        </div>
+      </PropertyChoice>
+      {!curved && (
+        <PropertyRow
+          label="Speed"
+          value={speed}
+          min={MIN_SPEED}
+          max={MAX_SPEED}
+          step={0.05}
+          precision={2}
+          unit="×"
+          defaultValue={1}
+          disabled={readOnly}
+          onBegin={command.begin}
+          onPreview={(v) => command.preview({ speed: v })}
+          onCommit={(v) => command.commit({ speed: v })}
+          onCancel={command.cancel}
+        />
+      )}
+      <PropertyRow
+        label="Duration"
+        value={duration}
+        min={0}
+        max={single ? sourceSpan(single) / MIN_SPEED : 0}
+        step={FLICKS_PER_SECOND / 100}
+        display={1 / FLICKS_PER_SECOND}
+        precision={2}
+        unit="s"
+        defaultValue={single ? sourceSpan(single) : 0}
+        disabled={readOnly || !single}
+        onBegin={command.begin}
+        onPreview={(d) => single && command.preview(forDuration(single, d))}
+        onCommit={(d) => single && command.commit(forDuration(single, d))}
+        onCancel={command.cancel}
+      />
+      {curved && (
+        <>
+          <PropertyChoice label="Preset" id="inspector-speed-preset">
+            <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
+              <select
+                id="inspector-speed-preset"
+                value={preset ?? ""}
+                disabled={readOnly}
+                onChange={(event) => {
+                  const chosen = SPEED_PRESETS.find((p) => p.id === event.target.value);
+                  if (chosen) {
+                    setSelected(0);
+                    command.commit({ curve: chosen.points.map((p) => ({ ...p })) });
+                  }
+                }}
+              >
+                {!preset && <option value="">{curve ? "Custom" : "Mixed"}</option>}
+                {SPEED_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+              <Icon name="chevron-down" />
+            </div>
+          </PropertyChoice>
+          {curve ? (
+            <>
+              <SpeedCurve
+                points={curve}
+                selected={index}
+                marker={marker}
+                readOnly={readOnly}
+                onSelect={setSelected}
+                onBegin={command.begin}
+                onPreview={(points) => command.preview({ curve: points })}
+                onCommit={(points) => command.commit({ curve: points })}
+                onCancel={command.cancel}
+                move={moved}
+              />
+              {point && (
+                <>
+                  <PropertyRow
+                    label="Point speed"
+                    value={point.v}
+                    min={MIN_SPEED}
+                    max={MAX_SPEED}
+                    step={0.05}
+                    precision={2}
+                    unit="×"
+                    defaultValue={1}
+                    disabled={readOnly}
+                    onBegin={command.begin}
+                    onPreview={(v) => command.preview({ curve: moved(curve, index, { v }) })}
+                    onCommit={(v) => command.commit({ curve: moved(curve, index, { v }) })}
+                    onCancel={command.cancel}
+                  />
+                  <PropertyRow
+                    label="Point at"
+                    value={point.x}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    display={100}
+                    unit="%"
+                    defaultValue={point.x}
+                    disabled={readOnly || index === 0 || index === curve.length - 1}
+                    onBegin={command.begin}
+                    onPreview={(x) => command.preview({ curve: moved(curve, index, { x }) })}
+                    onCommit={(x) => command.commit({ curve: moved(curve, index, { x }) })}
+                    onCancel={command.cancel}
+                  />
+                </>
+              )}
+            </>
+          ) : (
+            <p className="inspector__note text-small">The selected clips have different curves.</p>
+          )}
+        </>
+      )}
+      <PropertyChoice label="Pitch">
+        <div className="r-segmented r-segmented--sm" role="group" aria-label="Pitch">
+          <button
+            type="button"
+            aria-pressed={keepPitch === true}
+            disabled={readOnly}
+            onClick={() => command.commit({ keepPitch: true })}
+          >
+            Keep
+          </button>
+          <button
+            type="button"
+            aria-pressed={keepPitch === false}
+            disabled={readOnly}
+            onClick={() => command.commit({ keepPitch: false })}
+          >
+            Follow speed
+          </button>
+        </div>
+      </PropertyChoice>
+    </PropertySection>
+  );
+}
+
+/** The change that gives `clip` the length `duration`: a speed, or the curve scaled. */
+function forDuration(clip: Clip, duration: number): SpeedPayload {
+  const span = sourceSpan(clip);
+  const length = Math.max(1, duration);
+  const curve = speedCurveOf(clip);
+  if (!curve) return { speed: Math.min(MAX_SPEED, Math.max(MIN_SPEED, span / length)) };
+  const factor = (span * curveLength(curve)) / length;
+  return {
+    curve: curve.map((p) => ({ ...p, v: Math.min(MAX_SPEED, Math.max(MIN_SPEED, p.v * factor)) })),
+  };
+}
+
+/** The curve editor: speed (log scale) over the source, with draggable points. */
+function SpeedCurve({
+  points,
+  selected,
+  marker,
+  readOnly,
+  onSelect,
+  onBegin,
+  onPreview,
+  onCommit,
+  onCancel,
+  move,
+}: {
+  points: CurvePoint[];
+  selected: number;
+  /** Where the playhead is, as a fraction of the source, or null. */
+  marker: number | null;
+  readOnly: boolean;
+  onSelect: (index: number) => void;
+  onBegin: () => void;
+  onPreview: (points: CurvePoint[]) => void;
+  onCommit: (points: CurvePoint[]) => void;
+  onCancel: () => void;
+  move: (points: CurvePoint[], i: number, change: Partial<CurvePoint>) => CurvePoint[];
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const drag = useRef<{ index: number; points: CurvePoint[] } | null>(null);
+  const [shown, setShown] = useState(points);
+  const [theme, setTheme] = useState(resolvedTheme);
+  useEffect(() => onThemeChange(() => setTheme(resolvedTheme())), []);
+  useEffect(() => {
+    if (!drag.current) setShown(points);
+  }, [points]);
+
+  const height = size.curveEditor;
+  const pad = 8;
+  /** Room on the left for the scale's labels. */
+  const gutter = 36;
+  const geometry = (width: number) => ({
+    toX: (x: number) => gutter + x * (width - gutter - pad),
+    toY: (v: number) =>
+      pad + ((LOG_MAX - Math.log10(v)) / (LOG_MAX - LOG_MIN)) * (height - 2 * pad),
+    fromX: (px: number) => (px - gutter) / (width - gutter - pad),
+    fromY: (py: number) =>
+      10 ** (LOG_MAX - ((py - pad) / (height - 2 * pad)) * (LOG_MAX - LOG_MIN)),
+  });
+
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const draw = () => {
+      const width = element.clientWidth;
+      const ratio = devicePixelRatio;
+      element.width = Math.round(width * ratio);
+      element.height = Math.round(height * ratio);
+      const g = element.getContext("2d");
+      if (!g) return;
+      const c = colors[theme];
+      const { toX, toY } = geometry(width);
+      g.setTransform(ratio, 0, 0, ratio, 0, 0);
+      g.fillStyle = c.field;
+      g.fillRect(0, 0, width, height);
+      g.font = `500 10px ${fonts.mono}`;
+      g.textBaseline = "middle";
+      for (const v of GRID) {
+        const y = Math.round(toY(v)) + 0.5;
+        g.strokeStyle = v === 1 ? c.borderStrong : c.border;
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(gutter, y);
+        g.lineTo(width - pad, y);
+        g.stroke();
+        g.fillStyle = c.textTertiary;
+        g.textAlign = "right";
+        g.fillText(`${v}×`, gutter - 6, y);
+        g.textAlign = "left";
+      }
+      if (marker !== null) {
+        g.strokeStyle = c.playhead;
+        g.beginPath();
+        g.moveTo(Math.round(toX(marker)) + 0.5, pad);
+        g.lineTo(Math.round(toX(marker)) + 0.5, height - pad);
+        g.stroke();
+      }
+      // Log-linear between points: straight lines on this scale.
+      g.strokeStyle = c.accent;
+      g.lineWidth = 2;
+      g.beginPath();
+      shown.forEach((p, i) =>
+        i === 0 ? g.moveTo(toX(p.x), toY(p.v)) : g.lineTo(toX(p.x), toY(p.v)),
+      );
+      g.stroke();
+      shown.forEach((p, i) => {
+        g.beginPath();
+        g.arc(toX(p.x), toY(p.v), i === selected ? 5 : 4, 0, 2 * Math.PI);
+        g.fillStyle = i === selected ? c.accent : c.thumb;
+        g.fill();
+        g.lineWidth = 1.5;
+        g.strokeStyle = i === selected ? c.onAccent : c.borderStrong;
+        g.stroke();
+      });
+    };
+    draw();
+    const resize = new ResizeObserver(draw);
+    resize.observe(element);
+    return () => resize.disconnect();
+  });
+
+  /** The point under a pointer position, if any. */
+  const hit = (px: number, py: number) => {
+    const { toX, toY } = geometry(canvas.current?.clientWidth ?? 0);
+    let best = -1;
+    let distance = 10;
+    shown.forEach((p, i) => {
+      const d = Math.hypot(toX(p.x) - px, toY(p.v) - py);
+      if (d < distance) {
+        distance = d;
+        best = i;
+      }
+    });
+    return best;
+  };
+  const local = (event: { clientX: number; clientY: number }) => {
+    const rect = canvas.current?.getBoundingClientRect();
+    return { px: event.clientX - (rect?.left ?? 0), py: event.clientY - (rect?.top ?? 0) };
+  };
+
+  return (
+    <canvas
+      ref={canvas}
+      className="r-curve-editor"
+      role="img"
+      aria-label={`Speed curve: ${shown.map((p) => `${Math.round(p.x * 100)}% at ${p.v.toFixed(2)}×`).join(", ")}. Drag a point, double-click to add or remove one.`}
+      onPointerDown={(event) => {
+        if (readOnly) return;
+        const { px, py } = local(event);
+        const index = hit(px, py);
+        if (index < 0) return;
+        onSelect(index);
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { index, points: shown };
+        onBegin();
+      }}
+      onPointerMove={(event) => {
+        const current = drag.current;
+        if (!current) return;
+        const { px, py } = local(event);
+        const { fromX, fromY } = geometry(canvas.current?.clientWidth ?? 0);
+        const next = move(points, current.index, { x: fromX(px), v: fromY(py) });
+        current.points = next;
+        setShown(next);
+        onPreview(next);
+      }}
+      onPointerUp={() => {
+        const current = drag.current;
+        drag.current = null;
+        if (current) onCommit(current.points);
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+        setShown(points);
+        onCancel();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && drag.current) {
+          drag.current = null;
+          setShown(points);
+          onCancel();
+        }
+      }}
+      onDoubleClick={(event) => {
+        if (readOnly) return;
+        const { px, py } = local(event);
+        const index = hit(px, py);
+        if (index > 0 && index < points.length - 1) {
+          onSelect(Math.max(0, index - 1));
+          onCommit(points.filter((_, i) => i !== index));
+          return;
+        }
+        if (index >= 0) return;
+        const { fromX } = geometry(canvas.current?.clientWidth ?? 0);
+        const x = fromX(px);
+        const after = points.findIndex((p) => p.x > x);
+        if (after <= 0) return;
+        const before = points[after - 1] as CurvePoint;
+        const next = points[after] as CurvePoint;
+        if (x - before.x < POINT_GAP || next.x - x < POINT_GAP) return;
+        // The new point sits on the curve, so the motion is unchanged until it is moved.
+        const added = [
+          ...points.slice(0, after),
+          { x, v: speedAt(points, x) },
+          ...points.slice(after),
+        ];
+        onSelect(after);
+        onCommit(added);
+      }}
+    />
+  );
+}

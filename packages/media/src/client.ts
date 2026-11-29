@@ -26,6 +26,8 @@ export interface Playback {
   /** Resolves with the number of frames delivered once the range ends or playback is stopped. */
   readonly done: Promise<number>;
   stop(): void;
+  /** Changes the gap between decode submissions; 0 decodes as fast as the decoder allows. */
+  pace(ms: number): void;
 }
 
 interface Stream {
@@ -81,7 +83,11 @@ export class DecodeClient {
     const id = this.nextId++;
     const done = this.stream(id, onFrame);
     this.send({ type: "play", id, from, to, paceMs });
-    return { done, stop: () => this.send({ type: "stop", id }) };
+    return {
+      done,
+      stop: () => this.send({ type: "stop", id }),
+      pace: (ms) => this.send({ type: "pace", id, paceMs: ms }),
+    };
   }
 
   /**

@@ -85,8 +85,9 @@ export function planMix(
       source: index,
       stream: voice.stream,
       in: voice.in,
-      out: voice.in + (voice.end - voice.start),
+      out: voice.in + (voice.timing ? voice.timing.span : voice.end - voice.start),
       start: voice.start,
+      ...(voice.timing ? { timing: voice.timing, keepPitch: voice.keepPitch ?? true } : {}),
     });
     voices[lane]?.push(toMixVoice(voice, lane, start, end, rate));
   }

@@ -5,13 +5,15 @@
 // - `frameAt` is the frame graph at one time: which media, at which source time, on which layer,
 //   with which transform. Its `hash` is stable: two times that show the same thing hash the same.
 //
-// Scope so far: video tracks only (text and effect tracks draw nothing yet), clips at speed 1 or
-// frozen (speed 0), no compound clips. Hidden tracks and disabled clips draw nothing. Layer 0 is the bottom video track; its sound is what plays until
-// the audio engine mixes tracks (M2), unless the track is muted.
+// Scope so far: video tracks only (text and effect tracks draw nothing yet), no compound clips.
+// Hidden tracks and disabled clips draw nothing. Layer 0 is the bottom video track. Clips at a
+// speed other than 1, constant or curved, carry their timing (timemap.ts), and their source time
+// is read through it; freeze frames (speed 0) show `in` throughout.
 
 import type { BlendMode } from "./components";
 import { valueAt, type Key } from "./keyframes";
-import { sequenceDuration } from "./timeline";
+import { clipTiming, sequenceDuration, sourceSpan } from "./timeline";
+import { sourceOffset, type ClipTiming } from "./timemap";
 import type { BackgroundSettings, Clip, Project, Sequence } from "./schema";
 import type { Rate } from "./time";
 
@@ -89,6 +91,10 @@ export interface GraphClip {
   in: number;
   out: number;
   start: number;
+  /** Length on the timeline. */
+  duration: number;
+  /** How time runs when the speed is not 1 (and the clip is not a freeze frame). */
+  timing?: ClipTiming;
   /** A freeze frame (speed 0): shows source time `in` throughout. */
   freeze?: true;
   /** The transform without animation (and where nothing is keyed). */
@@ -154,7 +160,7 @@ export interface SequenceGraph {
   /** The sequence's length, including tracks that draw nothing (audio). */
   duration: number;
   /** Clips left out because this version cannot play them yet, with the reason. */
-  skipped: { clip: string; reason: "speed" | "compound" | "unavailable" }[];
+  skipped: { clip: string; reason: "compound" | "unavailable" }[];
 }
 
 export interface EvaluateOptions {
@@ -253,21 +259,21 @@ export function evaluateSequence(
         skipped.push({ clip: clip.id, reason: "compound" });
         continue;
       }
-      if (clip.speed !== 1 && clip.speed !== 0) {
-        skipped.push({ clip: clip.id, reason: "speed" });
-        continue;
-      }
       if (!available(clip.media)) {
         skipped.push({ clip: clip.id, reason: "unavailable" });
         continue;
       }
       const keys = keysOf(clip);
+      const timing = clipTiming(clip);
+      const timed = clip.speed > 0 && (timing.curve || timing.span !== clip.duration);
       clips.push({
         clip: clip.id,
         media: clip.media,
         in: clip.in,
-        out: clip.in + clip.duration,
+        out: clip.in + (clip.speed === 0 ? clip.duration : sourceSpan(clip)),
         start: clip.start,
+        duration: clip.duration,
+        ...(timed ? { timing } : {}),
         transform: transformOf(clip),
         ...(clip.speed === 0 ? { freeze: true as const } : {}),
         ...(keys ? { keys } : {}),
@@ -309,6 +315,13 @@ export interface FrameGraph {
   hash: string;
 }
 
+/** Source time a graph clip shows at timeline time `t`. */
+export function sourceTimeOf(clip: GraphClip, t: number): number {
+  if (clip.freeze) return clip.in;
+  if (clip.timing) return clip.in + Math.round(sourceOffset(clip.timing, t - clip.start));
+  return clip.in + (t - clip.start);
+}
+
 /** The clip on a layer at time `t`: start <= t < end. */
 function clipAtTime(clips: readonly GraphClip[], t: number): GraphClip | undefined {
   let lo = 0;
@@ -317,7 +330,7 @@ function clipAtTime(clips: readonly GraphClip[], t: number): GraphClip | undefin
     const mid = (lo + hi) >> 1;
     const clip = clips[mid] as GraphClip;
     if (t < clip.start) hi = mid - 1;
-    else if (t >= clip.start + (clip.out - clip.in)) lo = mid + 1;
+    else if (t >= clip.start + clip.duration) lo = mid + 1;
     else return clip;
   }
   return undefined;
@@ -333,7 +346,7 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
       track: layer.track,
       clip: clip.clip,
       media: clip.media,
-      sourceTime: clip.freeze ? clip.in : clip.in + (t - clip.start),
+      sourceTime: sourceTimeOf(clip, t),
       transform: transformAt(clip.transform, clip.keys, t - clip.start),
     });
   });
@@ -363,6 +376,7 @@ export function graphHash(graph: SequenceGraph): string {
         c.out,
         c.start,
         c.freeze ?? false,
+        c.timing ?? null,
         c.transform,
         c.keys ?? null,
       ]),
@@ -402,7 +416,7 @@ export function cutPoints(graph: SequenceGraph): number[] {
   for (const layer of graph.layers)
     for (const clip of layer.clips) {
       times.add(clip.start);
-      times.add(clip.start + (clip.out - clip.in));
+      times.add(clip.start + clip.duration);
     }
   return [...times].sort((a, b) => a - b);
 }

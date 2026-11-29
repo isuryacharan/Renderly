@@ -7,9 +7,12 @@
 import {
   clipEnd,
   createId,
+  clipTiming,
   flicksPerFrame,
   sequenceDuration,
   snapTargets,
+  sourceOffset,
+  speedCurveOf,
   type Clip,
   type Command,
   type Gesture,
@@ -1297,6 +1300,7 @@ export class TimelineView {
         sound?.stream ?? 0,
         clip.in,
         clip.speed,
+        JSON.stringify(speedCurveOf(clip) ?? null),
         clip.duration,
         view.zoom,
         height,
@@ -1319,6 +1323,7 @@ export class TimelineView {
       return;
     }
     const perSecond = 705_600_000;
+    const timing = clipTiming(clip);
     // One outline for the whole clip, along the top of the bars and back along the bottom: one
     // shape fills much faster than a rectangle per pixel.
     const bars =
@@ -1328,8 +1333,8 @@ export class TimelineView {
     for (let x = from; x < to; x++) {
       const t0 = xToTime(view, x) - clip.start;
       const t1 = t0 + view.zoom;
-      const s0 = (clip.in + t0 * clip.speed) / perSecond;
-      const s1 = (clip.in + t1 * clip.speed) / perSecond;
+      const s0 = (clip.in + sourceOffset(timing, t0)) / perSecond;
+      const s1 = (clip.in + sourceOffset(timing, t1)) / perSecond;
       const peak = peaks.peakBetween(s0, Math.max(s1, s0 + 1 / perSecond));
       bars[x - from] = peak < 0 ? 0.5 : Math.max(0.5, (peak / 255) * half);
     }
@@ -1369,9 +1374,10 @@ export class TimelineView {
     const half = Math.max(1, height / 2 - 2);
     const columns = Math.ceil(width);
     const perSecond = 705_600_000;
+    const timing = clipTiming(clip);
     const bar = (c: number) => {
-      const s0 = (clip.in + c * zoom * clip.speed) / perSecond;
-      const s1 = (clip.in + (c + 1) * zoom * clip.speed) / perSecond;
+      const s0 = (clip.in + sourceOffset(timing, c * zoom)) / perSecond;
+      const s1 = (clip.in + sourceOffset(timing, (c + 1) * zoom)) / perSecond;
       const peak = peaks.peakBetween(s0, Math.max(s1, s0 + 1 / perSecond));
       return peak < 0 ? 0.5 : Math.max(0.5, (peak / 255) * half);
     };
@@ -1459,7 +1465,17 @@ export class TimelineView {
         ctx.fillText("Offline", textX + 15, y + 3);
         textX += 15 + this.measure("Offline", this.font("caption")) + spacing.space6;
       }
-      const name = media?.name ?? this.sequenceName(clip) ?? "";
+      const base = media?.name ?? this.sequenceName(clip) ?? "";
+      // Clips at another speed say so after their name.
+      const pace =
+        clip.speed === 0
+          ? "Freeze"
+          : clip.components.length > 0 && speedCurveOf(clip)
+            ? "Curve"
+            : clip.speed !== 1
+              ? `${Number(clip.speed.toFixed(2))}×`
+              : "";
+      const name = pace ? `${base} · ${pace}` : base;
       const left = Math.min(x1, width) - textX - spacing.space6;
       if (left > 8) {
         ctx.font = this.font("small");
@@ -1577,9 +1593,7 @@ export class TimelineView {
     const width = Math.max(2, Math.round(tileW * dpr));
     const height = Math.max(2, Math.round(stripH * dpr));
     const last = Math.max(0, media.duration - 1);
-    for (let m = Math.floor(sourceAt(left) / span); xAt(m * span) < right; m++) {
-      const tx = xAt(m * span);
-      const k = Math.floor((m * span + span / 2) / slot);
+    const tile = (tx: number, k: number) => {
       const key = thumbKey(media.id, level, k);
       let bitmap = this.thumbs.get(key);
       if (!bitmap) {
@@ -1599,7 +1613,18 @@ export class TimelineView {
       // The clip's own shape cuts the first and last tiles; tiles are never squeezed, and a 1px
       // gap in the clip colour separates them.
       if (bitmap) ctx.drawImage(bitmap, tx, top, tileW - 1, stripH);
-    }
+    };
+    // On a speed curve source time is not a straight line along the clip: tiles sit on a grid of
+    // the clip's own time instead, each showing the slot under its middle.
+    const curve = clip.components.length > 0 && speedCurveOf(clip) ? clipTiming(clip) : null;
+    if (curve) {
+      for (let n = Math.max(0, Math.floor((left - x0) / tileW)); x0 + n * tileW < right; n++) {
+        const middle = Math.min(clip.duration, (n * tileW + tileW / 2) * view.zoom);
+        tile(x0 - 1 + n * tileW, Math.floor((clip.in + sourceOffset(curve, middle)) / slot));
+      }
+    } else
+      for (let m = Math.floor(sourceAt(left) / span); xAt(m * span) < right; m++)
+        tile(xAt(m * span), Math.floor((m * span + span / 2) / slot));
   }
 
   private measure(text: string, font: string): number {

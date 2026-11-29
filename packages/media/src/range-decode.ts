@@ -19,8 +19,11 @@ export interface RangeDecodeOptions {
   from: number;
   /** Container time where the range ends (exclusive). */
   end: number;
-  /** Minimum time between decode submissions, in ms. 0 decodes as fast as the decoder allows. */
-  paceMs: number;
+  /**
+   * Minimum time between decode submissions, in ms, read before each one (it may change). 0
+   * decodes as fast as the decoder allows.
+   */
+  pace: () => number;
   cancelled: () => boolean;
   /**
    * Receives each wanted frame in presentation order, with its exact container timestamp and
@@ -35,7 +38,7 @@ const MAX_AHEAD = 4;
 const REORDER_MARGIN_SECONDS = 0.25;
 
 export async function decodeRange(options: RangeDecodeOptions): Promise<number> {
-  const { packets, config, codec, from, end, paceMs, cancelled, deliver } = options;
+  const { packets, config, codec, from, end, pace, cancelled, deliver } = options;
   const first = await packets.getPacket(from, { metadataOnly: true });
   const key = await packets.getKeyPacket(from);
   if (!first || !key || cancelled()) return 0;
@@ -134,7 +137,7 @@ export async function decodeRange(options: RangeDecodeOptions): Promise<number> 
       if (!skippable) {
         await waitForRoom();
         if (stopped || cancelled()) break;
-        const wait = lastSubmit + paceMs - performance.now();
+        const wait = lastSubmit + pace() - performance.now();
         if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
         const chunk = packet.toEncodedVideoChunk();
         exact.set(chunk.timestamp, { timestamp: packet.timestamp, duration: packet.duration });

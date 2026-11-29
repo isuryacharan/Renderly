@@ -129,7 +129,20 @@ export function upgrade3to4(document: Record<string, unknown>): Record<string, u
   };
 }
 
-const UPGRADES: Record<number, Upgrade> = { 1: upgrade1to2, 2: upgrade2to3, 3: upgrade3to4 };
+/**
+ * 4 → 5: nothing stored changes. The `speed` component (keep pitch, speed curves) is new, and
+ * clips at speeds other than 0 and 1, which played nothing before, now play.
+ */
+export function upgrade4to5(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
+const UPGRADES: Record<number, Upgrade> = {
+  1: upgrade1to2,
+  2: upgrade2to3,
+  3: upgrade3to4,
+  4: upgrade4to5,
+};
 
 export function migrate(raw: unknown): MigrateResult {
   const invalid = (path: string, message: string): MigrateResult => ({

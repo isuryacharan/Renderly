@@ -2,7 +2,7 @@
 // time and mixed (mix.ts). The AudioWorklet reads 128 frames a quantum; export reads 1,024 at a
 // time. Pure apart from the shared rings.
 
-import { toFrames, type AudioCut } from "./cut-frames";
+import { cutEnd, toFrames, type AudioCut } from "./cut-frames";
 import { Mixer, type MixPlan, type MixVoice } from "./mix";
 import { AudioRing } from "./ring";
 
@@ -84,7 +84,7 @@ export function planFromCuts(cuts: readonly AudioCut[], rate: number): MixPlan {
   const ends: number[] = [];
   for (const cut of [...cuts].sort((a, b) => a.start - b.start)) {
     const start = toFrames(cut.start, rate);
-    const end = toFrames(cut.start + (cut.out - cut.in), rate);
+    const end = toFrames(cutEnd(cut), rate);
     if (end <= start) continue;
     let lane = ends.findIndex((e) => e <= start);
     if (lane < 0) {
@@ -118,7 +118,7 @@ export function planFromCuts(cuts: readonly AudioCut[], rate: number): MixPlan {
  * keeps going while pictures play past the last sound.
  */
 export function padTo(plan: MixPlan, duration: number): MixPlan {
-  const end = Math.max(0, ...plan.lanes.flat().map((c) => c.start + (c.out - c.in)));
+  const end = Math.max(0, ...plan.lanes.flat().map(cutEnd));
   if (duration <= end || plan.lanes.length === 0) return plan;
   const pad = { source: -1, stream: 0, in: 0, out: duration - end, start: end };
   return { ...plan, lanes: plan.lanes.map((lane, i) => (i === 0 ? [...lane, pad] : lane)) };

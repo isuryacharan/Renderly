@@ -438,6 +438,237 @@ const scenarios = {
     return `waveforms at ${first.loudest.join(", ")} of 255; reopened from the cache in ${Date.now() - reopened} ms; meters solo ${meters.solo.toFixed(1)} dB`;
   },
 
+  async "speed: 0.25× and 4× stay in sync; the length ripples; preview and export mix alike"({
+    context,
+  }) {
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      await mediaLab.makeClip("beeps.webm", 8, "beeps", true);
+      const folder = await mediaLab.createProject("Speed");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["beeps.webm"]);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    const dispatch = (command) =>
+      page.evaluate((c) => {
+        const result = window.renderlyTimeline["options"].store.dispatch(c);
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+      }, command);
+    // V1, magnetic: A plays source 1-3 s, B the whole 8 s after it.
+    const ids = await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      const [media] = t["project"].media;
+      t.addMedia(media, 0, null);
+      const track = t.sequence.tracks[0];
+      t.addMedia(media, 8 * S, track.id);
+      const [a, b] = t.sequence.tracks[0].clips;
+      return { track: track.id, a: a.id, b: b.id };
+    }, SECOND);
+    await dispatch({ type: "track.set", payload: { tracks: [ids.track], magnetic: true } });
+    await dispatch({
+      type: "clip.trim",
+      payload: { clips: [ids.a], edge: "start", delta: SECOND, linked: false },
+    });
+    await dispatch({
+      type: "clip.trim",
+      payload: { clips: [ids.a], edge: "end", delta: -5 * SECOND, linked: false },
+    });
+    const layout = () =>
+      page.evaluate(() =>
+        window.renderlyTimeline.sequence.tracks[0].clips.map((c) => ({
+          start: c.start,
+          duration: c.duration,
+          in: c.in,
+          speed: c.speed,
+        })),
+      );
+    let clips = await layout();
+    check(
+      clips[0].in === SECOND && clips[0].duration === 2 * SECOND && clips[1].start === 2 * SECOND,
+      `A plays source 1-3 s and B follows it: ${JSON.stringify(clips)}`,
+    );
+
+    // A at 0.25× from the inspector: 8 s long, and B moves to its end (one undo step).
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
+      ids.a,
+    );
+    const speed = page.locator('section[aria-label="Speed"] input[aria-label="Speed value"]');
+    await speed.fill("0.25");
+    await speed.press("Enter");
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id)?.speed === 0.25,
+      ids.a,
+    );
+    clips = await layout();
+    check(
+      clips[0].duration === 8 * SECOND && clips[1].start === 8 * SECOND,
+      `0.25× makes A 8 s long and B ripples to its end: ${JSON.stringify(clips)}`,
+    );
+    await page.screenshot({ path: "test-results/speed-inspector-dark.png" });
+    // B at 4×, following the speed (played like a tape).
+    await dispatch({ type: "clip.speed", payload: { clips: [ids.b], speed: 4, keepPitch: false } });
+    clips = await layout();
+    check(clips[1].duration === 2 * SECOND, `4× makes B 2 s long: ${JSON.stringify(clips)}`);
+
+    // The curve editor: switching to Curve keeps the length; a preset changes it; undo restores.
+    await page.click('section[aria-label="Speed"] button:text-is("Curve")');
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "speed" && c.curve),
+      ids.a,
+    );
+    check((await layout())[0].duration === 8 * SECOND, "a flat curve keeps the length");
+    await page.selectOption("#inspector-speed-preset", "hero");
+    await until(
+      page,
+      (S) => window.renderlyTimeline.sequence.tracks[0].clips[0].duration !== 8 * S,
+      SECOND,
+    );
+    await page.locator('section[aria-label="Speed"]').scrollIntoViewIfNeeded();
+    // Drag the slow middle of the curve (Hero: 0.2× from 40% to 60%) up to 1×: one undo step.
+    const box = await page.locator(".r-curve-editor").boundingBox();
+    const at = (x, v) => ({
+      x: box.x + 36 + x * (box.width - 36 - 8),
+      y: box.y + 8 + ((1 - Math.log10(v)) / 2) * (box.height - 16),
+    });
+    const lengthBefore = (await layout())[0].duration;
+    const from = at(0.4, 0.2);
+    const to = at(0.4, 1);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(from.x, from.y + ((to.y - from.y) * i) / 8);
+    await page.mouse.up();
+    const dragged = await page.evaluate(() =>
+      window.renderlyTimeline.sequence.tracks[0].clips[0].components
+        .find((c) => c.type === "speed")
+        .curve.map((p) => Number(p.v.toFixed(2))),
+    );
+    check(
+      Math.abs(dragged[2] - 1) < 0.1 && (await layout())[0].duration < lengthBefore,
+      `dragging the point speeds the middle up and the clip gets shorter: ${dragged}`,
+    );
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    check((await layout())[0].duration === lengthBefore, "one undo step puts the curve back");
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: "test-results/speed-curve-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "test-results/speed-curve-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    clips = await layout();
+    check(
+      clips[0].duration === 8 * SECOND && clips[0].speed === 0.25,
+      `undo goes back to 0.25×: ${JSON.stringify(clips)}`,
+    );
+
+    // The null test over both clips: the AudioWorklet's mix equals export's.
+    await until(page, () => window.renderlyViewer.updates > 0);
+    const compared = await Promise.race([
+      page.evaluate((from) => window.renderlyViewer.compareMix(from, 9), 0.5 * SECOND),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("compareMix took over 60 s")), 60_000),
+      ),
+    ]);
+    check(compared.peak > 0.1, `the mix is not silent: peak ${compared.peak}`);
+    check(
+      compared.maxDifference <= 1e-6,
+      `preview and export mix the same samples: largest difference ${compared.maxDifference}`,
+    );
+
+    // Play both from the start, recording the mix: every beep is where the time map puts it.
+    await page.evaluate(() => window.renderlyViewer.preview.audio.resetDiagnostics());
+    const heard = await page.evaluate(async (seconds) => {
+      const viewer = window.renderlyViewer;
+      const { first, left } = await viewer.captureMix(0, seconds);
+      const rate = 48_000;
+      // Each beep is a cluster of sound between silences of 100 ms or more. Where it is: the
+      // centre of its energy (a time-stretched beep is spread around its place, not shifted).
+      // Its pitch: zero crossings over 4 ms in its loudest part.
+      const onsets = [];
+      const frequencies = [];
+      let start = -1;
+      let quiet = Infinity;
+      const close = (end) => {
+        let energy = 0;
+        let moment = 0;
+        let peak = start;
+        for (let j = start; j < end; j++) {
+          const e = left[j] * left[j];
+          energy += e;
+          moment += e * j;
+          if (e > left[peak] * left[peak]) peak = j;
+        }
+        onsets.push((first + moment / energy) / rate);
+        let crossings = 0;
+        const from = Math.max(start, peak - rate / 500);
+        for (let j = from + 1; j < Math.min(end, from + rate / 250); j++)
+          if (left[j - 1] < 0 && left[j] >= 0) crossings++;
+        frequencies.push(crossings * 250);
+      };
+      for (let i = 0; i < left.length; i++) {
+        const loud = Math.abs(left[i]) > 0.02;
+        if (loud && start < 0) start = i;
+        quiet = loud ? 0 : quiet + 1;
+        if (start >= 0 && quiet > rate / 10) {
+          close(i - quiet + 1);
+          start = -1;
+        }
+      }
+      if (start >= 0) close(left.length);
+      return {
+        onsets,
+        frequencies,
+        sync: viewer.stats?.sync ?? null,
+        diagnostics: viewer.preview.audio.diagnostics(),
+        errors: viewer.errors,
+      };
+    }, 9.95);
+    // A (0.25× from source 1 s): beeps at 0 and 4 s. B (4× from 8 s): every 0.25 s from 8 s.
+    // The middle of each 20 ms beep, through the time map: A (0.25× from source 1 s) at 0.04 and
+    // 4.04 s; B (4× from 8 s) every 0.25 s from 8.0025 s.
+    const expected = [0.04, 4.04, ...Array.from({ length: 8 }, (_, k) => 8.0025 + k / 4)];
+    const tolerance = 1 / 30;
+    const misses = expected.filter((t) => !heard.onsets.some((o) => Math.abs(o - t) <= tolerance));
+    const extra = heard.onsets.filter((o) => !expected.some((t) => Math.abs(o - t) <= tolerance));
+    const worst = Math.max(
+      ...expected.map((t) => Math.min(...heard.onsets.map((o) => Math.abs(o - t)))),
+    );
+    log(
+      `  beeps at ${heard.onsets.map((o) => o.toFixed(3)).join(", ")}; worst ${(worst * 1000).toFixed(1)} ms`,
+    );
+    check(misses.length === 0, `every beep within a frame of its place; missing ${misses}`);
+    check(extra.length === 0, `no beep out of place: ${extra}`);
+    // Pitch: A keeps the 1 kHz beep; B, like a tape at 4×, plays it at 4 kHz.
+    const pitchA = heard.frequencies.slice(0, 2);
+    const pitchB = heard.frequencies.slice(2);
+    check(
+      pitchA.every((f) => Math.abs(f - 1000) <= 250) &&
+        pitchB.every((f) => Math.abs(f - 4000) <= 500),
+      `A keeps its pitch and B follows its speed: ${heard.frequencies}`,
+    );
+    check(heard.diagnostics.underruns === 0, `no drop-outs: ${JSON.stringify(heard.diagnostics)}`);
+    check(heard.errors.length === 0, `no engine errors: ${heard.errors}`);
+    log(`  picture against sound: ${JSON.stringify(heard.sync)}`);
+    check(
+      heard.sync && heard.sync.checks > 300 && heard.sync.outOfSync === 0,
+      `the picture follows the sound for the whole of both clips: ${JSON.stringify(heard.sync)}`,
+    );
+    return `beeps within ${(worst * 1000).toFixed(1)} ms of the time map; preview and export differ by ${compared.maxDifference}; ${heard.sync.checks} refreshes in sync`;
+  },
+
   async "audio: preview and export mix the same samples; twelve clips play without a drop-out"({
     context,
   }) {

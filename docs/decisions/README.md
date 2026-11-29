@@ -12,3 +12,4 @@ record.
 | # | Decision | Status |
 |---|---|---|
 | [0001](0001-engine.md) | The WebCodecs engine: go | Accepted |
+| [0002](0002-speed.md) | Speed: an exact time map and our own time-stretch | Accepted |

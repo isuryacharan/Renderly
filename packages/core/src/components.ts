@@ -7,6 +7,7 @@
 
 import { z } from "zod";
 import { ID_PATTERN } from "./ids";
+import { curveProblem } from "./timemap";
 
 export const Ease = z.enum(["linear", "auto", "bezier", "hold"]);
 
@@ -169,4 +170,22 @@ registerComponent("crop", {
   top: z.number().min(0).max(1).default(0),
   right: z.number().min(0).max(1).default(0),
   bottom: z.number().min(0).max(1).default(0),
+});
+
+/**
+ * How a clip's speed plays (version 5); the clip's `speed` is its average speed.
+ * - `keepPitch`: sound played faster or slower keeps its pitch (time-stretched); off, it plays
+ *   like a tape, higher when faster.
+ * - `curve`: speed over the clip's source (timemap.ts): points from x 0 to 1, each a speed of
+ *   MIN_SPEED to MAX_SPEED. Without one the speed is constant.
+ */
+registerComponent("speed", {
+  keepPitch: z.boolean().default(true),
+  curve: z
+    .array(z.strictObject({ x: z.number().min(0).max(1), v: z.number() }))
+    .superRefine((points, ctx) => {
+      const problem = curveProblem(points);
+      if (problem) ctx.addIssue({ code: "custom", message: problem });
+    })
+    .optional(),
 });

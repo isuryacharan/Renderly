@@ -17,7 +17,10 @@ import {
   sequenceDuration,
   snapTargets,
   snapTo,
+  sourceAt,
+  sourceSpan,
 } from "./timeline";
+import { SPEED_PRESETS, curveLength, presetCurve, type CurvePoint } from "./timemap";
 
 const id = (prefix: string) => prefix.padEnd(16, "0");
 const SEC = 705_600_000;
@@ -61,7 +64,7 @@ const track = (trackId: string, kind: Track["kind"], clips: Clip[], magnetic = f
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 4,
+    version: 5,
     id: id("pj"),
     name: "Timeline",
     revision: 0,
@@ -611,6 +614,121 @@ describe("clip.freeze", () => {
   });
 });
 
+describe("clip.speed", () => {
+  const curveOf = (c: Clip | undefined) =>
+    c?.components.find((x) => (x as { type: string }).type === "speed") as
+      { curve?: CurvePoint[]; keepPitch: boolean } | undefined;
+  const find = (store: ProjectStore, name: string) =>
+    store.project.sequences[0]?.tracks.flatMap((t) => t.clips).find((c) => c.id === id(`c${name}`));
+
+  it("keeps the source span and changes the length; a magnetic track ripples", () => {
+    const { store, ok, layout } = setup();
+    // a [0,2) at 2× is [0,1): b moves up to 1 s.
+    ok({ type: "clip.speed", payload: { clips: [id("ca")], speed: 2 } });
+    expect(layout(V1)).toEqual([
+      ["a", 0, 1, 0],
+      ["b", 1, 4, 10],
+    ]);
+    expect(find(store, "a")?.speed).toBe(2);
+    // b [1,4) at 0.25× is 12 s long and still reads 10..13 s.
+    ok({ type: "clip.speed", payload: { clips: [id("cb")], speed: 0.25 } });
+    expect(layout(V1)).toEqual([
+      ["a", 0, 1, 0],
+      ["b", 1, 13, 10],
+    ]);
+    expect(sourceSpan(find(store, "b") as Clip)).toBe(s(3));
+    // Undo puts it back as it was.
+    store.undo();
+    store.undo();
+    expect(layout(V1)).toEqual([
+      ["a", 0, 2, 0],
+      ["b", 2, 5, 10],
+    ]);
+  });
+
+  it("on other tracks a clip that grows pushes the clips after it; one that shrinks leaves a gap", () => {
+    const { ok, layout } = setup();
+    ok({ type: "clip.speed", payload: { clips: [id("cc")], speed: 0.5 } });
+    expect(layout(V2)).toEqual([
+      ["c", 1, 5, 5],
+      ["d", 7, 8, 0],
+    ]);
+    ok({ type: "clip.speed", payload: { clips: [id("cc")], speed: 4 } });
+    expect(layout(V2)).toEqual([
+      ["c", 1, 1.5, 5],
+      ["d", 7, 8, 0],
+    ]);
+  });
+
+  it("a curve sets the length from the curve and the average speed; null keeps it as a constant", () => {
+    const { store, ok } = setup();
+    const hero = presetCurve("hero") ?? [];
+    ok({ type: "clip.speed", payload: { clips: [id("cc")], curve: hero } });
+    const c = find(store, "c") as Clip;
+    expect(curveOf(c)?.curve).toEqual(hero);
+    expect(Math.abs(c.duration - s(2) * curveLength(hero))).toBeLessThanOrEqual(F / 2);
+    expect(c.duration % F).toBe(0);
+    expect(sourceSpan(c)).toBe(s(2));
+    ok({ type: "clip.speed", payload: { clips: [id("cc")], curve: null } });
+    const flat = find(store, "c") as Clip;
+    expect(curveOf(flat)?.curve).toBeUndefined();
+    expect(flat.duration).toBe(c.duration);
+  });
+
+  it("keys stay on the frames they were set on", () => {
+    const { store, ok } = setup();
+    ok({
+      type: "keyframe.add",
+      payload: { clips: [id("cc")], component: "transform", fields: ["opacity"], time: s(1.5) },
+    });
+    ok({ type: "clip.speed", payload: { clips: [id("cc")], speed: 0.5 } });
+    // 0.5 s into the clip at 1× is source 5.5 s; at 0.5× that is 1 s into the clip.
+    const keys = (find(store, "c")?.components[0] as { keys: Record<string, Key[]> }).keys;
+    expect(keys["opacity"]?.[0]?.t).toBe(s(1));
+  });
+
+  it("splits and trims of a curved clip keep the motion", () => {
+    const { store, ok } = setup();
+    ok({ type: "clip.speed", payload: { clips: [id("cd")], curve: presetCurve("montage") ?? [] } });
+    const whole = find(store, "d") as Clip;
+    const at = (t: number) => {
+      const clips = store.project.sequences[0]?.tracks[1]?.clips ?? [];
+      const c = clips.find((x) => x.start <= t && t < x.start + x.duration) as Clip;
+      return c.in + sourceAt(c, t - c.start);
+    };
+    const times = [0.1, 0.3, 0.45, 0.6, 0.9].map(
+      (f) => whole.start + Math.round((whole.duration * f) / F) * F,
+    );
+    const before = times.map(at);
+    const cut = whole.start + Math.round(whole.duration / 2 / F) * F;
+    ok({ type: "clip.split", payload: { clips: [id("cd")], t: cut } });
+    times.map(at).forEach((v, i) => expect(Math.abs(v - (before[i] ?? 0))).toBeLessThanOrEqual(1));
+    // Trimming the right half's start later and back keeps the source under each frame within a flick.
+    const right = store.project.sequences[0]?.tracks[1]?.clips.at(-1) as Clip;
+    ok({ type: "clip.trim", payload: { clips: [right.id], edge: "start", delta: 3 * F } });
+    ok({ type: "clip.trim", payload: { clips: [right.id], edge: "start", delta: -3 * F } });
+    times.map(at).forEach((v, i) => expect(Math.abs(v - (before[i] ?? 0))).toBeLessThanOrEqual(2));
+    // An end trim past the curve holds its last speed.
+    const last = store.project.sequences[0]?.tracks[1]?.clips.at(-1) as Clip;
+    ok({ type: "clip.trim", payload: { clips: [last.id], edge: "end", delta: s(1) } });
+    const grown = store.project.sequences[0]?.tracks[1]?.clips.at(-1) as Clip;
+    expect(curveOf(grown)?.curve?.at(-1)?.v).toBeCloseTo(1, 9);
+  });
+
+  it("keep pitch is a flag of the speed component; freeze frames refuse a speed", () => {
+    const { store, ok, fails } = setup();
+    ok({ type: "clip.speed", payload: { clips: [id("ce")], keepPitch: false } });
+    expect(curveOf(find(store, "e"))?.keepPitch).toBe(false);
+    ok({ type: "clip.freeze", payload: { clip: id("cd"), t: s(5), duration: s(1), id: id("cz") } });
+    expect(fails({ type: "clip.speed", payload: { clips: [id("cz")], speed: 2 } })?.code).toBe(
+      "rejected",
+    );
+    expect(fails({ type: "clip.speed", payload: { clips: [id("ca")], speed: 50 } })?.code).toBe(
+      "invalid-payload",
+    );
+  });
+});
+
 describe("sequence.set", () => {
   it("changes the canvas size and background, leaving clips centred and fitted", () => {
     const { store, ok, fails } = setup();
@@ -664,6 +782,8 @@ const editArb = fc.tuple(
     "magnetic",
     "lock",
     "freeze",
+    "speed",
+    "curve",
     "fps",
     "link",
     "unlinked",
@@ -747,6 +867,15 @@ function toCommand(
           id: id(`z${serial.toString(32).replace(/[ilou]/g, "x")}`),
         },
       };
+    case "speed":
+      return {
+        type: "clip.speed",
+        payload: { clips: some(), speed: [0.25, 0.5, 1, 1.5, 2, 4][pick.c % 6] as number },
+      };
+    case "curve": {
+      const preset = SPEED_PRESETS[pick.c % SPEED_PRESETS.length]?.points ?? [];
+      return { type: "clip.speed", payload: { clips: some(), curve: flag ? preset : null } };
+    }
     case "link": {
       const pair = some();
       if (pair.length < 2) return "undo";
@@ -814,6 +943,7 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "clip.delete",
     "clip.rippleDelete",
     "clip.freeze",
+    "clip.speed",
     "clip.link",
     "sequence.set",
     "track.closeGap",

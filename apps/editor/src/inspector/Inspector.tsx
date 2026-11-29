@@ -32,6 +32,7 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { useActions } from "../actions/react";
 import { AudioSection } from "./AudioSection";
 import { CanvasSection } from "./CanvasSection";
+import { SpeedSection } from "./SpeedSection";
 
 export type Fields = Record<string, unknown> & { keys?: Record<string, Key[]> };
 
@@ -111,6 +112,8 @@ export function Inspector({
     );
   const all = new Set([...clips, ...sounding]);
   const first = [...all][0];
+  // Speed applies to clips that play media (not compound clips or text).
+  const timed = [...all].filter((clip) => clip.media !== undefined);
   return (
     <div className="inspector">
       <p className="inspector__subject text-small">
@@ -123,6 +126,7 @@ export function Inspector({
           <CropSection store={store} clips={clips} readOnly={readOnly} />
         </>
       )}
+      {timed.length > 0 && <SpeedSection store={store} clips={timed} readOnly={readOnly} />}
       {sounding.length > 0 && (
         <AudioSection store={store} project={project} clips={sounding} readOnly={readOnly} />
       )}

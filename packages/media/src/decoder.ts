@@ -159,7 +159,11 @@ export function serveDecoder(endpoint: Endpoint): void {
     }
   }
 
+  /** The pace of each play in progress (ms between decode submissions). */
+  const paces = new Map<number, number>();
+
   function play(f: OpenFile, id: number, from: Flicks, to: Flicks, paceMs: number) {
+    paces.set(id, paceMs);
     return decodeRange({
       packets: f.packets,
       config: f.config,
@@ -167,7 +171,7 @@ export function serveDecoder(endpoint: Endpoint): void {
       from: lookupSeconds(from, f.first),
       // The end is exclusive: a frame starting exactly at `to` belongs to whatever comes next.
       end: f.first + flicksToSeconds(to),
-      paceMs,
+      pace: () => paces.get(id) ?? 0,
       cancelled: () => current !== id,
       deliver: (frame, timestamp, duration) => send(f, id, frame, timestamp, duration),
     });
@@ -235,7 +239,10 @@ export function serveDecoder(endpoint: Endpoint): void {
       case "play":
         return run(message.id, (f) =>
           play(f, message.id, message.from, message.to, message.paceMs ?? 0),
-        );
+        ).finally(() => paces.delete(message.id));
+      case "pace":
+        if (paces.has(message.id)) paces.set(message.id, message.paceMs);
+        return;
       case "seek":
         return run(message.id, (f) => seek(f, message.id, message.time, message.mode));
       case "stop":

@@ -19,8 +19,27 @@ import { CommandError, defineCommand } from "./commands";
 import { deriveId } from "./ids";
 import { Flicks, Id, type Clip, type Project, type Sequence, type Track } from "./schema";
 import { shiftKeys as shiftKeyList, valueAt, type Key } from "./keyframes";
-import { clipEnd, sourceDuration, sourceSpan } from "./timeline";
+import {
+  clipEnd,
+  clipTiming,
+  sourceAt,
+  sourceDuration,
+  sourceSpan,
+  speedCurveOf,
+} from "./timeline";
 import { flicksPerFrame } from "./time";
+import {
+  MAX_SPEED,
+  MIN_SPEED,
+  clipOffset,
+  curveLength,
+  curveProblem,
+  sliceCurve,
+  sourceOffset,
+  speedAtTime,
+  type ClipTiming,
+  type CurvePoint,
+} from "./timemap";
 
 type DProject = Draft<Project>;
 type DSequence = Draft<Sequence>;
@@ -138,14 +157,54 @@ function shiftKeys(clip: Clip | DClip, by: number): void {
   }
 }
 
+/** Sets or removes a clip's speed curve (on its `speed` component, made when needed). */
+export function setCurve(clip: Clip | DClip, curve: CurvePoint[] | undefined): void {
+  const components = clip.components as Record<string, unknown>[];
+  let speed = components.find((c) => c["type"] === "speed");
+  if (!speed) {
+    if (!curve) return;
+    speed = { type: "speed", keepPitch: true };
+    components.push(speed);
+  }
+  if (curve) speed["curve"] = curve;
+  else delete speed["curve"];
+}
+
+/**
+ * Makes a curved clip cover source offsets [from, to] of what it covered (either may lie beyond
+ * its ends, where the curve's end speeds hold) in `duration`: its `in` moves by `from`, its curve
+ * is cut to that part (the motion along it is unchanged) and its speed is the new average.
+ * Constant-speed clips are left as they are.
+ */
+function recut(
+  clip: DClip,
+  from: number,
+  to: number,
+  duration: number,
+  span = sourceSpan(clip),
+): void {
+  const curve = speedCurveOf(clip);
+  if (!curve || span === 0) return;
+  setCurve(clip, sliceCurve(curve, from / span, to / span));
+  clip.in += from;
+  clip.speed = (to - from) / duration;
+}
+
 /** Cuts `clip` at `t` (strictly inside it); the right half is a new clip after it. */
 function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DClip {
   const offset = t - clip.start;
+  const span = sourceSpan(clip);
+  const at = sourceAt(clip, offset);
   const right = clone(clip);
   right.id = freshId(project, `${clip.id}@${t}`);
   right.start = t;
   right.duration = clipEnd(clip) - t;
-  right.in = clip.in + Math.round(offset * clip.speed);
+  right.in = clip.in + at;
+  if (speedCurveOf(clip)) {
+    right.in = clip.in;
+    recut(right as DClip, at, span, right.duration, span);
+    recut(clip, 0, at, offset);
+  }
   shiftKeys(right, offset);
   // The right half is linked to its partners' right halves (split at the same time), not to the
   // left halves: its group is derived from the old one and the cut time.
@@ -159,7 +218,10 @@ function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DCli
 /** Moves a clip's start edge to `start`, keeping its end: the source in-point moves with it. */
 function trimStartTo(clip: DClip, start: number): void {
   const offset = start - clip.start;
-  clip.in += Math.round(offset * clip.speed);
+  // Never before the source's start (rounding).
+  const from = Math.max(-clip.in, sourceAt(clip, offset));
+  if (speedCurveOf(clip)) recut(clip, from, sourceSpan(clip), clip.duration - offset);
+  else clip.in += from;
   clip.duration -= offset;
   clip.start = start;
   shiftKeys(clip, offset);
@@ -501,17 +563,28 @@ export const TrimClips = defineCommand({
         // Earliest: where the source begins, the previous clip's end, or 0.
         // A freeze frame (speed 0) reads no more source as it grows: only neighbours stop it.
         let earliest =
-          clip.speed === 0 ? -Infinity : clip.start - snap(clip.in / clip.speed, frame, "floor");
+          clip.speed === 0
+            ? -Infinity
+            : clip.start - snap(-clipOffset(clipTiming(clip), -clip.in), frame, "floor");
         if (!track.magnetic) earliest = Math.max(earliest, previous ? clipEnd(previous) : 0);
         const start = Math.min(Math.max(clip.start + step, earliest), end - frame);
         if (start !== clip.start) trimStartTo(clip, start);
       } else {
         const room = sourceDuration(project as Project, clip) - clip.in;
         let latest =
-          clip.speed === 0 ? Infinity : clip.start + snap(room / clip.speed, frame, "floor");
+          clip.speed === 0
+            ? Infinity
+            : clip.start + snap(clipOffset(clipTiming(clip), room), frame, "floor");
         if (next) latest = Math.min(latest, next.start);
         const newEnd = Math.max(Math.min(end + step, latest), clip.start + frame);
-        if (newEnd !== end) clip.duration = newEnd - clip.start;
+        if (newEnd !== end) {
+          const duration = newEnd - clip.start;
+          if (speedCurveOf(clip)) {
+            const to = Math.min(room, Math.round(sourceOffset(clipTiming(clip), duration)));
+            recut(clip, 0, to, duration);
+          }
+          clip.duration = duration;
+        }
       }
       pack(track);
     }
@@ -533,6 +606,120 @@ export const SplitClips = defineCommand({
       }
     }
     if (cut === 0) throw new CommandError("rejected", "None of the clips spans that time", "t");
+  },
+});
+
+/**
+ * Moves every key of a clip from its time under one timing to the time under another that shows
+ * the same source moment, so animation stays on the picture it was set on. Handle lengths scale
+ * with the local change of speed.
+ */
+function retimeKeys(clip: DClip, from: ClipTiming, to: ClipTiming): void {
+  const move = (t: number) =>
+    Math.min(to.duration, Math.max(0, Math.round(clipOffset(to, sourceOffset(from, t)))));
+  for (const component of clip.components as Record<string, unknown>[]) {
+    const keys = component["keys"] as Keyframes | undefined;
+    if (!keys) continue;
+    for (const list of Object.values(keys)) {
+      for (const key of list) {
+        const t = move(key.t);
+        const before = speedAtTime(from, key.t);
+        const after = speedAtTime(to, t);
+        const ratio = after > 0 ? before / after : 1;
+        for (const side of ["in", "out"] as const) {
+          const handle = key[side];
+          if (handle) key[side] = [Math.round(handle[0] * ratio), handle[1]];
+        }
+        key.t = t;
+      }
+      // Keys that met at a frame keep one: the later wins.
+      for (let i = list.length - 1; i > 0; i--)
+        if ((list[i - 1] as Key).t === (list[i] as Key).t) list.splice(i - 1, 1);
+    }
+  }
+}
+
+const CurveInput = z
+  .array(z.strictObject({ x: z.number(), v: z.number() }))
+  .superRefine((points, ctx) => {
+    const problem = curveProblem(points);
+    if (problem) ctx.addIssue({ code: "custom", message: problem });
+  });
+
+/**
+ * Changes how fast clips play. A constant `speed` (and no curve) or a speed `curve` (timemap.ts)
+ * keeps each clip's source span and changes its length; `curve: null` keeps the average as a
+ * constant speed. `keepPitch` says whether the sound keeps its pitch. Keys stay on the frames they
+ * were set on, fades are kept within the clip, and the track ripples: a magnetic track closes up,
+ * and on any other track the clips after a clip that grew move later by as much. Freeze frames are
+ * left as they are.
+ */
+export const SetSpeed = defineCommand({
+  type: "clip.speed",
+  payload: z
+    .strictObject({
+      clips: IdList,
+      speed: z.number().min(MIN_SPEED).max(MAX_SPEED).optional(),
+      curve: CurveInput.nullable().optional(),
+      keepPitch: z.boolean().optional(),
+      linked: Linked,
+    })
+    .refine(
+      (p) => p.speed !== undefined || p.curve !== undefined || p.keepPitch !== undefined,
+      "changes nothing",
+    )
+    .refine((p) => p.speed === undefined || p.curve === undefined, "has both a speed and a curve"),
+  label: ({ clips }) => `Change the speed of ${plural(clips.length, "clip")}`,
+  apply: (project, { clips, speed, curve, keepPitch, linked }) => {
+    const all = linked ? withLinked(project, clips) : clips;
+    const found = locateClips(project, all).filter(({ clip }) => clip.speed > 0);
+    if (found.length === 0)
+      throw new CommandError("rejected", "Freeze frames have no speed to change", "clips");
+    // Right to left on each track, so a clip that grows pushes clips already done.
+    found.sort((a, b) => b.clip.start - a.clip.start);
+    for (const { sequence, track, clip } of found) {
+      if (keepPitch !== undefined) {
+        const components = clip.components as Record<string, unknown>[];
+        const existing = components.find((c) => c["type"] === "speed");
+        if (existing) existing["keepPitch"] = keepPitch;
+        else components.push({ type: "speed", keepPitch });
+      }
+      if (speed === undefined && curve === undefined) continue;
+      const frame = frameOf(sequence);
+      const before = clipTiming(clip);
+      const span = before.span;
+      const room =
+        clip.media === undefined ? Infinity : sourceDuration(project as Project, clip) - clip.in;
+      let duration = clip.duration;
+      if (speed !== undefined) {
+        duration = Math.max(frame, snap(span / speed, frame));
+        while (duration > frame && Math.round(duration * speed) > room) duration -= frame;
+        setCurve(clip, undefined);
+        clip.speed = speed;
+      } else if (curve) {
+        duration = Math.max(frame, snap(span * curveLength(curve), frame));
+        setCurve(
+          clip,
+          curve.map((p) => ({ ...p })),
+        );
+        clip.speed = span / duration;
+      } else {
+        setCurve(clip, undefined);
+      }
+      const end = clipEnd(clip);
+      clip.duration = duration;
+      retimeKeys(clip, before, clipTiming(clip));
+      const fade = (clip.components as Record<string, unknown>[]).find(
+        (c) => c["type"] === "audioFade",
+      );
+      if (fade)
+        for (const side of ["in", "out"]) fade[side] = Math.min(duration, Number(fade[side] ?? 0));
+      const grew = clipEnd(clip) - end;
+      if (!track.magnetic && grew > 0)
+        for (const other of track.clips)
+          if (other !== clip && other.start >= end) other.start += grew;
+      pack(track);
+    }
   },
 });
 
@@ -569,8 +756,9 @@ export const FreezeFrame = defineCommand({
     still.id = id;
     still.start = at;
     still.duration = length;
-    still.in = clip.in + Math.round(local * clip.speed);
+    still.in = clip.in + sourceAt(clip, local);
     still.speed = 0;
+    setCurve(still, undefined);
     for (const component of still.components as Record<string, unknown>[]) {
       const keys = component["keys"] as Keyframes | undefined;
       if (!keys) continue;
