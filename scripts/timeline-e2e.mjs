@@ -1854,6 +1854,95 @@ const scenarios = {
     return "drops close up, a delete ripples, the switch closes gaps in one undo step";
   },
 
+  async "magnetic track: a dragged clip follows the pointer and reorders; a track is deleted from its header"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Reorder");
+    // V1 is the main track (magnetic): a [0,4) then b [4,8).
+    const order = () =>
+      page.evaluate(() =>
+        window.renderlyTimeline.sequence.tracks[0].clips.map((c) => [
+          c.media,
+          c.start / 705_600_000,
+        ]),
+      );
+    const ids = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      return {
+        magnetic: t.sequence.tracks[0].magnetic,
+        a: t.sequence.tracks[0].clips[0].id,
+        b: t.sequence.tracks[0].clips[1].id,
+        mediaA: t.sequence.tracks[0].clips[0].media,
+        mediaB: t.sequence.tracks[0].clips[1].media,
+      };
+    });
+    check(ids.magnetic, "V1 is magnetic");
+    const steps = await page.evaluate(
+      () => window.renderlyTimeline["options"].store.undoLabels.length,
+    );
+
+    // Drag b by its middle to start at about 0.3 s, in small steps like a person.
+    const r = await box(page, ids.b);
+    const y = r.y + r.height / 2;
+    const from = r.x + r.width / 2;
+    const to = from + ((await pageX(page, 0.3 * SECOND)) - r.x);
+    await page.mouse.move(from, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 12; i++) await page.mouse.move(from + ((to - from) * i) / 12, y);
+    // Mid-drag: b floats where the pointer has it; the preview already has it first, a after it.
+    const during = await page.evaluate(() => {
+      const f = window.renderlyTimeline["floating"];
+      return f ? f.items.map(({ clip }) => clip.start / 705_600_000) : null;
+    });
+    const previewed = await order();
+    await page.screenshot({ path: "test-results/magnetic-drag-dark.png" });
+    await page.mouse.up();
+    check(
+      during && Math.abs(during[0] - 0.3) < 0.15,
+      `the dragged clip follows the pointer (about 0.3 s): ${JSON.stringify(during)}`,
+    );
+    check(
+      JSON.stringify(previewed) ===
+        JSON.stringify([
+          [ids.mediaB, 0],
+          [ids.mediaA, 4],
+        ]),
+      `while dragging, b takes the first place and a slides along: ${JSON.stringify(previewed)}`,
+    );
+    check(
+      JSON.stringify(await order()) ===
+        JSON.stringify([
+          [ids.mediaB, 0],
+          [ids.mediaA, 4],
+        ]),
+      `dropped, b is first: ${JSON.stringify(await order())}`,
+    );
+    check(
+      (await page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length)) ===
+        steps + 1,
+      "the reorder is one undo step",
+    );
+    check(
+      (await page.evaluate(() => window.renderlyTimeline["floating"])) === null,
+      "nothing floats after the drop",
+    );
+
+    // Delete V2 from its header's menu; undo brings it back with its clip.
+    const before = await page.evaluate(() => window.renderlyTimeline.sequence.tracks.length);
+    await page.click('button[aria-label="More actions for V2"]');
+    await page.click('[role="menuitem"]:has-text("Delete track and its clips")');
+    await until(page, (n) => window.renderlyTimeline.sequence.tracks.length === n - 1, before);
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    const back = await page.evaluate(() =>
+      window.renderlyTimeline.sequence.tracks.map((t) => [t.kind, t.clips.length]),
+    );
+    check(
+      back.length === before && back[1][1] === 1,
+      `undo restores V2 and its clip: ${JSON.stringify(back)}`,
+    );
+    return "b dragged before a floats at the pointer and lands first in one undo step; V2 deleted and restored";
+  },
+
   async "box select scrolls at the edge, and snapping shows a guide"({ context }) {
     const lab = await openLab(context);
     const folder = await lab.evaluate(async () => {

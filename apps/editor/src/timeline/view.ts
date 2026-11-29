@@ -160,6 +160,11 @@ export class TimelineView {
   private snapLine: number | null = null;
   private bladeAt: number | null = null;
   private ghost: Ghost | null = null;
+  /**
+   * Clips being dragged onto a magnetic track: drawn where the pointer has them, over an outline
+   * of the place they will land (a magnetic track packs them into a slot while dragging).
+   */
+  private floating: { ids: Set<string>; items: { clip: Clip; row: number }[] } | null = null;
   private box: { x0: number; y0: number; x1: number; y1: number } | null = null;
   private follow = true;
   private readonly thumbs: Thumbnails;
@@ -699,6 +704,19 @@ export class TimelineView {
           mode: ctrl ? "insert" : "overwrite",
         };
         if (drag.gesture.preview(payload).ok) drag.payload = payload;
+        // Clips landing on a magnetic track follow the pointer as they are drawn.
+        const items = drag.base.tracks.flatMap((track, index) =>
+          track.clips
+            .filter((c) => drag.clips.includes(c.id))
+            .map((clip) => ({
+              clip: { ...clip, start: clip.start + delta },
+              row: index + drag.trackOffset,
+            })),
+        );
+        const magnetic = items.filter(({ row }) => this.sequence?.tracks[row]?.magnetic);
+        this.floating = magnetic.length
+          ? { ids: new Set(magnetic.map(({ clip }) => clip.id)), items: magnetic }
+          : null;
         this.invalidate();
         return;
       }
@@ -729,6 +747,7 @@ export class TimelineView {
     this.drag = null;
     this.snapLine = null;
     this.box = null;
+    this.floating = null;
     if (e && this.canvas.hasPointerCapture(e.pointerId))
       this.canvas.releasePointerCapture(e.pointerId);
     this.canvas.style.cursor = this.tool === "blade" ? "crosshair" : "default";
@@ -762,6 +781,7 @@ export class TimelineView {
     this.drag = null;
     this.snapLine = null;
     this.box = null;
+    this.floating = null;
     if (!drag) return;
     this.endViewerDrag(drag);
     if ((drag.kind === "move" || drag.kind === "trim" || drag.kind === "key") && drag.gesture)
@@ -967,6 +987,19 @@ export class TimelineView {
     });
   }
 
+  /** Removes a track and every clip on it (one undo step); a locked track is refused. */
+  removeTrack(trackId: string): void {
+    const result = this.options.store.dispatch({
+      type: "track.remove",
+      payload: { tracks: [trackId] },
+    });
+    if (!result.ok) this.options.onError(result.error.message);
+    else {
+      const left = new Set(this.sequence?.tracks.flatMap((t) => t.clips.map((c) => c.id)) ?? []);
+      this.select(this.selection.filter((id) => left.has(id)));
+    }
+  }
+
   /** Moves the playhead and lets the view follow it. */
   movePlayhead(t: number): void {
     this.follow = true;
@@ -1134,6 +1167,16 @@ export class TimelineView {
         if (!clip || clip.start > to) break;
         const x0 = timeToX(view, clip.start) + gap;
         const w = Math.max(1, timeToX(view, clipEnd(clip)) - gap - x0);
+        if (this.floating?.ids.has(clip.id) && row.track.magnetic) {
+          // Where the dragged clip will land: an outline; the clip itself floats (below).
+          ctx.save();
+          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = c.selection;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(Math.round(x0) + 0.5, insetY + 0.5, Math.round(w) - 1, h - 1);
+          ctx.restore();
+          continue;
+        }
         if (w < NARROW_PX && !selected.has(clip.id)) {
           const dim = !clip.enabled || row.track.hidden;
           narrow[dim ? 1 : 0]?.rect(x0, insetY, w, h);
@@ -1149,6 +1192,15 @@ export class TimelineView {
       }
     }
 
+    if (this.floating) {
+      ctx.globalAlpha = 0.85;
+      for (const { clip, row: index } of this.floating.items) {
+        const row = rows.find((r) => r.index === index);
+        if (!row) continue;
+        this.drawClip(row, clip, top + row.y - this.scrollY, view, true, wants);
+      }
+      ctx.globalAlpha = 1;
+    }
     if (this.ghost) this.drawGhost(this.ghost, rows, view);
     if (this.box) {
       const x0 = Math.min(this.box.x0, this.box.x1);
