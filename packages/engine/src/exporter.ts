@@ -4,7 +4,12 @@
 // produced one at a time with encoder back-pressure, audio goes through a small ring in fixed
 // chunks, and the file is written as it grows (the index goes at the end).
 //
-// Jobs follow the shared job protocol: progress, cancel, typed result.
+// S2.8: the container (MP4, MOV, WebM, Matroska; WAV and Ogg for sound only; GIF), the codecs, a
+// quality or a bitrate, the frame rate (NTSC rates included) and a range of the timeline are
+// settings; a job can be paused. A GIF goes through the same loop: each composited frame is read
+// back and written by our own encoder (gif.ts).
+//
+// Jobs follow the shared job protocol (core `jobs.ts`): progress, pause, cancel, typed result.
 
 import type { LutData } from "./grade-shader";
 import {
@@ -29,11 +34,24 @@ import {
 import {
   AudioSample,
   AudioSampleSource,
+  MkvOutputFormat,
+  MovOutputFormat,
   Mp4OutputFormat,
+  OggOutputFormat,
   Output,
+  Quality,
+  QUALITY_HIGH,
+  QUALITY_LOW,
+  QUALITY_MEDIUM,
+  QUALITY_VERY_HIGH,
   StreamTarget,
   VideoSample,
   VideoSampleSource,
+  WavOutputFormat,
+  WebMOutputFormat,
+  type AudioCodec,
+  type OutputFormat,
+  type VideoCodec,
 } from "mediabunny";
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
@@ -41,6 +59,7 @@ import { BLACK_BACKGROUND } from "./blend";
 import { Compositor } from "./compositor";
 import { FrameQueue } from "./frame-queue";
 import { FrameUploader } from "./frame-upload";
+import { GifWriter, gifDelays } from "./gif";
 import { containRect } from "./layout";
 import { MemoryBudget, decodedFrameBytes } from "./memory";
 import { Presenter } from "./present";
@@ -59,13 +78,31 @@ import {
   grainSeed,
 } from "./timeline";
 
+/** Where the export goes: a video container, a sound-only one, or an animated GIF. */
+export type ExportContainer = "mp4" | "mov" | "webm" | "mkv" | "wav" | "ogg" | "gif";
+
+/** A quality target instead of a bitrate (mediabunny scales it to the size and frame rate). */
+export type ExportQuality = "low" | "medium" | "high" | "very-high";
+
 export interface ExportSettings {
   width: number;
   height: number;
   /** Whole frames per second; FLICKS_PER_SECOND must be divisible by it (24, 25, 30, 50, 60). */
   fps: number;
+  /** An exact rate such as [30000, 1001]; wins over `fps`. One frame must be whole flicks. */
+  frameRate?: readonly [number, number];
   videoBitrate: number;
   audioBitrate: number;
+  /** Default "mp4". */
+  container?: ExportContainer;
+  /** Default "avc". */
+  videoCodec?: VideoCodec;
+  /** Default "aac" ("pcm-s16" in WAV, "opus" in Ogg). */
+  audioCodec?: AudioCodec;
+  /** When given, the video aims for this quality and `videoBitrate` is ignored. */
+  quality?: ExportQuality;
+  /** Timeline times [from, to) in flicks; left out, the whole sequence and its sound. */
+  range?: { from: number; to: number };
   /** What fills the frame behind the clips; black when left out. */
   background?: BackgroundSettings;
   /** Sound only: no video track (the pictures are not rendered). */
@@ -99,6 +136,8 @@ export type ToExporter =
       mix?: MixPlan;
     }
   | { type: "cancel"; id: number }
+  /** Holds an export where it is (`paused`), or lets it go on. */
+  | { type: "pause"; id: number; paused: boolean }
   /** Null test: mixes `frames` samples from timeline time `from` exactly as export would. */
   | {
       type: "render-audio";
@@ -133,6 +172,45 @@ export type FromExporter =
   | { type: "error"; id: number; message: string };
 
 const PROGRESS_INTERVAL_MS = 500;
+
+const QUALITIES: Record<ExportQuality, Quality> = {
+  low: QUALITY_LOW,
+  medium: QUALITY_MEDIUM,
+  high: QUALITY_HIGH,
+  "very-high": QUALITY_VERY_HIGH,
+};
+
+function outputFormat(container: ExportContainer): OutputFormat {
+  switch (container) {
+    case "mov":
+      return new MovOutputFormat({ fastStart: false });
+    case "webm":
+      return new WebMOutputFormat();
+    case "mkv":
+      return new MkvOutputFormat();
+    case "wav":
+      return new WavOutputFormat();
+    case "ogg":
+      return new OggOutputFormat();
+    default:
+      return new Mp4OutputFormat({ fastStart: false });
+  }
+}
+
+function defaultAudioCodec(container: ExportContainer): AudioCodec {
+  if (container === "wav") return "pcm-s16";
+  if (container === "ogg" || container === "webm" || container === "mkv") return "opus";
+  return "aac";
+}
+
+/** RGBA rows bottom first (as GL reads them) to top first. */
+function flipRows(pixels: Uint8Array, width: number, height: number): Uint8Array {
+  const row = width * 4;
+  const out = new Uint8Array(pixels.length);
+  for (let y = 0; y < height; y++)
+    out.set(pixels.subarray((height - 1 - y) * row, (height - y) * row), y * row);
+  return out;
+}
 const AUDIO_CHUNK = 1024;
 const EXPORT_GPU_CEILING = 1536 * 1024 * 1024;
 
@@ -167,7 +245,8 @@ function heapMB(): number | null {
 
 export function serveExporter(endpoint: Endpoint): void {
   let slots: Slot[] = [];
-  let cancelled = 0;
+  const cancelled = new Set<number>();
+  const paused = new Set<number>();
   const post = (message: FromExporter, transfer: Transferable[] = []) =>
     endpoint.postMessage(message, transfer);
 
@@ -412,20 +491,20 @@ export function serveExporter(endpoint: Endpoint): void {
     const startedAt = performance.now();
     const heapStart = heapMB();
     let heapPeak = heapStart;
+    const container = settings.container ?? "mp4";
+    const gif = container === "gif";
+    const soundOnly = settings.audioOnly === true || container === "wav" || container === "ogg";
+    const [rateNum, rateDen] = settings.frameRate ?? [settings.fps, 1];
+    const frameFlicks = (FLICKS_PER_SECOND * rateDen) / rateNum;
+    if (!Number.isInteger(frameFlicks))
+      return {
+        ok: false,
+        reason: "failed",
+        message: `Unsupported frame rate ${rateNum}/${rateDen}`,
+      };
     const job = new Job(sources, cuts, settings);
+    const isCancelled = () => cancelled.has(id);
     const writable = await file.createWritable();
-    const output = new Output({
-      format: new Mp4OutputFormat({ fastStart: false }),
-      target: new StreamTarget(writable as unknown as WritableStream),
-    });
-    const video = settings.audioOnly
-      ? null
-      : new VideoSampleSource({
-          codec: "avc",
-          bitrate: settings.videoBitrate,
-          keyFrameInterval: 2,
-        });
-    if (video) output.addVideoTrack(video, { frameRate: settings.fps });
 
     // Audio: the same mix as playback (lane-mix.ts), decoded by the same code into one ring per
     // lane and mixed in fixed chunks.
@@ -435,74 +514,115 @@ export function serveExporter(endpoint: Endpoint): void {
         cuts.filter((cut) => (cut.layer ?? 0) === 0 && !cut.muted),
         OUTPUT_SAMPLE_RATE,
       );
-    // The export runs to the end of the pictures or of the sound, whichever is later.
-    const duration = Math.max(job.timeline.duration, ...given.lanes.flat().map(cutEnd));
-    const plan = padTo(given, duration);
-    const sound = await startMix(sources, plan, 0, AUDIO_CHUNK);
+    // The whole export runs to the end of the pictures or of the sound, whichever is later; a
+    // range picks part of it.
+    const soundEnd = Math.max(0, ...given.lanes.flat().map(cutEnd));
+    const full = Math.max(job.timeline.duration, soundEnd);
+    const from = Math.max(0, Math.min(full, settings.range?.from ?? 0));
+    const to = Math.max(from, Math.min(full, settings.range?.to ?? full));
+    const plan = padTo(given, full);
+
+    let output: Output | null = null;
+    let video: VideoSampleSource | null = null;
     let audio: AudioSampleSource | null = null;
-    if (sound.mix) {
-      audio = new AudioSampleSource({ codec: "aac", bitrate: settings.audioBitrate });
-      output.addAudioTrack(audio);
-    }
-
-    const frameFlicks = FLICKS_PER_SECOND / settings.fps;
-    const total = Math.ceil(duration / frameFlicks);
-    const totalSamples = Math.round((duration * OUTPUT_SAMPLE_RATE) / FLICKS_PER_SECOND);
-    let samplesWritten = 0;
-    const planes = [new Float32Array(AUDIO_CHUNK), new Float32Array(AUDIO_CHUNK)];
-    const isCancelled = () => cancelled === id;
-
-    /** Encodes audio up to timeline sample `until`, in fixed chunks. */
-    const writeAudioUntil = async (until: number) => {
-      const mixing = sound.mix;
-      if (!audio || !mixing) return;
-      while (samplesWritten < until && !isCancelled()) {
-        const want = Math.min(AUDIO_CHUNK, until - samplesWritten);
-        let count = await mixChunk(mixing, planes, want, sound.state, isCancelled);
-        if (count === 0) {
-          // Past the end of the sound: silence.
-          for (const plane of planes) plane.fill(0, 0, want);
-          count = want;
-        }
-        const data = new Float32Array(count * 2);
-        data.set((planes[0] as Float32Array).subarray(0, count), 0);
-        data.set((planes[1] as Float32Array).subarray(0, count), count);
-        const sample = new AudioSample({
-          data,
-          format: "f32-planar",
-          numberOfChannels: 2,
-          sampleRate: OUTPUT_SAMPLE_RATE,
-          timestamp: samplesWritten / OUTPUT_SAMPLE_RATE,
-        });
-        await audio.add(sample);
-        sample.close();
-        samplesWritten += count;
-      }
-    };
-
-    let lastProgress = 0;
+    let sound: Awaited<ReturnType<typeof startMix>> | null = null;
+    const gifWriter = gif ? new GifWriter(settings.width, settings.height) : null;
     try {
-      if (video) await job.openSources();
-      await output.start();
-      for (let k = 0; k < total; k++) {
-        if (isCancelled()) break;
-        if (video) {
-          const t = k * frameFlicks;
-          await job.render(t);
-          const frame = new VideoFrame(job.canvas, {
-            timestamp: Math.round((k * 1e6) / settings.fps),
-            duration: Math.round(1e6 / settings.fps),
+      if (to <= from) throw new Error("There is nothing to export in this range");
+      if (!gif) {
+        output = new Output({
+          format: outputFormat(container),
+          target: new StreamTarget(writable as unknown as WritableStream),
+        });
+        if (!soundOnly) {
+          video = new VideoSampleSource({
+            codec: settings.videoCodec ?? "avc",
+            bitrate: settings.quality ? QUALITIES[settings.quality] : settings.videoBitrate,
+            keyFrameInterval: 2,
           });
-          const sample = new VideoSample(frame);
-          await video.add(sample);
+          output.addVideoTrack(video, { frameRate: rateNum / rateDen });
+        }
+        sound = await startMix(sources, plan, from, AUDIO_CHUNK);
+        if (sound.mix) {
+          const codec = settings.audioCodec ?? defaultAudioCodec(container);
+          audio = new AudioSampleSource(
+            codec.startsWith("pcm-") ? { codec } : { codec, bitrate: settings.audioBitrate },
+          );
+          output.addAudioTrack(audio);
+        } else if (soundOnly) throw new Error("There is no sound to export");
+      }
+
+      const pictures = !soundOnly;
+      // Sound only: one step per second of sound, so progress and pause still work.
+      const stepFlicks = pictures ? frameFlicks : FLICKS_PER_SECOND;
+      const total = Math.ceil((to - from) / stepFlicks);
+      const stepSeconds = pictures ? rateDen / rateNum : 1;
+      const totalSamples = Math.round(((to - from) * OUTPUT_SAMPLE_RATE) / FLICKS_PER_SECOND);
+      let samplesWritten = 0;
+      const planes = [new Float32Array(AUDIO_CHUNK), new Float32Array(AUDIO_CHUNK)];
+      const delays = gif ? gifDelays(total, rateNum / rateDen) : [];
+
+      /** Encodes audio up to sample `until` of the export, in fixed chunks. */
+      const writeAudioUntil = async (until: number) => {
+        const mixing = sound?.mix;
+        if (!audio || !mixing || !sound) return;
+        while (samplesWritten < until && !isCancelled()) {
+          const want = Math.min(AUDIO_CHUNK, until - samplesWritten);
+          let count = await mixChunk(mixing, planes, want, sound.state, isCancelled);
+          if (count === 0) {
+            // Past the end of the sound: silence.
+            for (const plane of planes) plane.fill(0, 0, want);
+            count = want;
+          }
+          const data = new Float32Array(count * 2);
+          data.set((planes[0] as Float32Array).subarray(0, count), 0);
+          data.set((planes[1] as Float32Array).subarray(0, count), count);
+          const sample = new AudioSample({
+            data,
+            format: "f32-planar",
+            numberOfChannels: 2,
+            sampleRate: OUTPUT_SAMPLE_RATE,
+            timestamp: samplesWritten / OUTPUT_SAMPLE_RATE,
+          });
+          await audio.add(sample);
           sample.close();
+          samplesWritten += count;
+        }
+      };
+
+      let lastProgress = 0;
+      if (pictures) await job.openSources();
+      if (output) await output.start();
+      if (gifWriter) await writable.write(gifWriter.start() as Uint8Array<ArrayBuffer>);
+      for (let k = 0; k < total; k++) {
+        while (paused.has(id) && !isCancelled()) await new Promise((r) => setTimeout(r, 50));
+        if (isCancelled()) break;
+        if (pictures) {
+          await job.render(from + k * frameFlicks);
+          if (gifWriter) {
+            const pixels = job.compositor.readPixels();
+            if (!pixels) throw new Error("No composite");
+            const frame = gifWriter.frame(
+              flipRows(pixels, settings.width, settings.height),
+              delays[k] ?? 0,
+            );
+            await writable.write(frame as Uint8Array<ArrayBuffer>);
+          } else if (video) {
+            const frame = new VideoFrame(job.canvas, {
+              timestamp: Math.round((k * 1e6 * rateDen) / rateNum),
+              duration: Math.round((1e6 * rateDen) / rateNum),
+            });
+            const sample = new VideoSample(frame);
+            await video.add(sample);
+            sample.close();
+          }
         }
         await writeAudioUntil(
-          Math.min(totalSamples, Math.round(((k + 1) * OUTPUT_SAMPLE_RATE) / settings.fps)),
+          Math.min(totalSamples, Math.round((k + 1) * stepSeconds * OUTPUT_SAMPLE_RATE)),
         );
         const heap = heapMB();
         if (heap !== null) heapPeak = Math.max(heapPeak ?? heap, heap);
-        if (performance.now() - lastProgress > PROGRESS_INTERVAL_MS) {
+        if (performance.now() - lastProgress > PROGRESS_INTERVAL_MS || k === total - 1) {
           lastProgress = performance.now();
           post({
             type: "progress",
@@ -515,26 +635,26 @@ export function serveExporter(endpoint: Endpoint): void {
         }
       }
       if (isCancelled()) {
-        await output.cancel();
+        await abandon(output, writable);
         await removeFile(file);
         return { ok: false, reason: "cancelled" };
       }
       await writeAudioUntil(totalSamples);
-      await output.finalize();
+      if (output) await output.finalize();
+      else {
+        if (gifWriter) await writable.write(gifWriter.end() as Uint8Array<ArrayBuffer>);
+        await writable.close();
+      }
       return {
         ok: true,
-        frames: total,
+        frames: pictures ? total : 0,
         seconds: Math.round((performance.now() - startedAt) / 100) / 10,
         heapStartMB: heapStart,
         heapPeakMB: heapPeak,
         gpuPeakMB: Math.round(job.budget.peak / 1048576),
       };
     } catch (error) {
-      try {
-        await output.cancel();
-      } catch {
-        // already failed
-      }
+      await abandon(output, writable);
       await removeFile(file);
       return {
         ok: false,
@@ -542,8 +662,24 @@ export function serveExporter(endpoint: Endpoint): void {
         message: error instanceof Error ? error.message : String(error),
       };
     } finally {
-      sound.close();
+      cancelled.delete(id);
+      paused.delete(id);
+      sound?.close();
       job.dispose();
+    }
+  }
+
+  /** Stops writing after a cancel or a failure, so the file can be removed. */
+  async function abandon(output: Output | null, writable: FileSystemWritableFileStream) {
+    try {
+      if (output && output.state !== "pending") await output.cancel();
+    } catch {
+      // already failed
+    }
+    try {
+      await writable.abort();
+    } catch {
+      // the output closed it already
     }
   }
 
@@ -690,7 +826,11 @@ export function serveExporter(endpoint: Endpoint): void {
         );
         return;
       case "cancel":
-        cancelled = message.id;
+        cancelled.add(message.id);
+        return;
+      case "pause":
+        if (message.paused) paused.add(message.id);
+        else paused.delete(message.id);
         return;
       case "render-audio":
         renderAudio(message.sources, message.mix, message.from, message.frames).then(

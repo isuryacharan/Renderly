@@ -4,6 +4,10 @@
 //
 // Shapes come from the evaluator at the playhead (core `frameAt`), so they match what plays. A
 // drag is one store gesture on `component.setMany`: one undo step, Escape cancels.
+//
+// A selected clip with a mask (S2.7) also shows the mask's outline, with round handles to move
+// it, size it and turn it; these drags change the `mask` component the same way. While the
+// eyedropper is on, a click on the picture picks a point instead (`onPick`, frame fractions).
 
 import {
   evaluateSequence,
@@ -11,16 +15,19 @@ import {
   type FrameLayer,
   type Gesture,
   type LayerTransform,
+  type MaskValues,
   type ProjectStore,
   type Sequence,
   type ViewStore,
 } from "@renderly/core";
 import { colors } from "@renderly/ui/tokens";
-import { viewRect, type ViewerView } from "@renderly/engine";
+import { fitUvScale, pictureBox, viewRect, type ViewerView } from "@renderly/engine";
 import { onThemeChange, resolvedTheme } from "../theme";
 
 type Point = { x: number; y: number };
 type Handle = "move" | "rotate" | `scale-${"n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw"}`;
+/** The mask's handles: its centre, its right edge, its bottom edge, its corner, and turning. */
+export type MaskHandle = "mask-move" | "mask-width" | "mask-height" | "mask-size" | "mask-rotate";
 
 const HANDLE = 8;
 const HIT = 10;
@@ -37,6 +44,31 @@ export interface OverlayOptions {
   onError: (message: string) => void;
   /** Pauses playback (a drag starts). */
   pause: () => void;
+  /** The eyedropper picked a point of the frame (fractions from its top left). */
+  onPick?: (point: Point) => void;
+  /** The eyedropper was put away without a pick (Escape). */
+  onPickCancel?: () => void;
+}
+
+/** A mask drag: the clip, the mask at the start, and the start in picture pixels. */
+interface MaskDrag {
+  handle: MaskHandle;
+  clip: string;
+  from: MaskValues;
+  start: Point;
+  gesture: Gesture;
+  payload: unknown;
+}
+
+/** Where a mask is on screen: its clip's mapping, and the picture's size in sequence pixels. */
+interface MaskFrame {
+  layer: FrameLayer;
+  mask: MaskValues;
+  /** Picture pixels (from the picture's top left) → screen. */
+  toScreen: (x: number, y: number) => Point | null;
+  /** Screen → picture pixels. */
+  fromScreen: (point: Point) => Point | null;
+  size: [number, number];
 }
 
 interface Drag {
@@ -60,6 +92,9 @@ export class ViewerOverlay {
   private dirty = true;
   private frameId = 0;
   private drag: Drag | null = null;
+  private maskDrag: MaskDrag | null = null;
+  /** The eyedropper is on: the next click on the picture picks a point. */
+  picking = false;
   private guides: { x: number[]; y: number[] } = { x: [], y: [] };
   private readonly cleanup: (() => void)[] = [];
   safeArea = false;
@@ -73,6 +108,8 @@ export class ViewerOverlay {
     if (!ctx) throw new Error("No 2D canvas");
     this.ctx = ctx;
     this.canvas.className = "viewer__overlay";
+    // A pointer surface over the picture (the canvas below it is the named image).
+    this.canvas.setAttribute("aria-hidden", "true");
     host.appendChild(this.canvas);
     const resize = new ResizeObserver(() => this.resize());
     resize.observe(host);
@@ -92,9 +129,15 @@ export class ViewerOverlay {
     on("pointerup", () => this.onUp());
     on("pointercancel", () => this.cancel());
     const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !this.drag) return;
+      if (e.key !== "Escape" || !(this.drag || this.maskDrag || this.picking)) return;
       e.preventDefault();
       e.stopPropagation();
+      if (this.picking && !this.drag && !this.maskDrag) {
+        this.picking = false;
+        this.options.onPickCancel?.();
+        this.invalidate();
+        return;
+      }
       this.cancel();
     };
     addEventListener("keydown", escape, true);
@@ -262,15 +305,31 @@ export class ViewerOverlay {
   // --- pointer ---
 
   private selectedLayers(layers = this.layers()): FrameLayer[] {
+    if (this.options.view.get().source) return [];
     const selected = new Set(this.options.view.get().selection);
     return layers.filter((l) => selected.has(l.clip));
   }
 
   private onDown(e: PointerEvent): void {
     if (e.button !== 0 || this.options.readOnly()) return;
+    // A source preview shows a library item, not the sequence's clips: nothing to grab.
+    if (this.options.view.get().source) return;
     const point = this.local(e);
+    if (this.picking) {
+      const p = this.picture();
+      if (!p) return;
+      const at = { x: (point.x - p.x) / p.width, y: (point.y - p.y) / p.height };
+      if (at.x < 0 || at.x > 1 || at.y < 0 || at.y > 1) return; // not on the picture
+      e.stopPropagation();
+      e.preventDefault();
+      this.picking = false;
+      this.invalidate();
+      this.options.onPick?.(at);
+      return;
+    }
     const layers = this.layers();
     let selected = this.selectedLayers(layers);
+    if (selected.length === 1 && selected[0] && this.startMaskDrag(e, point, selected[0])) return;
     let handle: Handle | null = null;
     if (selected.length === 1 && selected[0]) {
       const near = this.handles(selected[0].transform).find(
@@ -318,6 +377,10 @@ export class ViewerOverlay {
 
   private onMove(e: PointerEvent): void {
     const point = this.local(e);
+    if (this.maskDrag) {
+      this.moveMask(e, point, this.maskDrag);
+      return;
+    }
     const drag = this.drag;
     if (!drag) {
       this.hover(point);
@@ -427,6 +490,17 @@ export class ViewerOverlay {
   }
 
   private onUp(): void {
+    const masking = this.maskDrag;
+    this.maskDrag = null;
+    if (masking) {
+      if (masking.payload === null) masking.gesture.cancel();
+      else {
+        const result = masking.gesture.commit(masking.payload);
+        if (!result.ok) this.options.onError(result.error.message);
+      }
+      this.invalidate();
+      return;
+    }
     const drag = this.drag;
     this.drag = null;
     this.guides = { x: [], y: [] };
@@ -441,6 +515,8 @@ export class ViewerOverlay {
 
   /** Puts the clips back as they were before the drag. */
   cancel(): void {
+    this.maskDrag?.gesture.cancel();
+    this.maskDrag = null;
     const drag = this.drag;
     this.drag = null;
     this.guides = { x: [], y: [] };
@@ -449,8 +525,17 @@ export class ViewerOverlay {
   }
 
   private hover(point: Point): void {
+    if (this.picking) {
+      this.canvas.style.cursor = "crosshair";
+      return;
+    }
     const selected = this.selectedLayers();
     let cursor = "";
+    const frame = selected.length === 1 && selected[0] ? this.maskFrame(selected[0]) : null;
+    if (frame && this.maskHandleNear(frame, point)) {
+      this.canvas.style.cursor = "pointer";
+      return;
+    }
     if (selected.length === 1 && selected[0]) {
       const near = this.handles(selected[0].transform).find(
         (h) => Math.hypot(h.at.x - point.x, h.at.y - point.y) <= HIT,
@@ -553,6 +638,11 @@ export class ViewerOverlay {
       }
     }
 
+    if (selected.length === 1 && selected[0]) {
+      const frame = this.maskFrame(selected[0]);
+      if (frame) this.drawMask(frame, c);
+    }
+
     // Snapping guides while moving.
     ctx.strokeStyle = c.selection;
     ctx.lineWidth = 1;
@@ -568,6 +658,289 @@ export class ViewerOverlay {
     }
     ctx.stroke();
     ctx.setLineDash([]);
+  }
+
+  // --- masks ---
+
+  /** How the selected clip's mask sits on screen, or null when it has none. */
+  private maskFrame(layer: FrameLayer): MaskFrame | null {
+    const mask = layer.transform.mask;
+    const sequence = this.sequence;
+    if (!mask || !sequence) return null;
+    const t = layer.transform;
+    // The share of the frame the clip's fitted picture covers, as the uploader works it out.
+    const media = this.options.store.project.media.find((m) => m.id === layer.media)?.video;
+    const turned = media && media.rotation % 180 !== 0;
+    const box = media
+      ? pictureBox(
+          fitUvScale(
+            {
+              width: turned ? media.height : media.width,
+              height: turned ? media.width : media.height,
+            },
+            sequence,
+            t.fit,
+          ),
+        )
+      : ([1, 1] as const);
+    const size: [number, number] = [box[0] * sequence.width, box[1] * sequence.height];
+    const flipX = t.flipX ? -1 : 1;
+    const flipY = t.flipY ? -1 : 1;
+    const toScreen = (x: number, y: number) =>
+      this.toScreen(
+        t,
+        (0.5 - 0.5 * box[0] + (x / size[0]) * box[0] - 0.5) * flipX,
+        (0.5 - 0.5 * box[1] + (y / size[1]) * box[1] - 0.5) * flipY,
+      );
+    const fromScreen = (point: Point): Point | null => {
+      const p = this.picture();
+      if (!p) return null;
+      const qx = point.x - (p.x + (0.5 + t.x) * p.width);
+      const qy = point.y - (p.y + (0.5 + t.y) * p.height);
+      const a = (t.rotation * Math.PI) / 180;
+      const sx = Math.cos(a) * qx + Math.sin(a) * qy;
+      const sy = -Math.sin(a) * qx + Math.cos(a) * qy;
+      const lx = (sx / (t.scaleX * p.width) + t.anchorX) * flipX + 0.5;
+      const ly = (sy / (t.scaleY * p.height) + t.anchorY) * flipY + 0.5;
+      return {
+        x: ((lx - (0.5 - 0.5 * box[0])) / box[0]) * size[0],
+        y: ((ly - (0.5 - 0.5 * box[1])) / box[1]) * size[1],
+      };
+    };
+    return { layer, mask, toScreen, fromScreen, size };
+  }
+
+  /** A point in the mask's own axes (picture pixels from its centre) on screen. */
+  private maskPoint(frame: MaskFrame, u: number, v: number): Point | null {
+    const { mask, size } = frame;
+    const a = (mask.rotation * Math.PI) / 180;
+    return frame.toScreen(
+      (0.5 + mask.x) * size[0] + Math.cos(a) * u - Math.sin(a) * v,
+      (0.5 + mask.y) * size[1] + Math.sin(a) * u + Math.cos(a) * v,
+    );
+  }
+
+  private maskHandles(frame: MaskFrame): { handle: MaskHandle; at: Point }[] {
+    const { mask, size } = frame;
+    const hx = (mask.width * size[0]) / 2;
+    const hy = (mask.height * size[1]) / 2;
+    const box = mask.shape === "rectangle" || mask.shape === "ellipse";
+    const list: [MaskHandle, number, number][] = [["mask-move", 0, 0]];
+    if (box) list.push(["mask-width", hx, 0], ["mask-size", hx, hy]);
+    if (box || mask.shape === "mirror") list.push(["mask-height", 0, hy]);
+    const out = list
+      .map(([handle, u, v]) => ({ handle, at: this.maskPoint(frame, u, v) }))
+      .filter((h): h is { handle: MaskHandle; at: Point } => h.at !== null);
+    // The turning handle sits beyond the top edge (or the line), along the mask's own up.
+    const centre = this.maskPoint(frame, 0, 0);
+    const top = this.maskPoint(frame, 0, mask.shape === "linear" ? -1 : -hy);
+    if (centre && top) {
+      const dx = top.x - centre.x;
+      const dy = top.y - centre.y;
+      const length = Math.hypot(dx, dy) || 1;
+      const reach = mask.shape === "linear" ? ROTATE_OFFSET * 1.5 : length + ROTATE_OFFSET;
+      out.push({
+        handle: "mask-rotate",
+        at: { x: centre.x + (dx / length) * reach, y: centre.y + (dy / length) * reach },
+      });
+    }
+    return out;
+  }
+
+  private maskHandleNear(frame: MaskFrame, point: Point): MaskHandle | null {
+    return (
+      this.maskHandles(frame).find((h) => Math.hypot(h.at.x - point.x, h.at.y - point.y) <= HIT)
+        ?.handle ?? null
+    );
+  }
+
+  /** Starts a mask drag when the press is on one of its handles. */
+  private startMaskDrag(e: PointerEvent, point: Point, layer: FrameLayer): boolean {
+    const frame = this.maskFrame(layer);
+    const handle = frame && this.maskHandleNear(frame, point);
+    const start = handle && frame?.fromScreen(point);
+    if (!frame || !handle || !start) return false;
+    e.stopPropagation();
+    e.preventDefault();
+    let gesture: Gesture;
+    try {
+      gesture = this.options.store.beginGesture(`viewer:${handle}`, "component.setMany");
+    } catch (error) {
+      this.options.onError(error instanceof Error ? error.message : String(error));
+      return true;
+    }
+    if (this.options.view.get().playing) this.options.pause();
+    this.canvas.setPointerCapture(e.pointerId);
+    this.maskDrag = { handle, clip: layer.clip, from: frame.mask, start, gesture, payload: null };
+    return true;
+  }
+
+  private moveMask(e: PointerEvent, point: Point, drag: MaskDrag): void {
+    const layer = this.selectedLayers().find((l) => l.clip === drag.clip);
+    const frame = layer && this.maskFrame(layer);
+    const at = frame?.fromScreen(point);
+    if (!frame || !at) return;
+    const { size } = frame;
+    const m = drag.from;
+    const round = (v: number) => Math.round(v * 10000) / 10000;
+    const cx = (0.5 + m.x) * size[0];
+    const cy = (0.5 + m.y) * size[1];
+    const a = (m.rotation * Math.PI) / 180;
+    const dx = at.x - cx;
+    const dy = at.y - cy;
+    // The pointer in the mask's own axes.
+    const u = Math.cos(a) * dx + Math.sin(a) * dy;
+    const v = -Math.sin(a) * dx + Math.cos(a) * dy;
+    const extent = (d: number, side: number) =>
+      round(Math.min(4, Math.max(0.001, (2 * Math.abs(d)) / side)));
+    let field: string;
+    let value: unknown;
+    switch (drag.handle) {
+      case "mask-move":
+        field = "position";
+        value = [
+          round(m.x + (at.x - drag.start.x) / size[0]),
+          round(m.y + (at.y - drag.start.y) / size[1]),
+        ];
+        break;
+      case "mask-width":
+        field = "size";
+        value = [extent(u, size[0]), m.height];
+        break;
+      case "mask-height":
+        field = "size";
+        value = [m.width, extent(v, size[1])];
+        break;
+      case "mask-size":
+        field = "size";
+        value = [extent(u, size[0]), extent(v, size[1])];
+        break;
+      case "mask-rotate": {
+        let angle = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+        // Keep turning continuous from where it was (no jump at ±180°).
+        angle += 360 * Math.round((m.rotation - angle) / 360);
+        if (e.shiftKey) angle = Math.round(angle / 15) * 15;
+        field = "rotation";
+        value = Math.round(angle * 10) / 10;
+        break;
+      }
+    }
+    const payload = {
+      clips: [drag.clip],
+      component: "mask",
+      field,
+      value,
+      // Animated fields take the value into the key at the playhead.
+      time: this.options.view.get().playhead,
+    };
+    if (drag.gesture.preview(payload).ok) drag.payload = payload;
+    this.invalidate();
+  }
+
+  private drawMask(frame: MaskFrame, c: { selection: string; selectionEdge: string }): void {
+    const { ctx } = this;
+    const { mask, size } = frame;
+    const hx = (mask.width * size[0]) / 2;
+    const hy = (mask.height * size[1]) / 2;
+    const long = (size[0] + size[1]) * 2;
+    const paths: [number, number][][] = [];
+    if (mask.shape === "rectangle") {
+      const r = mask.radius * Math.min(hx, hy);
+      const path: [number, number][] = [];
+      const corners: [number, number, number][] = [
+        [hx - r, hy - r, 0],
+        [-(hx - r), hy - r, 90],
+        [-(hx - r), -(hy - r), 180],
+        [hx - r, -(hy - r), 270],
+      ];
+      for (const [x, y, from] of corners)
+        for (let i = 0; i <= 8; i++) {
+          const angle = ((from + (i * 90) / 8) * Math.PI) / 180;
+          path.push([x + r * Math.cos(angle), y + r * Math.sin(angle)]);
+        }
+      paths.push(path);
+    } else if (mask.shape === "ellipse") {
+      paths.push(
+        Array.from({ length: 65 }, (_, i) => {
+          const angle = (i / 64) * Math.PI * 2;
+          return [hx * Math.cos(angle), hy * Math.sin(angle)] as [number, number];
+        }),
+      );
+    } else if (mask.shape === "linear") {
+      paths.push([
+        [-long, 0],
+        [long, 0],
+      ]);
+    } else {
+      paths.push(
+        [
+          [-long, -hy],
+          [long, -hy],
+        ],
+        [
+          [-long, hy],
+          [long, hy],
+        ],
+      );
+    }
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    for (const path of paths) {
+      ctx.beginPath();
+      path.forEach(([u, v], i) => {
+        const at = this.maskPoint(frame, u, v);
+        if (!at) return;
+        if (i === 0) ctx.moveTo(at.x, at.y);
+        else ctx.lineTo(at.x, at.y);
+      });
+      if (mask.shape === "rectangle" || mask.shape === "ellipse") ctx.closePath();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = c.selectionEdge;
+      ctx.stroke();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = c.selection;
+      ctx.stroke();
+    }
+    ctx.restore();
+    const handles = this.maskHandles(frame);
+    const centre = this.maskPoint(frame, 0, 0);
+    const rotate = handles.find((h) => h.handle === "mask-rotate");
+    if (centre && rotate) {
+      ctx.beginPath();
+      ctx.moveTo(centre.x, centre.y);
+      ctx.lineTo(rotate.at.x, rotate.at.y);
+      ctx.strokeStyle = c.selection;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    // Round handles, hollow, so they read apart from the clip's square ones.
+    for (const { at } of handles) {
+      ctx.beginPath();
+      ctx.arc(at.x, at.y, HANDLE / 2 + 1, 0, Math.PI * 2);
+      ctx.fillStyle = c.selectionEdge;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = c.selection;
+      ctx.stroke();
+    }
+  }
+
+  /** Test hook: where a mask handle of the one selected clip is, in page pixels. */
+  maskHandleAt(handle: MaskHandle): Point | null {
+    const [layer] = this.selectedLayers();
+    const frame = layer && this.maskFrame(layer);
+    const found = frame && this.maskHandles(frame).find((h) => h.handle === handle);
+    if (!found) return null;
+    const r = this.canvas.getBoundingClientRect();
+    return { x: r.left + found.at.x, y: r.top + found.at.y };
+  }
+
+  /** Test hook: where the frame point (fractions from the top left) is, in page pixels. */
+  framePointAt(x: number, y: number): Point | null {
+    const p = this.picture();
+    if (!p) return null;
+    const r = this.canvas.getBoundingClientRect();
+    return { x: r.left + p.x + x * p.width, y: r.top + p.y + y * p.height };
   }
 
   /** Test hook: where a handle of the one selected clip is, in page pixels. */

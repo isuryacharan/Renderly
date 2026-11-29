@@ -1,27 +1,46 @@
 import { ToastProvider } from "@renderly/ui/react";
+import { useState } from "react";
 import { Editor } from "./editor/Editor";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { Home } from "./home/Home";
+import { t } from "./i18n";
 import type { Missing } from "./probe";
 import { useRoute } from "./route";
 
+declare global {
+  interface Window {
+    /** Dev builds only: makes the next render throw, to check the error screen. */
+    renderlyCrash?: () => void;
+  }
+}
+
 export function App() {
-  const route = useRoute();
   return (
-    <ToastProvider>
-      {route.name === "home" ? (
-        <Home />
-      ) : (
-        <Editor key={`${route.place}/${route.folder}`} place={route.place} folder={route.folder} />
-      )}
-    </ToastProvider>
+    <ErrorBoundary>
+      <ToastProvider>
+        <Routes />
+      </ToastProvider>
+    </ErrorBoundary>
+  );
+}
+
+function Routes() {
+  const route = useRoute();
+  const [crash, setCrash] = useState(false);
+  if (import.meta.env.DEV) window.renderlyCrash = () => setCrash(true);
+  if (crash) throw new Error("A test asked the interface to fail");
+  return route.name === "home" ? (
+    <Home />
+  ) : (
+    <Editor key={`${route.place}/${route.folder}`} place={route.place} folder={route.folder} />
   );
 }
 
 export function Unsupported({ missing }: { missing: Missing[] }) {
   return (
     <main className="unsupported">
-      <h1 className="text-heading">Renderly cannot run in this browser</h1>
-      <p>It is missing:</p>
+      <h1 className="text-heading">{t("app.unsupported.title")}</h1>
+      <p>{t("app.unsupported.missing")}</p>
       <ul>
         {missing.map((m) => (
           <li key={m.feature}>
@@ -29,7 +48,7 @@ export function Unsupported({ missing }: { missing: Missing[] }) {
           </li>
         ))}
       </ul>
-      <p>Open Renderly in a current version of Chrome or Edge on a desktop computer.</p>
+      <p>{t("app.unsupported.advice")}</p>
     </main>
   );
 }

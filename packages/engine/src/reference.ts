@@ -9,9 +9,10 @@
 // "source over" rule. The blend formulas are written out again here, not shared with the shader.
 // The grade (S2.6) is written out again too, stage by stage; only what the CPU works out once per
 // grade (the white-balance matrix and the tone curve, grade.ts) is shared, and has tests of its
-// own.
+// own. So are the chroma key and the mask (S2.7, matte-shader.ts), in the same order: source →
+// key → grade → mask → opacity → blend.
 
-import type { BackgroundSettings, BlendMode } from "@renderly/core";
+import type { BackgroundSettings, BlendMode, KeyValues, MaskValues } from "@renderly/core";
 import { BLACK_BACKGROUND, BLUR_TAPS, blurPlan, fillZoom, hexColor } from "./blend";
 import type { Transform } from "./timeline";
 import { LUMA, grainNoise, isNoGrade, planGrade, toEncoded, toLinear, type Grade } from "./grade";
@@ -291,6 +292,124 @@ function gradePremultiplied(
   return [graded[0] * a, graded[1] * a, graded[2] * a, a];
 }
 
+/** BT.709 Y'CbCr of straight colour c. */
+function toYCbCr([r, g, b]: RGB): RGB {
+  const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return [y, (b - y) / 1.8556, (r - y) / 1.5748];
+}
+
+const smoothstep = (e0: number, e1: number, x: number) => {
+  const t = clamp01((x - e0) / (e1 - e0));
+  return t * t * (3 - 2 * t);
+};
+
+/** How much the key goes by chroma alone: 1 for a saturated key, 0 for a grey one. */
+const chromaWeight = (k: RGB) => smoothstep(0.04, 0.12, Math.hypot(k[1], k[2]));
+
+/** The key's matte for one premultiplied sample: 0 keyed out, 1 kept. */
+export function keyMatteReference(sample: readonly number[], key: KeyValues): number {
+  const a = sample[3] ?? 0;
+  const c = [0, 1, 2].map((i) => (a > 0 ? clamp01((sample[i] ?? 0) / a) : 0)) as RGB;
+  const v = toYCbCr(c);
+  const k = toYCbCr(hexColor(key.color) as RGB);
+  const w = chromaWeight(k);
+  const db = v[1] - k[1];
+  const dr = v[2] - k[2];
+  const dy = v[0] - k[0];
+  const d = Math.sqrt(db * db + dr * dr + (1 - w) * dy * dy);
+  const lo = key.tolerance * 0.5;
+  const hi = lo + key.softness * 0.5 + 0.001;
+  return clamp01((d - lo) / (hi - lo));
+}
+
+/**
+ * The chroma key on a premultiplied colour sampled at (u, v) of `image`: the matte from the
+ * source there (averaged over a 3 × 3 grid when smoothed), the spill taken out of the colour.
+ */
+function keyedSample(
+  image: Image,
+  u: number,
+  v: number,
+  color: readonly number[],
+  key: KeyValues,
+): number[] {
+  let matte = 0;
+  if (key.smoothing > 0) {
+    const tx = (key.smoothing * 4) / image.width;
+    const ty = (key.smoothing * 4) / image.height;
+    for (let j = -1; j <= 1; j++)
+      for (let i = -1; i <= 1; i++)
+        matte += keyMatteReference(sampleBilinear(image, u + i * tx, v + j * ty), key);
+    matte /= 9;
+  } else {
+    matte = keyMatteReference(sampleBilinear(image, u, v), key);
+  }
+  const a = color[3] ?? 0;
+  if (a <= 0) return [0, 0, 0, 0];
+  let c = [0, 1, 2].map((i) => clamp01((color[i] ?? 0) / a)) as RGB;
+  const k = toYCbCr(hexColor(key.color) as RGB);
+  const strength = key.spill * chromaWeight(k);
+  if (strength > 0) {
+    const length = Math.hypot(k[1], k[2]);
+    const [dirB, dirR] = [k[1] / length, k[2] / length];
+    let [y, cb, cr] = toYCbCr(c);
+    const along = cb * dirB + cr * dirR;
+    if (along > 0) {
+      cb -= dirB * along * strength;
+      cr -= dirR * along * strength;
+    }
+    const r = y + 1.5748 * cr;
+    const b = y + 1.8556 * cb;
+    y = (y - 0.2126 * r - 0.0722 * b) / 0.7152;
+    c = [clamp01(r), clamp01(y), clamp01(b)];
+  }
+  const out = a * matte;
+  return [c[0] * out, c[1] * out, c[2] * out, out];
+}
+
+/**
+ * The mask's coverage (0..1) at `pos` in the fitted picture (0..1, y down) of a picture `px`
+ * pixels in size: a signed distance to the shape, moved out by `expand`, across a smooth edge
+ * `feather` wide (at least one pixel).
+ */
+export function maskReference(mask: MaskValues, pos: [number, number], px: [number, number]) {
+  const x = (pos[0] - 0.5 - mask.x) * px[0];
+  const y = (pos[1] - 0.5 - mask.y) * px[1];
+  // Undo a clockwise turn (y down).
+  const a = (mask.rotation * Math.PI) / 180;
+  const qx = Math.cos(a) * x + Math.sin(a) * y;
+  const qy = -Math.sin(a) * x + Math.cos(a) * y;
+  const shorter = Math.min(px[0], px[1]);
+  const hx = Math.max(0.001, (mask.width * px[0]) / 2);
+  const hy = Math.max(0.001, (mask.height * px[1]) / 2);
+  let d: number;
+  switch (mask.shape) {
+    case "rectangle": {
+      const r = mask.radius * Math.min(hx, hy);
+      const ex = Math.abs(qx) - (hx - r);
+      const ey = Math.abs(qy) - (hy - r);
+      d = Math.hypot(Math.max(ex, 0), Math.max(ey, 0)) + Math.min(Math.max(ex, ey), 0) - r;
+      break;
+    }
+    case "ellipse": {
+      const k0 = Math.hypot(qx / hx, qy / hy);
+      const k1 = Math.hypot(qx / (hx * hx), qy / (hy * hy));
+      d = k1 > 0 ? (k0 * (k0 - 1)) / k1 : -Math.min(hx, hy);
+      break;
+    }
+    case "linear":
+      d = -qy;
+      break;
+    case "mirror":
+      d = Math.abs(qy) - hy;
+      break;
+  }
+  d -= mask.expand * shorter;
+  const width = Math.max(mask.feather * shorter, 1);
+  const m = smoothstep(0, 1, 0.5 - d / width);
+  return mask.invert ? 1 - m : m;
+}
+
 const graded = (layer: ReferenceLayer) =>
   !isNoGrade(layer.transform.grade) ||
   (layer.transform.lut !== "" && layer.lut !== undefined && layer.transform.lutIntensity > 0);
@@ -401,18 +520,24 @@ export function referenceComposite(
         let sampled = grading
           ? sharpenedSample(image, uv[0], uv[1], transform.grade.sharpen)
           : sampleBilinear(image, uv[0], uv[1]);
+        if (transform.key) sampled = keyedSample(image, uv[0], uv[1], sampled, transform.key);
+        const pos: [number, number] = [
+          (uv[0] - (0.5 - 0.5 * share[0])) / share[0],
+          (uv[1] - (0.5 - 0.5 * share[1])) / share[1],
+        ];
         if (grading)
           sampled = gradePremultiplied(
             sampled,
             layer,
-            [
-              (uv[0] - (0.5 - 0.5 * share[0])) / share[0],
-              (uv[1] - (0.5 - 0.5 * share[1])) / share[1],
-            ],
+            pos,
             (share[0] * width) / (share[1] * height),
             // The output pixel, rows from the bottom as gl_FragCoord counts them.
             [px, height - 1 - py],
           );
+        if (transform.mask) {
+          const m = maskReference(transform.mask, pos, [share[0] * width, share[1] * height]);
+          sampled = sampled.map((c) => c * m);
+        }
         const s = sampled.map((v) => v * transform.opacity);
         const o = (py * width + px) * 4;
         const sa = s[3] ?? 0;

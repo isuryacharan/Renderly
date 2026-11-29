@@ -9,6 +9,9 @@ export {
   BLEND_MODES,
   CHANNEL_MAPS,
   FADE_CURVES,
+  KEY_ANIMATABLE,
+  MASK_ANIMATABLE,
+  MASK_SHAPES,
   componentDefaults,
   componentSchema,
   componentTypes,
@@ -20,13 +23,21 @@ export {
   type BlendMode,
   type ChannelMap,
   type FadeCurve,
+  type MaskShape,
 } from "./components";
 export {
   Background,
   CURRENT_VERSION,
   formatPath,
+  LABEL_COLORS,
   Lut,
   Marker,
+  MARKER_COLORS,
+  Range,
+  type LabelColor,
+  type MarkerColor,
+  type SequenceMarker,
+  type SequenceRange,
   type ProjectLut,
   Media,
   PackRef,
@@ -73,8 +84,18 @@ export {
   ResetComponent,
   SetComponentField,
   SetComponentFieldMany,
+  SetMarker,
   SetProjectName,
 } from "./basic-commands";
+export {
+  DeleteSide,
+  JoinClips,
+  MarkRange,
+  markedRange,
+  PasteAttributes,
+  PasteClips,
+  SetClipLabel,
+} from "./editing-commands";
 export { INITIAL_VIEW, ViewStore, type ViewState } from "./view-state";
 export {
   checkTimeline,
@@ -155,7 +176,9 @@ export {
   type GradeValues,
   type GraphClip,
   type GraphLayer,
+  type KeyValues,
   type LayerTransform,
+  type MaskValues,
   type SequenceGraph,
   type TransformKeys,
 } from "./evaluate";
@@ -168,3 +191,13 @@ export {
   type Key,
   type KeyValue,
 } from "./keyframes";
+export {
+  Jobs,
+  type JobInfo,
+  type JobProgress,
+  type JobResult,
+  type JobStart,
+  type JobState,
+  type JobTask,
+} from "./jobs";
+export { sourcePreview } from "./source-preview";

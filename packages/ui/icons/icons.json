@@ -37,6 +37,8 @@
     { "name": "restore", "tabler": "restore", "usage": "Restore from the recycle bin or a backup" },
     { "name": "import", "tabler": "file-import", "usage": "Import media" },
     { "name": "export", "tabler": "file-export", "usage": "Export video" },
+    { "name": "jobs", "tabler": "progress", "usage": "The jobs list: exports and other long work" },
+    { "name": "image", "tabler": "photo", "usage": "A still image; export the current frame" },
     { "name": "saved", "tabler": "device-floppy", "usage": "Save status" },
     { "name": "refresh", "tabler": "refresh", "usage": "Reload from disk, retry" },
 
@@ -103,6 +105,16 @@
       "usage": "Show the title and action safe areas"
     },
     { "name": "thirds", "tabler": "grid-3x3", "usage": "Show a rule-of-thirds grid" },
+    {
+      "name": "matte",
+      "tabler": "mask",
+      "usage": "Show the selected clip's matte (its transparency) as grey"
+    },
+    {
+      "name": "eyedropper",
+      "tabler": "color-picker",
+      "usage": "Pick a colour from the viewer, such as a chroma key's"
+    },
     { "name": "zoom-in", "tabler": "zoom-in", "usage": "Zoom the timeline in" },
     { "name": "zoom-out", "tabler": "zoom-out", "usage": "Zoom the timeline out" },
     {
@@ -124,9 +136,55 @@
     { "name": "list", "tabler": "list", "usage": "Show items as a list with details" },
     { "name": "relink", "tabler": "link", "usage": "Point offline media at its file again" },
 
+    { "name": "marker", "tabler": "bookmark", "usage": "Add or edit a marker on the timeline" },
+    { "name": "history", "tabler": "history", "usage": "The undo history" },
+    { "name": "copy", "tabler": "clipboard-copy", "usage": "Copy clips" },
+    { "name": "cut", "tabler": "cut", "usage": "Cut clips: copy them and take them away" },
+    { "name": "paste", "tabler": "clipboard", "usage": "Paste clips at the playhead" },
+    {
+      "name": "paste-attributes",
+      "tabler": "brush",
+      "usage": "Paste chosen settings of a copied clip onto other clips"
+    },
+    { "name": "label", "tabler": "tag", "usage": "A clip's colour label" },
+    { "name": "rejoin", "tabler": "arrows-join", "usage": "Rejoin a cut into one clip" },
+    {
+      "name": "delete-left",
+      "tabler": "arrow-left-bar",
+      "usage": "Delete the part of clips before the playhead"
+    },
+    {
+      "name": "delete-right",
+      "tabler": "arrow-right-bar",
+      "usage": "Delete the part of clips after the playhead"
+    },
+    { "name": "mark-in", "tabler": "arrow-bar-to-right", "usage": "Set the in mark" },
+    { "name": "mark-out", "tabler": "arrow-bar-to-left", "usage": "Set the out mark" },
+    { "name": "clear-range", "tabler": "eraser", "usage": "Clear the in and out marks" },
+    {
+      "name": "insert-mode",
+      "tabler": "row-insert-bottom",
+      "usage": "Drops insert and push later clips along, instead of overwriting"
+    },
+    {
+      "name": "source-preview",
+      "tabler": "eye-search",
+      "usage": "Show a library item in the viewer without adding it"
+    },
+
     { "name": "video", "tabler": "movie", "usage": "Video clips and tracks" },
     { "name": "audio", "tabler": "music", "usage": "Audio clips and tracks" },
     { "name": "text", "tabler": "typography", "usage": "Text clips and tracks" },
-    { "name": "effect", "tabler": "sparkles", "usage": "Effect clips and tracks" }
+    { "name": "effect", "tabler": "sparkles", "usage": "Effect clips and tracks" },
+
+    { "name": "keyboard", "tabler": "keyboard", "usage": "Keyboard shortcuts and the keymap" },
+    { "name": "layout", "tabler": "layout-dashboard", "usage": "Panel layouts of the editor" },
+    { "name": "print", "tabler": "printer", "usage": "Print a page, such as the shortcuts list" },
+    {
+      "name": "performance",
+      "tabler": "gauge",
+      "usage": "Show or hide the performance overlay on the viewer"
+    },
+    { "name": "tour", "tabler": "help-circle", "usage": "Show the first-run tour again" }
   ]
 }

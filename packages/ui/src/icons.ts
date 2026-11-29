@@ -49,6 +49,10 @@ export const ICONS = {
   "import": [["path",{"d":"M14 3v4a1 1 0 0 0 1 1h4"}],["path",{"d":"M5 13v-8a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2h-5.5m-9.5 -2h7m-3 -3l3 3l-3 3"}]],
   /** Export video. Tabler: file-export. */
   "export": [["path",{"d":"M14 3v4a1 1 0 0 0 1 1h4"}],["path",{"d":"M11.5 21h-4.5a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v5m-5 6h7m-3 -3l3 3l-3 3"}]],
+  /** The jobs list: exports and other long work. Tabler: progress. */
+  "jobs": [["path",{"d":"M10 20.777a8.942 8.942 0 0 1 -2.48 -.969"}],["path",{"d":"M14 3.223a9.003 9.003 0 0 1 0 17.554"}],["path",{"d":"M4.579 17.093a8.961 8.961 0 0 1 -1.227 -2.592"}],["path",{"d":"M3.124 10.5c.16 -.95 .468 -1.85 .9 -2.675l.169 -.305"}],["path",{"d":"M6.907 4.579a8.954 8.954 0 0 1 3.093 -1.356"}]],
+  /** A still image; export the current frame. Tabler: photo. */
+  "image": [["path",{"d":"M15 8h.01"}],["path",{"d":"M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12"}],["path",{"d":"M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5"}],["path",{"d":"M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3"}]],
   /** Save status. Tabler: device-floppy. */
   "saved": [["path",{"d":"M6 4h10l4 4v10a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2"}],["path",{"d":"M10 14a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"}],["path",{"d":"M14 4l0 4l-6 0l0 -4"}]],
   /** Reload from disk, retry. Tabler: refresh. */
@@ -133,6 +137,10 @@ export const ICONS = {
   "safe-area": [["path",{"d":"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M4 8v-2a2 2 0 0 1 2 -2h2"}],["path",{"d":"M4 16v2a2 2 0 0 0 2 2h2"}],["path",{"d":"M16 4h2a2 2 0 0 1 2 2v2"}],["path",{"d":"M16 20h2a2 2 0 0 0 2 -2v-2"}]],
   /** Show a rule-of-thirds grid. Tabler: grid-3x3. */
   "thirds": [["path",{"d":"M3 8h18"}],["path",{"d":"M3 16h18"}],["path",{"d":"M8 3v18"}],["path",{"d":"M16 3v18"}]],
+  /** Show the selected clip's matte (its transparency) as grey. Tabler: mask. */
+  "matte": [["path",{"d":"M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"}],["path",{"d":"M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12"}]],
+  /** Pick a colour from the viewer, such as a chroma key's. Tabler: color-picker. */
+  "eyedropper": [["path",{"d":"M11 7l6 6"}],["path",{"d":"M4 16l11.7 -11.7a1 1 0 0 1 1.4 0l2.6 2.6a1 1 0 0 1 0 1.4l-11.7 11.7h-4v-4"}]],
   /** Zoom the timeline in. Tabler: zoom-in. */
   "zoom-in": [["path",{"d":"M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"}],["path",{"d":"M7 10l6 0"}],["path",{"d":"M10 7l0 6"}],["path",{"d":"M21 21l-6 -6"}]],
   /** Zoom the timeline out. Tabler: zoom-out. */
@@ -149,6 +157,36 @@ export const ICONS = {
   "list": [["path",{"d":"M9 6l11 0"}],["path",{"d":"M9 12l11 0"}],["path",{"d":"M9 18l11 0"}],["path",{"d":"M5 6l0 .01"}],["path",{"d":"M5 12l0 .01"}],["path",{"d":"M5 18l0 .01"}]],
   /** Point offline media at its file again. Tabler: link. */
   "relink": [["path",{"d":"M9 15l6 -6"}],["path",{"d":"M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464"}],["path",{"d":"M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463"}]],
+  /** Add or edit a marker on the timeline. Tabler: bookmark. */
+  "marker": [["path",{"d":"M18 7v14l-6 -4l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4"}]],
+  /** The undo history. Tabler: history. */
+  "history": [["path",{"d":"M12 8l0 4l2 2"}],["path",{"d":"M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5"}]],
+  /** Copy clips. Tabler: clipboard-copy. */
+  "copy": [["path",{"d":"M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h3m9 -9v-5a2 2 0 0 0 -2 -2h-2"}],["path",{"d":"M13 17v-1a1 1 0 0 1 1 -1h1m3 0h1a1 1 0 0 1 1 1v1m0 3v1a1 1 0 0 1 -1 1h-1m-3 0h-1a1 1 0 0 1 -1 -1v-1"}],["path",{"d":"M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2"}]],
+  /** Cut clips: copy them and take them away. Tabler: cut. */
+  "cut": [["path",{"d":"M4 17a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"}],["path",{"d":"M14 17a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"}],["path",{"d":"M9.15 14.85l8.85 -10.85"}],["path",{"d":"M6 4l8.85 10.85"}]],
+  /** Paste clips at the playhead. Tabler: clipboard. */
+  "paste": [["path",{"d":"M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2"}],["path",{"d":"M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2"}]],
+  /** Paste chosen settings of a copied clip onto other clips. Tabler: brush. */
+  "paste-attributes": [["path",{"d":"M3 21v-4a4 4 0 1 1 4 4h-4"}],["path",{"d":"M21 3a16 16 0 0 0 -12.8 10.2"}],["path",{"d":"M21 3a16 16 0 0 1 -10.2 12.8"}],["path",{"d":"M10.6 9a9 9 0 0 1 4.4 4.4"}]],
+  /** A clip's colour label. Tabler: tag. */
+  "label": [["path",{"d":"M6.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M3 6v5.172a2 2 0 0 0 .586 1.414l7.71 7.71a2.41 2.41 0 0 0 3.408 0l5.592 -5.592a2.41 2.41 0 0 0 0 -3.408l-7.71 -7.71a2 2 0 0 0 -1.414 -.586h-5.172a3 3 0 0 0 -3 3"}]],
+  /** Rejoin a cut into one clip. Tabler: arrows-join. */
+  "rejoin": [["path",{"d":"M3 7h5l3.5 5h9.5"}],["path",{"d":"M3 17h5l3.495 -5"}],["path",{"d":"M18 15l3 -3l-3 -3"}]],
+  /** Delete the part of clips before the playhead. Tabler: arrow-left-bar. */
+  "delete-left": [["path",{"d":"M21 12h-18"}],["path",{"d":"M6 9l-3 3l3 3"}],["path",{"d":"M21 9v6"}]],
+  /** Delete the part of clips after the playhead. Tabler: arrow-right-bar. */
+  "delete-right": [["path",{"d":"M18 15l3 -3l-3 -3"}],["path",{"d":"M3 12h18"}],["path",{"d":"M3 9v6"}]],
+  /** Set the in mark. Tabler: arrow-bar-to-right. */
+  "mark-in": [["path",{"d":"M14 12l-10 0"}],["path",{"d":"M14 12l-4 4"}],["path",{"d":"M14 12l-4 -4"}],["path",{"d":"M20 4l0 16"}]],
+  /** Set the out mark. Tabler: arrow-bar-to-left. */
+  "mark-out": [["path",{"d":"M10 12l10 0"}],["path",{"d":"M10 12l4 4"}],["path",{"d":"M10 12l4 -4"}],["path",{"d":"M4 4l0 16"}]],
+  /** Clear the in and out marks. Tabler: eraser. */
+  "clear-range": [["path",{"d":"M19 20h-10.5l-4.21 -4.3a1 1 0 0 1 0 -1.41l10 -10a1 1 0 0 1 1.41 0l5 5a1 1 0 0 1 0 1.41l-9.2 9.3"}],["path",{"d":"M18 13.3l-6.3 -6.3"}]],
+  /** Drops insert and push later clips along, instead of overwriting. Tabler: row-insert-bottom. */
+  "insert-mode": [["path",{"d":"M20 6v4a1 1 0 0 1 -1 1h-14a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h14a1 1 0 0 1 1 1"}],["path",{"d":"M12 15l0 4"}],["path",{"d":"M14 17l-4 0"}]],
+  /** Show a library item in the viewer without adding it. Tabler: eye-search. */
+  "source-preview": [["path",{"d":"M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"}],["path",{"d":"M12 18c-.328 0 -.652 -.017 -.97 -.05c-3.172 -.332 -5.85 -2.315 -8.03 -5.95c2.4 -4 5.4 -6 9 -6c3.465 0 6.374 1.853 8.727 5.558"}],["path",{"d":"M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"}],["path",{"d":"M20.2 20.2l1.8 1.8"}]],
   /** Video clips and tracks. Tabler: movie. */
   "video": [["path",{"d":"M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12"}],["path",{"d":"M8 4l0 16"}],["path",{"d":"M16 4l0 16"}],["path",{"d":"M4 8l4 0"}],["path",{"d":"M4 16l4 0"}],["path",{"d":"M4 12l16 0"}],["path",{"d":"M16 8l4 0"}],["path",{"d":"M16 16l4 0"}]],
   /** Audio clips and tracks. Tabler: music. */
@@ -157,6 +195,16 @@ export const ICONS = {
   "text": [["path",{"d":"M4 20l3 0"}],["path",{"d":"M14 20l7 0"}],["path",{"d":"M6.9 15l6.9 0"}],["path",{"d":"M10.2 6.3l5.8 13.7"}],["path",{"d":"M5 20l6 -16l2 0l7 16"}]],
   /** Effect clips and tracks. Tabler: sparkles. */
   "effect": [["path",{"d":"M16 18a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m0 -12a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m-7 12a6 6 0 0 1 6 -6a6 6 0 0 1 -6 -6a6 6 0 0 1 -6 6a6 6 0 0 1 6 6"}]],
+  /** Keyboard shortcuts and the keymap. Tabler: keyboard. */
+  "keyboard": [["path",{"d":"M2 8a2 2 0 0 1 2 -2h16a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2l0 -8"}],["path",{"d":"M6 10l0 .01"}],["path",{"d":"M10 10l0 .01"}],["path",{"d":"M14 10l0 .01"}],["path",{"d":"M18 10l0 .01"}],["path",{"d":"M6 14l0 .01"}],["path",{"d":"M18 14l0 .01"}],["path",{"d":"M10 14l4 .01"}]],
+  /** Panel layouts of the editor. Tabler: layout-dashboard. */
+  "layout": [["path",{"d":"M5 4h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-6a1 1 0 0 1 1 -1"}],["path",{"d":"M5 16h4a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1"}],["path",{"d":"M15 12h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-6a1 1 0 0 1 1 -1"}],["path",{"d":"M15 4h4a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1"}]],
+  /** Print a page, such as the shortcuts list. Tabler: printer. */
+  "print": [["path",{"d":"M17 17h2a2 2 0 0 0 2 -2v-4a2 2 0 0 0 -2 -2h-14a2 2 0 0 0 -2 2v4a2 2 0 0 0 2 2h2"}],["path",{"d":"M17 9v-4a2 2 0 0 0 -2 -2h-6a2 2 0 0 0 -2 2v4"}],["path",{"d":"M7 15a2 2 0 0 1 2 -2h6a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-6a2 2 0 0 1 -2 -2l0 -4"}]],
+  /** Show or hide the performance overlay on the viewer. Tabler: gauge. */
+  "performance": [["path",{"d":"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"}],["path",{"d":"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M13.41 10.59l2.59 -2.59"}],["path",{"d":"M7 12a5 5 0 0 1 5 -5"}]],
+  /** Show the first-run tour again. Tabler: help-circle. */
+  "tour": [["path",{"d":"M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"}],["path",{"d":"M12 16v.01"}],["path",{"d":"M12 13a2 2 0 0 0 .914 -3.782a1.98 1.98 0 0 0 -2.414 .483"}]],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

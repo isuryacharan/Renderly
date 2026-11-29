@@ -17,6 +17,7 @@ import {
 import { Button, Dialog, Icon, MenuButton, Tooltip, useToast } from "@renderly/ui/react";
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { formatBytes, formatDate, formatDuration } from "../format";
+import { t } from "../i18n";
 import {
   chooseFolder,
   lastProject,
@@ -62,7 +63,7 @@ export function Home() {
     if (place === "browser") {
       const quota = await readQuota();
       setUsage(
-        `Using ${formatBytes(quota.usage)} of ${formatBytes(quota.quota)} in browser storage.`,
+        t("home.quota", { used: formatBytes(quota.usage), total: formatBytes(quota.quota) }),
       );
     } else setUsage("");
   }, [place]);
@@ -103,15 +104,15 @@ export function Home() {
       <main className="home">
         <div className="home__main">
           <div className="home__bar">
-            <h2 className="text-heading home__heading">Projects</h2>
-            <div className="r-segmented" role="group" aria-label="Where projects are kept">
+            <h2 className="text-heading home__heading">{t("home.projects")}</h2>
+            <div className="r-segmented" role="group" aria-label={t("home.place.label")}>
               <button
                 type="button"
                 aria-pressed={place === "browser"}
                 onClick={() => changePlace("browser")}
               >
                 <Icon name="storage" />
-                Browser storage
+                {t("home.place.browser")}
               </button>
               <button
                 type="button"
@@ -119,7 +120,7 @@ export function Home() {
                 onClick={() => changePlace("disk")}
               >
                 <Icon name="folder" />
-                Disk folder
+                {t("home.place.disk")}
               </button>
             </div>
             {place === "disk" && root?.status === "ready" && (
@@ -135,7 +136,7 @@ export function Home() {
                 }
               >
                 <Icon name="folder" />
-                {root?.status === "ready" ? "Change folder…" : "Choose folder…"}
+                {root?.status === "ready" ? t("home.folder.change") : t("home.folder.choose")}
               </Button>
             )}
             <span className="r-toolbar__spacer" />
@@ -144,7 +145,7 @@ export function Home() {
                 onClick={() => navigate({ name: "editor", place: last.place, folder: last.folder })}
               >
                 <Icon name="folder-open" />
-                Continue {last.name}
+                {t("home.continue", { name: last.name })}
               </Button>
             )}
             <Button
@@ -153,73 +154,74 @@ export function Home() {
               onClick={() => setAsk({ kind: "create" })}
             >
               <Icon name="add" />
-              New project
+              {t("home.newProject")}
             </Button>
           </div>
 
-          {root?.status === "no-folder" && (
-            <p className="home__note">
-              Choose a folder on your disk to keep projects in. Renderly reads and writes only that
-              folder.
-            </p>
-          )}
+          {root?.status === "no-folder" && <p className="home__note">{t("home.note.noFolder")}</p>}
           {root?.status === "unsupported" && (
-            <p className="home__note">
-              This browser cannot open folders on disk. Use browser storage, or Chrome or Edge.
-            </p>
+            <p className="home__note">{t("home.note.unsupported")}</p>
           )}
           {root?.status === "needs-permission" && (
             <div className="home__note">
-              <span>Renderly needs your permission again to open {root.label}.</span>{" "}
+              <span>{t("home.note.permission", { folder: root.label })}</span>{" "}
               <Button size="sm" onClick={() => void reconnectFolder().then(refresh)}>
                 <Icon name="reconnect" />
-                Reconnect
+                {t("home.reconnect")}
               </Button>
             </div>
           )}
 
           {root?.status === "ready" && projects.length === 0 && (
-            <p className="home__note">No projects here yet. Create one to start.</p>
+            <p className="home__note">{t("home.empty")}</p>
           )}
 
-          <ul className="r-card-grid" aria-label="Projects">
+          <ul className="r-card-grid" aria-label={t("home.projects")}>
             {projects.map((entry) => (
               <li key={entry.folder} className="r-card">
                 <div className="r-card__cover" />
                 <button type="button" className="r-card__open" onClick={() => open(entry.folder)}>
                   <span className="r-card__name">{entry.meta.name}</span>
                   <span className="r-card__meta">
-                    <span className="r-tabular">{formatDuration(entry.meta.duration)}</span> ·
-                    Edited {formatDate(entry.meta.modified)}
+                    <span className="r-tabular">{formatDuration(entry.meta.duration)}</span>
+                    {" · "}
+                    {t("home.card.edited", { date: formatDate(entry.meta.modified) })}
                   </span>
                 </button>
                 <div className="r-card__menu">
                   <MenuButton
                     label={<Icon name="more" />}
-                    aria-label={`More actions for ${entry.meta.name}`}
+                    aria-label={t("home.card.moreFor", { name: entry.meta.name })}
                     className="r-button r-button--icon r-button--sm"
-                    tooltip="More actions"
+                    tooltip={t("home.card.more")}
                     items={[
-                      { label: "Open", onSelect: () => open(entry.folder) },
-                      { label: "Rename…", onSelect: () => setAsk({ kind: "rename", entry }) },
+                      { label: t("home.card.open"), onSelect: () => open(entry.folder) },
                       {
-                        label: "Duplicate",
+                        label: t("home.card.rename"),
+                        onSelect: () => setAsk({ kind: "rename", entry }),
+                      },
+                      {
+                        label: t("home.card.duplicate"),
                         onSelect: () =>
                           void act(async (r) => {
-                            await duplicateProject(r, entry.folder, `${entry.meta.name} copy`);
-                            toast("Project duplicated");
+                            await duplicateProject(
+                              r,
+                              entry.folder,
+                              t("home.copyName", { name: entry.meta.name }),
+                            );
+                            toast(t("home.toast.duplicated"));
                           }),
                       },
                       "separator",
                       {
-                        label: "Delete",
+                        label: t("home.card.delete"),
                         danger: true,
                         onSelect: () =>
                           void act(async (r) => {
                             await recycleProject(r, entry.folder);
-                            toast(`Moved ${entry.meta.name} to the recycle bin`, {
+                            toast(t("home.toast.recycled", { name: entry.meta.name }), {
                               action: {
-                                label: "Undo",
+                                label: t("home.toast.undo"),
                                 onSelect: () =>
                                   void act((again) => restoreProject(again, entry.folder)),
                               },
@@ -241,7 +243,7 @@ export function Home() {
               onClick={() => setAsk({ kind: "bin" })}
             >
               <Icon name="recycle-bin" />
-              Recycle bin ({recycled.length})
+              {t("home.recycleBin.button", { count: recycled.length })}
             </Button>
             <span className="home__quota">{usage}</span>
           </div>
@@ -250,9 +252,9 @@ export function Home() {
 
       <NameDialog
         open={ask?.kind === "create"}
-        title="New project"
-        confirm="Create"
-        initial="Untitled project"
+        title={t("home.create.title")}
+        confirm={t("home.create.confirm")}
+        initial={t("home.create.initial")}
         onClose={() => setAsk(null)}
         onConfirm={(name) =>
           void act(async (r) => {
@@ -264,8 +266,8 @@ export function Home() {
       />
       <NameDialog
         open={ask?.kind === "rename"}
-        title="Rename project"
-        confirm="Rename"
+        title={t("home.rename.title")}
+        confirm={t("home.rename.confirm")}
         initial={ask?.kind === "rename" ? ask.entry.meta.name : ""}
         onClose={() => setAsk(null)}
         onConfirm={(name) =>
@@ -274,25 +276,25 @@ export function Home() {
             setAsk(null);
             const result = await renameProject(r, ask.entry.folder, name);
             if (result === "open-elsewhere")
-              toast("This project is open in another tab. Rename it there.", { kind: "danger" });
-            else toast("Project renamed");
+              toast(t("home.toast.openElsewhere"), { kind: "danger" });
+            else toast(t("home.toast.renamed"));
           })
         }
       />
       <Dialog
         open={ask?.kind === "bin"}
         onClose={() => setAsk(null)}
-        title="Recycle bin"
+        title={t("home.recycleBin.title")}
         actions={
           <Button variant="primary" onClick={() => setAsk(null)}>
-            Done
+            {t("home.done")}
           </Button>
         }
       >
         {recycled.length === 0 ? (
-          <p className="r-dialog__text">The recycle bin is empty.</p>
+          <p className="r-dialog__text">{t("home.recycleBin.empty")}</p>
         ) : (
-          <ul className="home__bin" aria-label="Deleted projects">
+          <ul className="home__bin" aria-label={t("home.recycleBin.list")}>
             {recycled.map((entry) => (
               <li key={entry.folder} className="home__bin-row">
                 <span className="home__bin-name">{entry.meta.name}</span>
@@ -300,16 +302,16 @@ export function Home() {
                   size="sm"
                   onClick={() =>
                     void act((r) => restoreProject(r, entry.folder)).then(() =>
-                      toast(`Restored ${entry.meta.name}`),
+                      toast(t("home.toast.restored", { name: entry.meta.name })),
                     )
                   }
                 >
                   <Icon name="restore" />
-                  Restore
+                  {t("home.recycleBin.restore")}
                 </Button>
                 <Button size="sm" variant="danger" onClick={() => setAsk({ kind: "purge", entry })}>
                   <Icon name="delete" />
-                  Delete for good…
+                  {t("home.recycleBin.purge")}
                 </Button>
               </li>
             ))}
@@ -319,10 +321,10 @@ export function Home() {
       <Dialog
         open={ask?.kind === "purge"}
         onClose={() => setAsk({ kind: "bin" })}
-        title="Delete for good?"
+        title={t("home.purge.title")}
         actions={
           <>
-            <Button onClick={() => setAsk({ kind: "bin" })}>Cancel</Button>
+            <Button onClick={() => setAsk({ kind: "bin" })}>{t("home.cancel")}</Button>
             <Button
               variant="primary"
               onClick={() =>
@@ -330,18 +332,19 @@ export function Home() {
                   if (ask?.kind !== "purge") return;
                   await purgeProject(r, ask.entry.folder);
                   setAsk({ kind: "bin" });
-                  toast("Project deleted");
+                  toast(t("home.toast.deleted"));
                 })
               }
             >
-              Delete
+              {t("home.purge.confirm")}
             </Button>
           </>
         }
       >
         <p className="r-dialog__text">
-          {ask?.kind === "purge" ? ask.entry.meta.name : "The project"} and every file in its folder
-          will be deleted. This cannot be undone.
+          {t("home.purge.text", {
+            name: ask?.kind === "purge" ? ask.entry.meta.name : t("home.purge.theProject"),
+          })}
         </p>
       </Dialog>
     </div>
@@ -374,7 +377,7 @@ function NameDialog({ open, title, confirm, initial, onClose, onConfirm }: NameD
       title={title}
       actions={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{t("home.cancel")}</Button>
           <Button variant="primary" type="submit" form={id} disabled={!name.trim()}>
             {confirm}
           </Button>
@@ -383,7 +386,7 @@ function NameDialog({ open, title, confirm, initial, onClose, onConfirm }: NameD
     >
       <form id={id} className="r-form" onSubmit={submit}>
         <label className="r-label" htmlFor={`${id}-name`}>
-          Name
+          {t("home.name")}
         </label>
         <div className="r-field">
           <input
@@ -407,14 +410,9 @@ function ThemeSwitch() {
   };
   return (
     // Moon, sun and screen read clearly as a theme switch: icons alone, named by their tooltips.
-    <div className="r-segmented r-segmented--icons" role="group" aria-label="Theme">
+    <div className="r-segmented r-segmented--icons" role="group" aria-label={t("home.theme")}>
       {(["dark", "light", "system"] as const).map((option) => {
-        const label =
-          option === "dark"
-            ? "Dark theme"
-            : option === "light"
-              ? "Light theme"
-              : "Match the system";
+        const label = t(`home.theme.${option}`);
         return (
           <Tooltip key={option} label={label}>
             <button

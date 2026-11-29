@@ -23,6 +23,7 @@ import {
 } from "@renderly/ui/react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import type { ProjectLuts } from "../colour/luts";
+import { t } from "../i18n";
 import { useComponentEditor, type Fields } from "./Inspector";
 
 type AdjustFields = Record<AdjustField, number> & Fields;
@@ -32,26 +33,32 @@ interface LutFields extends Fields {
 }
 
 const LABELS: Record<AdjustField, string> = {
-  temperature: "Temperature",
-  tint: "Tint",
-  exposure: "Exposure",
-  contrast: "Contrast",
-  highlights: "Highlights",
-  shadows: "Shadows",
-  whites: "Whites",
-  blacks: "Blacks",
-  saturation: "Saturation",
-  vibrance: "Vibrance",
-  sharpen: "Sharpen",
-  vignette: "Vignette",
-  fade: "Fade",
-  grain: "Grain",
+  temperature: t("inspector.adjust.temperature"),
+  tint: t("inspector.adjust.tint"),
+  exposure: t("inspector.adjust.exposure"),
+  contrast: t("inspector.adjust.contrast"),
+  highlights: t("inspector.adjust.highlights"),
+  shadows: t("inspector.adjust.shadows"),
+  whites: t("inspector.adjust.whites"),
+  blacks: t("inspector.adjust.blacks"),
+  saturation: t("inspector.adjust.saturation"),
+  vibrance: t("inspector.adjust.vibrance"),
+  sharpen: t("inspector.adjust.sharpen"),
+  vignette: t("inspector.adjust.vignette"),
+  fade: t("inspector.adjust.fade"),
+  grain: t("inspector.adjust.grain"),
 };
 
 const GROUPS: { title: string; fields: AdjustField[] }[] = [
-  { title: "Light", fields: ["exposure", "contrast", "highlights", "shadows", "whites", "blacks"] },
-  { title: "Colour", fields: ["temperature", "tint", "saturation", "vibrance"] },
-  { title: "Effects", fields: ["sharpen", "vignette", "fade", "grain"] },
+  {
+    title: t("inspector.adjust.group.light"),
+    fields: ["exposure", "contrast", "highlights", "shadows", "whites", "blacks"],
+  },
+  {
+    title: t("inspector.adjust.group.colour"),
+    fields: ["temperature", "tint", "saturation", "vibrance"],
+  },
+  { title: t("inspector.adjust.group.effects"), fields: ["sharpen", "vignette", "fade", "grain"] },
 ];
 
 // --- presets (kept in this browser, for every project) ---
@@ -140,12 +147,12 @@ export function ColourSection({
   return (
     <>
       <PropertySection
-        title="LUT"
+        title={t("inspector.lut")}
         keyframe={lut.keyframe(["intensity"])}
         resetDisabled={readOnly || lut.isDefault}
         onReset={lut.reset}
       >
-        <PropertyChoice label="LUT" id="inspector-lut">
+        <PropertyChoice label={t("inspector.lut")} id="inspector-lut">
           <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
             <select
               id="inspector-lut"
@@ -153,8 +160,8 @@ export function ColourSection({
               disabled={readOnly}
               onChange={(event) => lut.setNow("lut", event.target.value)}
             >
-              {chosen === null && <option value="">Mixed</option>}
-              <option value="">None</option>
+              {chosen === null && <option value="">{t("inspector.mixed")}</option>}
+              <option value="">{t("inspector.none")}</option>
               {project.luts.map((l) => (
                 <option key={l.id} value={l.id}>
                   {l.name}
@@ -166,14 +173,14 @@ export function ColourSection({
         </PropertyChoice>
         <div className="inspector__toggles">
           <Button size="sm" disabled={readOnly} onClick={() => picker.current?.click()}>
-            Import .cube…
+            {t("inspector.lut.import")}
           </Button>
           <input
             ref={picker}
             type="file"
             accept=".cube"
             hidden
-            aria-label="Import a .cube LUT"
+            aria-label={t("inspector.lut.importLabel")}
             onChange={(event) => {
               const file = event.target.files?.[0];
               event.target.value = "";
@@ -183,11 +190,11 @@ export function ColourSection({
         </div>
         {problem && (
           <p className="inspector__note text-small" role="status">
-            <Icon name="warning" /> This LUT cannot be used: {problem}
+            <Icon name="warning" /> {t("inspector.lut.problem", { reason: problem })}
           </p>
         )}
         <PropertyRow
-          label="Intensity"
+          label={t("inspector.lut.intensity")}
           keyframe={lut.keyframe(["intensity"])}
           value={lut.pick((l) => l.intensity)}
           min={0}
@@ -201,7 +208,7 @@ export function ColourSection({
         />
       </PropertySection>
       <PropertySection
-        title="Adjust"
+        title={t("inspector.adjust")}
         keyframe={adjust.keyframe(ADJUST_FIELDS)}
         resetDisabled={readOnly || adjust.isDefault}
         onReset={adjust.reset}
@@ -226,7 +233,7 @@ export function ColourSection({
             ))}
           </div>
         ))}
-        <PropertyChoice label="Preset" id="inspector-adjust-preset">
+        <PropertyChoice label={t("inspector.preset")} id="inspector-adjust-preset">
           <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
             <select
               id="inspector-adjust-preset"
@@ -235,10 +242,19 @@ export function ColourSection({
               onChange={(event) => {
                 const preset = presets.find((p) => p.name === event.target.value);
                 if (preset)
-                  applyValues(store, adjust.ids, preset.values, `Apply preset ${preset.name}`);
+                  applyValues(
+                    store,
+                    adjust.ids,
+                    preset.values,
+                    t("inspector.adjust.applyPresetStep", { name: preset.name }),
+                  );
               }}
             >
-              <option value="">{presets.length ? "Apply a preset…" : "No presets yet"}</option>
+              <option value="">
+                {presets.length
+                  ? t("inspector.adjust.applyPreset")
+                  : t("inspector.adjust.noPresets")}
+              </option>
               {presets.map((p) => (
                 <option key={p.name} value={p.name}>
                   {p.name}
@@ -250,28 +266,28 @@ export function ColourSection({
         </PropertyChoice>
         <div className="inspector__toggles">
           <Button size="sm" disabled={readOnly || clips.length !== 1} onClick={() => setNaming("")}>
-            Save as preset…
+            {t("inspector.adjust.savePreset")}
           </Button>
           <Button
             size="sm"
             disabled={readOnly || clips.length !== 1}
-            title="Give every picture clip of the sequence these adjust values"
+            title={t("inspector.adjust.applyAllHint")}
             onClick={() => {
-              if (applyValues(store, allPictures, current(), "Apply adjust to all clips"))
-                toast(`Applied to ${allPictures.length} clips.`);
+              if (applyValues(store, allPictures, current(), t("inspector.adjust.applyAllStep")))
+                toast(t("inspector.adjust.appliedTo", { count: allPictures.length }));
             }}
           >
-            Apply to all
+            {t("inspector.adjust.applyAll")}
           </Button>
         </div>
       </PropertySection>
       <Dialog
         open={naming !== null}
         onClose={() => setNaming(null)}
-        title="Save adjust preset"
+        title={t("inspector.adjust.saveTitle")}
         actions={
           <>
-            <Button onClick={() => setNaming(null)}>Cancel</Button>
+            <Button onClick={() => setNaming(null)}>{t("inspector.cancel")}</Button>
             <Button
               variant="primary"
               disabled={!naming?.trim()}
@@ -284,10 +300,10 @@ export function ColourSection({
                 setPresets(next);
                 savePresets(next);
                 setNaming(null);
-                toast(`Saved preset ${name}.`);
+                toast(t("inspector.adjust.saved", { name }));
               }}
             >
-              Save
+              {t("inspector.adjust.save")}
             </Button>
           </>
         }
@@ -295,7 +311,7 @@ export function ColourSection({
         <label className="r-field" htmlFor="preset-name">
           <input
             id="preset-name"
-            aria-label="Preset name"
+            aria-label={t("inspector.adjust.presetName")}
             value={naming ?? ""}
             autoFocus
             onChange={(event) => setNaming(event.target.value)}

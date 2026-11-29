@@ -5,8 +5,10 @@
 // engine link, the media bin). Shortcuts respect focus: nothing fires while typing in a field,
 // inside an open dialog or menu, or (for Space and Enter) on a focused button.
 
-import type { ProjectStore, ViewStore } from "@renderly/core";
+import type { Jobs, ProjectStore, ViewStore } from "@renderly/core";
 import type { IconName } from "@renderly/ui/react";
+import type { ExportKind, ExportRange } from "../export/options";
+import { actionLabel } from "../i18n";
 import type { TimelineView } from "../timeline/view";
 import type { EngineLink } from "../viewer/link";
 
@@ -32,6 +34,60 @@ export interface ViewerApi {
   safeArea: boolean;
   thirds: boolean;
   setOverlay(overlay: { safeArea?: boolean; thirds?: boolean }): void;
+  /** The matte view: the selected clip's alpha as grey (S2.7). */
+  matte: boolean;
+  setMatte(on: boolean): void;
+  /** The eyedropper is waiting for a click on the picture (S2.7). */
+  picking: boolean;
+  setPicking(on: boolean): void;
+}
+
+/** What exporting offers to actions (S2.8). */
+export interface ExportApi {
+  /**
+   * Opens the export dialog, on a kind of export and with a range of the timeline offered first
+   * (the in/out range, once the timeline has one).
+   */
+  open(options?: { kind?: ExportKind; range?: ExportRange }): void;
+  /** Asks where to save, then writes the frame at the playhead as a PNG. */
+  exportFrame(): void;
+  /** Shows or hides the jobs list. */
+  toggleJobs(): void;
+  jobs: Jobs;
+}
+
+/** Dialogs and panels the editing actions open (S2.9). */
+export interface DialogsApi {
+  /** The paste attributes chooser, for the selected clips. */
+  pasteAttributes(): void;
+  /** The marker editor: name, colour, note. */
+  editMarker(id: string): void;
+  historyOpen: boolean;
+  toggleHistory(): void;
+}
+
+/** What the panel layout offers to actions (S2.10). */
+export interface LayoutApi {
+  /** Applies a preset ("edit", "colour", "vertical") or a saved layout by name. */
+  apply(which: { preset: string } | { saved: string }): void;
+  /** The preset the panels match now, if any. */
+  matching(): string | null;
+  /** Whether a panel is shown. */
+  shown(panel: "library" | "inspector"): boolean;
+  toggle(panel: "library" | "inspector"): void;
+  /** Opens the dialog that names and saves the current layout. */
+  saveAs(): void;
+  remove(name: string): void;
+  saved(): readonly string[];
+}
+
+/** Preview quality and the performance HUD (S2.11). */
+export interface PreviewApi {
+  hud: boolean;
+  setHud(on: boolean): void;
+  /** The chosen quality; "auto" follows the load. */
+  quality: "auto" | 1 | 0.5 | 0.25;
+  setQuality(quality: "auto" | 1 | 0.5 | 0.25): void;
 }
 
 export interface ActionContext {
@@ -42,15 +98,30 @@ export interface ActionContext {
   link: EngineLink | null;
   bin: BinApi | null;
   viewer: ViewerApi | null;
+  /** Exporting and the jobs list; absent until the editor frame attaches it. */
+  exports?: ExportApi | null;
   /** Opens the keyboard shortcuts list. */
   showShortcuts: () => void;
+  /** Opens the command palette (S2.10). */
+  showPalette?: () => void;
+  /** Opens the keymap editor (S2.10). */
+  showKeymap?: () => void;
+  /** Panel layouts; absent until the editor frame attaches them. */
+  layout?: LayoutApi | null;
+  dialogs?: DialogsApi | null;
+  /** Tells the person why an action did nothing (a toast). */
+  notify?: ((message: string) => void) | undefined;
   navigateHome: () => void;
+  /** Preview quality and the performance HUD; attached by the viewer (S2.11). */
+  preview?: PreviewApi | null;
+  /** Opens the first-run tour again (S2.11). */
+  openTour?: (() => void) | undefined;
 }
 
 export interface Action {
   id: string;
   label: string;
-  group: "Project" | "Edit" | "Playback" | "Viewer" | "Timeline" | "Media" | "Help";
+  group: "Project" | "Edit" | "Playback" | "Viewer" | "Timeline" | "Media" | "Layout" | "Help";
   icon?: IconName;
   /** Default keys, such as "Mod+Shift+Z", "Space", "Shift+Delete", ",". */
   keys?: readonly string[];
@@ -58,6 +129,11 @@ export interface Action {
   scope?: string;
   /** A key held down repeats the action. */
   repeat?: boolean;
+  /**
+   * Only runs with arguments its button or menu gives (a job, a track, a history step): it takes
+   * no keys and is left out of the command palette and the keymap editor.
+   */
+  needsArgs?: boolean;
   enabled?: (ctx: ActionContext) => boolean;
   /** For toggles: whether it is on. */
   pressed?: (ctx: ActionContext) => boolean;
@@ -154,6 +230,8 @@ declare global {
 export class Actions {
   private readonly actions = new Map<string, Action>();
   private readonly byKey = new Map<string, Action[]>();
+  /** Keys chosen in the keymap (S2.10); actions not in it keep their default keys. */
+  private bindings: Readonly<Record<string, readonly string[]>> = {};
   private readonly listeners = new Set<() => void>();
   private version = 0;
 
@@ -166,13 +244,32 @@ export class Actions {
   register(list: readonly Action[]): void {
     for (const action of list) {
       if (this.actions.has(action.id)) throw new Error(`Action ${action.id} is registered twice`);
-      this.actions.set(action.id, action);
-      for (const key of action.keys ?? []) {
-        const existing = this.byKey.get(key) ?? [];
-        this.byKey.set(key, [...existing, action]);
-      }
+      // A locale may translate the label (the English one is the action's own).
+      this.actions.set(action.id, { ...action, label: actionLabel(action.id, action.label) });
     }
+    this.indexKeys();
     this.changed();
+  }
+
+  /** Uses a keymap: keys per action id (see keymap.ts). Actions not in it keep their defaults. */
+  setBindings(bindings: Readonly<Record<string, readonly string[]>>): void {
+    this.bindings = bindings;
+    this.indexKeys();
+    this.changed();
+  }
+
+  /** The keys that run an action now, first one shown on buttons and menus. */
+  keysOf(id: string): readonly string[] {
+    const action = this.get(id);
+    if (action.needsArgs) return [];
+    return this.bindings[id] ?? action.keys ?? [];
+  }
+
+  private indexKeys(): void {
+    this.byKey.clear();
+    for (const action of this.actions.values())
+      for (const key of new Set(this.keysOf(action.id)))
+        this.byKey.set(key, [...(this.byKey.get(key) ?? []), action]);
   }
 
   /** Adds or replaces parts of the context (a panel attaching itself) and refreshes buttons. */
@@ -200,9 +297,9 @@ export class Actions {
     return this.get(id).pressed?.(this.context);
   }
 
-  /** The first default key, written for this platform; undefined when there is none. */
+  /** The first key, written for this platform; undefined when there is none. */
   shortcut(id: string): string | undefined {
-    const key = this.get(id).keys?.[0];
+    const key = this.keysOf(id)[0];
     return key ? formatKey(key) : undefined;
   }
 

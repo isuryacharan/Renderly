@@ -197,6 +197,7 @@ body {
   list-style: none;
 }
 .timeline__head {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -315,6 +316,146 @@ body {
   color: var(--text-tertiary);
 }
 
+/* The shortcuts list prints on its own: only the open list, every row, no buttons. */
+@media print {
+  .r-app:has(dialog[open] .shortcuts) > :not(dialog) {
+    display: none;
+  }
+  .r-dialog:has(.shortcuts) {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+    box-shadow: none;
+    background: var(--bg);
+  }
+  .r-dialog:has(.shortcuts)::backdrop {
+    background: transparent;
+  }
+  .r-dialog:has(.shortcuts) .r-dialog__actions,
+  .r-toasts {
+    display: none;
+  }
+  .shortcuts {
+    max-height: none;
+    overflow: visible;
+    outline: 0;
+  }
+  .shortcuts__group {
+    break-inside: avoid;
+  }
+}
+
+/* --- keymap editor (S2.10) --- */
+
+.keymap__top {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-12);
+}
+.keymap__preset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 200px;
+  color: var(--text-secondary);
+}
+.keymap__filter {
+  flex: 1;
+}
+.keymap__summary,
+.keymap__clash {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  margin: 0;
+  color: var(--danger);
+}
+.keymap__summary > span,
+.keymap__clash > span {
+  color: var(--text);
+}
+.keymap__summary strong,
+.keymap__clash strong {
+  color: var(--danger);
+}
+.keymap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  max-height: 52vh;
+  overflow: auto;
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-sm);
+}
+.keymap__title {
+  margin: 0 0 var(--space-4);
+}
+.keymap__row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: var(--space-12);
+  min-height: var(--control-md);
+  border-bottom: 1px solid var(--border);
+}
+.keymap__label {
+  color: var(--text-secondary);
+}
+.keymap__keys {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.keymap__key {
+  display: inline-flex;
+  align-items: center;
+}
+.keymap__keys [data-capturing] {
+  box-shadow: 0 0 0 1px var(--focus);
+  color: var(--accent-text);
+}
+.keymap__spacer {
+  width: var(--control-sm);
+}
+.keymap__clash,
+.keymap__note {
+  grid-column: 1 / -1;
+  padding-bottom: var(--space-4);
+  font-size: 12px;
+}
+.keymap__note {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+/* --- saved layouts (S2.10) --- */
+
+.layouts__error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0;
+  color: var(--danger);
+}
+.layouts__saved {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+.layouts__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--control-md);
+  border-bottom: 1px solid var(--border);
+}
+
 /* --- inspector --- */
 
 .inspector {
@@ -375,6 +516,18 @@ body {
   box-shadow: inset 0 0 0 1px var(--border);
 }
 
+/* Inspector: the chroma key's colour field with the eyedropper beside it. */
+.inspector__key-colour {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.inspector__key-colour > .r-field {
+  flex: 1;
+  min-width: 0;
+}
+
 /* Inspector: a titled group of rows inside a section (the Adjust section's Light, Colour, Effects). */
 .inspector__group + .inspector__group {
   margin-top: var(--space-8);
@@ -383,4 +536,283 @@ body {
 .inspector__group-title {
   margin: 0 0 var(--space-4);
   color: var(--text-tertiary);
+}
+
+/* --- export dialog and jobs (S2.8) --- */
+
+.export__form {
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-8) var(--space-12);
+}
+.export__range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-8);
+}
+.export__summary {
+  color: var(--text);
+}
+.export__hint {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.export__note {
+  color: var(--warning);
+}
+.jobs-button {
+  display: contents;
+}
+
+/* --- editing depth (S2.9) --- */
+
+/* Dragging a track header's bottom edge sets the track's height. */
+.timeline__head-resize {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  z-index: 1;
+  display: flex;
+}
+.timeline__head-resize > .r-splitter {
+  flex: 1;
+  background: transparent;
+}
+.timeline__head-resize > .r-splitter:hover,
+.timeline__head-resize > .r-splitter[data-dragging] {
+  background: var(--selection);
+}
+
+/* Colour labels: swatches named in words (aria-label and title). */
+.label-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+.label-swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  cursor: pointer;
+}
+.label-swatch[aria-checked="true"] {
+  box-shadow:
+    0 0 0 2px var(--surface-raised),
+    0 0 0 4px var(--selection);
+}
+.label-swatch--accent {
+  background: var(--accent);
+}
+.label-swatch--red {
+  background: var(--label-red);
+}
+.label-swatch--orange {
+  background: var(--label-orange);
+}
+.label-swatch--yellow {
+  background: var(--label-yellow);
+}
+.label-swatch--green {
+  background: var(--label-green);
+}
+.label-swatch--teal {
+  background: var(--label-teal);
+}
+.label-swatch--blue {
+  background: var(--label-blue);
+}
+.label-swatch--purple {
+  background: var(--label-purple);
+}
+.label-swatch--pink {
+  background: var(--label-pink);
+}
+.marker-form {
+  min-width: 320px;
+}
+
+.paste-attributes {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.paste-attributes__hint {
+  margin: 0 0 var(--space-12);
+  color: var(--text-secondary);
+}
+
+/* The undo history: a floating panel under the toolbar, at the right. */
+.history-panel {
+  top: 44px;
+  right: var(--space-12);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  width: 260px;
+  max-height: 60vh;
+  padding: var(--space-8);
+}
+.history-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0 var(--space-8) var(--space-4);
+}
+.history-panel__header > h2 {
+  margin: 0;
+}
+.history-panel__list {
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.history-panel__step {
+  display: block;
+  width: 100%;
+  padding: var(--space-4) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.history-panel__step:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.history-panel__step--current {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+  cursor: default;
+}
+.history-panel__step--undone {
+  color: var(--text-tertiary);
+}
+
+/* Source preview: what the viewer shows instead of the sequence. */
+.viewer__source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--accent-text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* --- performance HUD (S2.11) --- */
+
+.viewer__hud {
+  position: absolute;
+  top: var(--space-8);
+  left: var(--space-8);
+  padding: var(--space-6) var(--space-8);
+  color: var(--text);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  pointer-events: none;
+  font-family: var(--font-mono);
+}
+.viewer__hud p {
+  margin: 0;
+}
+.viewer__hud-list {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: var(--space-2) var(--space-12);
+  margin: 0;
+}
+.viewer__hud-row {
+  display: contents;
+}
+.viewer__hud-row dt {
+  color: var(--text-secondary);
+}
+.viewer__hud-row dd {
+  margin: 0;
+}
+
+/* --- first-run tour (S2.11) --- */
+
+.tour {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  max-width: 28rem;
+}
+.tour p,
+.tour h3 {
+  margin: 0;
+}
+.tour__step,
+.tour__note {
+  color: var(--text-secondary);
+}
+.tour__dots {
+  display: flex;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tour__dot {
+  width: var(--space-8);
+  height: var(--space-8);
+  background: var(--groove);
+  border-radius: var(--radius-full);
+}
+.tour__dot--on {
+  background: var(--accent);
+}
+
+/* --- error screen (S2.11) --- */
+
+.recovery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  max-width: 36rem;
+  margin: var(--space-32) auto;
+  padding: 0 var(--space-16);
+}
+.recovery p {
+  margin: 0;
+}
+.recovery__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--danger);
+}
+.recovery__detail {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+.recovery__actions {
+  display: flex;
+  gap: var(--space-8);
+}
+.recovery__failed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--warning);
+}
+
+/* Reduced motion: no smooth scrolling either (transitions are off in the base styles). */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    scroll-behavior: auto !important;
+  }
 }

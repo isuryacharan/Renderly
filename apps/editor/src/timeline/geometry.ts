@@ -37,15 +37,27 @@ export interface Row {
 export const trackHeight = (kind: Track["kind"]) =>
   kind === "video" ? size.trackVideo : kind === "audio" ? size.trackAudio : size.trackAux;
 
+/** Limits of a track row's height when its header edge is dragged (S2.9). */
+export const TRACK_MIN_HEIGHT = 28;
+export const TRACK_MAX_HEIGHT = 240;
+export const clampTrackHeight = (height: number) =>
+  Math.round(Math.min(TRACK_MAX_HEIGHT, Math.max(TRACK_MIN_HEIGHT, height)));
+
 /**
  * Display order: picture tracks (video, text, effect) with the highest index on top, since
- * higher tracks draw over lower ones, then audio tracks in index order below them.
+ * higher tracks draw over lower ones, then audio tracks in index order below them. `heights`
+ * gives tracks the person resized their own height (view state, not part of the project).
  */
-export function layoutRows(sequence: Sequence): Row[] {
+export function layoutRows(
+  sequence: Sequence,
+  heights: Readonly<Record<string, number>> = {},
+): Row[] {
   const picture: Row[] = [];
   const audio: Row[] = [];
   sequence.tracks.forEach((track, index) => {
-    const row = { track, index, y: 0, height: trackHeight(track.kind) };
+    const own = heights[track.id];
+    const height = own === undefined ? trackHeight(track.kind) : clampTrackHeight(own);
+    const row = { track, index, y: 0, height };
     (track.kind === "audio" ? audio : picture).push(row);
   });
   picture.reverse();

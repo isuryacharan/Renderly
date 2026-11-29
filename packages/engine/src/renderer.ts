@@ -215,6 +215,8 @@ export function serveRenderer(scope: RendererScope): void {
   let playhead = 0;
   /** Colour lookup tables by id, kept to hand them to a new compositor. */
   const luts = new Map<string, LutData>();
+  /** The layer whose matte the viewer shows instead of the picture (S2.7), or null. */
+  let matte: number | null = null;
   /** The playhead of the last composite: adjustment layers recomposite when they change. */
   let composedAt = 0;
   let dirty = false;
@@ -257,6 +259,10 @@ export function serveRenderer(scope: RendererScope): void {
   let tickMax = 0;
   let ticks = 0;
   let lastReport = 0;
+  // Playback frames decoded since the last report, and their total decode time (submission to
+  // output), for the performance HUD.
+  let decodeTotal = 0;
+  let decodes = 0;
   let lastTick: number | null = null;
   let refreshMax = 0;
   const refreshes = new RefreshMeter();
@@ -310,6 +316,8 @@ export function serveRenderer(scope: RendererScope): void {
       gpu.compositor.setLut(id, lut);
       gpu.scrubCompositor.setLut(id, lut);
     }
+    gpu.compositor.setMatte(matte);
+    gpu.scrubCompositor.setMatte(matte);
     setCanvasBackground(canvasBackground);
     resize(size);
     const pool = ports.map((port) => ({
@@ -426,6 +434,10 @@ export function serveRenderer(scope: RendererScope): void {
         if (stream.stopped) {
           decoded.release();
           return;
+        }
+        if (decoded.decodeMs !== undefined) {
+          decodeTotal += decoded.decodeMs;
+          decodes++;
         }
         stream.queue.push({
           decoded,
@@ -1063,6 +1075,8 @@ export function serveRenderer(scope: RendererScope): void {
       late: sum("late"),
       tickMeanMs: ticks ? Math.round((tickTotal / ticks) * 100) / 100 : 0,
       tickMaxMs: Math.round(tickMax * 100) / 100,
+      decodeMeanMs: decodes ? Math.round((decodeTotal / decodes) * 10) / 10 : 0,
+      decodedPerSecond: Math.round((decodes * 10000) / intervalMs) / 10,
       refreshMaxMs: Math.round(refreshMax * 10) / 10,
       playhead,
       startLatencyMs: Math.round(startLatency),
@@ -1107,6 +1121,7 @@ export function serveRenderer(scope: RendererScope): void {
     post({ type: "stats", stats });
     for (const state of layers) state.presentedSinceReport = 0;
     tickTotal = tickMax = ticks = refreshMax = 0;
+    decodeTotal = decodes = 0;
   }
 
   // --- loading ---
@@ -1288,6 +1303,29 @@ export function serveRenderer(scope: RendererScope): void {
         // A new LUT changes the picture on screen; while playing, the next refresh shows it.
         if (!playing) composite();
         return;
+      case "matte":
+        matte = message.layer;
+        gpu?.compositor.setMatte(matte);
+        gpu?.scrubCompositor.setMatte(matte);
+        // Composites cached for scrubbing show the other view.
+        gpu?.cache.clear();
+        if (!playing) composite();
+        return;
+      case "pick": {
+        const index = timeline.layers.findIndex(({ layer }) => layer === message.layer);
+        const state = layers[index];
+        const color =
+          gpu && !contextLost && state && state.currentRun >= 0 && state.shown
+            ? gpu.compositor.pickSource(
+                message.layer,
+                runTransformAt(runOf(state.currentRun), playhead),
+                message.x,
+                message.y,
+              )
+            : null;
+        post({ type: "picked", id: message.id, color });
+        return;
+      }
       case "load":
         soundEnd = 0;
         post({

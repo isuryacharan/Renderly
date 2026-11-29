@@ -11,12 +11,21 @@ confirmation before deleting for good.
 
 - Use the native `<dialog>` opened with `showModal()`. It traps focus, makes the page behind inert,
   and closes on Escape.
-- Shadow `shadow-dialog`, scrim `scrim`, padding `space-16`, at most 440px wide.
+- Shadow `shadow-dialog`, scrim `scrim`, padding `space-16`, at most 440px wide. A list people
+  work through (the shortcuts list, the keymap) may use the wide dialog, at most 760px.
 - Title in `title`. Explaining text in `text-secondary`.
 - Actions at the bottom right, primary last. The primary button says what happens ("Create",
   "Delete"), never "OK".
 - Focus starts on the first field, or on the primary action when there is no field.
 - A destructive confirmation names what will be lost and says it cannot be undone.
+
+## Command palette
+
+The palette finds any action by name: a dialog near the top of the window (12% down, at most
+560px wide) with a search field over a list of actions. Each row is a menu item: the label, its
+group in `text-tertiary`, its shortcut on the right. The highlighted row follows the arrow keys and
+the pointer, Enter runs it, Escape closes. Actions that cannot run now stay in the list in
+`text-disabled` and do nothing; the line under the list says so. Nothing else goes in a palette.
 
 ## Popover
 
@@ -43,7 +52,8 @@ appears at the bottom centre for 4 seconds (8 with an action), at most three at 
 ## In code
 
 - **Styles**: `packages/ui/src/styles/components/overlay.css`
-- **Classes**: `.r-dialog` (`__body`, `__title`, `__text`, `__actions`), `.r-popover`
+- **Classes**: `.r-dialog` (`--wide`, `__body`, `__title`, `__text`, `__actions`), `.r-palette`
+  (`__search`, `__list`, `__label`, `__group`, `__hint`; rows are `.r-menu__item`), `.r-popover`
   (`--menu`), `.r-tooltip` (`__shortcut`), `.r-toasts`, `.r-toast` (`--danger`, `__kind`)
 - **React**: `Dialog`, `MenuButton`, `PopoverButton`, `Tooltip`, `ToastProvider` and `useToast`
   from `@renderly/ui/react`

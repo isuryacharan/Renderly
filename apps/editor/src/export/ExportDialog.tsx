@@ -1,0 +1,591 @@
+// The export dialog: a video, a sound-only file, a GIF or the current frame. Formats and codecs
+// are probed on this machine and only what can be encoded is offered; the last choice and which
+// encoders worked are remembered in this browser (memory.ts). The file is chosen with the save
+// picker, then the export runs as a job and the dialog closes: editing goes on meanwhile.
+
+import {
+  flicksToSeconds,
+  formatTimecode,
+  FLICKS_PER_SECOND,
+  snapToFrame,
+  type Rate,
+} from "@renderly/core";
+import { Button, Dialog, Icon, NumericField, Tabs } from "@renderly/ui/react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import {
+  encoderRecord,
+  lastChoice,
+  probeEncoders,
+  rememberChoice,
+  usableKbps,
+  type Encoders,
+} from "./memory";
+import {
+  applyPreset,
+  aspectMismatch,
+  AUDIO_FORMATS,
+  AUDIO_KBPS,
+  CODEC_NAMES,
+  CONTAINER_AUDIO,
+  CONTAINER_CODECS,
+  CONTAINER_NAMES,
+  fileName,
+  fileType,
+  frameCount,
+  GIF_FPS,
+  GIF_WIDTHS,
+  PRESETS,
+  QUALITY_NAMES,
+  rateLabel,
+  RATES,
+  SIZES,
+  toSettings,
+  type AudioFormat,
+  type ExportChoice,
+  type ExportKind,
+  type ExportRange,
+  type SoundCodec,
+  type VideoContainer,
+} from "./options";
+import type { VideoCodec } from "mediabunny";
+import { t } from "../i18n";
+
+/** What the dialog needs to know about the sequence. */
+export interface DialogSequence {
+  width: number;
+  height: number;
+  fps: Rate;
+  duration: number;
+  playhead: number;
+  /** The selected clips' span, if any. */
+  selection: ExportRange | null;
+}
+
+type RangeMode = "all" | "given" | "selection" | "custom";
+
+const KINDS: { id: ExportKind; label: string }[] = [
+  { id: "video", label: t("export.kind.video") },
+  { id: "audio", label: t("export.kind.audio") },
+  { id: "gif", label: t("export.kind.gif") },
+  { id: "frame", label: t("export.kind.frame") },
+];
+
+/** GIFs longer than this are large and slow to open: say so. */
+const LONG_GIF_SECONDS = 15;
+
+interface SavePicker {
+  showSaveFilePicker?(options: object): Promise<FileSystemFileHandle>;
+}
+
+export function ExportDialog({
+  open,
+  onClose,
+  projectName,
+  sequence,
+  kind: initialKind,
+  range: givenRange,
+  onStart,
+  onError,
+}: {
+  open: boolean;
+  onClose: () => void;
+  projectName: string;
+  sequence: DialogSequence | null;
+  kind?: ExportKind;
+  /** A range offered first (the timeline's in/out, once there is one). */
+  range?: ExportRange;
+  onStart: (choice: ExportChoice, range: ExportRange | null, file: FileSystemFileHandle) => void;
+  onError: (message: string) => void;
+}) {
+  const id = useId();
+  const [choice, setChoice] = useState<ExportChoice>(lastChoice);
+  const [encoders, setEncoders] = useState<Encoders | null>(null);
+  const [rangeMode, setRangeMode] = useState<RangeMode>("all");
+  const [custom, setCustom] = useState<ExportRange>({ from: 0, to: 0 });
+  const [busy, setBusy] = useState(false);
+  const record = useMemo(() => (open ? encoderRecord() : {}), [open]);
+
+  // On opening: the kind asked for, and the range offered first.
+  useEffect(() => {
+    if (!open) return;
+    if (initialKind) setChoice((c) => ({ ...c, kind: initialKind }));
+    setRangeMode(givenRange ? "given" : "all");
+    setCustom(givenRange ?? sequence?.selection ?? { from: 0, to: sequence?.duration ?? 0 });
+  }, [open]);
+
+  // What this machine can encode, at the size being exported.
+  const basis = sequence
+    ? {
+        width: sequence.width,
+        height: sequence.height,
+        fps: sequence.fps,
+        background: undefined,
+        luts: undefined,
+      }
+    : null;
+  const preview = basis ? toSettings(choice, basis, null) : null;
+  const probeKey = preview ? `${preview.width}x${preview.height}@${preview.fps}` : "";
+  useEffect(() => {
+    if (!open || !preview) return;
+    let current = true;
+    void probeEncoders(preview.width, preview.height, preview.fps).then((found) => {
+      if (current) setEncoders(found);
+    });
+    return () => {
+      current = false;
+    };
+  }, [open, probeKey]);
+
+  // Keep the codecs on ones that can be encoded, preferring ones that worked before. Also after a
+  // preset sets a codec this browser lacks (AAC in Chrome on Linux): the codecs are dependencies.
+  useEffect(() => {
+    if (!encoders) return;
+    setChoice((c) => {
+      const video = CONTAINER_CODECS[c.container].filter((v) => encoders.video.has(v));
+      const audio = CONTAINER_AUDIO[c.container].filter((a) => encoders.audio.has(a));
+      const prefer = <T extends string>(list: T[], kind: string, now: T) =>
+        list.includes(now) && record[`${kind}:${now}`] !== "failed"
+          ? now
+          : (list.find((x) => record[`${kind}:${x}`] === "worked") ??
+            list.find((x) => record[`${kind}:${x}`] !== "failed") ??
+            list[0] ??
+            now);
+      const videoCodec = prefer(video, "video", c.videoCodec);
+      const audioCodec = prefer(audio, "audio", c.audioCodec);
+      // The bitrate the sound's codec takes: the platform AAC encoder takes only a few.
+      const soundCodec =
+        c.kind === "audio" ? (AUDIO_FORMATS[c.audioFormat].codec ?? audioCodec) : audioCodec;
+      const audioKbps = usableKbps(c.audioKbps, encoders.audioKbps[soundCodec]);
+      return videoCodec === c.videoCodec && audioCodec === c.audioCodec && audioKbps === c.audioKbps
+        ? c
+        : { ...c, videoCodec, audioCodec, audioKbps };
+    });
+  }, [
+    encoders,
+    choice.container,
+    choice.kind,
+    choice.videoCodec,
+    choice.audioCodec,
+    choice.audioFormat,
+    choice.audioKbps,
+    record,
+  ]);
+
+  if (!sequence || !preview || !basis) return null;
+  const frame = FLICKS_PER_SECOND * (sequence.fps[1] / sequence.fps[0]);
+  const range: ExportRange | null =
+    rangeMode === "given" && givenRange
+      ? givenRange
+      : rangeMode === "selection" && sequence.selection
+        ? sequence.selection
+        : rangeMode === "custom"
+          ? custom
+          : null;
+  const span = range ?? { from: 0, to: sequence.duration };
+  const seconds = flicksToSeconds(Math.max(0, span.to - span.from));
+  const set = (change: Partial<ExportChoice>) =>
+    setChoice((c) => ({
+      ...c,
+      ...change,
+      preset: change.preset ?? (c.kind === "video" ? "custom" : c.preset),
+    }));
+  const kind = choice.kind;
+  const preset = PRESETS.find((p) => p.id === choice.preset);
+  const videoCodecs = CONTAINER_CODECS[choice.container];
+  const audioCodecs = CONTAINER_AUDIO[choice.container];
+  const canVideo = encoders?.video.has(choice.videoCodec) ?? false;
+  const canAudio =
+    kind === "audio"
+      ? choice.audioFormat === "wav" ||
+        (encoders?.audio.has(AUDIO_FORMATS[choice.audioFormat].codec as SoundCodec) ?? false)
+      : (encoders?.audio.has(choice.audioCodec) ?? false);
+  const problem =
+    kind !== "frame" && span.to <= span.from
+      ? t("export.problem.emptyRange")
+      : kind === "video" && encoders && !canVideo
+        ? t("export.problem.video", {
+            codec: CODEC_NAMES[choice.videoCodec] ?? choice.videoCodec,
+            width: preview.width,
+            height: preview.height,
+          })
+        : kind === "video" && encoders && !canAudio
+          ? t("export.problem.sound", {
+              codec: CODEC_NAMES[choice.audioCodec] ?? choice.audioCodec,
+            })
+          : kind === "audio" && encoders && !canAudio
+            ? t("export.problem.audioFormat", { format: AUDIO_FORMATS[choice.audioFormat].label })
+            : null;
+  const waiting = kind !== "frame" && kind !== "gif" && encoders === null;
+  const picker = window as unknown as SavePicker;
+
+  const start = async () => {
+    if (!picker.showSaveFilePicker) {
+      onError(t("export.error.cannotSave"));
+      return;
+    }
+    const type = fileType(choice);
+    setBusy(true);
+    try {
+      const handle = await picker.showSaveFilePicker({
+        id: "renderly-export",
+        suggestedName: fileName(projectName, choice),
+        types: [{ description: type.description, accept: { [type.mime]: [`.${type.extension}`] } }],
+      });
+      rememberChoice(choice);
+      onStart(choice, kind === "frame" ? null : range, handle);
+      onClose();
+    } catch (error) {
+      // Closing the picker is not an error.
+      if (!(error instanceof DOMException && error.name === "AbortError"))
+        onError(
+          t("export.error.saveThere", {
+            reason: error instanceof Error ? error.message : String(error),
+          }),
+        );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const select = <T extends string | number>(
+    label: string,
+    value: T,
+    options: { value: T; label: string; disabled?: boolean }[],
+    onChange: (value: T) => void,
+  ): ReactNode => {
+    const field = `${id}-${label.replace(/\W+/g, "-")}`;
+    return (
+      <>
+        <label className="r-label" htmlFor={field}>
+          {label}
+        </label>
+        <div className="r-field">
+          <select
+            id={field}
+            value={String(value)}
+            onChange={(event) => {
+              const picked = options.find((o) => String(o.value) === event.target.value);
+              if (picked) onChange(picked.value);
+            }}
+          >
+            {options.map((o) => (
+              <option key={String(o.value)} value={String(o.value)} disabled={o.disabled}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </>
+    );
+  };
+  const unavailable = (codec: string) =>
+    encoders !== null &&
+    !(encoders.video.has(codec as VideoCodec) || encoders.audio.has(codec as SoundCodec));
+  const codecLabel = (kindOf: string, codec: string) => {
+    const name = CODEC_NAMES[codec] ?? codec;
+    return unavailable(codec)
+      ? t("export.codec.unavailable", { codec: name })
+      : record[`${kindOf}:${codec}`] === "failed"
+        ? t("export.codec.failed", { codec: name })
+        : name;
+  };
+
+  const rangeRows = (
+    <>
+      {select<RangeMode>(
+        t("export.range"),
+        rangeMode,
+        [
+          { value: "all", label: t("export.range.all") },
+          ...(givenRange ? [{ value: "given" as const, label: t("export.range.given") }] : []),
+          {
+            value: "selection",
+            label: t("export.range.selection"),
+            disabled: !sequence.selection,
+          },
+          { value: "custom", label: t("export.range.custom") },
+        ],
+        setRangeMode,
+      )}
+      {rangeMode === "custom" && (
+        <>
+          <span className="r-label">{t("export.range.fromTo")}</span>
+          <div className="export__range">
+            <NumericField
+              label={t("export.range.start")}
+              value={flicksToSeconds(custom.from)}
+              min={0}
+              max={flicksToSeconds(sequence.duration)}
+              step={1}
+              precision={2}
+              unit="s"
+              onChange={(s) =>
+                setCustom((r) => ({
+                  ...r,
+                  from: snapToFrame(Math.round(s * FLICKS_PER_SECOND), sequence.fps),
+                }))
+              }
+            />
+            <NumericField
+              label={t("export.range.end")}
+              value={flicksToSeconds(custom.to)}
+              min={0}
+              max={flicksToSeconds(sequence.duration)}
+              step={1}
+              precision={2}
+              unit="s"
+              onChange={(s) =>
+                setCustom((r) => ({
+                  ...r,
+                  to: snapToFrame(Math.round(s * FLICKS_PER_SECOND), sequence.fps),
+                }))
+              }
+            />
+          </div>
+        </>
+      )}
+    </>
+  );
+
+  const frames = kind === "video" || kind === "gif" ? frameCount(preview, span) : 0;
+  const summary =
+    kind === "frame"
+      ? t("export.summary.frame", {
+          width: sequence.width,
+          height: sequence.height,
+          timecode: formatTimecode(Math.floor(sequence.playhead / frame) * frame, sequence.fps),
+        })
+      : kind === "audio"
+        ? t("export.summary.audio", { duration: formatSeconds(seconds) })
+        : t("export.summary.video", {
+            width: preview.width,
+            height: preview.height,
+            fps: rateLabel(preview.frameRate ?? [preview.fps, 1]),
+            duration: formatSeconds(seconds),
+            frames,
+          });
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={t("export.title")}
+      actions={
+        <>
+          <Button onClick={onClose}>{t("export.cancel")}</Button>
+          <Button
+            variant="primary"
+            type="submit"
+            form={id}
+            disabled={busy || waiting || problem !== null}
+          >
+            <Icon name="export" />
+            {t("export.start")}
+          </Button>
+        </>
+      }
+    >
+      <Tabs
+        label={t("export.kind.label")}
+        tabs={KINDS}
+        value={kind}
+        onChange={(k) => setChoice((c) => ({ ...c, kind: k as ExportKind }))}
+      />
+      <form
+        id={id}
+        className="r-form export__form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void start();
+        }}
+        onKeyDown={(event) => {
+          // Enter in a number field commits the number; it does not start the export.
+          if (event.key === "Enter" && (event.target as HTMLElement).closest(".r-field--number"))
+            event.preventDefault();
+        }}
+      >
+        {kind === "video" && (
+          <>
+            {select(
+              t("export.field.preset"),
+              choice.preset,
+              [
+                ...PRESETS.map((p) => ({ value: p.id, label: p.label })),
+                { value: "custom", label: t("export.preset.custom") },
+              ],
+              (value) => setChoice((c) => applyPreset(c, value)),
+            )}
+            {select<VideoContainer>(
+              t("export.field.format"),
+              choice.container,
+              (Object.keys(CONTAINER_NAMES) as VideoContainer[]).map((c) => ({
+                value: c,
+                label: CONTAINER_NAMES[c],
+              })),
+              (container) => set({ container }),
+            )}
+            {select<VideoCodec>(
+              t("export.field.videoCodec"),
+              choice.videoCodec,
+              videoCodecs.map((c) => ({
+                value: c,
+                label: codecLabel("video", c),
+                disabled: unavailable(c),
+              })),
+              (videoCodec) => set({ videoCodec }),
+            )}
+            {select<number>(
+              t("export.field.resolution"),
+              choice.size,
+              SIZES.map((size) => {
+                const s = toSettings({ ...choice, size }, basis, null);
+                return {
+                  value: size,
+                  label:
+                    size === 0
+                      ? t("export.resolution.sequence", { width: s.width, height: s.height })
+                      : `${s.width} × ${s.height}`,
+                };
+              }),
+              (size) => set({ size }),
+            )}
+            {select<string>(
+              t("export.field.frameRate"),
+              choice.rate,
+              [
+                {
+                  value: "sequence",
+                  label: t("export.frameRate.sequence", { fps: rateLabel(sequence.fps) }),
+                },
+                ...RATES,
+              ],
+              (rate) => set({ rate }),
+            )}
+            {select<ExportChoice["quality"]>(
+              t("export.field.quality"),
+              choice.quality,
+              (Object.keys(QUALITY_NAMES) as ExportChoice["quality"][]).map((q) => ({
+                value: q,
+                label: QUALITY_NAMES[q],
+              })),
+              (quality) => set({ quality }),
+            )}
+            {choice.quality === "bitrate" && (
+              <>
+                <span className="r-label">{t("export.field.bitrate")}</span>
+                <NumericField
+                  label={t("export.videoBitrate")}
+                  value={choice.videoMbps}
+                  min={0.5}
+                  max={200}
+                  step={1}
+                  precision={1}
+                  unit="Mbps"
+                  onChange={(videoMbps) => set({ videoMbps })}
+                />
+              </>
+            )}
+            {select<SoundCodec>(
+              t("export.field.audioCodec"),
+              choice.audioCodec,
+              audioCodecs.map((c) => ({
+                value: c,
+                label: codecLabel("audio", c),
+                disabled: unavailable(c),
+              })),
+              (audioCodec) => set({ audioCodec }),
+            )}
+            {select<number>(
+              t("export.field.audioBitrate"),
+              choice.audioKbps,
+              AUDIO_KBPS.map((k) => ({
+                value: k,
+                label: `${k} kbps`,
+                disabled: encoders !== null && !encoders.audioKbps[choice.audioCodec].includes(k),
+              })),
+              (audioKbps) => set({ audioKbps }),
+            )}
+            {rangeRows}
+          </>
+        )}
+        {kind === "audio" && (
+          <>
+            {select<AudioFormat>(
+              t("export.field.format"),
+              choice.audioFormat,
+              (Object.keys(AUDIO_FORMATS) as AudioFormat[]).map((f) => ({
+                value: f,
+                label: AUDIO_FORMATS[f].label,
+              })),
+              (audioFormat) => setChoice((c) => ({ ...c, audioFormat })),
+            )}
+            {choice.audioFormat !== "wav" &&
+              select<number>(
+                t("export.field.bitrate"),
+                choice.audioKbps,
+                AUDIO_KBPS.map((k) => ({
+                  value: k,
+                  label: `${k} kbps`,
+                  disabled:
+                    encoders !== null &&
+                    !encoders.audioKbps[AUDIO_FORMATS[choice.audioFormat].codec ?? "aac"].includes(
+                      k,
+                    ),
+                })),
+                (audioKbps) => setChoice((c) => ({ ...c, audioKbps })),
+              )}
+            {rangeRows}
+          </>
+        )}
+        {kind === "gif" && (
+          <>
+            {select<number>(
+              t("export.field.width"),
+              choice.gifWidth,
+              GIF_WIDTHS.map((w) => ({ value: w, label: `${w} px` })),
+              (gifWidth) => setChoice((c) => ({ ...c, gifWidth })),
+            )}
+            {select<number>(
+              t("export.field.frameRate"),
+              choice.gifFps,
+              GIF_FPS.map((f) => ({ value: f, label: `${f} fps` })),
+              (gifFps) => setChoice((c) => ({ ...c, gifFps })),
+            )}
+            {rangeRows}
+          </>
+        )}
+      </form>
+      <p className="r-dialog__text export__summary r-tabular" aria-label={t("export.summary")}>
+        {summary}
+      </p>
+      {kind === "video" && preset?.hint && (
+        <p className="r-dialog__text export__hint">{preset.hint}</p>
+      )}
+      {kind === "video" && aspectMismatch(preset, sequence.width, sequence.height) && (
+        <p className="r-field-message export__note" role="note">
+          <Icon name="warning" />
+          {t("export.note.aspect", { width: sequence.width, height: sequence.height })}
+        </p>
+      )}
+      {kind === "gif" && seconds > LONG_GIF_SECONDS && (
+        <p className="r-field-message export__note" role="note">
+          <Icon name="warning" />
+          {t("export.note.longGif", { seconds: LONG_GIF_SECONDS })}
+        </p>
+      )}
+      {waiting && <p className="r-dialog__text">{t("export.checking")}</p>}
+      {problem && (
+        <p className="r-field-message" role="alert">
+          <Icon name="error" />
+          {problem}
+        </p>
+      )}
+    </Dialog>
+  );
+}
+
+function formatSeconds(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds - m * 60;
+  return `${m}:${s.toFixed(2).padStart(5, "0")}`;
+}

@@ -18,6 +18,8 @@ export interface DecodedFrame {
   /** Source time of the frame, in flicks from the first frame of the file. */
   readonly time: Flicks;
   readonly duration: Flicks;
+  /** Playback frames: ms the decoder took from submission to output. */
+  readonly decodeMs?: number;
   /** Closes the frame and lets the decoder send another. Safe to call twice. */
   release(): void;
 }
@@ -157,13 +159,14 @@ export class DecodeClient {
     });
   }
 
-  private loan(frame: VideoFrame, time: Flicks, duration: Flicks): DecodedFrame {
+  private loan(frame: VideoFrame, time: Flicks, duration: Flicks, decodeMs?: number): DecodedFrame {
     this.outstandingFrames++;
     let released = false;
     return {
       frame,
       time,
       duration,
+      ...(decodeMs === undefined ? {} : { decodeMs }),
       release: () => {
         if (released) return;
         released = true;
@@ -177,7 +180,7 @@ export class DecodeClient {
   private receive(message: FromWorker): void {
     switch (message.type) {
       case "frame": {
-        const frame = this.loan(message.frame, message.time, message.duration);
+        const frame = this.loan(message.frame, message.time, message.duration, message.decodeMs);
         const stream = this.streams.get(message.id);
         // A frame can arrive after its stream ended (stop raced with delivery): return it.
         if (stream) stream.onFrame(frame);

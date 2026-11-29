@@ -13,22 +13,23 @@ import {
   type ProjectStore,
 } from "@renderly/core";
 import { Icon, PropertyChoice, PropertyRow, PropertySection } from "@renderly/ui/react";
+import { t } from "../i18n";
 import { useComponentEditor, type Fields } from "./Inspector";
 
 const CHANNEL_LABELS: Record<ChannelMap, string> = {
-  stereo: "Stereo",
-  left: "Left only",
-  right: "Right only",
-  mono: "Mono (both mixed)",
-  swap: "Swap left and right",
+  stereo: t("inspector.audio.channels.stereo"),
+  left: t("inspector.audio.channels.left"),
+  right: t("inspector.audio.channels.right"),
+  mono: t("inspector.audio.channels.mono"),
+  swap: t("inspector.audio.channels.swap"),
 };
 
 const CURVE_LABELS: Record<FadeCurve, string> = {
-  linear: "Linear",
-  equalPower: "Equal power",
-  slow: "Slow start",
-  fast: "Fast start",
-  sCurve: "S-curve",
+  linear: t("inspector.fade.linear"),
+  equalPower: t("inspector.fade.equalPower"),
+  slow: t("inspector.fade.slow"),
+  fast: t("inspector.fade.fast"),
+  sCurve: t("inspector.fade.sCurve"),
 };
 
 interface AudioFields extends Fields {
@@ -74,7 +75,7 @@ function Select<T extends string | number>({
             if (chosen) onChange(chosen.value);
           }}
         >
-          {value === null && <option value="">Mixed</option>}
+          {value === null && <option value="">{t("inspector.mixed")}</option>}
           {options.map((o) => (
             <option key={String(o.value)} value={String(o.value)}>
               {o.label}
@@ -118,18 +119,14 @@ export function AudioSection({
   return (
     <>
       <PropertySection
-        title="Audio"
+        title={t("inspector.audio")}
         keyframe={audio.keyframe(["gain", "pan"])}
         resetDisabled={readOnly || audio.isDefault}
         onReset={audio.reset}
       >
-        {detached && (
-          <p className="inspector__note text-small">
-            The sound of this clip was detached to an audio clip.
-          </p>
-        )}
+        {detached && <p className="inspector__note text-small">{t("inspector.audio.detached")}</p>}
         <PropertyRow
-          label="Volume"
+          label={t("inspector.audio.volume")}
           keyframe={audio.keyframe(["gain"])}
           value={audio.pick((a) => a.gain)}
           min={-60}
@@ -141,7 +138,7 @@ export function AudioSection({
           {...audio.handlers("gain")}
         />
         <PropertyRow
-          label="Pan"
+          label={t("inspector.audio.pan")}
           keyframe={audio.keyframe(["pan"])}
           value={audio.pick((a) => a.pan)}
           min={-1}
@@ -154,7 +151,7 @@ export function AudioSection({
         />
         <Select
           id="inspector-channels"
-          label="Channels"
+          label={t("inspector.audio.channels")}
           value={audio.pick((a) => a.channels)}
           options={CHANNEL_MAPS.map((value) => ({ value, label: CHANNEL_LABELS[value] }))}
           disabled={readOnly}
@@ -163,11 +160,11 @@ export function AudioSection({
         {streams > 1 && (
           <Select
             id="inspector-stream"
-            label="Stream"
+            label={t("inspector.audio.stream")}
             value={audio.pick((a) => a.stream)}
             options={Array.from({ length: streams }, (_, i) => ({
               value: i,
-              label: `Stream ${i + 1}`,
+              label: t("inspector.audio.streamN", { n: i + 1 }),
             }))}
             disabled={readOnly}
             onChange={(value) => audio.setNow("stream", value)}
@@ -175,12 +172,12 @@ export function AudioSection({
         )}
       </PropertySection>
       <PropertySection
-        title="Fades"
+        title={t("inspector.fades")}
         resetDisabled={readOnly || fade.isDefault}
         onReset={fade.reset}
       >
         <PropertyRow
-          label="Fade in"
+          label={t("inspector.fade.in")}
           value={fade.pick((f) => f.in)}
           min={0}
           max={shortest}
@@ -193,14 +190,14 @@ export function AudioSection({
         />
         <Select
           id="inspector-fade-in"
-          label="Shape"
+          label={t("inspector.fade.shape")}
           value={fade.pick((f) => f.inCurve)}
           options={FADE_CURVES.map((value) => ({ value, label: CURVE_LABELS[value] }))}
           disabled={readOnly}
           onChange={(value) => fade.setNow("inCurve", value)}
         />
         <PropertyRow
-          label="Fade out"
+          label={t("inspector.fade.out")}
           value={fade.pick((f) => f.out)}
           min={0}
           max={shortest}
@@ -213,7 +210,7 @@ export function AudioSection({
         />
         <Select
           id="inspector-fade-out"
-          label="Shape"
+          label={t("inspector.fade.shape")}
           value={fade.pick((f) => f.outCurve)}
           options={FADE_CURVES.map((value) => ({ value, label: CURVE_LABELS[value] }))}
           disabled={readOnly}

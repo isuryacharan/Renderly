@@ -20,6 +20,11 @@ export interface ViewState {
   playing: boolean;
   /** Playback loops over the selected clips' span, or the whole sequence when none are selected. */
   loop: boolean;
+  /**
+   * A library item the viewer shows instead of the sequence (source preview, S2.9), and the
+   * sequence's playhead to return to. While it is set, `playhead` is a time in the item.
+   */
+  source: { media: string; resume: number } | null;
 }
 
 export const INITIAL_VIEW: ViewState = {
@@ -32,6 +37,7 @@ export const INITIAL_VIEW: ViewState = {
   peek: null,
   playing: false,
   loop: false,
+  source: null,
 };
 
 export class ViewStore {

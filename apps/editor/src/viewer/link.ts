@@ -6,6 +6,9 @@
 //
 // A playhead the user moves turns into a seek (a click), a scrub (a drag), or a restart (while
 // playing). `peek` shows another time without moving the playhead (the edge frame while trimming).
+//
+// The matte view (S2.7) shows the selected clip's layer as its alpha; it follows the selection.
+// `pickKeyColour` is the eyedropper: the clip's own picture under a point of the frame.
 
 import type { ProjectLuts } from "../colour/luts";
 import {
@@ -14,7 +17,10 @@ import {
   evaluateAudio,
   evaluateSequence,
   flicksPerFrame,
+  frameAt,
   graphHash,
+  sourcePreview,
+  type Project,
   type ProjectStore,
   type SequenceGraph,
   type ViewStore,
@@ -61,6 +67,9 @@ export class EngineLink {
   private startRefresh = 0;
   /** A peek was showing: when it ends, the viewer goes back to the playhead. */
   private peeking = false;
+  /** The matte view is on, and the layer it was last sent for (null: the picture). */
+  private matteOn = false;
+  private matteLayer: number | null = null;
   private readonly cleanup: (() => void)[] = [];
   private closed = false;
   /** Updates sent to the engine, and how long the last one took (for tests). */
@@ -135,6 +144,18 @@ export class EngineLink {
         () => this.sync(),
       ),
     );
+    this.cleanup.push(
+      view.select(
+        (s) => s.selection,
+        () => this.sendMatte(),
+      ),
+    );
+    this.cleanup.push(
+      view.select(
+        (s) => s.source?.media ?? null,
+        () => this.sync(),
+      ),
+    );
     const loop = (now: number) => {
       this.frameId = requestAnimationFrame(loop);
       this.follow();
@@ -169,10 +190,73 @@ export class EngineLink {
     this.preview.setView(view, background);
   }
 
+  /** The matte view: the selected clip's layer as its alpha (grey), or the picture. */
+  setMatteView(on: boolean): void {
+    this.matteOn = on;
+    this.sendMatte();
+  }
+
+  /** The drawing layer of the first selected picture clip, or null. */
+  private selectedLayer(): number | null {
+    const selected = new Set(this.view.get().selection);
+    const index =
+      this.graph?.layers.findIndex(
+        (layer) => layer.kind === "video" && layer.clips.some((c) => selected.has(c.clip)),
+      ) ?? -1;
+    return index < 0 ? null : index;
+  }
+
+  private sendMatte(): void {
+    const layer = this.matteOn ? this.selectedLayer() : null;
+    if (layer === this.matteLayer) return;
+    this.matteLayer = layer;
+    this.preview.setMatte(layer);
+  }
+
+  /**
+   * The eyedropper: the colour of `clip`'s own picture (before its key, grade and mask) at the
+   * point (x, y) of the frame (fractions from its top left), as shown at the playhead.
+   */
+  async pickKeyColour(
+    clip: string,
+    x: number,
+    y: number,
+  ): Promise<{ ok: true; color: string } | { ok: false; reason: string }> {
+    await this.settled();
+    await this.seekChain;
+    const graph = this.graph;
+    const shown =
+      graph && frameAt(graph, this.view.get().playhead).layers.find((l) => l.clip === clip);
+    if (!shown) return { ok: false, reason: "Put the playhead on the clip to pick its colour." };
+    const color = await this.preview.pickSource(shown.layer, x, y);
+    if (!color || color[3] === 0)
+      return { ok: false, reason: "That point is outside the clip's picture." };
+    const hex = (v: number) => v.toString(16).padStart(2, "0");
+    return { ok: true, color: `#${hex(color[0])}${hex(color[1])}${hex(color[2])}` };
+  }
+
   private sequence() {
+    return this.target().sequence;
+  }
+
+  /**
+   * What the viewer shows: the sequence on screen, or (source preview) a sequence made only here
+   * that plays one library item on the sequence's frame grid.
+   */
+  private target(): { project: Project; sequence: Project["sequences"][number] | undefined } {
     const project = this.store.project;
     const id = this.view.get().sequence;
-    return project.sequences.find((s) => s.id === id) ?? project.sequences[0];
+    const sequence = project.sequences.find((s) => s.id === id) ?? project.sequences[0];
+    const source = this.view.get().source;
+    if (source && sequence) {
+      const preview = sourcePreview(project, source.media, sequence.fps);
+      if (preview)
+        return {
+          project: preview.project,
+          sequence: preview.project.sequences.find((s) => s.id === preview.sequence),
+        };
+    }
+    return { project, sequence };
   }
 
   // --- project to engine ---
@@ -213,17 +297,17 @@ export class EngineLink {
   }
 
   private async syncOnce(): Promise<void> {
-    const sequence = this.sequence();
+    const { project, sequence } = this.target();
     if (!sequence) return;
     const fileOf = (media: string) => {
       const state = this.status.get(media);
       return state?.status === "online" && !state.unsupported ? state.file : null;
     };
-    const graph = evaluateSequence(this.store.project, sequence.id, {
+    const graph = evaluateSequence(project, sequence.id, {
       available: (media) => fileOf(media) !== null,
     });
     this.graph = graph;
-    const sound = evaluateAudio(this.store.project, sequence.id, {
+    const sound = evaluateAudio(project, sequence.id, {
       available: (media) => fileOf(media) !== null,
     });
     // Hash the files too: a relinked item is a different file under the same media id.
@@ -265,6 +349,8 @@ export class EngineLink {
     this.lastUpdateMs = performance.now() - started;
     this.updates++;
     this.sentHash = hash;
+    // Layers may have moved: the matte view follows the selected clip.
+    this.sendMatte();
   }
 
   private indexOf(file: File, add: boolean): number {

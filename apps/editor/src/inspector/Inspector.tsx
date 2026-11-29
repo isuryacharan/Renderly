@@ -31,10 +31,12 @@ import {
 } from "@renderly/ui/react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useActions } from "../actions/react";
+import { t } from "../i18n";
 import { AudioSection } from "./AudioSection";
 import { CanvasSection } from "./CanvasSection";
 import { SpeedSection } from "./SpeedSection";
 import { ColourSection } from "./ColourSection";
+import { ChromaKeySection, MaskSection } from "./MaskSection";
 import type { ProjectLuts } from "../colour/luts";
 
 export type Fields = Record<string, unknown> & { keys?: Record<string, Key[]> };
@@ -125,7 +127,9 @@ export function Inspector({
   return (
     <div className="inspector">
       <p className="inspector__subject text-small">
-        {all.size === 1 ? clipName(project, first) : `${all.size} clips`}
+        {all.size === 1
+          ? clipName(project, first)
+          : t("inspector.subject.count", { count: all.size })}
       </p>
       {pictures.length > 0 && (
         <>
@@ -142,6 +146,10 @@ export function Inspector({
       {adjustments.length > 0 && pictures.length === 0 && (
         <AdjustmentLayerSection store={store} clips={adjustments} readOnly={readOnly} />
       )}
+      {/* In the order the picture goes through them: key, colour, mask. */}
+      {pictures.length > 0 && (
+        <ChromaKeySection store={store} clips={pictures} readOnly={readOnly} />
+      )}
       {clips.length > 0 && (
         <ColourSection
           store={store}
@@ -152,6 +160,7 @@ export function Inspector({
           luts={luts}
         />
       )}
+      {pictures.length > 0 && <MaskSection store={store} clips={pictures} readOnly={readOnly} />}
       {timed.length > 0 && <SpeedSection store={store} clips={timed} readOnly={readOnly} />}
       {sounding.length > 0 && (
         <AudioSection store={store} project={project} clips={sounding} readOnly={readOnly} />
@@ -207,12 +216,10 @@ function AdjustmentLayerSection({
     readOnly,
   );
   return (
-    <PropertySection title="Adjustment layer" resetDisabled onReset={() => {}}>
-      <p className="inspector__note text-small">
-        Grades everything below it on the timeline, where it is.
-      </p>
+    <PropertySection title={t("inspector.adjustmentLayer")} resetDisabled onReset={() => {}}>
+      <p className="inspector__note text-small">{t("inspector.adjustmentLayer.note")}</p>
       <PropertyRow
-        label="Amount"
+        label={t("inspector.adjustmentLayer.amount")}
         keyframe={keyframe(["opacity"])}
         value={pick((t) => t.opacity)}
         min={0}
@@ -229,10 +236,10 @@ function AdjustmentLayerSection({
 
 function clipName(project: Project, clip: Clip | undefined): string {
   if (!clip) return "";
-  if (isAdjustment(clip)) return "Adjustment layer";
+  if (isAdjustment(clip)) return t("inspector.adjustmentLayer");
   if (clip.media !== undefined)
-    return project.media.find((m) => m.id === clip.media)?.name ?? "Clip";
-  return project.sequences.find((s) => s.id === clip.sequence)?.name ?? "Clip";
+    return project.media.find((m) => m.id === clip.media)?.name ?? t("inspector.clip");
+  return project.sequences.find((s) => s.id === clip.sequence)?.name ?? t("inspector.clip");
 }
 
 /**
@@ -329,7 +336,7 @@ export function useComponentEditor<T extends Fields>(
       onToggle: () => {
         if (readOnly) return;
         if (inside.length === 0) {
-          toast("Put the playhead on the clip to add a keyframe.");
+          toast(t("inspector.keyframe.outside"));
           return;
         }
         if (view.get().playing) actions.run("playback.pause");
@@ -396,13 +403,13 @@ function TransformSection({
 
   return (
     <PropertySection
-      title="Transform"
+      title={t("inspector.transform")}
       keyframe={keyframe(ANIMATABLE)}
       resetDisabled={readOnly || isDefault}
       onReset={reset}
     >
       <PropertyRow
-        label="Position X"
+        label={t("inspector.positionX")}
         keyframe={keyframe(["position"])}
         value={pick((t) => t.position[0])}
         min={-2}
@@ -414,7 +421,7 @@ function TransformSection({
         {...handlers("position", 0)}
       />
       <PropertyRow
-        label="Position Y"
+        label={t("inspector.positionY")}
         keyframe={keyframe(["position"])}
         value={pick((t) => t.position[1])}
         min={-2}
@@ -427,7 +434,7 @@ function TransformSection({
       />
       {uniform ? (
         <PropertyRow
-          label="Scale"
+          label={t("inspector.scale")}
           keyframe={keyframe(["scale"])}
           value={scaleX !== null && scaleX === scaleY ? scaleX : null}
           min={0.01}
@@ -442,7 +449,7 @@ function TransformSection({
       ) : (
         <>
           <PropertyRow
-            label="Scale X"
+            label={t("inspector.scaleX")}
             keyframe={keyframe(["scale"])}
             value={scaleX}
             min={0.01}
@@ -455,7 +462,7 @@ function TransformSection({
             {...handlers("scale", 0)}
           />
           <PropertyRow
-            label="Scale Y"
+            label={t("inspector.scaleY")}
             keyframe={keyframe(["scale"])}
             value={scaleY}
             min={0.01}
@@ -470,7 +477,7 @@ function TransformSection({
         </>
       )}
       <PropertyRow
-        label="Rotation"
+        label={t("inspector.rotation")}
         keyframe={keyframe(["rotation"])}
         value={pick((t) => t.rotation)}
         min={-360}
@@ -482,7 +489,7 @@ function TransformSection({
         {...handlers("rotation")}
       />
       <PropertyRow
-        label="Anchor X"
+        label={t("inspector.anchorX")}
         keyframe={keyframe(["anchor"])}
         value={pick((t) => t.anchor[0])}
         min={-1}
@@ -495,7 +502,7 @@ function TransformSection({
         {...handlers("anchor", 0)}
       />
       <PropertyRow
-        label="Anchor Y"
+        label={t("inspector.anchorY")}
         keyframe={keyframe(["anchor"])}
         value={pick((t) => t.anchor[1])}
         min={-1}
@@ -508,7 +515,7 @@ function TransformSection({
         {...handlers("anchor", 1)}
       />
       <PropertyRow
-        label="Opacity"
+        label={t("inspector.opacity")}
         keyframe={keyframe(["opacity"])}
         value={pick((t) => t.opacity)}
         min={0}
@@ -519,13 +526,13 @@ function TransformSection({
         defaultValue={1}
         {...handlers("opacity")}
       />
-      <PropertyChoice label="Fit">
-        <div className="r-segmented r-segmented--sm" role="group" aria-label="Fit">
+      <PropertyChoice label={t("inspector.fit")}>
+        <div className="r-segmented r-segmented--sm" role="group" aria-label={t("inspector.fit")}>
           {(
             [
-              ["fit", "Fit"],
-              ["fill", "Fill"],
-              ["stretch", "Stretch"],
+              ["fit", t("inspector.fit.fit")],
+              ["fill", t("inspector.fit.fill")],
+              ["stretch", t("inspector.fit.stretch")],
             ] as const
           ).map(([value, label]) => (
             <button
@@ -540,17 +547,17 @@ function TransformSection({
           ))}
         </div>
       </PropertyChoice>
-      <div className="inspector__toggles" role="group" aria-label="Scale and mirroring">
+      <div className="inspector__toggles" role="group" aria-label={t("inspector.scaleAndMirror")}>
         <IconButton
           icon={uniform ? "linked" : "unlinked"}
-          label={uniform ? "Scale X and Y separately" : "Scale X and Y together"}
+          label={uniform ? t("inspector.scale.separate") : t("inspector.scale.together")}
           size="sm"
           aria-pressed={uniform}
           disabled={readOnly}
           onClick={() => {
             if (uniform) return setNow("uniform", false);
             // Linking makes Y follow X, so each clip keeps one scale: one undo step for both.
-            const linked = store.transaction("Link scale", () =>
+            const linked = store.transaction(t("inspector.scale.linkStep"), () =>
               [
                 store.dispatch({
                   type: "component.setMany",
@@ -562,17 +569,17 @@ function TransformSection({
                     clips: ids,
                     component: "transform",
                     field: "scale",
-                    values: all.map((t) => [t.scale[0], t.scale[0]]),
+                    values: all.map((s) => [s.scale[0], s.scale[0]]),
                   },
                 }),
               ].every((result) => result.ok),
             );
-            if (!linked) toast("The scale could not be linked.", { kind: "danger" });
+            if (!linked) toast(t("inspector.scale.linkFailed"), { kind: "danger" });
           }}
         />
         <IconButton
           icon="flip-x"
-          label="Mirror left to right"
+          label={t("inspector.mirrorX")}
           size="sm"
           aria-pressed={flipX === true}
           disabled={readOnly}
@@ -580,7 +587,7 @@ function TransformSection({
         />
         <IconButton
           icon="flip-y"
-          label="Mirror top to bottom"
+          label={t("inspector.mirrorY")}
           size="sm"
           aria-pressed={flipY === true}
           disabled={readOnly}
@@ -593,21 +600,21 @@ function TransformSection({
 
 /** Names of the blend modes as the menu shows them. */
 const BLEND_LABELS: Record<BlendMode, string> = {
-  normal: "Normal",
-  multiply: "Multiply",
-  screen: "Screen",
-  overlay: "Overlay",
-  softLight: "Soft light",
-  add: "Add",
-  darken: "Darken",
-  lighten: "Lighten",
-  difference: "Difference",
-  colorDodge: "Colour dodge",
-  colorBurn: "Colour burn",
-  hue: "Hue",
-  saturation: "Saturation",
-  color: "Colour",
-  luminosity: "Luminosity",
+  normal: t("inspector.blend.normal"),
+  multiply: t("inspector.blend.multiply"),
+  screen: t("inspector.blend.screen"),
+  overlay: t("inspector.blend.overlay"),
+  softLight: t("inspector.blend.softLight"),
+  add: t("inspector.blend.add"),
+  darken: t("inspector.blend.darken"),
+  lighten: t("inspector.blend.lighten"),
+  difference: t("inspector.blend.difference"),
+  colorDodge: t("inspector.blend.colorDodge"),
+  colorBurn: t("inspector.blend.colorBurn"),
+  hue: t("inspector.blend.hue"),
+  saturation: t("inspector.blend.saturation"),
+  color: t("inspector.blend.color"),
+  luminosity: t("inspector.blend.luminosity"),
 };
 
 function BlendSection({
@@ -628,8 +635,12 @@ function BlendSection({
   );
   const mode = pick((b) => b.mode);
   return (
-    <PropertySection title="Blending" resetDisabled={readOnly || isDefault} onReset={reset}>
-      <PropertyChoice label="Mode" id="inspector-blend">
+    <PropertySection
+      title={t("inspector.blending")}
+      resetDisabled={readOnly || isDefault}
+      onReset={reset}
+    >
+      <PropertyChoice label={t("inspector.blend.mode")} id="inspector-blend">
         <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
           <select
             id="inspector-blend"
@@ -637,7 +648,7 @@ function BlendSection({
             disabled={readOnly}
             onChange={(event) => setNow("mode", event.target.value)}
           >
-            {mode === null && <option value="">Mixed</option>}
+            {mode === null && <option value="">{t("inspector.mixed")}</option>}
             {BLEND_MODES.map((m) => (
               <option key={m} value={m}>
                 {BLEND_LABELS[m]}
@@ -668,14 +679,14 @@ function CropSection({
     readOnly,
   );
   const labels: Record<CropEdge, string> = {
-    left: "Left",
-    top: "Top",
-    right: "Right",
-    bottom: "Bottom",
+    left: t("inspector.crop.left"),
+    top: t("inspector.crop.top"),
+    right: t("inspector.crop.right"),
+    bottom: t("inspector.crop.bottom"),
   };
   return (
     <PropertySection
-      title="Crop"
+      title={t("inspector.crop")}
       keyframe={keyframe(CROP_EDGES)}
       resetDisabled={readOnly || isDefault}
       onReset={reset}
@@ -723,7 +734,7 @@ function ProjectProperties({
     <div className="inspector">
       <div className="r-form">
         <label className="r-label" htmlFor="project-name">
-          Name
+          {t("inspector.project.name")}
         </label>
         <div className={`r-field${readOnly ? " r-field--disabled" : ""}`}>
           <input

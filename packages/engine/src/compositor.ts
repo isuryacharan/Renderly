@@ -16,6 +16,10 @@
 // Colour (S2.6): a layer's grade (its LUT and `adjust` values, grade-shader.ts) is applied as the
 // layer is sampled, before its opacity and blend. An adjustment layer is a pass of its own that
 // grades the composite so far into the second target, mixed in by its opacity, and the two swap.
+//
+// Keys and masks (S2.7, matte-shader.ts) are applied as the layer is sampled too, in the slot
+// order source → chroma key → grade → mask → opacity → blend. The matte view draws one layer's
+// alpha (after its key and mask, before its opacity) as grey on black, and nothing else.
 
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
@@ -31,6 +35,8 @@ import {
 import { makeTarget, Pass } from "./gpu";
 import { GRADE_GLSL, GradeTextures, gradeUniforms, type LutData } from "./grade-shader";
 import type { Size } from "./layout";
+import { MATTE_GLSL, applyMatte, matteUniforms } from "./matte-shader";
+import { layerCoordinate } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { LruKeys } from "./scrub";
 import type { Transform } from "./timeline";
@@ -55,10 +61,14 @@ uniform vec2 uFlip;      // 1 or -1 per axis
 uniform float uOpacity;
 uniform vec2 uBox;       // share of the layer the picture covers, per axis (about the centre)
 uniform vec4 uCrop;      // left, top, right, bottom, as a fraction of the picture
+uniform int uMatte;      // 1: the layer's alpha as grey (the matte view)
 in vec2 vUv;
 out vec4 fragColor;
 
-/** The layer's colour (premultiplied, graded, times the opacity) at this pixel; false outside it. */
+/**
+ * The layer's colour (premultiplied: keyed, graded, masked, times the opacity) at this pixel;
+ * false outside it.
+ */
 bool layerAt(out vec4 color) {
   vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
   vec2 q = (d - 0.5 - uOffset) * uSize;               // pixels from the anchor's place
@@ -70,14 +80,21 @@ bool layerAt(out vec4 color) {
   vec2 lo = 0.5 - 0.5 * uBox + uCrop.xy * uBox;
   vec2 hi = 0.5 + 0.5 * uBox - uCrop.zw * uBox;
   if (any(lessThan(p, lo)) || any(greaterThan(p, hi))) return false;
-  color = sharpenedAt(tLayer, vec2(p.x, 1.0 - p.y));
+  vec2 uv = vec2(p.x, 1.0 - p.y);
+  color = sharpenedAt(tLayer, uv);
+  if (uKeyOn == 1) color = keyed(tLayer, uv, color);
+  vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
   if (uGradeOn == 1 && color.a > 0.0) {
-    vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
     float aspect = (uBox.x * uSize.x) / (uBox.y * uSize.y);
     // Grain is seeded by the output pixel: an exact integer on every GPU (a position in the
     // layer, turned or scaled, can round onto its neighbour and get other noise).
     vec3 graded = gradeColor(color.rgb / color.a, picture, aspect, ivec2(gl_FragCoord.xy));
     color = vec4(graded * color.a, color.a);
+  }
+  if (uMaskOn == 1) color *= maskAt(picture, uBox * uSize);
+  if (uMatte == 1) {
+    color = vec4(vec3(color.a), 1.0);
+    return true;
   }
   color *= uOpacity;
   return true;
@@ -86,6 +103,7 @@ bool layerAt(out vec4 color) {
 /** A normal layer: drawn with the GPU's premultiplied blending. */
 const NORMAL = /* glsl */ `
 ${GRADE_GLSL}
+${MATTE_GLSL}
 ${MAPPING}
 void main() {
   vec4 color;
@@ -98,6 +116,7 @@ const BLENDED = /* glsl */ `
 uniform sampler2D tBackdrop;
 uniform int uMode;
 ${GRADE_GLSL}
+${MATTE_GLSL}
 ${MAPPING}
 ${BLEND_GLSL}
 void main() {
@@ -164,6 +183,16 @@ void main() {
   fragColor = texture(tImage, vUv);
 }`;
 
+/** One sample of a layer's picture, as straight colour (the eyedropper). */
+const PICK = /* glsl */ `
+uniform sampler2D tImage;
+uniform vec2 uAt;
+out vec4 fragColor;
+void main() {
+  vec4 c = texture(tImage, uAt);
+  fragColor = c.a > 0.0 ? vec4(clamp(c.rgb / c.a, 0.0, 1.0), c.a) : vec4(0.0);
+}`;
+
 /** An adjustment layer: everything drawn so far, graded, mixed in by the layer's opacity. */
 const ADJUST = /* glsl */ `
 uniform sampler2D tBackdrop;
@@ -196,6 +225,8 @@ export interface LayerDraw {
 function mappingUniforms(): Record<string, THREE.IUniform> {
   return {
     ...gradeUniforms(),
+    ...matteUniforms(),
+    uMatte: { value: 0 },
     tLayer: { value: null },
     uSize: { value: new THREE.Vector2(2, 2) },
     uOffset: { value: new THREE.Vector2() },
@@ -238,6 +269,12 @@ export class Compositor {
     uWeights: { value: new Array<number>(49).fill(0) },
   });
   private readonly copy = new Pass(COPY, { tImage: { value: null } });
+  private readonly pick = new Pass(PICK, {
+    tImage: { value: null },
+    uAt: { value: new THREE.Vector2() },
+  });
+  /** The layer whose matte is shown instead of the picture (null: the picture). */
+  private matte: number | null = null;
   private readonly adjust = new Pass(ADJUST, {
     ...gradeUniforms(),
     tBackdrop: { value: null },
@@ -281,6 +318,11 @@ export class Compositor {
     this.grades.setLut(id, lut);
   }
 
+  /** Shows `layer`'s matte (its alpha as grey) instead of the picture; null shows the picture. */
+  setMatte(layer: number | null): void {
+    this.matte = layer;
+  }
+
   /** What fills the frame behind the layers. */
   setBackground(background: BackgroundSettings): void {
     this.background = { ...background };
@@ -318,6 +360,10 @@ export class Compositor {
     if (!this.output) return;
     const r = this.renderer;
     r.setRenderTarget(this.output);
+    if (this.matte !== null) {
+      this.drawMatte(draws.find((d) => d.layer === this.matte && !d.adjustment));
+      return;
+    }
     const [red, green, blue] = hexColor(this.background.color);
     r.setClearColor(new THREE.Color(red, green, blue), 1);
     r.clear(true, false, false);
@@ -336,6 +382,7 @@ export class Compositor {
       const pass = spare ? this.blended : this.normal;
       this.setMapping(pass.uniforms, target, draw);
       this.grades.apply(pass.uniforms, t.grade, t.lut, t.lutIntensity, draw.seed ?? 0);
+      (pass.uniforms["uMatte"] as THREE.IUniform).value = 0;
       if (spare) {
         (pass.uniforms["tBackdrop"] as THREE.IUniform).value = this.output.texture;
         (pass.uniforms["uMode"] as THREE.IUniform).value = mode;
@@ -345,6 +392,53 @@ export class Compositor {
       } else {
         pass.run(r, this.output);
       }
+    }
+  }
+
+  /** The matte view: `draw`'s alpha as grey on black (black when the layer is not drawn). */
+  private drawMatte(draw: LayerDraw | undefined): void {
+    const r = this.renderer;
+    r.setClearColor(new THREE.Color(0, 0, 0), 1);
+    r.clear(true, false, false);
+    const target = draw && this.layers.get(draw.layer);
+    if (!draw || !target || !this.output) return;
+    const u = this.normal.uniforms;
+    this.setMapping(u, target, draw);
+    // The grade does not change alpha: it is left out.
+    (u["uGradeOn"] as THREE.IUniform).value = 0;
+    (u["uMatte"] as THREE.IUniform).value = 1;
+    this.normal.run(r, this.output);
+    (u["uMatte"] as THREE.IUniform).value = 0;
+  }
+
+  /**
+   * The eyedropper: the colour of `layer`'s own picture (before its key, grade and mask) under
+   * the point (x, y) of the frame (0..1 from the top left) where `transform` draws it. 8-bit
+   * straight RGBA, or null where the layer's picture is not.
+   */
+  pickSource(
+    layer: number,
+    transform: Transform,
+    x: number,
+    y: number,
+  ): [number, number, number, number] | null {
+    const target = this.layers.get(layer);
+    if (!target) return null;
+    const { width, height } = this.size;
+    const box = this.boxes.get(layer) ?? [1, 1];
+    // As the output pixel whose centre is at the point.
+    const uv = layerCoordinate(transform, width, height, x * width - 0.5, y * height - 0.5, box);
+    if (!uv) return null;
+    const out = makeTarget(1, 1, true);
+    try {
+      (this.pick.uniforms["tImage"] as THREE.IUniform).value = target.texture;
+      (this.pick.uniforms["uAt"]?.value as THREE.Vector2).set(uv[0], 1 - uv[1]);
+      this.pick.run(this.renderer, out);
+      const pixel = new Uint8Array(4);
+      this.renderer.readRenderTargetPixels(out, 0, 0, 1, 1, pixel);
+      return [pixel[0] ?? 0, pixel[1] ?? 0, pixel[2] ?? 0, pixel[3] ?? 0];
+    } finally {
+      out.dispose();
     }
   }
 
@@ -382,6 +476,7 @@ export class Compositor {
     (u["uOpacity"] as THREE.IUniform).value = t.opacity;
     (u["uBox"]?.value as THREE.Vector2).set(box[0], box[1]);
     (u["uCrop"]?.value as THREE.Vector4).set(t.cropLeft, t.cropTop, t.cropRight, t.cropBottom);
+    applyMatte(u, t.key, t.mask);
   }
 
   /** The second composite target; null (draw as normal) past the memory ceiling. */
@@ -476,7 +571,15 @@ export class Compositor {
     this.budget.release(`${this.name}composite`);
     this.releaseSpare();
     this.releaseBlur();
-    for (const pass of [this.normal, this.blended, this.blurFill, this.blur, this.copy])
+    for (const pass of [
+      this.normal,
+      this.blended,
+      this.blurFill,
+      this.blur,
+      this.copy,
+      this.pick,
+      this.adjust,
+    ])
       pass.dispose();
   }
 }

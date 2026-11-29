@@ -17,13 +17,21 @@ import {
   subdir,
 } from "@renderly/storage";
 import {
+  ALL_FORMATS,
+  AudioBufferSink,
   AudioBufferSource,
+  BlobSource,
   BufferTarget,
   CanvasSource,
+  EncodedPacketSink,
+  Input,
   Output,
   QUALITY_LOW,
+  VideoSampleSink,
   WebMOutputFormat,
 } from "mediabunny";
+/** Corner colours of the beeps clip's frames, in turn (test media only, not interface colours). */ const CORNER_COLOURS =
+  ["#ff0000", "#00ff00", "#0000ff", "#ffffff", "#000000"];
 
 let session: ProjectSession | null = null;
 const prober = createProber();
@@ -83,6 +91,14 @@ const mediaLab = {
       ctx.fillStyle = "white";
       ctx.font = "24px sans-serif";
       ctx.fillText(`${label} ${i}`, 16, 96);
+      if (beeps) {
+        // The export checks tell frames apart by the corner (`inspect`'s patch 4-8 px in). The
+        // hue moves only 7° a frame, less than a software codec's colour shift (CI has no
+        // hardware video), so the corner cycles through five far-apart colours: any frame differs
+        // from the two on either side of it by 255 in some channel.
+        ctx.fillStyle = CORNER_COLOURS[i % CORNER_COLOURS.length] ?? "black";
+        ctx.fillRect(0, 0, 32, 32);
+      }
       await video.add(i / fps, 1 / fps);
     }
     const rate = 48_000;
@@ -283,6 +299,122 @@ const mediaLab = {
     const item = s.store.project.media.find((m) => m.id === mediaId);
     if (!item) throw new Error("No such media");
     return relinkMedia(s.store.project.id, item, await outsideFile(path));
+  },
+
+  /** Whether outside/<path> exists (an export cancelled must leave none). */
+  async exists(path: string): Promise<boolean> {
+    try {
+      await outsideFile(path);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  /** The bytes of outside/<path> as base64 (small exported files, for ffprobe in the runner). */
+  async base64(path: string): Promise<string> {
+    const bytes = new Uint8Array(await (await (await outsideFile(path)).getFile()).arrayBuffer());
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 0x8000)
+      text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(text);
+  },
+
+  /**
+   * S2.8: decodes an exported file in outside/<path>. Returns its tracks' frame count and
+   * durations, each frame's colour at the top-left corner and a 16×9 thumbnail (to compare two
+   * exports), and where the sound's beeps start (the first sample above 0.1 after 0.1 s of quiet).
+   */
+  async inspectExport(path: string) {
+    const file = await (await outsideFile(path)).getFile();
+    const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+    const format = (await input.getFormat()).name;
+    const video = await input.getPrimaryVideoTrack();
+    const audio = await input.getPrimaryAudioTrack();
+    const result = {
+      format,
+      bytes: file.size,
+      video: null as null | {
+        codec: string | null;
+        width: number;
+        height: number;
+        frames: number;
+        packets: number;
+        first: number;
+        duration: number;
+        corners: number[][];
+        thumbs: number[][];
+      },
+      audio: null as null | {
+        codec: string | null;
+        sampleRate: number;
+        channels: number;
+        duration: number;
+        beeps: number[];
+      },
+    };
+    if (video) {
+      let packets = 0;
+      for await (const packet of new EncodedPacketSink(video).packets()) {
+        void packet;
+        packets++;
+      }
+      const corners: number[][] = [];
+      const thumbs: number[][] = [];
+      const canvas = new OffscreenCanvas(16, 9);
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) throw new Error("No 2D context");
+      const corner = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+      if (!corner) throw new Error("No 2D context");
+      for await (const sample of new VideoSampleSink(video).samples()) {
+        // The corner: the patch 4 to 8 px in on a 320-wide picture (the test clips' size), at any
+        // size, averaged to one pixel.
+        const frame = sample.toVideoFrame();
+        const at = (frame.displayWidth * 4) / 320;
+        corner.drawImage(frame, at, at, at, at, 0, 0, 1, 1);
+        frame.close();
+        corners.push([...corner.getImageData(0, 0, 1, 1).data.subarray(0, 3)]);
+        sample.draw(ctx, 0, 0, 16, 9);
+        const data = ctx.getImageData(0, 0, 16, 9).data;
+        thumbs.push([...data].filter((_, i) => i % 4 !== 3));
+        sample.close();
+      }
+      result.video = {
+        codec: video.codec,
+        width: video.displayWidth,
+        height: video.displayHeight,
+        frames: corners.length,
+        packets,
+        first: await video.getFirstTimestamp(),
+        duration: await video.computeDuration(),
+        corners,
+        thumbs,
+      };
+    }
+    if (audio) {
+      const beeps: number[] = [];
+      let quiet = Infinity;
+      let rate = audio.sampleRate;
+      for await (const { buffer, timestamp } of new AudioBufferSink(audio).buffers()) {
+        rate = buffer.sampleRate;
+        const left = buffer.getChannelData(0);
+        for (let i = 0; i < left.length; i++) {
+          if (Math.abs(left[i] ?? 0) > 0.1) {
+            if (quiet >= rate / 10) beeps.push(timestamp + i / rate);
+            quiet = 0;
+          } else quiet++;
+        }
+      }
+      result.audio = {
+        codec: audio.codec,
+        sampleRate: rate,
+        channels: audio.numberOfChannels,
+        duration: await audio.computeDuration(),
+        beeps,
+      };
+    }
+    input.dispose();
+    return result;
   },
 
   dispatch(command: Command) {

@@ -12,7 +12,10 @@ import {
   type Clip,
   type Key,
   type Track,
+  markedRange,
 } from "@renderly/core";
+import { EDITING_ACTIONS } from "./editing-actions";
+import { LAYOUT_ACTIONS } from "./layout-actions";
 import type { Action, ActionContext } from "./registry";
 
 const writable = (ctx: ActionContext) => !ctx.readOnly;
@@ -137,6 +140,69 @@ export const EDITOR_ACTIONS: Action[] = [
     group: "Project",
     icon: "home",
     run: (ctx) => ctx.navigateHome(),
+  },
+  {
+    id: "export.open",
+    label: "Export…",
+    group: "Project",
+    icon: "export",
+    keys: ["Mod+E"],
+    enabled: (ctx) => (ctx.exports ?? null) !== null && hasClips(ctx),
+    run: (ctx) => {
+      // The timeline's in and out marks (S2.9), when set, are the range offered first.
+      const sequence = sequenceOf(ctx);
+      const marked = sequence?.range?.in !== undefined || sequence?.range?.out !== undefined;
+      ctx.exports?.open(sequence && marked ? { range: markedRange(sequence) } : undefined);
+    },
+  },
+  {
+    id: "export.frame",
+    label: "Export the frame at the playhead as an image…",
+    group: "Project",
+    icon: "image",
+    keys: ["Mod+Shift+E"],
+    enabled: (ctx) => (ctx.exports ?? null) !== null && hasClips(ctx),
+    run: (ctx) => ctx.exports?.exportFrame(),
+  },
+  {
+    id: "jobs.show",
+    label: "Jobs",
+    group: "Project",
+    icon: "jobs",
+    enabled: (ctx) => (ctx.exports ?? null) !== null,
+    run: (ctx) => ctx.exports?.toggleJobs(),
+  },
+  {
+    id: "jobs.pause",
+    needsArgs: true,
+    label: "Pause",
+    group: "Project",
+    icon: "pause",
+    run: (ctx, args) => ctx.exports?.jobs.pause(jobArg(args)),
+  },
+  {
+    id: "jobs.resume",
+    needsArgs: true,
+    label: "Resume",
+    group: "Project",
+    icon: "play",
+    run: (ctx, args) => ctx.exports?.jobs.resume(jobArg(args)),
+  },
+  {
+    id: "jobs.cancel",
+    needsArgs: true,
+    label: "Cancel",
+    group: "Project",
+    icon: "close",
+    run: (ctx, args) => ctx.exports?.jobs.cancel(jobArg(args)),
+  },
+  {
+    id: "jobs.clearFinished",
+    label: "Clear finished",
+    group: "Project",
+    icon: "delete",
+    enabled: (ctx) => (ctx.exports?.jobs.list().length ?? 0) > (ctx.exports?.jobs.active ?? 0),
+    run: (ctx) => ctx.exports?.jobs.clearFinished(),
   },
   {
     id: "help.shortcuts",
@@ -339,6 +405,31 @@ export const EDITOR_ACTIONS: Action[] = [
     pressed: (ctx) => ctx.viewer?.thirds ?? false,
     run: (ctx) => ctx.viewer?.setOverlay({ thirds: !ctx.viewer.thirds }),
   },
+  {
+    id: "viewer.matte",
+    label: "Show the selected clip's matte",
+    group: "Viewer",
+    icon: "matte",
+    // Shift+M edits a marker (M adds one); decided while the owner was away (2026-11-29).
+    keys: ["Alt+M"],
+    enabled: (ctx) => ctx.viewer !== null && ctx.link !== null,
+    pressed: (ctx) => ctx.viewer?.matte ?? false,
+    run: (ctx) => ctx.viewer?.setMatte(!ctx.viewer.matte),
+  },
+  {
+    id: "viewer.pickKeyColour",
+    label: "Pick the key colour from the viewer",
+    group: "Viewer",
+    icon: "eyedropper",
+    // One picture clip: the eyedropper samples its own picture.
+    enabled: (ctx) =>
+      writable(ctx) &&
+      ctx.viewer !== null &&
+      ctx.link !== null &&
+      pictureSelection(ctx).length === 1,
+    pressed: (ctx) => ctx.viewer?.picking ?? false,
+    run: (ctx) => ctx.viewer?.setPicking(!ctx.viewer.picking),
+  },
 
   // --- timeline ---
   {
@@ -526,11 +617,11 @@ export const EDITOR_ACTIONS: Action[] = [
   },
   {
     id: "timeline.delete",
-    label: "Delete the selected clips",
+    label: "Delete the selected clips or markers",
     group: "Timeline",
     icon: "delete",
     keys: ["Delete", "Backspace"],
-    enabled: editSelection,
+    enabled: (ctx) => writable(ctx) && (ctx.timeline?.canDeleteSelection ?? false),
     run: (ctx) => ctx.timeline?.deleteSelected(false),
   },
   {
@@ -718,6 +809,18 @@ export const EDITOR_ACTIONS: Action[] = [
     },
   },
   {
+    id: "timeline.deleteTrack",
+    needsArgs: true,
+    label: "Delete track and its clips",
+    group: "Timeline",
+    icon: "delete",
+    enabled: writable,
+    run: (ctx, args) => {
+      const track = args?.["track"];
+      if (typeof track === "string") ctx.timeline?.removeTrack(track);
+    },
+  },
+  {
     id: "timeline.addAudioTrack",
     label: "Add an audio track",
     group: "Timeline",
@@ -806,7 +909,15 @@ export const EDITOR_ACTIONS: Action[] = [
       if (media) ctx.bin?.remove(media);
     },
   },
+
+  ...EDITING_ACTIONS,
+  ...LAYOUT_ACTIONS,
 ];
+
+/** The job a jobs action is for (its id, given by the jobs list). */
+function jobArg(args?: Record<string, unknown>): number {
+  return Number(args?.["job"] ?? -1);
+}
 
 /** The media item an action is for: given, or the focused bin item. */
 function mediaArg(ctx: ActionContext, args?: Record<string, unknown>): string | null {

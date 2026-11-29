@@ -10,7 +10,13 @@
 // speed other than 1, constant or curved, carry their timing (timemap.ts), and their source time
 // is read through it; freeze frames (speed 0) show `in` throughout.
 
-import { ADJUST_FIELDS, ADJUST_POSITIVE, type AdjustField, type BlendMode } from "./components";
+import {
+  ADJUST_FIELDS,
+  ADJUST_POSITIVE,
+  type AdjustField,
+  type BlendMode,
+  type MaskShape,
+} from "./components";
 import { valueAt, type Key } from "./keyframes";
 import { clipTiming, sequenceDuration, sourceSpan } from "./timeline";
 import { sourceOffset, type ClipTiming } from "./timemap";
@@ -25,7 +31,7 @@ export type Fit = "fit" | "fill" | "stretch";
  * the frame from its centre, x right and y down; scale per axis, 1 fits; rotation in degrees
  * clockwise about the anchor; the anchor as a fraction of the layer from its centre; mirroring;
  * opacity; how it fits the frame), then the crop component (each edge as a fraction of the fitted
- * picture) and the blend component's mode.
+ * picture) and the blend component's mode; the chroma key and the mask (S2.7), when on.
  */
 export interface LayerTransform {
   x: number;
@@ -49,6 +55,36 @@ export interface LayerTransform {
   /** The project LUT the clip uses ("" for none), and how much of it. */
   lut: string;
   lutIntensity: number;
+  /** The `chromaKey` component when it is on: applied to the source picture, before the grade. */
+  key: KeyValues | null;
+  /** The `mask` component when it has a shape: applied after the grade, before the blend. */
+  mask: MaskValues | null;
+}
+
+/** A chroma key (the `chromaKey` component's fields; components.ts says what each does). */
+export interface KeyValues {
+  color: string;
+  tolerance: number;
+  softness: number;
+  spill: number;
+  smoothing: number;
+}
+
+/**
+ * A mask (the `mask` component's fields): its centre `x`, `y` as a fraction of the fitted picture
+ * from its centre; `width`, `height` a fraction of the picture; the rest as in components.ts.
+ */
+export interface MaskValues {
+  shape: Exclude<MaskShape, "none">;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  feather: number;
+  expand: number;
+  radius: number;
+  invert: boolean;
 }
 
 export type GradeValues = Record<AdjustField, number>;
@@ -77,6 +113,8 @@ export const IDENTITY_TRANSFORM: LayerTransform = {
   grade: NO_GRADE_VALUES,
   lut: "",
   lutIntensity: 1,
+  key: null,
+  mask: null,
 };
 
 /** Animated fields: keyframes per field, in clip time (the crop's edges as cropLeft and so on). */
@@ -92,7 +130,17 @@ export type TransformKeys = Partial<
     | "cropLeft"
     | "cropTop"
     | "cropRight"
-    | "cropBottom",
+    | "cropBottom"
+    | "keyTolerance"
+    | "keySoftness"
+    | "keySpill"
+    | "keySmoothing"
+    | "maskPosition"
+    | "maskSize"
+    | "maskRotation"
+    | "maskFeather"
+    | "maskExpand"
+    | "maskRadius",
     Key[]
   >
 >;
@@ -147,10 +195,34 @@ export function transformAt(
     grade = { ...grade, [field]: Math.min(1, Math.max(low, value)) };
   }
   const lutIntensity = at("lutIntensity");
-  const edge = (field: keyof TransformKeys, fallback: number) => {
+  const edge = (field: keyof TransformKeys, fallback: number, low = 0, high = 1) => {
     const value = at(field);
-    return typeof value === "number" ? Math.min(1, Math.max(0, value)) : fallback;
+    return typeof value === "number" ? Math.min(high, Math.max(low, value)) : fallback;
   };
+  const key = transform.key && {
+    ...transform.key,
+    tolerance: edge("keyTolerance", transform.key.tolerance),
+    softness: edge("keySoftness", transform.key.softness),
+    spill: edge("keySpill", transform.key.spill),
+    smoothing: edge("keySmoothing", transform.key.smoothing),
+  };
+  let mask = transform.mask;
+  if (mask) {
+    const at2 = pair(at("maskPosition"), [mask.x, mask.y]);
+    const size = pair(at("maskSize"), [mask.width, mask.height]);
+    const turn = at("maskRotation");
+    mask = {
+      ...mask,
+      x: at2[0] ?? mask.x,
+      y: at2[1] ?? mask.y,
+      width: Math.max(0, size[0] ?? mask.width),
+      height: Math.max(0, size[1] ?? mask.height),
+      rotation: typeof turn === "number" ? turn : mask.rotation,
+      feather: edge("maskFeather", mask.feather),
+      expand: edge("maskExpand", mask.expand, -1, 1),
+      radius: edge("maskRadius", mask.radius),
+    };
+  }
   return {
     ...transform,
     x: position[0] ?? transform.x,
@@ -170,6 +242,8 @@ export function transformAt(
       typeof lutIntensity === "number"
         ? Math.min(1, Math.max(0, lutIntensity))
         : transform.lutIntensity,
+    key,
+    mask,
   };
 }
 
@@ -224,6 +298,21 @@ interface CropComponent {
   bottom?: number;
 }
 
+interface KeyComponent extends Partial<KeyValues> {
+  enabled?: boolean;
+}
+
+interface MaskComponent {
+  shape?: MaskShape;
+  position?: [number, number];
+  size?: [number, number];
+  rotation?: number;
+  feather?: number;
+  expand?: number;
+  radius?: number;
+  invert?: boolean;
+}
+
 function componentOf<T>(clip: Clip, type: string): T | undefined {
   return (clip.components as { type: string }[]).find((x) => x.type === type) as T | undefined;
 }
@@ -234,6 +323,8 @@ function transformOf(clip: Clip): LayerTransform {
   const blend = componentOf<{ mode?: BlendMode }>(clip, "blend")?.mode ?? "normal";
   const adjust = componentOf<Partial<GradeValues>>(clip, "adjust");
   const lut = componentOf<{ lut?: string; intensity?: number }>(clip, "lut");
+  const key = componentOf<KeyComponent>(clip, "chromaKey");
+  const mask = componentOf<MaskComponent>(clip, "mask");
   return {
     x: c?.position?.[0] ?? 0,
     y: c?.position?.[1] ?? 0,
@@ -254,6 +345,30 @@ function transformOf(clip: Clip): LayerTransform {
     grade: Object.fromEntries(ADJUST_FIELDS.map((f) => [f, adjust?.[f] ?? 0])) as GradeValues,
     lut: lut?.lut ?? "",
     lutIntensity: lut?.intensity ?? 1,
+    key: key?.enabled
+      ? {
+          color: key.color ?? "#00b140",
+          tolerance: key.tolerance ?? 0.25,
+          softness: key.softness ?? 0.1,
+          spill: key.spill ?? 0.5,
+          smoothing: key.smoothing ?? 0,
+        }
+      : null,
+    mask:
+      mask?.shape && mask.shape !== "none"
+        ? {
+            shape: mask.shape,
+            x: mask.position?.[0] ?? 0,
+            y: mask.position?.[1] ?? 0,
+            width: mask.size?.[0] ?? 0.5,
+            height: mask.size?.[1] ?? 0.5,
+            rotation: mask.rotation ?? 0,
+            feather: mask.feather ?? 0,
+            expand: mask.expand ?? 0,
+            radius: mask.radius ?? 0,
+            invert: mask.invert ?? false,
+          }
+        : null,
   };
 }
 
@@ -265,7 +380,22 @@ const CROP_EDGES = [
   ["bottom", "cropBottom"],
 ] as const;
 
-/** The keyframes of the transform and the crop, when any field is animated. */
+const KEY_KEYS = [
+  ["tolerance", "keyTolerance"],
+  ["softness", "keySoftness"],
+  ["spill", "keySpill"],
+  ["smoothing", "keySmoothing"],
+] as const;
+const MASK_KEYS = [
+  ["position", "maskPosition"],
+  ["size", "maskSize"],
+  ["rotation", "maskRotation"],
+  ["feather", "maskFeather"],
+  ["expand", "maskExpand"],
+  ["radius", "maskRadius"],
+] as const;
+
+/** The keyframes of the transform, crop, colour, key and mask, when any field is animated. */
 function keysOf(clip: Clip): TransformKeys | undefined {
   const keys: TransformKeys = {};
   const transform = componentOf<TransformComponent>(clip, "transform")?.keys;
@@ -285,6 +415,16 @@ function keysOf(clip: Clip): TransformKeys | undefined {
   }
   const intensity = componentOf<{ keys?: Record<string, Key[]> }>(clip, "lut")?.keys?.["intensity"];
   if (intensity && intensity.length > 0) keys.lutIntensity = intensity;
+  for (const [type, fields] of [
+    ["chromaKey", KEY_KEYS],
+    ["mask", MASK_KEYS],
+  ] as const) {
+    const own = componentOf<{ keys?: Record<string, Key[]> }>(clip, type)?.keys;
+    for (const [field, name] of fields) {
+      const list = own?.[field];
+      if (list && list.length > 0) keys[name] = list;
+    }
+  }
   return Object.keys(keys).length > 0 ? keys : undefined;
 }
 

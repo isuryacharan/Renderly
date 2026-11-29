@@ -81,4 +81,12 @@ function regrid(project: DProject, sequence: DProject["sequences"][number], rate
       clip.duration = end - start;
     }
   for (const marker of sequence.markers) marker.t = snap(marker.t);
+  // In and out marks move to the new grid too, at least a frame apart.
+  const range = sequence.range;
+  if (range) {
+    if (range.in !== undefined) range.in = snap(range.in);
+    if (range.out !== undefined) range.out = snap(range.out);
+    if (range.in !== undefined && range.out !== undefined && range.out <= range.in)
+      range.out = range.in + frame;
+  }
 }

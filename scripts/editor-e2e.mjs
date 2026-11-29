@@ -17,7 +17,7 @@ const channel = arg("browser", "msedge");
 const only = arg("only", null);
 // Slows the page CPU this many times (DevTools throttling) to catch races a fast machine hides.
 const slowdown = Number(arg("cpu-slowdown", "1"));
-const PORT = 5181;
+const PORT = Number(process.env.PORT ?? 5181);
 const BASE = `http://localhost:${PORT}`;
 
 const log = (...parts) => console.log(new Date().toISOString().slice(11, 19), ...parts);
@@ -113,11 +113,23 @@ const focusedName = (page) =>
 
 /** Presses Tab until the focused control's name starts with `name`, as a keyboard user would. */
 async function tabTo(page, name, limit = 60) {
+  const visited = [];
   for (let i = 0; i < limit; i++) {
     await page.keyboard.press("Tab");
-    if ((await focusedName(page)).startsWith(name)) return;
+    const focused = await focusedName(page);
+    if (focused.startsWith(name)) return;
+    visited.push(focused || "(page)");
   }
-  throw new Failure(`could not reach "${name}" with Tab`);
+  // Say where focus went (CI once could not reach "New project" on home; not reproduced here).
+  const state = await page.evaluate(() => ({
+    hash: location.hash,
+    dialogs: [...document.querySelectorAll("dialog[open]")].map((d) => d.className),
+    inert: [...document.querySelectorAll("[inert]")].map((e) => e.className),
+    hasFocus: document.hasFocus(),
+  }));
+  throw new Failure(
+    `could not reach "${name}" with Tab; visited ${JSON.stringify([...new Set(visited)].slice(0, 20))}; ${JSON.stringify(state)}`,
+  );
 }
 
 async function activate(page, name) {

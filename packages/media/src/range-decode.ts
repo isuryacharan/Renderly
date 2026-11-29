@@ -28,8 +28,14 @@ export interface RangeDecodeOptions {
   /**
    * Receives each wanted frame in presentation order, with its exact container timestamp and
    * duration in seconds, and takes ownership of it. Resolves false to stop decoding.
+   * `decodeMs` is how long the decoder took from the frame's submission to its output.
    */
-  deliver: (frame: VideoFrame, timestamp: number, duration: number) => Promise<boolean>;
+  deliver: (
+    frame: VideoFrame,
+    timestamp: number,
+    duration: number,
+    decodeMs: number,
+  ) => Promise<boolean>;
 }
 
 /** Decode requests allowed to wait inside the decoder plus frames waiting to be delivered. */
@@ -58,6 +64,9 @@ export async function decodeRange(options: RangeDecodeOptions): Promise<number> 
   const ready: VideoFrame[] = [];
   // Frame timestamps are whole microseconds; map them back to the exact packet times.
   const exact = new Map<number, { timestamp: number; duration: number }>();
+  // When each frame was submitted and came out (performance.now()), for the decode time.
+  const submitted = new Map<number, number>();
+  const output = new Map<number, number>();
   let failure: unknown = null;
   let wake: (() => void) | null = null;
   const notify = () => {
@@ -72,8 +81,13 @@ export async function decodeRange(options: RangeDecodeOptions): Promise<number> 
     });
   const decoder = new VideoDecoder({
     output: (frame) => {
-      if (frame.timestamp < lowest || frame.timestamp > highest) frame.close();
-      else ready.push(frame);
+      if (frame.timestamp < lowest || frame.timestamp > highest) {
+        submitted.delete(frame.timestamp);
+        frame.close();
+      } else {
+        output.set(frame.timestamp, performance.now());
+        ready.push(frame);
+      }
       notify();
     },
     error: (error) => {
@@ -91,6 +105,9 @@ export async function decodeRange(options: RangeDecodeOptions): Promise<number> 
       const frame = ready.shift() as VideoFrame;
       const time = exact.get(frame.timestamp);
       exact.delete(frame.timestamp);
+      const decodeMs = (output.get(frame.timestamp) ?? 0) - (submitted.get(frame.timestamp) ?? 0);
+      output.delete(frame.timestamp);
+      submitted.delete(frame.timestamp);
       if (cancelled()) {
         frame.close();
         stopped = true;
@@ -101,6 +118,7 @@ export async function decodeRange(options: RangeDecodeOptions): Promise<number> 
         frame,
         time?.timestamp ?? frame.timestamp / 1e6,
         time?.duration ?? (frame.duration ?? 0) / 1e6,
+        Math.max(0, decodeMs),
       );
       if (!ok) {
         stopped = true;
@@ -143,6 +161,7 @@ export async function decodeRange(options: RangeDecodeOptions): Promise<number> 
         exact.set(chunk.timestamp, { timestamp: packet.timestamp, duration: packet.duration });
         decoder.decode(chunk);
         lastSubmit = performance.now();
+        submitted.set(chunk.timestamp, lastSubmit);
       }
       if (ready.length > 0 && !(await drain())) break;
     }

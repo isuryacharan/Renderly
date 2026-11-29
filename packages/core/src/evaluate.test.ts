@@ -58,7 +58,7 @@ const media = (mediaId: string) => ({
 function fixture(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 6,
+    version: 8,
     id: id("pj"),
     name: "Evaluate",
     revision: 0,
@@ -129,6 +129,8 @@ describe("evaluateSequence", () => {
       grade: NO_GRADE_VALUES,
       lut: "",
       lutIntensity: 1,
+      key: null,
+      mask: null,
     });
     expect(graph.duration).toBe(s(8)); // the audio track is the longest
     expect(graph.background).toEqual({ kind: "color", color: "#000000", blur: 0.5 });

@@ -1,0 +1,67 @@
+/* Progress bar and the jobs list. Guidelines: docs/design-system/components/progress.md
+   A thin bar on a groove, filled with the accent up to how far the work has got. */
+
+.r-progress {
+  position: relative;
+  height: var(--space-4);
+  border-radius: var(--radius-full);
+  background: var(--groove);
+  overflow: hidden;
+}
+.r-progress__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  transition: width var(--motion-fast) var(--motion-ease);
+}
+/* Paused or ended work keeps its bar but drops the accent. */
+.r-progress--idle .r-progress__fill {
+  background: var(--text-tertiary);
+}
+
+.r-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  width: 340px;
+  max-height: 420px;
+  overflow: auto;
+}
+.r-jobs__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.r-jobs__title {
+  flex: 1;
+  margin: 0;
+}
+.r-jobs__empty {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.r-job {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--border);
+}
+.r-job__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.r-job__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-job__detail {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}

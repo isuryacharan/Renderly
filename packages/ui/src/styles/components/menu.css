@@ -28,6 +28,9 @@
   cursor: default;
 }
 .r-menu__shortcut {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
   color: var(--text-tertiary);
   font-size: 12px;
 }
