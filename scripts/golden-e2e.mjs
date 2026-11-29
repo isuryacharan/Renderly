@@ -20,7 +20,7 @@ const channel = arg("browser", "msedge");
 // --software: render with SwiftShader, the software GPU CI has, instead of this machine's GPU.
 const software = process.argv.includes("--software");
 const root = join(import.meta.dirname, "..");
-const PORT = 5184;
+const PORT = Number(process.env.PORT ?? 5184);
 const BASE = `http://localhost:${PORT}`;
 /** Allowed difference per channel, in 8-bit steps (half-float storage and GPU rounding). */
 const TOLERANCE = 3;

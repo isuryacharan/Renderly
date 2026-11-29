@@ -15,7 +15,7 @@ const arg = (name, fallback) => {
 };
 const channel = arg("browser", "msedge");
 const only = arg("only", null);
-const PORT = 5198;
+const PORT = Number(process.env.PORT ?? 5198);
 const BASE = `http://localhost:${PORT}`;
 
 const step = (...parts) => process.env.STEPS && log("  ·", ...parts);

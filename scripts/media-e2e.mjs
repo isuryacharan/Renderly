@@ -20,7 +20,7 @@ const arg = (name, fallback) => {
 const channel = arg("browser", "msedge");
 const only = arg("only", null);
 const big = process.argv.includes("--big");
-const PORT = 5182;
+const PORT = Number(process.env.PORT ?? 5182);
 const BASE = `http://localhost:${PORT}`;
 const root = new URL("..", import.meta.url);
 

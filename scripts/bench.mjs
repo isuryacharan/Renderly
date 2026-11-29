@@ -32,7 +32,7 @@ const failOnMiss = process.argv.includes("--fail-on-miss");
 const channel = arg("browser", "msedge");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const out = arg("out", join(root, "bench-results", `${stamp}.json`));
-const PORT = 5199;
+const PORT = Number(process.env.PORT ?? 5199);
 const BASE = `http://localhost:${PORT}`;
 const F = 705_600_000;
 
