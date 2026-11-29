@@ -16,6 +16,20 @@ export function cutsFromGraph(
   const cuts: Cut[] = [];
   graph.layers.forEach((layer, index) => {
     for (const clip of layer.clips) {
+      if (clip.adjustment) {
+        cuts.push({
+          source: -1,
+          in: 0,
+          out: clip.duration,
+          start: clip.start,
+          layer: index,
+          transform: clip.transform,
+          muted: true,
+          adjustment: true,
+          ...(clip.keys ? { keys: clip.keys } : {}),
+        });
+        continue;
+      }
       const i = source(clip.media);
       if (i === null) continue;
       cuts.push({

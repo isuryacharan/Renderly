@@ -363,6 +363,95 @@ const scenarios = {
     return { timelineSeconds, runs };
   },
 
+  /**
+   * Colour (S2.6): 4K60 played with every stage of the grade on (all fourteen adjust values and a
+   * 33-point LUT) and an adjustment layer over it grading again: the heaviest per-pixel colour work
+   * a clip can ask for, at four times 1080p.
+   */
+  async graded(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 8 : 20;
+    const result = await page.evaluate(
+      async ({ seconds, F }) => {
+        const R = window.previewResults;
+        const size = 33;
+        const data = new Float32Array(size ** 3 * 3);
+        for (let b = 0; b < size; b++)
+          for (let g = 0; g < size; g++)
+            for (let r = 0; r < size; r++) {
+              const o = ((b * size + g) * size + r) * 3;
+              data.set([r / (size - 1), (g / (size - 1)) ** 0.9, (b / (size - 1)) ** 1.1], o);
+            }
+        window.preview.setLut("benchlut00000000", { size, data });
+        const grade = {
+          temperature: 0.3,
+          tint: -0.2,
+          exposure: 0.1,
+          contrast: 0.4,
+          highlights: -0.3,
+          shadows: 0.3,
+          whites: 0.1,
+          blacks: -0.1,
+          saturation: 0.2,
+          vibrance: 0.3,
+          sharpen: 0.4,
+          vignette: 0.5,
+          fade: 0.2,
+          grain: 0.3,
+        };
+        const duration = (seconds + 2) * F;
+        const cuts = [
+          {
+            source: 0,
+            in: 100 * F,
+            out: 100 * F + duration,
+            start: 0,
+            layer: 0,
+            transform: { grade, lut: "benchlut00000000", lutIntensity: 0.7 },
+          },
+          {
+            source: -1,
+            in: 0,
+            out: duration,
+            start: 0,
+            layer: 1,
+            adjustment: true,
+            muted: true,
+            transform: { grade: { ...grade, sharpen: 0, grain: 0 }, opacity: 0.8 },
+          },
+        ];
+        await window.preview.load(
+          [{ url: "/__test-media/file/a_4k60_h264_120mbps_7min.mp4" }],
+          cuts,
+        );
+        R.history.length = 0;
+        window.preview.play(0);
+        await new Promise((r) => setTimeout(r, seconds * 1000));
+        const h = R.history;
+        const l = h.at(-1);
+        await R.pause();
+        const fps = h
+          .slice(2)
+          .filter((x) => x.playing)
+          .map((x) => x.fps);
+        return {
+          presented: l.presented,
+          dropped: l.dropped,
+          fpsMin: Math.min(...fps),
+          outOfSync: l.sync.outOfSync,
+          tickMaxMs: l.tickMaxMs,
+        };
+      },
+      { seconds, F },
+    );
+    await page.close();
+    return {
+      seconds,
+      ...result,
+      droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+    };
+  },
+
   /** A 4-second drag with a seek request on every display frame, after a warm-up drag. */
   async scrub(context) {
     const page = await openPage(context, PREVIEW);
@@ -642,7 +731,12 @@ function compare(r) {
       "< 2 ms",
       "Measured by pnpm test:timeline (the editor), not here",
     ),
-    na("Non-AI effect stack per frame, 720p", "< 4 ms", "No effects until M2"),
+    row(
+      "Colour: 4K60 with every grade stage, a LUT and an adjustment layer (S2.6)",
+      "60 fps, < 0.1% dropped (the per-frame 720p effect budget, 4 ms, is not timed on the GPU here)",
+      `${r.graded.fpsMin} fps min, ${r.graded.droppedPercent}% dropped, ${r.graded.outOfSync} out of sync`,
+      r.graded.fpsMin >= 59 && r.graded.droppedPercent < 0.1,
+    ),
     row(
       "Export, 1080p30, no AI effects",
       "faster than real time",

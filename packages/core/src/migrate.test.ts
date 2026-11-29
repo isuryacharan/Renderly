@@ -79,8 +79,13 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1, 2, 3 and 4 projects to exactly the current fixture", () => {
-    for (const old of [v1, v2, v3, v4]) {
+  const v5 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v5.project.json"),
+    "utf8",
+  );
+
+  it("upgrade version 1 to 5 projects to exactly the current fixture", () => {
+    for (const old of [v1, v2, v3, v4, v5]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
       expect(serialiseProject(result.project)).toBe(fixture);
@@ -232,10 +237,10 @@ describe("invalid documents fail with a path and a reason", () => {
   });
 
   it("refuses a project from a newer version instead of half-loading it", () => {
-    expect(migrate(changed("version", setTo(6)))).toEqual({
+    expect(migrate(changed("version", setTo(7)))).toEqual({
       ok: false,
       reason: "newer",
-      version: 6,
+      version: 7,
     });
   });
 

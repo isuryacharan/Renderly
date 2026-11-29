@@ -15,6 +15,7 @@ const graph: SequenceGraph = {
   layers: [
     {
       track: "v1",
+      kind: "video",
       muted: true,
       clips: [
         { clip: "a", media: "m1", in: 10, out: 110, start: 0, duration: 100, transform: T },
@@ -23,6 +24,7 @@ const graph: SequenceGraph = {
     },
     {
       track: "v2",
+      kind: "video",
       muted: false,
       clips: [
         {

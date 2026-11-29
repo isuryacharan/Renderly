@@ -9,6 +9,7 @@ import {
   componentDefaults,
   valueAt,
   type BlendMode,
+  isAdjustment,
   type Clip,
   type Key,
   type KeyValue,
@@ -33,6 +34,8 @@ import { useActions } from "../actions/react";
 import { AudioSection } from "./AudioSection";
 import { CanvasSection } from "./CanvasSection";
 import { SpeedSection } from "./SpeedSection";
+import { ColourSection } from "./ColourSection";
+import type { ProjectLuts } from "../colour/luts";
 
 export type Fields = Record<string, unknown> & { keys?: Record<string, Key[]> };
 
@@ -92,11 +95,13 @@ export function Inspector({
   project,
   view,
   readOnly,
+  luts,
 }: {
   store: ProjectStore;
   project: Project;
   view: ViewStore;
   readOnly: boolean;
+  luts: ProjectLuts;
 }) {
   const selection = useSyncExternalStore(
     (listener) => view.select((s) => s.selection, listener),
@@ -114,17 +119,38 @@ export function Inspector({
   const first = [...all][0];
   // Speed applies to clips that play media (not compound clips or text).
   const timed = [...all].filter((clip) => clip.media !== undefined);
+  // Adjustment layers have no picture of their own: only their opacity and colour apply.
+  const pictures = clips.filter((clip) => !isAdjustment(clip));
+  const adjustments = clips.filter(isAdjustment);
   return (
     <div className="inspector">
       <p className="inspector__subject text-small">
         {all.size === 1 ? clipName(project, first) : `${all.size} clips`}
       </p>
-      {clips.length > 0 && (
+      {pictures.length > 0 && (
         <>
-          <TransformSection store={store} sequence={sequence} clips={clips} readOnly={readOnly} />
-          <BlendSection store={store} clips={clips} readOnly={readOnly} />
-          <CropSection store={store} clips={clips} readOnly={readOnly} />
+          <TransformSection
+            store={store}
+            sequence={sequence}
+            clips={pictures}
+            readOnly={readOnly}
+          />
+          <BlendSection store={store} clips={pictures} readOnly={readOnly} />
+          <CropSection store={store} clips={pictures} readOnly={readOnly} />
         </>
+      )}
+      {adjustments.length > 0 && pictures.length === 0 && (
+        <AdjustmentLayerSection store={store} clips={adjustments} readOnly={readOnly} />
+      )}
+      {clips.length > 0 && (
+        <ColourSection
+          store={store}
+          project={project}
+          sequence={sequence}
+          clips={clips}
+          readOnly={readOnly}
+          luts={luts}
+        />
       )}
       {timed.length > 0 && <SpeedSection store={store} clips={timed} readOnly={readOnly} />}
       {sounding.length > 0 && (
@@ -163,8 +189,47 @@ function pictureClips(sequence: Sequence | undefined, selection: readonly string
   );
 }
 
+/** An adjustment layer's own setting: how much of its grade it mixes in. */
+function AdjustmentLayerSection({
+  store,
+  clips,
+  readOnly,
+}: {
+  store: ProjectStore;
+  clips: Clip[];
+  readOnly: boolean;
+}) {
+  const { pick, handlers, keyframe } = useComponentEditor<Transform & Fields>(
+    store,
+    clips,
+    "transform",
+    ["opacity"],
+    readOnly,
+  );
+  return (
+    <PropertySection title="Adjustment layer" resetDisabled onReset={() => {}}>
+      <p className="inspector__note text-small">
+        Grades everything below it on the timeline, where it is.
+      </p>
+      <PropertyRow
+        label="Amount"
+        keyframe={keyframe(["opacity"])}
+        value={pick((t) => t.opacity)}
+        min={0}
+        max={1}
+        step={0.01}
+        display={100}
+        unit="%"
+        defaultValue={1}
+        {...handlers("opacity")}
+      />
+    </PropertySection>
+  );
+}
+
 function clipName(project: Project, clip: Clip | undefined): string {
   if (!clip) return "";
+  if (isAdjustment(clip)) return "Adjustment layer";
   if (clip.media !== undefined)
     return project.media.find((m) => m.id === clip.media)?.name ?? "Clip";
   return project.sequences.find((s) => s.id === clip.sequence)?.name ?? "Clip";

@@ -20,6 +20,10 @@ export const clipEnd = (clip: Pick<Clip, "start" | "duration">) => clip.start + 
 export const sourceSpan = (clip: Pick<Clip, "duration" | "speed">) =>
   Math.round(clip.duration * clip.speed);
 
+/** An adjustment layer: a clip with no source, on an effect track (version 6). */
+export const isAdjustment = (clip: Pick<Clip, "media" | "sequence">) =>
+  clip.media === undefined && clip.sequence === undefined;
+
 /** A clip's speed curve (its `speed` component's), when it has one. */
 export function speedCurveOf(clip: Pick<Clip, "components">): CurvePoint[] | undefined {
   const speed = (clip.components as { type: string; curve?: CurvePoint[] }[]).find(

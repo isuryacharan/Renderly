@@ -4,7 +4,8 @@
 import type { Project, ViewStore } from "@renderly/core";
 import type { ProjectSession } from "@renderly/storage";
 import { Splitter } from "@renderly/ui/react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { ProjectLuts } from "../colour/luts";
 import { Inspector } from "../inspector/Inspector";
 import { Timeline } from "../timeline/Timeline";
 import { Viewer } from "../viewer/Viewer";
@@ -49,6 +50,9 @@ export function Layout({
   status: MediaStatus;
 }) {
   const [sizes, setSizes] = useState(loadSizes);
+  // The project's LUTs, read once per session: the viewer's engine and the inspector share them.
+  const luts = useMemo(() => new ProjectLuts(session.dir, session.store), [session]);
+  useEffect(() => () => luts.dispose(), [luts]);
   useEffect(() => {
     try {
       localStorage.setItem(KEY, JSON.stringify(sizes));
@@ -75,7 +79,7 @@ export function Layout({
           max={LIMITS.library[1]}
           onChange={set("library")}
         />
-        <Viewer store={session.store} project={project} view={view} status={status} />
+        <Viewer store={session.store} project={project} view={view} status={status} luts={luts} />
         <Splitter
           orientation="vertical"
           label="Resize the inspector"
@@ -88,7 +92,13 @@ export function Layout({
         <section className="r-panel" style={{ width: sizes.inspector }} aria-label="Inspector">
           <h2 className="r-panel__header text-body-strong">Inspector</h2>
           <div className="r-panel__body">
-            <Inspector store={session.store} project={project} view={view} readOnly={readOnly} />
+            <Inspector
+              store={session.store}
+              project={project}
+              view={view}
+              readOnly={readOnly}
+              luts={luts}
+            />
           </div>
         </section>
       </div>

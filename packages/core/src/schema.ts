@@ -9,7 +9,7 @@ import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 5;
+export const CURRENT_VERSION = 6;
 
 export const Id = z.string().regex(ID_PATTERN, "must be a 16-character id");
 export const Flicks = z.int().min(0);
@@ -79,7 +79,10 @@ function clipSchema() {
   return z
     .strictObject({
       id: Id,
-      /** The source: a media item, or another sequence (a compound clip). Exactly one is set. */
+      /**
+       * The source: a media item, or another sequence (a compound clip). A clip with neither is an
+       * adjustment layer (version 6): it sits on an effect track and grades everything below it.
+       */
       media: Id.optional(),
       sequence: Id.optional(),
       start: Flicks,
@@ -94,8 +97,8 @@ function clipSchema() {
       enabled: z.boolean().default(true),
       components: z.array(componentSchema()).default([]),
     })
-    .refine((clip) => (clip.media === undefined) !== (clip.sequence === undefined), {
-      message: "must have exactly one of `media` or `sequence`",
+    .refine((clip) => clip.media === undefined || clip.sequence === undefined, {
+      message: "cannot have both `media` and `sequence`",
     });
 }
 
@@ -127,6 +130,17 @@ export const Background = z.strictObject({
     .regex(/^#[0-9a-f]{6}$/, "must be a colour like #1a2b3c")
     .default("#000000"),
   blur: z.number().min(0).max(1).default(0.5),
+});
+
+/**
+ * A colour lookup table the project uses (version 6): a `.cube` file kept in the project folder
+ * at `file`, `size` points along each axis. Clips use it through a `lut` component.
+ */
+export const Lut = z.strictObject({
+  id: Id,
+  name: z.string().min(1),
+  size: z.int().min(2).max(65),
+  file: z.string().regex(/^luts\/[^/]+\.cube$/, "must be luts/<name>.cube"),
 });
 
 export const Marker = z.strictObject({
@@ -161,6 +175,7 @@ function buildProjectSchema() {
       revision: z.int().min(0),
       packs: z.array(PackRef).default([]),
       media: z.array(Media).default([]),
+      luts: z.array(Lut).default([]),
       sequences: z.array(sequenceSchema()).min(1),
     })
     .superRefine((project, ctx) => {
@@ -177,6 +192,8 @@ function buildProjectSchema() {
         else seen.set(id, formatPath([...path, "id"]));
       };
       const mediaIds = new Set(project.media.map((m) => m.id));
+      const lutIds = new Set(project.luts.map((l) => l.id));
+      project.luts.forEach((l, i) => claim(l.id, ["luts", i]));
       const sequenceIds = new Set(project.sequences.map((s) => s.id));
       project.media.forEach((m, i) => claim(m.id, ["media", i]));
       project.sequences.forEach((sequence, s) => {
@@ -201,6 +218,25 @@ function buildProjectSchema() {
                 message: "refers to no sequence",
               });
             }
+            const adjustment = clip.media === undefined && clip.sequence === undefined;
+            if (adjustment !== (track.kind === "effect")) {
+              ctx.addIssue({
+                code: "custom",
+                path,
+                message: adjustment
+                  ? "is an adjustment layer: it goes on an effect track"
+                  : "is on an effect track: only adjustment layers go there",
+              });
+            }
+            clip.components.forEach((component, k) => {
+              const lut = (component as { type: string; lut?: string }).lut;
+              if ((component as { type: string }).type === "lut" && lut && !lutIds.has(lut))
+                ctx.addIssue({
+                  code: "custom",
+                  path: [...path, "components", k, "lut"],
+                  message: "refers to no LUT of the project",
+                });
+            });
             if (clip.sequence === sequence.id) {
               ctx.addIssue({
                 code: "custom",
@@ -230,6 +266,7 @@ export type Track = Sequence["tracks"][number];
 export type Clip = Track["clips"][number];
 export type MediaItem = z.infer<typeof Media>;
 export type BackgroundSettings = z.infer<typeof Background>;
+export type ProjectLut = z.infer<typeof Lut>;
 
 /** `sequences[0].tracks[1].clips[2].start` from a path array. */
 export function formatPath(path: readonly PropertyKey[]): string {

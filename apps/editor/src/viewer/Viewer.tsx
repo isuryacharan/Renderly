@@ -1,6 +1,7 @@
 // The viewer panel: the engine's canvas (rendered in a worker), fit and zoom, panning when zoomed,
 // and the transport. The timecode follows the playhead through a ref, not React state.
 
+import type { ProjectLuts } from "../colour/luts";
 import {
   formatTimecode,
   sequenceDuration,
@@ -48,11 +49,13 @@ export function Viewer({
   project,
   view,
   status,
+  luts,
 }: {
   store: ProjectStore;
   project: Project;
   view: ViewStore;
   status: MediaStatus;
+  luts: ProjectLuts;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const timecode = useRef<HTMLSpanElement>(null);
@@ -131,8 +134,13 @@ export function Viewer({
     createPreview(element)
       .then(async (preview) => {
         if (cancelled) return preview.dispose();
-        created = new EngineLink(preview, store, view, status, (message) =>
-          latestToast.current(message, { kind: "danger" }),
+        created = new EngineLink(
+          preview,
+          store,
+          view,
+          status,
+          (message) => latestToast.current(message, { kind: "danger" }),
+          luts,
         );
         preview.onError((message) => latestToast.current(message, { kind: "danger" }));
         if (import.meta.env.DEV) window.renderlyViewer = created;
@@ -149,7 +157,7 @@ export function Viewer({
       created?.dispose();
       if (window.renderlyViewer === created) delete window.renderlyViewer;
     };
-  }, [store, view, status, actions]);
+  }, [store, view, status, actions, luts]);
 
   // How the picture sits: fitted or zoomed, panned, on the viewer colour of the theme.
   useEffect(() => {

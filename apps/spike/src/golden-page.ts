@@ -1,11 +1,18 @@
 // Golden-frame cases (`pnpm test:golden`): each renders test pictures through the compositor on
 // this machine's GPU and compares them with the CPU reference. New cases go in CASES; later
-// slices add colour and masks.
+// slices add masks.
 
 import "@renderly/ui/fonts.css";
 import "@renderly/ui/styles.css";
 import "./spike.css";
-import { BLEND_MODES, type BackgroundSettings } from "@renderly/core";
+import {
+  ADJUST_POSITIVE,
+  ADJUST_SIGNED,
+  BLEND_MODES,
+  NO_GRADE_VALUES,
+  type AdjustField,
+  type BackgroundSettings,
+} from "@renderly/core";
 import {
   compare,
   referenceComposite,
@@ -14,6 +21,7 @@ import {
   testPattern,
   toTransform,
   type Image,
+  type LutData,
   type ReferenceLayer,
 } from "@renderly/engine";
 
@@ -68,6 +76,45 @@ const blendCases = Object.fromEntries(
 );
 
 const S = 705_600_000;
+
+/** One `adjust` field at `value` on a full-frame clip (grain on frame 7). */
+const gradeCase = (field: AdjustField, value: number): Case => ({
+  layers: [
+    {
+      image: base,
+      transform: toTransform({ grade: { ...NO_GRADE_VALUES, [field]: value } }),
+      seed: 7,
+    },
+  ],
+});
+const gradeCases = Object.fromEntries([
+  ...ADJUST_SIGNED.flatMap((field) => [
+    [`adjust: ${field} -1`, gradeCase(field, -1)],
+    [`adjust: ${field} +1`, gradeCase(field, 1)],
+  ]),
+  ...ADJUST_POSITIVE.flatMap((field) => [
+    [`adjust: ${field} 0.5`, gradeCase(field, 0.5)],
+    [`adjust: ${field} 1`, gradeCase(field, 1)],
+  ]),
+]);
+
+/** A 17-point LUT that pushes shadows to teal and highlights to orange. */
+const tealOrange: LutData = (() => {
+  const size = 17;
+  const data = new Float32Array(size ** 3 * 3);
+  for (let b = 0; b < size; b++)
+    for (let g = 0; g < size; g++)
+      for (let r = 0; r < size; r++) {
+        const [R, G, B] = [r, g, b].map((v) => v / (size - 1)) as [number, number, number];
+        const luma = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+        const o = ((b * size + g) * size + r) * 3;
+        data[o] = Math.min(1, R * (0.85 + 0.3 * luma));
+        data[o + 1] = Math.min(1, G * 0.95 + 0.03);
+        data[o + 2] = Math.min(1, B * (1.15 - 0.35 * luma) + 0.05 * (1 - luma));
+      }
+  return { size, data };
+})();
+const LUT_ID = "tea1or4n9e000000";
 
 /**
  * An animated clip as the engine plays it: position, scale and rotation keyed with eased and auto
@@ -143,6 +190,57 @@ const CASES: Record<string, Case> = {
     ],
   },
   ...blendCases,
+  ...gradeCases,
+  "lut: teal and orange at 60%": {
+    layers: [
+      { image: base, transform: toTransform({ lut: LUT_ID, lutIntensity: 0.6 }), lut: tealOrange },
+    ],
+  },
+  "colour: LUT and a full grade on a turned, letterboxed layer": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      {
+        image: letterboxed(0.6),
+        box: [1, 0.6],
+        lut: tealOrange,
+        seed: 3,
+        transform: toTransform({
+          scale: 0.7,
+          rotation: 10,
+          lut: LUT_ID,
+          lutIntensity: 0.5,
+          grade: {
+            ...NO_GRADE_VALUES,
+            temperature: 0.4,
+            exposure: 0.2,
+            contrast: 0.5,
+            saturation: 0.3,
+            vignette: 0.6,
+            sharpen: 0.4,
+            grain: 0.3,
+          },
+        }),
+      },
+    ],
+  },
+  "adjustment layer: grades only the layers below it, at 80%": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      { image: overlay, transform: toTransform({ x: -0.25, scale: 0.4 }) },
+      {
+        image: base,
+        adjustment: true,
+        seed: 5,
+        transform: toTransform({
+          opacity: 0.8,
+          grade: { ...NO_GRADE_VALUES, saturation: -1, contrast: 0.6, vignette: 0.8, grain: 0.4 },
+        }),
+      },
+      // Above the adjustment layer: not graded. (0.36, not 0.35: edges on pixel centres would
+      // make the first and last rows a coin flip between GPU and CPU rounding.)
+      { image: overlay, transform: toTransform({ x: 0.3, scale: 0.36 }) },
+    ],
+  },
   "blend: two blended layers in a row": {
     layers: [
       { image: base, transform: toTransform({}) },

@@ -7,6 +7,7 @@
 // A playhead the user moves turns into a seek (a click), a scrub (a drag), or a restart (while
 // playing). `peek` shows another time without moving the playhead (the edge frame while trimming).
 
+import type { ProjectLuts } from "../colour/luts";
 import {
   audioGraphHash,
   cutPoints,
@@ -86,7 +87,26 @@ export class EngineLink {
     private readonly view: ViewStore,
     private readonly status: MediaStatus,
     private readonly onError: (message: string) => void,
+    /** The project's colour lookup tables, handed to the renderer as they are read. */
+    luts?: ProjectLuts,
   ) {
+    if (luts) {
+      const sent = new Set<string>();
+      const push = () => {
+        for (const [id, lut] of luts.all())
+          if (!sent.has(id)) {
+            sent.add(id);
+            preview.setLut(id, lut);
+          }
+        for (const id of [...sent])
+          if (!luts.get(id)) {
+            sent.delete(id);
+            preview.setLut(id, null);
+          }
+      };
+      push();
+      this.cleanup.push(luts.subscribe(push));
+    }
     preview.onError((message) => this.errors.push(message));
     preview.onStats((stats) => (this.stats = stats));
     this.cleanup.push(store.subscribe(() => this.sync()));

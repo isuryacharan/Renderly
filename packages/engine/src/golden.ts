@@ -33,7 +33,9 @@ export function renderGolden(
   try {
     compositor.resize({ width, height });
     if (background) compositor.setBackground(background);
-    layers.forEach(({ image, box }, layer) => {
+    layers.forEach(({ image, box, adjustment, lut, transform }, layer) => {
+      if (lut && transform.lut) compositor.setLut(transform.lut, lut);
+      if (adjustment) return;
       if (box) compositor.setPictureBox(layer, box);
       const target = compositor.layerTarget(layer);
       if (!target) throw new Error("No layer target");
@@ -60,7 +62,14 @@ export function renderGolden(
       copy.run(renderer, target);
       texture.dispose();
     });
-    compositor.composite(layers.map(({ transform }, layer) => ({ layer, transform })));
+    compositor.composite(
+      layers.map(({ transform, adjustment, seed }, layer) => ({
+        layer,
+        transform,
+        ...(adjustment ? { adjustment } : {}),
+        ...(seed === undefined ? {} : { seed }),
+      })),
+    );
     const pixels = compositor.readPixels();
     if (!pixels) throw new Error("Nothing composited");
     return pixels;

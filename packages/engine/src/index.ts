@@ -12,6 +12,9 @@ export type { ExportJob, Exporter, ExportProgress } from "./export";
 export type { ExportResult, ExportSettings } from "./exporter";
 export { cutsFromGraph } from "./project";
 export { renderGolden } from "./golden";
+export { NO_GRADE, planGrade, toneCurve, balanceMatrix, type Grade, type GradePlan } from "./grade";
+export type { LutData } from "./grade-shader";
+export { parseCube, MAX_CUBE_SIZE, type CubeResult } from "./cube";
 export {
   blendReference,
   compare,

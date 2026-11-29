@@ -9,6 +9,7 @@ import {
   createId,
   clipTiming,
   flicksPerFrame,
+  isAdjustment,
   sequenceDuration,
   snapTargets,
   sourceOffset,
@@ -1478,7 +1479,9 @@ export class TimelineView {
         ctx.fillText("Offline", textX + 15, y + 3);
         textX += 15 + this.measure("Offline", this.font("caption")) + spacing.space6;
       }
-      const base = media?.name ?? this.sequenceName(clip) ?? "";
+      const base = isAdjustment(clip)
+        ? "Adjustment layer"
+        : (media?.name ?? this.sequenceName(clip) ?? "");
       // Clips at another speed say so after their name.
       const pace =
         clip.speed === 0

@@ -172,6 +172,50 @@ registerComponent("crop", {
   bottom: z.number().min(0).max(1).default(0),
 });
 
+/** Fields of the `adjust` component that run from -1 to 1 (the others run from 0 to 1). */
+export const ADJUST_SIGNED = [
+  "temperature",
+  "tint",
+  "exposure",
+  "contrast",
+  "highlights",
+  "shadows",
+  "whites",
+  "blacks",
+  "saturation",
+  "vibrance",
+  "vignette",
+] as const;
+export const ADJUST_POSITIVE = ["sharpen", "fade", "grain"] as const;
+export const ADJUST_FIELDS = [...ADJUST_SIGNED, ...ADJUST_POSITIVE] as const;
+export type AdjustField = (typeof ADJUST_FIELDS)[number];
+
+/**
+ * Basic colour (version 6): one pass of corrections and looks, every field 0 by default (no
+ * change) and keyframable. In order: sharpen; white balance (`temperature` warmer +, `tint`
+ * magenta +) and `exposure` (±2 stops) in linear light; the tone curve (`contrast`,
+ * `highlights`, `shadows`, `whites`, `blacks`, `fade`); `saturation` and `vibrance`; `vignette`
+ * (+ darkens the edges, - lightens them); `grain`. On an adjustment layer it grades everything
+ * below. The engine's grade.ts says exactly what each does.
+ */
+registerComponent("adjust", {
+  ...Object.fromEntries(ADJUST_SIGNED.map((f) => [f, z.number().min(-1).max(1).default(0)])),
+  ...Object.fromEntries(ADJUST_POSITIVE.map((f) => [f, z.number().min(0).max(1).default(0)])),
+});
+
+/**
+ * A colour lookup table on a clip (version 6), the filter slot, before `adjust`: `lut` is one of
+ * the project's `luts`, mixed in by `intensity` (keyframable).
+ */
+registerComponent("lut", {
+  /** Empty until one is chosen: the clip is then unchanged. */
+  lut: z
+    .string()
+    .refine((v) => v === "" || ID_PATTERN.test(v), "must be a 16-character id or empty")
+    .default(""),
+  intensity: z.number().min(0).max(1).default(1),
+});
+
 /**
  * How a clip's speed plays (version 5); the clip's `speed` is its average speed.
  * - `keepPitch`: sound played faster or slower keeps its pitch (time-stretched); off, it plays

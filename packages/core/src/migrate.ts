@@ -137,11 +137,26 @@ export function upgrade4to5(document: Record<string, unknown>): Record<string, u
   return { ...document };
 }
 
+/**
+ * 5 → 6: every project lists the colour lookup tables it uses (none yet), after its media. The
+ * `adjust` and `lut` components and adjustment layers are new, not changed.
+ */
+export function upgrade5to6(document: Record<string, unknown>): Record<string, unknown> {
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(document)) {
+    next[key] = value;
+    if (key === "media" && !("luts" in document)) next["luts"] = [];
+  }
+  if (!("luts" in next)) next["luts"] = [];
+  return next;
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
   3: upgrade3to4,
   4: upgrade4to5,
+  5: upgrade5to6,
 };
 
 export function migrate(raw: unknown): MigrateResult {

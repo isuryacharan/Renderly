@@ -10,7 +10,7 @@
 // speed other than 1, constant or curved, carry their timing (timemap.ts), and their source time
 // is read through it; freeze frames (speed 0) show `in` throughout.
 
-import type { BlendMode } from "./components";
+import { ADJUST_FIELDS, ADJUST_POSITIVE, type AdjustField, type BlendMode } from "./components";
 import { valueAt, type Key } from "./keyframes";
 import { clipTiming, sequenceDuration, sourceSpan } from "./timeline";
 import { sourceOffset, type ClipTiming } from "./timemap";
@@ -44,7 +44,18 @@ export interface LayerTransform {
   cropRight: number;
   cropBottom: number;
   blend: BlendMode;
+  /** The `adjust` component's values (all 0: no change). */
+  grade: GradeValues;
+  /** The project LUT the clip uses ("" for none), and how much of it. */
+  lut: string;
+  lutIntensity: number;
 }
+
+export type GradeValues = Record<AdjustField, number>;
+
+export const NO_GRADE_VALUES: GradeValues = Object.fromEntries(
+  ADJUST_FIELDS.map((f) => [f, 0]),
+) as GradeValues;
 
 export const IDENTITY_TRANSFORM: LayerTransform = {
   x: 0,
@@ -63,11 +74,16 @@ export const IDENTITY_TRANSFORM: LayerTransform = {
   cropRight: 0,
   cropBottom: 0,
   blend: "normal",
+  grade: NO_GRADE_VALUES,
+  lut: "",
+  lutIntensity: 1,
 };
 
 /** Animated fields: keyframes per field, in clip time (the crop's edges as cropLeft and so on). */
 export type TransformKeys = Partial<
   Record<
+    | AdjustField
+    | "lutIntensity"
     | "position"
     | "scale"
     | "rotation"
@@ -97,6 +113,8 @@ export interface GraphClip {
   timing?: ClipTiming;
   /** A freeze frame (speed 0): shows source time `in` throughout. */
   freeze?: true;
+  /** An adjustment layer's clip: no media (`media` is ""); its transform carries the grade. */
+  adjustment?: true;
   /** The transform without animation (and where nothing is keyed). */
   transform: LayerTransform;
   /** Keyframes of the transform's fields, when it is animated. */
@@ -121,6 +139,14 @@ export function transformAt(
   const anchor = pair(at("anchor"), [transform.anchorX, transform.anchorY]);
   const rotation = at("rotation");
   const opacity = at("opacity");
+  let grade = transform.grade;
+  for (const field of ADJUST_FIELDS) {
+    const value = at(field);
+    if (typeof value !== "number") continue;
+    const low = (ADJUST_POSITIVE as readonly string[]).includes(field) ? 0 : -1;
+    grade = { ...grade, [field]: Math.min(1, Math.max(low, value)) };
+  }
+  const lutIntensity = at("lutIntensity");
   const edge = (field: keyof TransformKeys, fallback: number) => {
     const value = at(field);
     return typeof value === "number" ? Math.min(1, Math.max(0, value)) : fallback;
@@ -139,11 +165,21 @@ export function transformAt(
     cropTop: edge("cropTop", transform.cropTop),
     cropRight: edge("cropRight", transform.cropRight),
     cropBottom: edge("cropBottom", transform.cropBottom),
+    grade,
+    lutIntensity:
+      typeof lutIntensity === "number"
+        ? Math.min(1, Math.max(0, lutIntensity))
+        : transform.lutIntensity,
   };
 }
 
 export interface GraphLayer {
   track: string;
+  /**
+   * "video" layers draw their clips' media; "adjustment" layers (effect tracks) grade everything
+   * below them where their clips are, mixed in by the clip's opacity.
+   */
+  kind: "video" | "adjustment";
   muted: boolean;
   /** Sorted by start, never overlapping. */
   clips: GraphClip[];
@@ -196,6 +232,8 @@ function transformOf(clip: Clip): LayerTransform {
   const c = componentOf<TransformComponent>(clip, "transform");
   const crop = componentOf<CropComponent>(clip, "crop");
   const blend = componentOf<{ mode?: BlendMode }>(clip, "blend")?.mode ?? "normal";
+  const adjust = componentOf<Partial<GradeValues>>(clip, "adjust");
+  const lut = componentOf<{ lut?: string; intensity?: number }>(clip, "lut");
   return {
     x: c?.position?.[0] ?? 0,
     y: c?.position?.[1] ?? 0,
@@ -213,6 +251,9 @@ function transformOf(clip: Clip): LayerTransform {
     cropRight: crop?.right ?? 0,
     cropBottom: crop?.bottom ?? 0,
     blend,
+    grade: Object.fromEntries(ADJUST_FIELDS.map((f) => [f, adjust?.[f] ?? 0])) as GradeValues,
+    lut: lut?.lut ?? "",
+    lutIntensity: lut?.intensity ?? 1,
   };
 }
 
@@ -237,6 +278,13 @@ function keysOf(clip: Clip): TransformKeys | undefined {
     const list = crop?.[field];
     if (list && list.length > 0) keys[name] = list;
   }
+  const adjust = componentOf<{ keys?: Record<string, Key[]> }>(clip, "adjust")?.keys;
+  for (const field of ADJUST_FIELDS) {
+    const list = adjust?.[field];
+    if (list && list.length > 0) keys[field] = list;
+  }
+  const intensity = componentOf<{ keys?: Record<string, Key[]> }>(clip, "lut")?.keys?.["intensity"];
+  if (intensity && intensity.length > 0) keys.lutIntensity = intensity;
   return Object.keys(keys).length > 0 ? keys : undefined;
 }
 
@@ -251,10 +299,25 @@ export function evaluateSequence(
   const layers: GraphLayer[] = [];
   const skipped: SequenceGraph["skipped"] = [];
   for (const track of sequence.tracks) {
-    if (track.kind !== "video" || track.hidden) continue;
+    if ((track.kind !== "video" && track.kind !== "effect") || track.hidden) continue;
     const clips: GraphClip[] = [];
     for (const clip of track.clips) {
       if (!clip.enabled) continue;
+      if (track.kind === "effect") {
+        const keys = keysOf(clip);
+        clips.push({
+          clip: clip.id,
+          media: "",
+          in: 0,
+          out: clip.duration,
+          start: clip.start,
+          duration: clip.duration,
+          adjustment: true,
+          transform: transformOf(clip),
+          ...(keys ? { keys } : {}),
+        });
+        continue;
+      }
       if (clip.media === undefined) {
         skipped.push({ clip: clip.id, reason: "compound" });
         continue;
@@ -279,7 +342,12 @@ export function evaluateSequence(
         ...(keys ? { keys } : {}),
       });
     }
-    layers.push({ track: track.id, muted: track.muted, clips });
+    layers.push({
+      track: track.id,
+      kind: track.kind === "effect" ? "adjustment" : "video",
+      muted: track.muted,
+      clips,
+    });
   }
   return {
     sequence: sequence.id,
@@ -350,7 +418,7 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
       transform: transformAt(clip.transform, clip.keys, t - clip.start),
     });
   });
-  const sources = [...new Set(layers.map((l) => l.media))];
+  const sources = [...new Set(layers.map((l) => l.media).filter((m) => m !== ""))];
   const hash = stableHash([
     graph.width,
     graph.height,
@@ -369,6 +437,7 @@ export function graphHash(graph: SequenceGraph): string {
     graph.duration,
     graph.background,
     graph.layers.map((l) => [
+      l.kind,
       l.muted,
       l.clips.map((c) => [
         c.media,
@@ -376,6 +445,7 @@ export function graphHash(graph: SequenceGraph): string {
         c.out,
         c.start,
         c.freeze ?? false,
+        c.adjustment ?? false,
         c.timing ?? null,
         c.transform,
         c.keys ?? null,
