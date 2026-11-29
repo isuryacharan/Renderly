@@ -282,6 +282,42 @@ async function tabTo(page, name, limit = 300) {
   throw new Failure(`could not reach "${name}" with Tab`);
 }
 
+/** Shows the inspector's tab `name` (Video, Colour, Effects, Transition, Audio, Speed). */
+async function inspectorTab(page, name) {
+  const tab = page
+    .getByRole("tablist", { name: "Inspector sections" })
+    .getByRole("tab", { name, exact: true });
+  await tab.waitFor({ timeout: 10000 });
+  if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+  await until(
+    page,
+    (name) =>
+      [
+        ...document.querySelectorAll(
+          '[role="tablist"][aria-label="Inspector sections"] [role="tab"]',
+        ),
+      ]
+        .find((t) => t.textContent === name)
+        ?.getAttribute("aria-selected") === "true",
+    name,
+  );
+}
+
+/**
+ * Chooses an option of a design-system select (a combobox button with a listbox popover) with
+ * the mouse: `value` is the option's value, or `{ label }` its text.
+ */
+async function choose(page, selector, value) {
+  const field = typeof selector === "string" ? page.locator(selector) : selector;
+  await field.click();
+  const list = page.locator(`[id="${await field.getAttribute("aria-controls")}"]`);
+  const option =
+    typeof value === "string"
+      ? list.locator(`[role="option"][data-value="${value}"]`)
+      : list.getByRole("option", { name: value.label, exact: true });
+  await option.click();
+}
+
 /**
  * A project for playback: an 8 s clip on V1 at 0 (two 4 s files back to back) and a 1 s clip on
  * V2 at 2 s. Returns the editor page once the viewer's engine is up.
@@ -378,6 +414,7 @@ const scenarios = {
       (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
       detached.clip,
     );
+    await inspectorTab(page, "Audio");
     const volume = page.locator('section[aria-label="Audio"] input[aria-label="Volume value"]');
     await volume.fill("-12");
     await volume.press("Enter");
@@ -514,6 +551,7 @@ const scenarios = {
       (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
       ids.a,
     );
+    await inspectorTab(page, "Speed");
     const speed = page.locator('section[aria-label="Speed"] input[aria-label="Speed value"]');
     await speed.fill("0.25");
     await speed.press("Enter");
@@ -545,7 +583,7 @@ const scenarios = {
       ids.a,
     );
     check((await layout())[0].duration === 8 * SECOND, "a flat curve keeps the length");
-    await page.selectOption("#inspector-speed-preset", "hero");
+    await choose(page, "#inspector-speed-preset", "hero");
     await until(
       page,
       (S) => window.renderlyTimeline.sequence.tracks[0].clips[0].duration !== 8 * S,
@@ -747,6 +785,7 @@ const scenarios = {
       (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
       ids.bottom,
     );
+    await inspectorTab(page, "Colour");
     const saturation = page.locator('input[aria-label="Saturation value"]');
     await saturation.fill("-100");
     await saturation.press("Enter");
@@ -842,7 +881,7 @@ const scenarios = {
         window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 2 * 705_600_000 }),
       ids.upper,
     );
-    await page.selectOption("#inspector-adjust-preset", "Punchy");
+    await choose(page, "#inspector-adjust-preset", "Punchy");
     check((await component(ids.upper, "adjust"))?.contrast === 0.5, "the preset gives contrast 50");
 
     // Apply to all: every picture clip gets the values, in one undo step.
@@ -959,7 +998,8 @@ const scenarios = {
       (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
       ids.bottom,
     );
-    await page.selectOption("#inspector-effect-add", VHS);
+    await inspectorTab(page, "Effects");
+    await choose(page, "#inspector-effect-add", VHS);
     await until(
       page,
       (id) => {
@@ -1085,7 +1125,8 @@ const scenarios = {
           }
       }).observe(document.body, { childList: true, subtree: true, characterData: true });
     });
-    await page.selectOption("#inspector-effect-add", "test.broken/broken@1.0.0");
+    await inspectorTab(page, "Effects");
+    await choose(page, "#inspector-effect-add", "test.broken/broken@1.0.0");
     await until(page, () =>
       [...document.querySelectorAll(".r-toast")].some((t) =>
         /broken\.frag line 3/.test(t.textContent ?? ""),
@@ -1205,7 +1246,8 @@ const scenarios = {
         }),
       ids.a,
     );
-    await page.selectOption("#inspector-transition", FADE);
+    await inspectorTab(page, "Transition");
+    await choose(page, "#inspector-transition", FADE);
     await until(
       page,
       (id) => {
@@ -1295,8 +1337,8 @@ const scenarios = {
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
 
     // Dip to black at the cut: the frame on the cut is the colour.
-    await page.selectOption("#inspector-transition", DIP);
-    await page.selectOption("#inspector-transition-placement", "cut");
+    await choose(page, "#inspector-transition", DIP);
+    await choose(page, "#inspector-transition-placement", "cut");
     await until(
       page,
       (id) => {
@@ -1511,9 +1553,9 @@ const scenarios = {
       "the star is pressed",
     );
     const show = page.getByRole("combobox", { name: "Show" });
-    await show.selectOption("favourites");
+    await choose(page, show, "favourites");
     await until(page, () => document.querySelectorAll(".r-library__item").length === 1);
-    await show.selectOption("recent");
+    await choose(page, show, "recent");
     const recent = await page
       .locator(".r-library__item")
       .evaluateAll((els) => els.map((e) => e.getAttribute("data-key")));
@@ -1524,7 +1566,7 @@ const scenarios = {
     );
     const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("renderly:library:v1")));
     check(kept.favourites.includes("builtin.effects/lens-flare@1.0.0"), "favourites are kept");
-    await show.selectOption("all");
+    await choose(page, show, "all");
     await page.getByRole("searchbox", { name: "Search effects" }).fill("vhs");
     const found = await page.locator(".r-library__item .r-library__name").allTextContents();
     check(
@@ -1718,13 +1760,16 @@ const scenarios = {
         }),
       bottom,
     );
+    await inspectorTab(page, "Effects");
     await until(
       page,
       (key) =>
-        [...document.querySelectorAll("#inspector-effect-add option")].some((o) => o.value === key),
+        [...document.querySelectorAll('[id="inspector-effect-add-list"] [role="option"]')].some(
+          (o) => o.dataset.value === key,
+        ),
       KEY,
     );
-    await page.selectOption("#inspector-effect-add", KEY);
+    await choose(page, "#inspector-effect-add", KEY);
     await until(
       page,
       (id) => {
@@ -1786,7 +1831,7 @@ const scenarios = {
     await expect("point", "center", (v) => Array.isArray(v) && Math.abs(v[0] - 0.2) < 1e-9);
     await block.getByRole("group", { name: "Invert" }).getByRole("button", { name: "On" }).click();
     await expect("toggle", "invert", (v) => v === true);
-    await page.selectOption(`#inspector-effect-${effectId}-mode`, "swap");
+    await choose(page, `#inspector-effect-${effectId}-mode`, "swap");
     await expect("select", "mode", (v) => v === "swap");
     await page.locator(`#inspector-effect-${effectId}-color`).fill("#00ff40");
     await expect("color", "color", (v) => v === "#00ff40");
@@ -1808,7 +1853,7 @@ const scenarios = {
     );
     await page.locator(`#inspector-effect-${effectId}-gradient-stop-colour`).fill("#ffffff");
     await expect("gradient", "gradient", (v) => Array.isArray(v) && v[0].color === "#ffffff");
-    await page.selectOption(`#inspector-effect-${effectId}-image`, "b.png");
+    await choose(page, `#inspector-effect-${effectId}-image`, "b.png");
     await expect("image", "image", (v) => v === "b.png");
     // Colours are keyframable: two keys, and the picture moves between them.
     const keyButton = block.locator('button[aria-label="Add a Tint keyframe"]');
@@ -2072,7 +2117,7 @@ const scenarios = {
     check(near(await pixel(T, ...ON), upperColour, 6), "matte off: the picture again");
 
     // A mask from the inspector: an ellipse keeps the clip's middle and cuts its corners.
-    await page.selectOption("#inspector-mask-shape", "ellipse");
+    await choose(page, "#inspector-mask-shape", "ellipse");
     check((await component("mask"))?.shape === "ellipse", "the mask is stored");
     const cut = await pixel(T, ...ON);
     check(near(cut, below, 12), `outside the ellipse, the bottom clip shows: ${cut}`);
@@ -2115,6 +2160,80 @@ const scenarios = {
       "Escape puts the mask back",
     );
     check((await undoCount()) === count, "a cancelled drag leaves no undo step");
+
+    // A circle on this 16:9 clip (turned 20°): its matte is a round disc in frame pixels, and
+    // stays round when the handles resize it. The mask's own turn changes nothing.
+    await choose(page, "#inspector-mask-shape", "circle");
+    check((await component("mask"))?.shape === "circle", "the circle is stored");
+    await dispatch({
+      type: "component.setMany",
+      payload: { clips: [upper], component: "mask", field: "position", value: [0, 0] },
+    });
+    await dispatch({
+      type: "component.setMany",
+      payload: { clips: [upper], component: "mask", field: "size", value: [0.5, 0.5] },
+    });
+    await page.click('button[aria-label^="Show the selected clip\'s matte"]');
+    /** The white disc of the matte view at T: its extent across and down, and its area. */
+    const disc = () =>
+      page.evaluate(async (t) => {
+        const viewer = window.renderlyViewer;
+        await viewer.settled();
+        const seq = window.renderlyTimeline.sequence;
+        const data = await viewer.preview.readFrame(t);
+        const height = Math.round(Math.sqrt(((data.length / 4) * seq.height) / seq.width));
+        const width = data.length / 4 / height;
+        let [x0, x1, y0, y1, area] = [width, -1, height, -1, 0];
+        for (let y = 0; y < height; y++)
+          for (let x = 0; x < width; x++) {
+            const v = data[(y * width + x) * 4] / 255;
+            if (v <= 0.02) continue;
+            area += v;
+            if (v < 0.5) continue;
+            x0 = Math.min(x0, x);
+            x1 = Math.max(x1, x);
+            y0 = Math.min(y0, y);
+            y1 = Math.max(y1, y);
+          }
+        return { across: x1 - x0 + 1, down: y1 - y0 + 1, area, height };
+      }, T);
+    const round = (d) => {
+      const r = (d.across + d.down) / 4;
+      return Math.abs(d.across - d.down) <= 2 && Math.abs(d.area - Math.PI * r * r) < 0.04 * d.area;
+    };
+    const small = await disc();
+    // Its diameter is half the clip's shorter side, and the clip is half the frame's height.
+    check(
+      Math.abs(small.across - 0.25 * small.height) <= 3,
+      `the circle's diameter is a share of the shorter side: ${JSON.stringify(small)}`,
+    );
+    check(round(small), `the circle is round on a 16:9 clip: ${JSON.stringify(small)}`);
+    await page.click('button[aria-label^="Show the selected clip\'s matte"]');
+    count = await undoCount();
+    await dragHandle("mask-width", 30, 4);
+    let resized = await component("mask");
+    check(
+      resized.size[0] > 0.5 && resized.size[0] === resized.size[1],
+      `the right handle sets the diameter: ${resized.size}`,
+    );
+    check((await undoCount()) === count + 1, "a circle resize is one undo step");
+    await dragHandle("mask-height", 6, 20);
+    resized = await component("mask");
+    check(
+      resized.size[0] === resized.size[1],
+      `the bottom handle sets the diameter too: ${resized.size}`,
+    );
+    await page.click('button[aria-label^="Show the selected clip\'s matte"]');
+    const large = await disc();
+    check(large.across > small.across + 10, `the circle grew: ${JSON.stringify(large)}`);
+    check(round(large), `resized by its handles, it stays round: ${JSON.stringify(large)}`);
+    check(
+      (await store(() => window.renderlyOverlay.maskHandleAt("mask-rotate"))) === null,
+      "a circle has no turning handle",
+    );
+    await page.click('button[aria-label^="Show the selected clip\'s matte"]');
+    await page.locator('section[aria-label="Mask"]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/mask-circle-dark.png" });
 
     await page.screenshot({ path: "test-results/mask-chroma-dark.png" });
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
@@ -2327,7 +2446,7 @@ const scenarios = {
     const top = before.tracks[1][0];
     await view({ selection: [top.id], playhead: 2.5 * SECOND });
     await page.waitForSelector("#inspector-blend");
-    await page.selectOption("#inspector-blend", "screen");
+    await choose(page, "#inspector-blend", "screen");
     const left = page.locator('section[aria-label="Crop"] input[aria-label="Left value"]');
     await left.fill("20");
     await left.press("Enter");
@@ -2358,7 +2477,7 @@ const scenarios = {
     const wide = await picture(SECOND);
     check(wide.top === 0 && wide.bottom === 0, `16:9 fills the frame: ${JSON.stringify(wide)}`);
     await page.waitForSelector("#canvas-ratio");
-    await page.selectOption("#canvas-ratio", { label: "9:16 portrait" });
+    await choose(page, "#canvas-ratio", { label: "9:16 portrait" });
     await until(
       page,
       () => window.renderlyTimeline.sequence.width < window.renderlyTimeline.sequence.height,
@@ -2681,6 +2800,240 @@ const scenarios = {
       "one undo put both back",
     );
     return "slider, label and three handle drags one step each; Escape cancels; two clips in one step";
+  },
+
+  async "inspector tabs and selects: tabs by mouse and keys, only the selection's, remembered; a select by keyboard alone"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Tabs");
+    const view = (change) =>
+      page.evaluate((c) => window.renderlyTimeline["options"].view.set(c), change);
+    const bottom = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+    );
+    const state = () =>
+      page.evaluate(() => {
+        const list = document.querySelector('[role="tablist"][aria-label="Inspector sections"]');
+        const tabs = [...(list?.querySelectorAll('[role="tab"]') ?? [])];
+        const selected = tabs.find((t) => t.getAttribute("aria-selected") === "true");
+        const panel = document.querySelector('.inspector [role="tabpanel"]');
+        return {
+          tabs: tabs.map((t) => t.textContent),
+          selected: selected?.textContent ?? null,
+          focused: document.activeElement === selected,
+          // Only the current tab is in the Tab order, and it names the panel it shows.
+          tabbable: tabs.filter((t) => t.tabIndex === 0).length,
+          labelled: panel?.getAttribute("aria-labelledby") === selected?.id,
+          sections: [...(panel?.querySelectorAll("section.r-property-section") ?? [])].map((s) =>
+            s.getAttribute("aria-label"),
+          ),
+        };
+      });
+    await view({ selection: [bottom], playhead: SECOND });
+    await inspectorTab(page, "Video");
+    let s = await state();
+    check(
+      ["Video", "Colour", "Effects", "Transition", "Speed"].every((n) => s.tabs.includes(n)),
+      `a picture clip's tabs: ${s.tabs}`,
+    );
+    check(
+      s.sections.includes("Transform") &&
+        s.sections.includes("Mask") &&
+        !s.sections.includes("Adjust"),
+      `Video holds the picture's sections: ${s.sections}`,
+    );
+    check(
+      s.tabbable === 1 && s.labelled,
+      `one tab in the Tab order, naming its panel: ${JSON.stringify(s)}`,
+    );
+
+    // By mouse: Colour shows the grade, and nothing of Video stays in the page to be focused.
+    await page
+      .getByRole("tablist", { name: "Inspector sections" })
+      .getByRole("tab", { name: "Colour" })
+      .click();
+    s = await state();
+    check(s.selected === "Colour" && s.sections.includes("Adjust"), `Colour: ${s.sections}`);
+    check(
+      (await page.locator('section[aria-label="Transform"]').count()) === 0,
+      "the Video sections are gone, not hidden",
+    );
+
+    // By keyboard: Right and Left move and show; Home and End go to the ends; the playhead
+    // does not move (the arrow keys are the tabs', not the timeline's).
+    const playhead = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].view.get().playhead);
+    const at = await playhead();
+    await page.keyboard.press("ArrowRight");
+    s = await state();
+    check(s.selected === "Effects" && s.focused, `Right: ${JSON.stringify(s)}`);
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    s = await state();
+    check(s.selected === "Video" && s.focused, `Left twice: ${JSON.stringify(s)}`);
+    await page.keyboard.press("End");
+    s = await state();
+    check(s.selected === s.tabs[s.tabs.length - 1] && s.focused, `End: ${JSON.stringify(s)}`);
+    await page.keyboard.press("Home");
+    s = await state();
+    check(s.selected === "Video", `Home: ${JSON.stringify(s)}`);
+    check((await playhead()) === at, "the tab keys did not move the playhead");
+    // Tab from the tab list goes into the panel.
+    await page.keyboard.press("Tab");
+    check(
+      await page.evaluate(() => !!document.activeElement?.closest('.inspector [role="tabpanel"]')),
+      "Tab moves from the tabs into the shown panel",
+    );
+
+    // Remembered: Speed stays chosen across selections and a reload.
+    await inspectorTab(page, "Speed");
+    await view({ selection: [] });
+    await view({ selection: [bottom] });
+    check((await state()).selected === "Speed", "the chosen tab is kept for the next selection");
+    await page.reload();
+    await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
+    await until(page, () => window.renderlyTimeline?.sequence.tracks[0]?.clips.length > 0);
+    await view({ selection: [bottom] });
+    await until(page, () => document.querySelector('[aria-label="Inspector sections"]') !== null);
+    check((await state()).selected === "Speed", "the chosen tab is kept after a reload");
+
+    // Only the selection's tabs: an adjustment layer has Video, Colour and Effects; Speed is not
+    // there, so the first tab shows (and Speed comes back with the clip).
+    await view({ selection: [], playhead: SECOND });
+    await page.click('button[aria-label^="Add an adjustment layer"]');
+    const layer = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks.find((t) => t.kind === "effect")?.clips[0]?.id,
+    );
+    await view({ selection: [layer] });
+    await until(
+      page,
+      () => document.querySelector('section[aria-label="Adjustment layer"]') !== null,
+    );
+    s = await state();
+    check(
+      JSON.stringify(s.tabs) === JSON.stringify(["Video", "Colour", "Effects"]) &&
+        s.selected === "Video",
+      `an adjustment layer's tabs: ${JSON.stringify(s)}`,
+    );
+    await view({ selection: [bottom] });
+    check((await state()).selected === "Speed", "back on the clip, Speed again");
+
+    // A select by keyboard alone: the blend mode. Down opens it on the current option, Down
+    // moves, a letter jumps, Enter chooses; Escape closes without a change; Space chooses.
+    await inspectorTab(page, "Video");
+    const blend = () =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks[0].clips
+            .find((c) => c.id === id)
+            ?.components.find((c) => c.type === "blend")?.mode ?? "normal",
+        bottom,
+      );
+    const select = page.locator("#inspector-blend");
+    const listState = () =>
+      select.evaluate((el) => ({
+        expanded: el.getAttribute("aria-expanded"),
+        active:
+          document.getElementById(el.getAttribute("aria-activedescendant") ?? "")?.textContent ??
+          null,
+        focused: document.activeElement === el,
+        open: document.getElementById(el.getAttribute("aria-controls"))?.matches(":popover-open"),
+      }));
+    const clipCount = () =>
+      page.evaluate(() => window.renderlyTimeline.sequence.tracks.flatMap((t) => t.clips).length);
+    const clips = await clipCount();
+    const steps = await page.evaluate(
+      () => window.renderlyTimeline["options"].store.undoLabels.length,
+    );
+    await select.focus();
+    await page.keyboard.press("ArrowDown");
+    let l = await listState();
+    check(
+      l.expanded === "true" && l.open && l.active === "Normal" && l.focused,
+      `opened: ${JSON.stringify(l)}`,
+    );
+    await page.keyboard.press("ArrowDown");
+    check((await listState()).active === "Multiply", "Down moves to Multiply");
+    // "s" jumps to Screen (S would split a clip if the shortcut reached the timeline).
+    await page.keyboard.press("s");
+    check(
+      (await listState()).active === "Screen",
+      `s jumps to Screen: ${JSON.stringify(await listState())}`,
+    );
+    await page.keyboard.press("Enter");
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "blend" && c.mode === "screen"),
+      bottom,
+    );
+    l = await listState();
+    check(
+      l.expanded === "false" && !l.open && l.focused,
+      `Enter chose and closed: ${JSON.stringify(l)}`,
+    );
+    check((await select.textContent()).includes("Screen"), "the field shows Screen");
+    await page.keyboard.press("Enter");
+    check((await listState()).active === "Screen", "it opens on the chosen option");
+    await page.keyboard.press("End");
+    check((await listState()).active === "Luminosity", "End goes to the last option");
+    await page.keyboard.press("Escape");
+    l = await listState();
+    check(
+      l.expanded === "false" && l.focused && (await blend()) === "screen",
+      `Escape keeps Screen: ${JSON.stringify(l)}`,
+    );
+    await page.keyboard.press(" ");
+    await page.keyboard.press("Home");
+    check((await listState()).active === "Normal", "Home goes to the first option");
+    await page.keyboard.press("o");
+    check((await listState()).active === "Overlay", "o jumps to Overlay");
+    // Right after a letter, Space is part of the search; after a move it chooses.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press(" ");
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "blend" && c.mode === "overlay"),
+      bottom,
+    );
+    check((await clipCount()) === clips, "no key reached the timeline (no split)");
+    check((await playhead()) === SECOND, "no key moved the playhead");
+    check(
+      (await page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length)) ===
+        steps + 2,
+      "two choices, two undo steps",
+    );
+    // Tab leaves the field with the list closed.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Tab");
+    l = await listState();
+    check(!l.focused && !l.open, `Tab closes and moves on: ${JSON.stringify(l)}`);
+
+    // Both themes, with a list open (the panel's picture first: taking it scrolls the panel).
+    const opened = () =>
+      until(page, () =>
+        document.querySelector('[id="inspector-blend-list"]')?.matches(":popover-open"),
+      );
+    await page.locator(".inspector").screenshot({ path: "test-results/inspector-tabs-dark.png" });
+    await select.click();
+    await opened();
+    await page.screenshot({ path: "test-results/select-open-dark.png", animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page.locator(".inspector").screenshot({ path: "test-results/inspector-tabs-light.png" });
+    await select.click();
+    await opened();
+    await page.screenshot({ path: "test-results/select-open-light.png", animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    return `tabs ${s.tabs.join(", ")}; blend chosen by keyboard: Screen, then Overlay`;
   },
 
   async "M1 exit by keyboard alone: create, import, cut, play, close and reopen"({ context }) {
@@ -3089,7 +3442,7 @@ const scenarios = {
     // --- a preset keymap replaces the changes; Reset all goes back to the defaults ---
     await page.evaluate(() => window.renderlyActions.run("help.keymap"));
     await until(page, () => document.querySelector("dialog[open] .keymap") !== null);
-    await page.locator("dialog[open] select").selectOption("left-hand");
+    await choose(page, page.locator("dialog[open] #keymap-preset"), "left-hand");
     await page.locator("dialog[open]").getByRole("button", { name: "Save", exact: true }).click();
     await noDialog(page);
     const keys = (id) => page.evaluate((id) => window.renderlyActions.keysOf(id), id);
@@ -4453,7 +4806,8 @@ const scenarios = {
     const problems = await page.evaluate((files) => window.renderlyEffects.add(files), V1);
     check(problems.length === 0, `the test pack is valid: ${problems}`);
     await selectClip(page);
-    await page.selectOption("#inspector-effect-add", ITEM);
+    await inspectorTab(page, "Effects");
+    await choose(page, "#inspector-effect-add", ITEM);
     await versionIs(page, "1.0.0");
     const effect = await effectOf(page);
     const clip = await clipId(page);
@@ -4514,6 +4868,7 @@ const scenarios = {
       check((await digest(page)) === original, "installing 1.1.0 leaves the pinned clip as it was");
       check((await effectOf(page)).version === "1.0.0", "the clip stays on 1.0.0");
       await selectClip(page);
+      await inspectorTab(page, "Effects");
       await until(page, () => document.querySelector(".inspector__effect-update") !== null);
       await shots(page, "pack-update");
       const steps = await undoSteps(page);
@@ -4559,6 +4914,7 @@ const scenarios = {
       );
       check((await effectOf(page)).params.intensity === 0.7, "its stored value is kept");
       await selectClip(page);
+      await inspectorTab(page, "Effects");
       await until(page, () =>
         [...document.querySelectorAll(".inspector__effect .r-badge--warning")].some((b) =>
           /Missing/.test(b.textContent ?? ""),

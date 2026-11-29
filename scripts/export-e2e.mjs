@@ -227,9 +227,14 @@ async function exportFromDialog(page, saveAs, { tab = "Video", fields = {}, shot
   await dialog.getByRole("tab", { name: tab, exact: true }).click();
   for (const [label, value] of Object.entries(fields)) {
     const field = dialog.getByLabel(label, { exact: true });
-    if ((await field.evaluate((el) => el.tagName)) === "SELECT")
-      await field.selectOption({ label: value });
-    else {
+    if ((await field.getAttribute("role")) === "combobox") {
+      // A design-system select: open its list and click the option.
+      await field.click();
+      await page
+        .locator(`[id="${await field.getAttribute("aria-controls")}"]`)
+        .getByRole("option", { name: value, exact: true })
+        .click();
+    } else {
       await field.fill(String(value));
       await field.press("Enter");
     }

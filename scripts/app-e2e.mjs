@@ -197,6 +197,40 @@ async function inspect(context, path) {
 
 // --- the accessibility check ---
 
+/** The names of the inspector's tabs for the selection. */
+const inspectorTabs = (page) =>
+  page.getByRole("tablist", { name: "Inspector sections" }).getByRole("tab").allTextContents();
+
+/** Shows the inspector's tab `name`. */
+async function inspectorTab(page, name) {
+  const tab = page
+    .getByRole("tablist", { name: "Inspector sections" })
+    .getByRole("tab", { name, exact: true });
+  await tab.waitFor({ timeout: 10000 });
+  if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+  await until(
+    page,
+    (name) =>
+      [
+        ...document.querySelectorAll(
+          '[role="tablist"][aria-label="Inspector sections"] [role="tab"]',
+        ),
+      ]
+        .find((t) => t.textContent === name)
+        ?.getAttribute("aria-selected") === "true",
+    name,
+  );
+}
+
+/** Chooses the option labelled `label` of a design-system select (a combobox and its list). */
+async function choose(page, field, label) {
+  await field.click();
+  await page
+    .locator(`[id="${await field.getAttribute("aria-controls")}"]`)
+    .getByRole("option", { name: label, exact: true })
+    .click();
+}
+
 /** True when control `id` (data-a11y) looks different focused and unfocused, around its box. */
 async function ringShows(page, id) {
   const box = await page.evaluate((id) => {
@@ -423,16 +457,31 @@ const scenarios = {
 
     // The effects library (S3.4): its tab, tiles and their buttons; and an effect in the
     // inspector with its generated controls.
-    await page.getByRole("tab", { name: "Effects" }).click();
+    await page
+      .getByRole("tablist", { name: "Library contents" })
+      .getByRole("tab", { name: "Effects" })
+      .click();
     await until(page, () => document.querySelectorAll(".r-library__item").length >= 16);
     await page
       .locator('.r-library__item[data-key="builtin.effects/lens-flare@1.0.0"] .r-library__apply')
       .click();
+    await inspectorTab(page, "Effects");
     await until(page, () => document.querySelector(".inspector__effect") !== null);
     const l = await accessibility(page);
     results.push(`effects library and an effect ${l.controls}`);
     check(l.problems.length === 0, `effects library:\n  ${l.problems.join("\n  ")}`);
     await page.getByRole("tab", { name: "Media" }).click();
+    // Every other tab of the inspector, each on its own (only the shown tab's sections exist).
+    for (const tab of ["Colour", "Transition", "Audio", "Speed", "Video"]) {
+      if ((await inspectorTabs(page)).includes(tab)) {
+        await inspectorTab(page, tab);
+        const i = await accessibility(page);
+        results.push(`inspector ${tab} ${i.controls}`);
+        check(i.problems.length === 0, `inspector ${tab}:\n  ${i.problems.join("\n  ")}`);
+      }
+    }
+    // Focus out of the inspector's fields, so the export shortcut is not typed into one.
+    await page.getByRole("tab", { name: "Media" }).focus();
 
     await page.keyboard.press("Control+E");
     const dialog = page.getByRole("dialog", { name: "Export" });
@@ -657,7 +706,10 @@ const scenarios = {
     // The music's own picture is not used (an audio track), so every edit below is in the UI.
     const select = (id) =>
       page.evaluate((id) => window.renderlyTimeline["options"].view.set({ selection: [id] }), id);
+    // The inspector's tab that holds each section.
+    const tabOf = { Transform: "Video", Adjust: "Colour", Speed: "Speed", Audio: "Audio" };
     const field = async (section, label, value) => {
+      await inspectorTab(page, tabOf[section]);
       const input = page.locator(
         `section[aria-label="${section}"] input[aria-label="${label} value"]`,
       );
@@ -738,10 +790,8 @@ const scenarios = {
     await page.keyboard.press("Control+E");
     const dialog = page.getByRole("dialog", { name: "Export" });
     await dialog.waitFor({ timeout: 5000 });
-    await dialog
-      .getByLabel("Preset", { exact: true })
-      .selectOption({ label: "Full HD 1080p (H.264)" });
-    await dialog.getByLabel("Resolution", { exact: true }).selectOption({ label: "640 × 360" });
+    await choose(page, dialog.getByLabel("Preset", { exact: true }), "Full HD 1080p (H.264)");
+    await choose(page, dialog.getByLabel("Resolution", { exact: true }), "640 × 360");
     const button = dialog.getByRole("button", { name: "Export…" });
     await until(page, () => {
       const b = [...document.querySelectorAll("dialog[open] button")].find((x) =>
