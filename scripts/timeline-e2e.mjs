@@ -883,6 +883,266 @@ const scenarios = {
     return `grey ${grey}, inverted ${inverted}; below the adjustment layer ${corner}, above it ${middle}`;
   },
 
+  async "masks and chroma key: eyedropper at fit and at 200% panned, matte view, mask handles"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Masks");
+    const store = (fn, arg) => page.evaluate(fn, arg);
+    const dispatch = (command) =>
+      page.evaluate((c) => {
+        const result = window.renderlyTimeline["options"].store.dispatch(c);
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+      }, command);
+    // The composite at `t`: the pixel at (fx, fy) of the frame (fractions, y down), as [r, g, b].
+    const pixel = (t, fx, fy) =>
+      page.evaluate(
+        async ({ t, fx, fy }) => {
+          const viewer = window.renderlyViewer;
+          await viewer.settled();
+          const seq = window.renderlyTimeline.sequence;
+          const data = await viewer.preview.readFrame(t);
+          const height = Math.round(Math.sqrt(((data.length / 4) * seq.height) / seq.width));
+          const width = data.length / 4 / height;
+          const x = Math.floor(fx * width);
+          const y = height - 1 - Math.floor(fy * height);
+          const o = (y * width + x) * 4;
+          return [data[o], data[o + 1], data[o + 2]];
+        },
+        { t, fx, fy },
+      );
+    const near = (a, b, d) => a.every((v, i) => Math.abs(v - b[i]) <= d);
+    const hexOf = (rgb) => `#${rgb.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    const rgbOf = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+    const component = (type) =>
+      store(
+        ({ id, type }) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === id)
+            ?.components.find((c) => c.type === type) ?? null,
+        { id: upper, type },
+      );
+    const undoCount = () => store(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const upper = await store(() => window.renderlyTimeline.sequence.tracks[1].clips[0].id);
+    const T = 2.5 * SECOND;
+    // The upper clip (2-3 s on V2), smaller, moved right and turned, over the bottom clip: a wrong
+    // mapping from the viewer to the clip lands outside it or on another part of it.
+    await dispatch({
+      type: "component.setMany",
+      payload: { clips: [upper], component: "transform", field: "scale", value: [0.5, 0.5] },
+    });
+    await dispatch({
+      type: "component.setMany",
+      payload: { clips: [upper], component: "transform", field: "position", value: [0.15, 0.05] },
+    });
+    await dispatch({
+      type: "component.setMany",
+      payload: { clips: [upper], component: "transform", field: "rotation", value: 20 },
+    });
+    await store(
+      ({ id, t }) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: t }),
+      { id: upper, t: T },
+    );
+    // Frame points: one on the upper clip's plain background (its top right part), one on the
+    // bottom clip only (the frame's left edge).
+    const ON = [0.78, 0.42];
+    const OFF = [0.05, 0.5];
+    const upperColour = await pixel(T, ...ON);
+    const lowerColour = await pixel(T, ...OFF);
+    await dispatch({
+      type: "track.set",
+      payload: {
+        tracks: [await store(() => window.renderlyTimeline.sequence.tracks[1].id)],
+        hidden: true,
+      },
+    });
+    const below = await pixel(T, ...ON);
+    await store(() => window.renderlyTimeline["options"].store.undo());
+    check(!near(upperColour, below, 30), `the two clips differ there: ${upperColour} / ${below}`);
+
+    /** The eyedropper from the inspector, then a click on frame point (fx, fy) in the viewer. */
+    const eyedropper = async (fx, fy) => {
+      await page.click('button[aria-label="Pick the key colour from the viewer"]');
+      await until(page, () => window.renderlyOverlay.picking === true);
+      const at = await store(([x, y]) => window.renderlyOverlay.framePointAt(x, y), [fx, fy]);
+      const canvas = await page.locator(".viewer__overlay").boundingBox();
+      check(
+        at.x > canvas.x &&
+          at.x < canvas.x + canvas.width &&
+          at.y > canvas.y &&
+          at.y < canvas.y + canvas.height,
+        `the point is in the viewer: ${JSON.stringify(at)}`,
+      );
+      await page.mouse.click(at.x, at.y);
+    };
+
+    // At fit: pick the upper clip's background. Its colour becomes the key, the key turns on (one
+    // undo step), and the bottom clip shows through there.
+    const steps = await undoCount();
+    await eyedropper(...ON);
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === id);
+        return clip?.components.some((c) => c.type === "chromaKey" && c.enabled);
+      },
+      upper,
+    );
+    const picked = (await component("chromaKey")).color;
+    check(
+      near(rgbOf(picked), upperColour, 4),
+      `fit: picked ${picked}, the clip there is ${hexOf(upperColour)}`,
+    );
+    check((await undoCount()) === steps + 1, "the pick is one undo step");
+    const keyed = await pixel(T, ...ON);
+    check(near(keyed, below, 12), `keyed, the bottom clip shows: ${keyed}, below ${below}`);
+
+    // Off the clip: nothing is picked, and the viewer says why.
+    await eyedropper(...OFF);
+    await page.getByText("outside the clip's picture").first().waitFor({ timeout: 5000 });
+    check((await component("chromaKey")).color === picked, "a pick off the clip changes nothing");
+
+    // At 200%, panned with the middle button: the eyedropper still reads the clip's own picture
+    // under the click (before its key: the composite there is now the bottom clip).
+    await store(() => window.renderlyTimeline["options"].store.undo());
+    check((await component("chromaKey"))?.enabled !== true, "undo takes the key away");
+    await store(() => window.renderlyActions.run("viewer.zoom200"));
+    // Pan with the middle button until the point is near the middle of the viewer, a little off.
+    const stage = await page.locator(".viewer__stage").boundingBox();
+    const cx = stage.x + stage.width / 2;
+    const cy = stage.y + stage.height / 2;
+    const target = await store(([x, y]) => window.renderlyOverlay.framePointAt(x, y), ON);
+    await page.mouse.move(cx, cy);
+    await page.mouse.down({ button: "middle" });
+    await page.mouse.move(cx + (cx - target.x) + 37, cy + (cy - target.y) - 23, { steps: 8 });
+    await page.mouse.up({ button: "middle" });
+    const view = await store(() => {
+      const p = window.renderlyOverlay.picture();
+      return { ...p, zoomed: document.querySelector(".viewer__stage--zoomed") !== null };
+    });
+    check(view.zoomed, "the viewer is zoomed");
+    await eyedropper(...ON);
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === id);
+        return clip?.components.some((c) => c.type === "chromaKey" && c.enabled);
+      },
+      upper,
+    );
+    const zoomedPick = (await component("chromaKey")).color;
+    check(
+      near(rgbOf(zoomedPick), upperColour, 4),
+      `200% panned: picked ${zoomedPick}, the clip is ${hexOf(upperColour)}`,
+    );
+    // Again on the keyed clip, with a key colour a little off (it still keys the background out):
+    // the pick reads the clip's source, not the composite, which shows the bottom clip there.
+    const off = hexOf(rgbOf(zoomedPick).map((v, i) => (i === 0 ? Math.min(255, v + 10) : v)));
+    await dispatch({
+      type: "component.setMany",
+      payload: { clips: [upper], component: "chromaKey", field: "color", value: off },
+    });
+    check(near(await pixel(T, ...ON), below, 12), "keyed by the nearby colour too");
+    await eyedropper(ON[0] - 0.02, ON[1] + 0.02);
+    await until(
+      page,
+      ({ id, off }) =>
+        window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "chromaKey" && c.color !== off),
+      { id: upper, off },
+    );
+    const again = (await component("chromaKey")).color;
+    check(
+      near(rgbOf(again), upperColour, 4),
+      `a pick on the keyed clip reads its source: ${again}`,
+    );
+    await store(() => window.renderlyActions.run("viewer.fit"));
+
+    // The matte view: the selected clip's alpha as grey. Keyed background 0, the rest of the
+    // frame 0; with the key off, the clip is white and the rest black.
+    await page.click('button[aria-label^="Show the selected clip\'s matte"]');
+    const matteKeyed = await pixel(T, ...ON);
+    const matteOff = await pixel(T, ...OFF);
+    check(
+      matteKeyed.every((v) => v <= 8),
+      `matte: keyed background is black: ${matteKeyed}`,
+    );
+    check(
+      matteOff.every((v) => v <= 8),
+      `matte: outside the clip is black: ${matteOff}`,
+    );
+    await page.click('section[aria-label="Chroma key"] button:text-is("Off")');
+    const matteClip = await pixel(T, ...ON);
+    check(
+      matteClip.every((v) => v >= 247),
+      `matte: the unkeyed clip is white: ${matteClip}`,
+    );
+    await page.click('button[aria-label^="Show the selected clip\'s matte"]');
+    check(near(await pixel(T, ...ON), upperColour, 6), "matte off: the picture again");
+
+    // A mask from the inspector: an ellipse keeps the clip's middle and cuts its corners.
+    await page.selectOption("#inspector-mask-shape", "ellipse");
+    check((await component("mask"))?.shape === "ellipse", "the mask is stored");
+    const cut = await pixel(T, ...ON);
+    check(near(cut, below, 12), `outside the ellipse, the bottom clip shows: ${cut}`);
+    const middle = await pixel(T, 0.66, 0.56);
+    check(!near(middle, lowerColour, 30), `inside the ellipse, the clip: ${middle}`);
+    await page.locator('section[aria-label="Mask"]').scrollIntoViewIfNeeded();
+
+    // Handles: move, size and turn are one undo step each; Escape mid-drag puts it back.
+    const handle = (name) => store((n) => window.renderlyOverlay.maskHandleAt(n), name);
+    const dragHandle = async (name, dx, dy, escape = false) => {
+      const at = await handle(name);
+      check(at !== null, `the ${name} handle is shown`);
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      await page.mouse.move(at.x + dx / 2, at.y + dy / 2, { steps: 4 });
+      await page.mouse.move(at.x + dx, at.y + dy, { steps: 4 });
+      if (escape) await page.keyboard.press("Escape");
+      await page.mouse.up();
+    };
+    const before = await component("mask");
+    let count = await undoCount();
+    await dragHandle("mask-move", 30, 30);
+    const moved = await component("mask");
+    check(moved.position[0] > 0.05 && moved.position[1] > 0, `moved: ${moved.position}`);
+    check((await undoCount()) === count + 1, "a move is one undo step");
+    count = await undoCount();
+    await dragHandle("mask-size", 25, 15);
+    const sized = await component("mask");
+    check(sized.size[0] > before.size[0] && sized.size[1] > before.size[1], `sized: ${sized.size}`);
+    check((await undoCount()) === count + 1, "a size drag is one undo step");
+    count = await undoCount();
+    await dragHandle("mask-rotate", 40, 0);
+    const turned = await component("mask");
+    check(turned.rotation > 10, `turned: ${turned.rotation}`);
+    check((await undoCount()) === count + 1, "a turn is one undo step");
+    count = await undoCount();
+    await dragHandle("mask-move", -40, -20, true);
+    check(
+      JSON.stringify(await component("mask")) === JSON.stringify(turned),
+      "Escape puts the mask back",
+    );
+    check((await undoCount()) === count, "a cancelled drag leaves no undo step");
+
+    await page.screenshot({ path: "test-results/mask-chroma-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "test-results/mask-chroma-light.png" });
+    await page.locator('section[aria-label="Chroma key"]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/chroma-inspector-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "test-results/chroma-inspector-dark.png" });
+    return `picked ${picked} at fit and ${zoomedPick} at 200% panned (clip ${hexOf(upperColour)}); keyed ${keyed}`;
+  },
+
   async "audio: preview and export mix the same samples; twelve clips play without a drop-out"({
     context,
   }) {

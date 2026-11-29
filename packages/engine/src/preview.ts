@@ -160,6 +160,7 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
       case "paused":
       case "frame-pixels":
       case "scrubbed":
+      case "picked":
         pending.get(message.id)?.resolve(message);
         pending.delete(message.id);
         return;

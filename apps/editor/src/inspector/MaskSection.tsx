@@ -227,7 +227,7 @@ export function ChromaKeySection({
   const color = pick((k) => k.color);
   const rows: { field: (typeof KEY_ANIMATABLE)[number]; label: string; value: number }[] = [
     { field: "tolerance", label: "Tolerance", value: 0.25 },
-    { field: "softness", label: "Edge softness", value: 0.1 },
+    { field: "softness", label: "Softness", value: 0.1 },
     { field: "spill", label: "Spill", value: 0.5 },
     { field: "smoothing", label: "Smoothing", value: 0 },
   ];
