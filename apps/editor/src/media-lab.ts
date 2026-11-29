@@ -30,6 +30,8 @@ import {
   VideoSampleSink,
   WebMOutputFormat,
 } from "mediabunny";
+/** Corner colours of the beeps clip's frames, in turn (test media only, not interface colours). */ const CORNER_COLOURS =
+  ["#ff0000", "#00ff00", "#0000ff", "#ffffff", "#000000"];
 
 let session: ProjectSession | null = null;
 const prober = createProber();
@@ -89,6 +91,14 @@ const mediaLab = {
       ctx.fillStyle = "white";
       ctx.font = "24px sans-serif";
       ctx.fillText(`${label} ${i}`, 16, 96);
+      if (beeps) {
+        // The export checks tell frames apart by the corner (`inspect`'s patch 4-8 px in). The
+        // hue moves only 7° a frame, less than a software codec's colour shift (CI has no
+        // hardware video), so the corner cycles through five far-apart colours: any frame differs
+        // from the two on either side of it by 255 in some channel.
+        ctx.fillStyle = CORNER_COLOURS[i % CORNER_COLOURS.length] ?? "black";
+        ctx.fillRect(0, 0, 32, 32);
+      }
       await video.add(i / fps, 1 / fps);
     }
     const rate = 48_000;

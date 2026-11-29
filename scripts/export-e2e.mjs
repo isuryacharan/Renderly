@@ -240,6 +240,22 @@ async function exportFromDialog(page, saveAs, { tab = "Video", fields = {}, shot
       x.textContent?.includes("Export…"),
     );
     return b && !b.disabled;
+  }).catch(async (error) => {
+    // Say why the button stayed off: a problem shown, the codec probe, or the dialog's state.
+    const state = await page.evaluate(() => ({
+      dialogs: [...document.querySelectorAll("dialog[open]")].map(
+        (d) => d.getAttribute("aria-label") ?? d.id,
+      ),
+      text: document.querySelector('dialog[open] [aria-label="Summary"]')?.textContent,
+      problems: [
+        ...document.querySelectorAll("dialog[open] .r-banner, dialog[open] [role=alert]"),
+      ].map((e) => e.textContent),
+      buttons: [...document.querySelectorAll("dialog[open] button")].map(
+        (b) => `${b.textContent}${b.disabled ? " (off)" : ""}`,
+      ),
+      jobs: window.renderlyExports.jobs.list().map((j) => `${j.id} ${j.state}`),
+    }));
+    throw new Error(`${error.message}; the dialog: ${JSON.stringify(state)}`);
   });
   if (shot) await shot(dialog);
   await button.click();
@@ -428,11 +444,18 @@ const scenarios = {
     await until(page, (id) => window.renderlyExports.jobs.get(id)?.state === "running", second);
     await row.getByRole("button", { name: "Pause" }).click();
     await until(page, (id) => window.renderlyExports.jobs.get(id)?.state === "paused", second);
-    // Paused means paused: no frames are written meanwhile.
-    const held = (await jobOf(page, second)).progress?.done ?? 0;
+    // Frames already in the encoder when the pause lands still finish (more of them on a slow
+    // machine): wait until the count stops moving, then paused means paused: nothing more.
+    let held = -1;
+    for (let tries = 0; tries < 50; tries++) {
+      const now = (await jobOf(page, second)).progress?.done ?? 0;
+      if (now === held) break;
+      held = now;
+      await page.waitForTimeout(300);
+    }
     await page.waitForTimeout(1500);
     const after = (await jobOf(page, second)).progress?.done ?? 0;
-    check(after <= held + 1, `a paused export went on from ${held} to ${after} frames`);
+    check(after === held, `a paused export went on from ${held} to ${after} frames`);
     await page
       .getByRole("dialog", { name: "Jobs" })
       .screenshot({ path: out("jobs-paused-dark.png") });
@@ -614,7 +637,23 @@ async function main() {
   mkdirSync(OUT, { recursive: true });
   log(`starting dev server on ${PORT}; browser: ${channel}`);
   const server = await startServer();
-  const browser = await chromium.launch({ channel, headless: true });
+  // --software: as CI's runner has it: SwiftShader for the GPU and no hardware video encoder or
+  // decoder.
+  const software = process.argv.includes("--software");
+  const browser = await chromium.launch({
+    channel,
+    headless: true,
+    ...(software
+      ? {
+          args: [
+            "--use-angle=swiftshader",
+            "--enable-unsafe-swiftshader",
+            "--disable-accelerated-video-encode",
+            "--disable-accelerated-video-decode",
+          ],
+        }
+      : {}),
+  });
   let failed = 0;
   try {
     for (const [name, run] of Object.entries(scenarios)) {
