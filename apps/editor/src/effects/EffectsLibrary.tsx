@@ -1,8 +1,10 @@
 // The library's item tabs (S3.4; Transitions and LUTs tabs from the owner's requests of
 // 2026-11-30): every item of one kind, by category, with search, favourites and recently used.
-// Each tile's thumbnail is the item rendered by the engine on the sample picture, made when the
-// tile first comes into view. One panel serves every kind; a `LibrarySource` says where its items,
-// thumbnails and actions come from.
+// One panel serves every kind; a `LibrarySource` says where its items, thumbnails and actions come
+// from. Each tile's thumbnail is the pack catalogue's still of the item, loaded when the tile first
+// comes into view (an item without one, such as a pack added by hand or a project LUT, is rendered
+// by the engine on the sample picture instead); pointing at or focusing a tile plays its animated
+// preview over the still, fetched then (once).
 //
 // - Effects: pointing at a tile (or focusing it) shows the effect on the selected clip, else on the
 //   clip the "+" would add it to, through the engine's preview override: no command, no undo
@@ -22,6 +24,7 @@ import { startEffectDrag } from "../timeline/drag";
 import { previewTarget } from "./apply";
 import { effectLibrary, type LibraryEntry } from "./library";
 import { libraryPrefs } from "./prefs";
+import { previewsVersion, previewUrl, requestPreview, subscribePreviews } from "./previews";
 import {
   requestThumbnail,
   subscribeThumbnails,
@@ -313,8 +316,12 @@ function Tile({
   const actions = useActions();
   const ref = useRef<HTMLLIElement>(null);
   const hovering = useRef(false);
+  // Pointed at or focused: the tile plays its animated preview, fetched now (once).
+  const [shown, setShown] = useState(false);
   useStore(source.subscribeThumbnails, source.thumbnailsVersion);
-  const url = source.thumbnailUrl(entry.key);
+  useStore(subscribePreviews, previewsVersion);
+  const url = entry.thumbnail ?? source.thumbnailUrl(entry.key);
+  const playing = shown && entry.preview ? previewUrl(entry.preview) : undefined;
   const problem = source.problem?.(entry.key);
 
   // The thumbnail is made when the tile first comes into view.
@@ -332,6 +339,12 @@ function Tile({
   }, [entry.key, url, source, revision]);
 
   const preview = (on: boolean) => {
+    setShown(on);
+    if (on) {
+      if (entry.preview) void requestPreview(entry.preview);
+      // The live preview on the clip needs the item's pack (fetched once, then cached).
+      if (source.hoverPreview) void effectLibrary.load(entry.key);
+    }
     const link = actions.ctx.link;
     if (!source.hoverPreview || !link) return;
     if (!on) {
@@ -375,7 +388,13 @@ function Tile({
         }}
       >
         <span className="r-library__thumb">
-          {url ? <img src={url} alt="" draggable={false} /> : <Icon name={source.icon} />}
+          {url ? (
+            <img src={url} alt="" loading="lazy" draggable={false} />
+          ) : (
+            <Icon name={source.icon} />
+          )}
+          {/* Over the still, never in its place: a click that starts on the still must end on it. */}
+          {playing && <video src={playing} autoPlay loop muted playsInline aria-hidden="true" />}
         </span>
         <span className="r-library__name">{name}</span>
         {problem && (

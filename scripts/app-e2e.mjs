@@ -830,6 +830,18 @@ const offline = {
     const { installabilityErrors } = await cdp.send("Page.getInstallabilityErrors");
     const complaints = installabilityErrors.filter((e) => e.errorId !== "in-incognito");
     check(complaints.length === 0, `not installable: ${JSON.stringify(complaints)}`);
+    // Packs load on demand: the worker installs the pack index, not the packs or their previews;
+    // an archive and a preview fetched once (as using an item does) are kept for offline use.
+    check(files.includes("packs/index.json"), "the pack index is part of the app");
+    const extra = files.filter((f) => f.startsWith("packs/") && f !== "packs/index.json");
+    check(extra.length === 0, `packs are installed with the app: ${extra.join(", ")}`);
+    const used = await page.evaluate(async () => {
+      const index = await (await fetch("/packs/index.json")).json();
+      const archive = `/packs/${index.packs[0].archive}`;
+      const preview = `/packs/${index.items.find((i) => i.preview).preview}`;
+      for (const url of [archive, preview]) await (await fetch(url)).arrayBuffer();
+      return [archive, preview];
+    });
 
     await context.setOffline(true);
     check(
@@ -863,6 +875,12 @@ const offline = {
       return bad;
     }, files);
     check(missing.length === 0, `not available offline: ${missing.join(", ")}`);
+    const kept = await page.evaluate(async (urls) => {
+      const bad = [];
+      for (const url of urls) if (!(await fetch(url).catch(() => null))?.ok) bad.push(url);
+      return bad;
+    }, used);
+    check(kept.length === 0, `a pack or preview used online is gone offline: ${kept.join(", ")}`);
 
     // Create a project from home, add an adjustment layer, see it saved.
     await page.getByRole("button", { name: "New project" }).click();
@@ -907,7 +925,7 @@ const offline = {
     });
     check(clips === 1, `the reloaded project has ${clips} clips, not the adjustment layer`);
     await context.setOffline(false);
-    return `installable; offline reload isolated and controlled; ${files.length} built files served from the cache with COEP; project created, edited and reloaded offline`;
+    return `installable; offline reload isolated and controlled; ${files.length} built files served from the cache with COEP (no pack archive or preview among them; ${used.join(" and ")}, fetched once online, served offline); project created, edited and reloaded offline`;
   },
 };
 

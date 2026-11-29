@@ -17,7 +17,7 @@ import {
   type Key,
   type ProjectStore,
 } from "@renderly/core";
-import { effectDataKey, paramValue, type EffectItemData } from "@renderly/engine";
+import { paramValue, type EffectItemData } from "@renderly/engine";
 import { parameterLabel, type Param } from "@renderly/packs";
 import {
   Icon,
@@ -67,9 +67,10 @@ export function EffectsSection({
     () => effectLibrary.revision,
   );
   const clip = clips.length === 1 ? clips[0] : undefined;
-  const items = effectLibrary.all();
+  // Every effect the library lists; its pack is fetched once the clip uses it (on demand).
+  const items = effectLibrary.entries();
   const add = (key: string) => {
-    const item = effectLibrary.get(key);
+    const item = effectLibrary.info(key);
     if (!clip || !item) return;
     const result = store.dispatch({
       type: "effect.add",
@@ -77,7 +78,7 @@ export function EffectsSection({
         clips: [clip.id],
         id: createId(),
         pack: item.pack,
-        item: item.item.id,
+        item: item.item,
         version: item.version,
         hash: item.hash,
       },
@@ -102,8 +103,8 @@ export function EffectsSection({
                   {items.length ? t("inspector.effects.choose") : t("inspector.effects.noneKnown")}
                 </option>
                 {items.map((item) => (
-                  <option key={effectDataKey(item)} value={effectDataKey(item)}>
-                    {item.item.name}
+                  <option key={item.key} value={item.key}>
+                    {item.name}
                   </option>
                 ))}
               </select>

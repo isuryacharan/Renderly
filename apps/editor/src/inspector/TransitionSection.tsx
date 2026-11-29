@@ -17,7 +17,7 @@ import {
   type Sequence,
   type TransitionEasing,
 } from "@renderly/core";
-import { effectDataKey, paramValue } from "@renderly/engine";
+import { paramValue } from "@renderly/engine";
 import { parameterLabel, type Param } from "@renderly/packs";
 import { Icon, PropertyChoice, PropertyRow, PropertySection, useToast } from "@renderly/ui/react";
 import { useRef, useSyncExternalStore } from "react";
@@ -105,9 +105,11 @@ export function TransitionSection({
   };
   const set = (payload: Record<string, unknown>) =>
     report(store.dispatch({ type: "transition.set", payload: { clips: [clip.id], ...payload } }));
-  const items = transitionLibrary.all();
+  // Every transition the library lists; its pack is fetched once a cut uses it (on demand).
+  const items = transitionLibrary.entries();
   const current = transition ? transitionKey(transition) : "";
   const data = transition ? transitionLibrary.get(current) : undefined;
+  const known = transition ? transitionLibrary.info(current) : undefined;
   const choose = (key: string) => {
     if (!key) {
       report(store.dispatch({ type: "transition.remove", payload: { clips: [clip.id] } }));
@@ -165,10 +167,10 @@ export function TransitionSection({
         onChange={choose}
         options={[
           { value: "", label: t("inspector.transition.none") },
-          ...(transition && !data
+          ...(transition && !known
             ? [{ value: current, label: t("inspector.transition.missing", { name: current }) }]
             : []),
-          ...items.map((item) => ({ value: effectDataKey(item), label: item.item.name })),
+          ...items.map((item) => ({ value: item.key, label: item.name })),
         ]}
       />
       {transition && (

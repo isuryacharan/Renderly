@@ -1,6 +1,20 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bloomAmount, buildProgram, loadTransitionPack, resolvedParams } from "@renderly/engine";
-import { BUILTIN_TRANSITION_FILES } from "./transitions";
+
+const ROOT = join(__dirname, "../../../../packs/builtin/transitions");
+
+/** The builtin.transitions pack's files, with paths from its root. */
+function packFiles(dir = ROOT, out: Record<string, string> = {}): Record<string, string> {
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) packFiles(path, out);
+    else out[relative(ROOT, path).replace(/\\/g, "/")] = readFileSync(path, "utf8");
+  }
+  return out;
+}
+const BUILTIN_TRANSITION_FILES = packFiles();
 
 const NAMES = [
   "crossfade",

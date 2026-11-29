@@ -64,14 +64,14 @@ export function transitionFields(
       easing: from.easing,
       params: from.params,
     };
-  const data = transitionLibrary.get(key);
-  const item = transitionLibrary.item(key);
-  if (!data || !item) return null;
+  // From the index when the pack is not here yet: the project using it fetches it (ProjectPacks).
+  const item = transitionLibrary.info(key);
+  if (!item) return null;
   return {
-    pack: data.pack,
-    item: item.id,
-    version: data.version,
-    ...(data.hash ? { hash: data.hash } : {}),
+    pack: item.pack,
+    item: item.item,
+    version: item.version,
+    ...(item.hash ? { hash: item.hash } : {}),
     duration: secondsToFlicks(item.defaultDuration),
     overlap: item.overlap,
     easing: item.easing,

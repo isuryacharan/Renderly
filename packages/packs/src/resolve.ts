@@ -27,7 +27,7 @@ export interface PackPin {
 export type PackFiles = Readonly<Record<string, Uint8Array>>;
 
 export interface PackShelf {
-  /** "project", "cache" or "store": where a copy was found, for messages and checks. */
+  /** "project", "cache", "app" or "store": where a copy was found, for messages and checks. */
   readonly name: string;
   /** The files of the copy kept for `pin` (not yet checked against its hash), or null. */
   read(pin: PackPin): Promise<PackFiles | null>;
@@ -91,6 +91,7 @@ const SHELF_WORDS: Record<string, string> = {
   project: "the project folder",
   cache: "this browser's pack cache",
   store: "the pack store",
+  app: "the app's own packs",
 };
 const where = (shelf: PackShelf) => SHELF_WORDS[shelf.name] ?? shelf.name;
 

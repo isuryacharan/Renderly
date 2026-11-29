@@ -1,49 +1,35 @@
-// The transitions the editor knows (S3.3): the app's own `builtin.transitions` pack
-// (packs/builtin/transitions) and the example transition packs (docs/packs/examples), validated
-// once at start. The full library panel is S3.4's; until then the inspector's Transition section
-// and the timeline's transition badge pick from this list. Like the effect library, every item
-// goes to the renderer (link.ts) and export takes the ones a project uses.
+// The transitions the editor knows (S3.3; on demand since 2026-11-30): the transition items of
+// the app's pack catalogue (catalogue.ts: the app's own `builtin.transitions` and the example
+// packs), listed from its index, and loaded when their pack arrives: when one is hovered, or used
+// by the open project (adding one uses it; `ProjectPacks` asks for the packs a project uses).
+// Adding one needs only its index entry (`info`). Like the effect library, every loaded item goes
+// to the renderer (link.ts) and export takes the ones a project uses.
 
 import { effectItemKey, type Project } from "@renderly/core";
 import { effectDataKey, loadTransitionPack, type EffectItemData } from "@renderly/engine";
-import type { TransitionItem } from "@renderly/packs";
+import type { PackFiles, TransitionItem } from "@renderly/packs";
+import { catalogue as appCatalogue, type Catalogue } from "./catalogue";
 import type { LibraryEntry } from "./library";
-
-const BUILTIN = import.meta.glob("../../../../packs/builtin/transitions/**/*", {
-  query: "?raw",
-  import: "default",
-  eager: true,
-}) as Record<string, string>;
-
-const EXAMPLES = import.meta.glob("../../../../docs/packs/examples/*/**/*", {
-  query: "?raw",
-  import: "default",
-  eager: true,
-}) as Record<string, string>;
-
-/** The builtin.transitions pack's files, with paths from its root. */
-export const BUILTIN_TRANSITION_FILES: Record<string, string> = Object.fromEntries(
-  Object.entries(BUILTIN).map(([path, text]) => [
-    path.replace(/^.*\/packs\/builtin\/transitions\//, ""),
-    text,
-  ]),
-);
-
-/** The example packs' files, by pack folder. */
-function examplePacks(): Record<string, Record<string, string>> {
-  const packs: Record<string, Record<string, string>> = {};
-  for (const [path, text] of Object.entries(EXAMPLES)) {
-    const m = /docs\/packs\/examples\/([^/]+)\/(.+)$/.exec(path);
-    if (!m) continue;
-    const [, folder = "", file = ""] = m;
-    (packs[folder] ??= {})[file] = text;
-  }
-  return packs;
-}
 
 /** The item a transition names, `pack/item@version`. */
 export const transitionKey = (t: { pack: string; item: string; version: string }) =>
   effectItemKey(t);
+
+/** What adding a transition needs, known from the index before its pack is here. */
+export interface TransitionInfo {
+  pack: string;
+  item: string;
+  version: string;
+  /** The pack's content hash, "" for the app's own (never pinned). */
+  hash: string;
+  name: string;
+  defaultDuration: number;
+  overlap: boolean;
+  easing: TransitionItem["easing"];
+}
+
+/** A transition the library lists (its Transitions tab). */
+export type TransitionEntry = LibraryEntry;
 
 export class TransitionLibrary {
   private readonly items = new Map<string, EffectItemData>();
@@ -51,49 +37,114 @@ export class TransitionLibrary {
   private version = 0;
   readonly ready: Promise<void>;
 
-  constructor() {
-    this.ready = this.load();
+  constructor(private readonly catalogue: Catalogue = appCatalogue) {
+    this.ready = catalogue.ready.then(() => this.changed());
+    catalogue.onPack((files, pack) => this.install(files, pack.builtin));
   }
 
-  private async load(): Promise<void> {
-    const builtin = await loadTransitionPack(BUILTIN_TRANSITION_FILES, { builtin: true });
-    if (builtin.ok) for (const item of builtin.items) this.items.set(effectDataKey(item), item);
-    else console.error(`builtin.transitions: ${builtin.problems.join("; ")}`);
-    // Effect and filter packs have no transitions: they add nothing here.
-    for (const files of Object.values(examplePacks())) {
-      const loaded = await loadTransitionPack(files);
-      if (loaded.ok) for (const item of loaded.items) this.items.set(effectDataKey(item), item);
+  /** Adds a pack's transitions (none when it has none, or does not validate). */
+  async install(files: PackFiles, builtin = false): Promise<void> {
+    const loaded = await loadTransitionPack(files, { builtin });
+    if (!loaded.ok) {
+      if (builtin) console.error(`A shipped pack does not load: ${loaded.problems.join("; ")}`);
+      return;
     }
-    this.version++;
-    for (const listener of this.listeners) listener();
+    if (loaded.items.length === 0) return;
+    for (const item of loaded.items) this.items.set(effectDataKey(item), item);
+    this.changed();
   }
 
+  /** Loaded transitions: what the renderer is given. */
   all(): EffectItemData[] {
     return [...this.items.values()];
   }
 
-  get(key: string): EffectItemData | undefined {
-    return this.items.get(key);
-  }
-
-  /** What the library's Transitions tab lists: every item, the app's own first. */
-  entries(): LibraryEntry[] {
-    return this.all()
-      .map((data) => ({
-        key: effectDataKey(data),
+  /**
+   * What the library's Transitions tab and the inspector list: every transition of the catalogue
+   * (loaded or not) and every other loaded one (a pack a project pins), the app's own first.
+   */
+  entries(): TransitionEntry[] {
+    const out = new Map<string, TransitionEntry>();
+    for (const i of this.catalogue.items()) {
+      if (i.kind !== "transition") continue;
+      out.set(i.key, {
+        key: i.key,
+        kind: "transition",
+        name: i.name,
+        description: i.description ?? "",
+        category: i.category ?? "other",
+        tags: i.tags ?? [],
+        builtin: i.pack.startsWith("builtin."),
+        ...(i.thumbnail ? { thumbnail: this.catalogue.url(i.thumbnail) } : {}),
+        ...(i.preview ? { preview: this.catalogue.url(i.preview) } : {}),
+      });
+    }
+    for (const data of this.all()) {
+      const key = effectDataKey(data);
+      if (out.has(key)) continue;
+      out.set(key, {
+        key,
         kind: "transition",
         name: data.item.name,
         description: data.item.description ?? "",
         category: data.item.category ?? "other",
         tags: data.item.tags ?? [],
         builtin: data.pack.startsWith("builtin."),
-      }))
-      .sort((a, b) => Number(b.builtin) - Number(a.builtin));
+      });
+    }
+    return [...out.values()].sort((a, b) => Number(b.builtin) - Number(a.builtin));
   }
 
-  /** The item's file: its name, default length, placement and easing. */
+  get(key: string): EffectItemData | undefined {
+    return this.items.get(key);
+  }
+
+  /** The item's file: its name, default length, placement and easing (once loaded). */
   item(key: string): TransitionItem | undefined {
     return this.items.get(key)?.item as TransitionItem | undefined;
+  }
+
+  /** What adding a transition needs: from its loaded item, else from the index. */
+  info(key: string): TransitionInfo | undefined {
+    const data = this.items.get(key);
+    const loaded = data?.item as TransitionItem | undefined;
+    if (data && loaded)
+      return {
+        pack: data.pack,
+        item: loaded.id,
+        version: data.version,
+        hash: data.hash,
+        name: loaded.name,
+        defaultDuration: loaded.defaultDuration,
+        overlap: loaded.overlap,
+        easing: loaded.easing,
+      };
+    const entry = this.catalogue.item(key);
+    const pack = entry && this.catalogue.pack(entry.pack, entry.version);
+    if (!entry || !pack || entry.kind !== "transition" || !entry.transition) return undefined;
+    return {
+      pack: entry.pack,
+      item: entry.item,
+      version: entry.version,
+      hash: pack.builtin ? "" : pack.hash,
+      name: entry.name,
+      defaultDuration: entry.transition.defaultDuration,
+      overlap: entry.transition.overlap,
+      easing: entry.transition.easing as TransitionItem["easing"],
+    };
+  }
+
+  /** Makes sure a transition's pack is here (fetched once if needed). */
+  async load(key: string): Promise<EffectItemData | undefined> {
+    await this.ready;
+    const known = this.items.get(key);
+    if (known) return known;
+    const entry = this.catalogue.item(key);
+    if (!entry) return undefined;
+    const loaded = await this.catalogue.load(entry.pack, entry.version);
+    if (!loaded.ok) return undefined;
+    await this.install(loaded.files, loaded.pack.builtin);
+    return this.items.get(key);
   }
 
   /** The items the project's transitions name, by key (what an export needs). */
@@ -119,6 +170,11 @@ export class TransitionLibrary {
   /** Changes whenever the list changes (for useSyncExternalStore). */
   get revision(): number {
     return this.version;
+  }
+
+  private changed(): void {
+    this.version++;
+    for (const listener of this.listeners) listener();
   }
 }
 

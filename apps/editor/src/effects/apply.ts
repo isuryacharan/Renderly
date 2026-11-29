@@ -95,7 +95,9 @@ export function applyEffect(
     lutApplier(key, clips);
     return { ok: true };
   }
-  const item = effectLibrary.get(key);
+  // The index says all an effect use names, so it goes on before its pack is here: the project
+  // using it is what fetches the pack (ProjectPacks), once, and the clip draws it from then on.
+  const item = effectLibrary.info(key);
   if (!item) return { ok: false, message: "That effect is not in the library." };
   if (clips.length === 0) return { ok: false, message: "Select a clip to put the effect on." };
   const result = store.dispatch({
@@ -104,7 +106,7 @@ export function applyEffect(
       clips: [...clips],
       id: createId(),
       pack: item.pack,
-      item: item.item.id,
+      item: item.item,
       version: item.version,
       ...(item.pack.startsWith("builtin.") ? {} : { hash: item.hash }),
     },

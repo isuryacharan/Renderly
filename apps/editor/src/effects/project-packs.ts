@@ -1,9 +1,14 @@
 // The open project's packs (S3.5, spec §7.5). Every pack the project pins (`id@version` and a
 // content hash, in its `packs` list) is found on the first shelf that has a copy whose files hash
-// to the pin: the project's own `packs/` folder, then this browser's pack cache, then the store
-// (not built yet: it says so). A pack found in the cache or the store is copied into the project
-// folder at once, so a project is self-contained from the moment it first uses a pack, and a
-// copied project folder opens and renders the same anywhere, offline.
+// to the pin: the project's own `packs/` folder, then this browser's pack cache, then the app's
+// own packs (the catalogue, for the example packs), then the store (not built yet: it says so). A
+// pack found elsewhere is copied into the project folder at once, so a project is self-contained
+// from the moment it first uses a pack, and a copied project folder opens and renders the same
+// anywhere, offline.
+//
+// The app's own packs (`builtin.*`) are never pinned; the packs of the effects and transitions
+// the project uses are loaded from the catalogue (once, then from the pack cache) as soon as the
+// project names them, so the renderer has them (packs load on demand, 2026-11-30).
 //
 // A pack found nowhere is missing: its effects are passed through (the clip draws without them),
 // the inspector shows a "Missing" badge with the reasons, and its stored values stay exactly as
@@ -24,6 +29,28 @@ import {
 } from "@renderly/packs";
 import { projectPackShelf, type Dir } from "@renderly/storage";
 import type { EffectLibrary } from "./library";
+import { catalogue } from "./catalogue";
+import { transitionLibrary } from "./transitions";
+
+/** The app's own packs (`id@version`) the project's effects and transitions use. */
+export function builtinPacksUsed(project: {
+  sequences: readonly {
+    tracks: readonly { clips: readonly { components: readonly unknown[] }[] }[];
+  }[];
+}): Set<string> {
+  const out = new Set<string>();
+  for (const sequence of project.sequences)
+    for (const track of sequence.tracks)
+      for (const clip of track.clips)
+        for (const c of clip.components as { type: string; pack?: string; version?: string }[])
+          if (
+            (c.type === "effect" || c.type === "transitionOut") &&
+            c.pack?.startsWith("builtin.") &&
+            c.version
+          )
+            out.add(`${c.pack}@${c.version}`);
+  return out;
+}
 
 export type PinState =
   { state: "resolving" } | { state: "ok"; from: string } | { state: "missing"; reasons: string[] };
@@ -54,6 +81,9 @@ export class ProjectPacks {
   private readonly listeners = new Set<() => void>();
   private readonly projectShelf: PackShelf;
   private pins: readonly PackPin[] = [];
+  private sequences: unknown = null;
+  /** The app's own packs already asked for. */
+  private readonly builtins = new Set<string>();
   private readonly stops: (() => void)[] = [];
 
   constructor(
@@ -77,6 +107,22 @@ export class ProjectPacks {
 
   /** Follows the project's pins; also copies what a read-only tab could not, once it may write. */
   sync(): void {
+    const project = this.store.project;
+    if (project.sequences !== this.sequences) {
+      this.sequences = project.sequences;
+      for (const key of builtinPacksUsed(project)) {
+        if (this.builtins.has(key)) continue;
+        this.builtins.add(key);
+        const [id = "", version = ""] = key.split("@");
+        this.track(
+          this.library.loadPack(id, version).then((reasons) => {
+            if (!reasons) return;
+            this.builtins.delete(key); // asked for again on the next change
+            console.warn(`${key} could not be loaded: ${reasons.join("; ")}`);
+          }),
+        );
+      }
+    }
     const pins = this.store.project.packs;
     if (pins !== this.pins) {
       this.pins = pins;
@@ -99,6 +145,7 @@ export class ProjectPacks {
 
   private track(job: Promise<void>): void {
     this.running.add(job);
+    catalogue.track(job);
     void job.finally(() => this.running.delete(job));
   }
 
@@ -111,6 +158,7 @@ export class ProjectPacks {
         const found = await resolvePack(pin, [
           this.projectShelf,
           this.library.cacheShelf,
+          this.library.appShelf,
           this.packStore,
         ]);
         if (!this.pins.some((p) => pinKey(p) === key)) return; // no longer used
@@ -125,6 +173,9 @@ export class ProjectPacks {
           } else {
             this.items.set(key, loaded.items);
             this.states.set(key, { state: "ok", from: found.from });
+            // Its transitions too (an example transition pack the project pins).
+            await transitionLibrary.install(found.files);
+            if (found.from === "app") await this.library.keep(pin, found.files);
             if (found.from !== "project") {
               if (this.writable()) await this.copy(pin, found.files);
               else this.uncopied.set(key, { pin, files: found.files });
