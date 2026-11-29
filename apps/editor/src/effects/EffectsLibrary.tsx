@@ -154,7 +154,7 @@ export function EffectsLibrary({
         <section
           key={group.category || "all"}
           className="r-library__group"
-          aria-label={group.category ? categoryLabel(group.category) : t("library.tab.effect")}
+          aria-label={group.category ? categoryLabel(group.category) : t("library.results")}
         >
           {group.category && (
             <h3 className="r-library__heading text-caption">{categoryLabel(group.category)}</h3>
@@ -214,8 +214,10 @@ function Tile({
     hovering.current = true;
     link.previewEffect(clip ? { clip, key: entry.key } : null);
   };
-  // Leaving the panel while this tile is shown (it unmounts, or the tab changes) ends it too.
-  useEffect(() => () => preview(false), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A tile that goes away while it is shown (the list is filtered) ends its preview too.
+  const latest = useRef(preview);
+  latest.current = preview;
+  useEffect(() => () => latest.current(false), []);
 
   const favourite = libraryPrefs.isFavourite(entry.key);
   const name = entry.name;

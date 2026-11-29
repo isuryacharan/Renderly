@@ -3,7 +3,7 @@
 // compositor and pack runtime, and answers with a WebP still.
 
 import { flicksPerFrame, type EffectUse } from "@renderly/core";
-import { effectDataKey, type EffectItemData } from "./effect-program";
+import { effectDataKey } from "./effect-program";
 import { StillRenderer } from "./golden";
 import { samplePicture } from "./sample-picture";
 import { toTransform } from "./timeline";

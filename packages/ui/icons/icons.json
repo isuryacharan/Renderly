@@ -5,7 +5,11 @@
     { "name": "home", "tabler": "home", "usage": "Go to the home screen" },
     { "name": "more", "tabler": "dots", "usage": "More actions for the thing it sits on" },
     { "name": "add", "tabler": "plus", "usage": "Create or add something new" },
-    { "name": "favourite", "tabler": "star", "usage": "Mark a library item as a favourite (pressed when it is one)" },
+    {
+      "name": "favourite",
+      "tabler": "star",
+      "usage": "Mark a library item as a favourite (pressed when it is one)"
+    },
     { "name": "close", "tabler": "x", "usage": "Close a dialog, panel or toast" },
     { "name": "check", "tabler": "check", "usage": "Done, saved, chosen" },
     { "name": "search", "tabler": "search", "usage": "Search fields" },

@@ -183,4 +183,4 @@ export class EffectLibrary {
 
 /** The app's one library. */
 export const effectLibrary = new EffectLibrary();
-if (import.meta.env.DEV) window.renderlyEffects = effectLibrary;
+if (import.meta.env.DEV && typeof window !== "undefined") window.renderlyEffects = effectLibrary;

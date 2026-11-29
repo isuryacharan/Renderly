@@ -14,6 +14,7 @@ export const library = {
   "library.show.all": "All",
   "library.show.favourites": "Favourites",
   "library.show.recent": "Recently used",
+  "library.results": "Matching effects",
   "library.empty.search": "Nothing matches “{query}”.",
   "library.empty.favourites": "Mark effects with the star to find them here.",
   "library.empty.recent": "Effects you apply show up here.",

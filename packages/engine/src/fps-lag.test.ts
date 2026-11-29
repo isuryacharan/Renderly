@@ -6,7 +6,7 @@ import {
 } from "@renderly/core";
 import { describe, expect, it } from "vitest";
 import { heldFrame, heldTime, holdOf, shownHold, type Hold } from "./fps-lag";
-import { sourceTime, toRuns } from "./timeline";
+import { sourceTime, toRuns, withOverride } from "./timeline";
 
 const hold = (fps: number, stutter: number, rate: [number, number] = [30, 1]): Hold => ({
   fps,
@@ -80,5 +80,38 @@ describe("FPS lag holds", () => {
     // Without the effect, no hold.
     const [plain] = toRuns([{ source: 0, in: 0, out: FLICKS_PER_SECOND, start: 0 }]);
     expect(plain?.hold).toBeUndefined();
+  });
+});
+
+describe("preview override", () => {
+  const use: EffectUse = {
+    id: "p".padEnd(16, "0"),
+    pack: "builtin.effects",
+    item: "noir",
+    version: "1.0.0",
+    hash: "",
+    params: {},
+    seed: 7,
+    rate: [30, 1],
+  };
+  const draws = [
+    { layer: 0, transform: IDENTITY_TRANSFORM, clipTime: 5 },
+    { layer: 1, transform: IDENTITY_TRANSFORM, adjustment: true, clipTime: 5 },
+  ];
+  const override = { layer: 0, start: 100, end: 200, adjustment: false, use };
+
+  it("adds the effect to the one draw it names, timed from that clip's start", () => {
+    const out = withOverride(draws, override, 150);
+    expect(out[0]?.transform.effects).toEqual([use]);
+    expect(out[0]?.clipTime).toBe(50);
+    expect(out[1]).toBe(draws[1]);
+    // The draws given are not changed.
+    expect(draws[0]?.transform.effects).toEqual([]);
+  });
+
+  it("does nothing outside the clip, for another kind of layer, or with none", () => {
+    expect(withOverride(draws, override, 200)).toEqual(draws);
+    expect(withOverride(draws, { ...override, adjustment: true }, 150)).toEqual(draws);
+    expect(withOverride(draws, null, 150)).toEqual(draws);
   });
 });

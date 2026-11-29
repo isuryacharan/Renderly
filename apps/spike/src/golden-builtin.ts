@@ -195,7 +195,7 @@ export function builtinReference(
         smoothstep(0.04, 0.12, p[2]);
       const g = clamp((luma(c) - 0.5) * contrast + 0.5, 0, 1) * brightness;
       const l = luma(c);
-      return c.map((v, i) => {
+      return c.map((v) => {
         const background = mix(g, v * brightness, rest);
         const kept = Math.max(mix(l, v, boost), 0);
         return clamp(mix(background, kept, keep), 0, 1);
