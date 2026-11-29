@@ -81,7 +81,9 @@ export async function probe(file: Blob, options: ProbeOptions = {}): Promise<Pro
     const audioTrack = await input.getPrimaryAudioTrack();
     if (!videoTrack && !audioTrack)
       return { ok: false, reason: "no-tracks", detail: "The file has no video or audio.", head };
-    const first = await input.getFirstTimestamp();
+    // An audio-only file starts at its time 0: encoder priming (negative times) is not sound.
+    const earliest = await input.getFirstTimestamp();
+    const first = videoTrack ? earliest : Math.max(0, earliest);
     const end = await input.computeDuration();
     const video = videoTrack ? await describeVideo(videoTrack) : undefined;
     const audio = audioTrack

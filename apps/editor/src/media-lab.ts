@@ -128,6 +128,18 @@ const mediaLab = {
     return bytes.byteLength;
   },
 
+  /** Writes outside/<path> from base64 (media made by the test runner, e.g. with ffmpeg). */
+  async writeBase64(path: string, base64: string): Promise<number> {
+    const text = atob(base64);
+    const bytes = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+    const dir = await outside();
+    const writable = await (await dir.getFileHandle(path, { create: true })).createWritable();
+    await writable.write(bytes);
+    await writable.close();
+    return bytes.byteLength;
+  },
+
   async writeGarbage(path: string): Promise<void> {
     const dir = await outside();
     const writable = await (await dir.getFileHandle(path, { create: true })).createWritable();

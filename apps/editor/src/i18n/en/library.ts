@@ -6,7 +6,26 @@ export const library = {
   "library.tab.media": "Media",
   "library.tab.effect": "Effects",
   "library.tab.transition": "Transitions",
-  "library.tab.filter": "Filters",
+  "library.tab.lut": "LUTs",
+
+  // The Transitions and LUTs tabs (owner's requests of 2026-11-30).
+  "library.search.transition": "Search transitions",
+  "library.search.lut": "Search LUTs",
+  "library.results.transition": "Matching transitions",
+  "library.results.lut": "Matching LUTs",
+  "library.empty.favourites.transition": "Mark transitions with the star to find them here.",
+  "library.empty.favourites.lut": "Mark LUTs with the star to find them here.",
+  "library.empty.recent.transition": "Transitions you add show up here.",
+  "library.empty.recent.lut": "LUTs you apply show up here.",
+  "library.empty.transition": "No transitions are installed.",
+  "library.empty.lut": "No LUTs yet. Import a .cube file to add one to the project.",
+  "library.hint.transition":
+    "Click to add a transition after the selected clips, or + to add it at the cut nearest the playhead.",
+  "library.hint.lut":
+    "Click to apply a LUT to the selected clips, + for the clip at the playhead, or drag it onto a clip.",
+  "library.lut.size": "{size}-point LUT in this project",
+  "library.lut.cannotRead": "Cannot read",
+  "library.lut.importLabel": "LUT file to import",
 
   "library.search": "Search effects",
   "library.searchPlaceholder": "Search",
@@ -35,4 +54,8 @@ export const library = {
   "library.category.looks": "Looks",
   "library.category.light": "Light",
   "library.category.other": "Other",
+  "library.category.project": "In this project",
+  "library.category.basic": "Basic",
+  "library.category.wipe": "Wipes",
+  "library.category.slide": "Slides",
 } as const;

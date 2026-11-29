@@ -7,6 +7,7 @@
 import { effectItemKey, type Project } from "@renderly/core";
 import { effectDataKey, loadTransitionPack, type EffectItemData } from "@renderly/engine";
 import type { TransitionItem } from "@renderly/packs";
+import type { LibraryEntry } from "./library";
 
 const BUILTIN = import.meta.glob("../../../../packs/builtin/transitions/**/*", {
   query: "?raw",
@@ -73,6 +74,21 @@ export class TransitionLibrary {
 
   get(key: string): EffectItemData | undefined {
     return this.items.get(key);
+  }
+
+  /** What the library's Transitions tab lists: every item, the app's own first. */
+  entries(): LibraryEntry[] {
+    return this.all()
+      .map((data) => ({
+        key: effectDataKey(data),
+        kind: "transition",
+        name: data.item.name,
+        description: data.item.description ?? "",
+        category: data.item.category ?? "other",
+        tags: data.item.tags ?? [],
+        builtin: data.pack.startsWith("builtin."),
+      }))
+      .sort((a, b) => Number(b.builtin) - Number(a.builtin));
   }
 
   /** The item's file: its name, default length, placement and easing. */
