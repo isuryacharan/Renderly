@@ -24,6 +24,7 @@ import {
   toTransform,
   type Image,
   type LutData,
+  type EffectItemData,
   type ReferenceEffect,
   type ReferenceLayer,
 } from "@renderly/engine";
@@ -34,6 +35,7 @@ import {
   referenceEffect,
   type EffectPacks,
 } from "./golden-effects";
+import { builtinCases, builtinDeterminism, builtinReference, loadBuiltin } from "./golden-builtin";
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -513,13 +515,14 @@ function png(rgba: Uint8ClampedArray): string {
   return canvas.toDataURL("image/png");
 }
 
-/** Pack effects (S3.2), loaded before the page says it is ready. */
+/** Pack effects (S3.2), loaded before the page says it is ready, and the app's own (S3.4). */
 let packs: EffectPacks | null = null;
+let builtin: EffectItemData[] = [];
 let effect: ReferenceEffect | undefined;
 /** Effects the compositor reported it cannot run, by key: the readable message. */
 const effectErrors: Record<string, string> = {};
 const gpuOptions = () => ({
-  effects: packs?.items ?? [],
+  effects: [...(packs?.items ?? []), ...builtin],
   onEffectError: (key: string, message: string) => (effectErrors[key] = message),
 });
 
@@ -572,7 +575,8 @@ const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) =>
 function determinism(frames = 12) {
   if (!packs) throw new Error("packs are not loaded");
   const results = [];
-  for (const [name, at] of Object.entries(determinismCases(packs, base, overlay))) {
+  const cases = { ...determinismCases(packs, base, overlay), ...builtinDeterminism(builtin, base) };
+  for (const [name, at] of Object.entries(cases)) {
     const canvas = () => document.createElement("canvas");
     const cold = renderGolden(canvas(), WIDTH, HEIGHT, at(frames), undefined, gpuOptions());
     const played = renderGoldenFrames(
@@ -603,11 +607,15 @@ function determinism(frames = 12) {
   return results;
 }
 
-void loadPacks().then(
-  (loaded) => {
+void Promise.all([loadPacks(), loadBuiltin()]).then(
+  ([loaded, own]) => {
     packs = loaded;
-    effect = referenceEffect(loaded);
+    builtin = own;
+    const packEffect = referenceEffect(loaded);
+    effect = (use, picture, clipTime) =>
+      builtinReference(own, use, picture) ?? packEffect(use, picture, clipTime);
     Object.assign(CASES, effectCases(loaded, base, overlay, negative));
+    Object.assign(CASES, builtinCases(own, base, overlay));
     Object.assign(window, {
       golden: {
         cases: () => Object.keys(CASES),

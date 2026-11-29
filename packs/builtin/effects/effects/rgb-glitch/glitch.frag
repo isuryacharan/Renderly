@@ -11,11 +11,11 @@ void main() {
   float window = floor(t * p_rate);
   uint w = uint(window);
   float local = t * p_rate - window;
-  bool active = chance(1u, w) < 0.65;
+  bool inBurstWindow = chance(1u, w) < 0.65;
   float len = 0.15 + 0.45 * chance(2u, w);
   float start = chance(3u, w) * (1.0 - len);
   uint tick = uint(floor(t * 20.0));
-  float burst = active && local >= start && local < start + len
+  float burst = inBurstWindow && local >= start && local < start + len
     ? p_intensity * (0.5 + 0.5 * chance(4u, tick))
     : 0.0;
 

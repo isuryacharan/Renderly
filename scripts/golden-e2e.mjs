@@ -151,8 +151,9 @@ async function main() {
     const reported =
       /effects\/broken\/broken\.frag line 3: .*notDeclaredAnywhere/.test(message) &&
       Object.keys(errors).length === 1;
+    const others = Object.entries(errors).filter(([key]) => key !== broken);
     log(
-      `${reported ? "PASS" : "FAIL"} a pack shader error is reported against its file and line — ${message || JSON.stringify(errors)}`,
+      `${reported ? "PASS" : "FAIL"} a pack shader error is reported against its file and line — ${message || "no message"}${others.length ? `; other items cannot run: ${others.map(([k, m]) => `${k}: ${m}`).join("; ")}` : ""}`,
     );
     if (!reported) failed++;
     if (pageErrors.length) {
