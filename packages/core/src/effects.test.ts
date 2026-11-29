@@ -243,6 +243,35 @@ describe("effect component and commands", () => {
     expect(effects(CA)[0]?.keys).toBeUndefined();
   });
 
+  it("keyframes a colour as its components and evaluates it back to a colour", () => {
+    const { store, ok, effects } = setup();
+    ok(add([CA], E1, { params: { tint: "#000000" } }));
+    const fields = { clips: [CA], component: "effect", effect: E1, fields: ["tint"] };
+    ok({ type: "keyframe.add", payload: { ...fields, time: 0 } });
+    ok({ type: "keyframe.add", payload: { ...fields, time: s(2) } });
+    // Typed at the second key: stored as the key's components.
+    ok({
+      type: "effect.set",
+      payload: { clips: [CA], id: E1, param: "tint", value: "#ff8000", time: s(2) },
+    });
+    expect(effects(CA)[0]?.keys?.["tint"]?.map((k) => k.v)).toEqual([
+      [0, 0, 0],
+      [1, 128 / 255, 0],
+    ]);
+    ok({ type: "keyframe.ease", payload: { ...fields, time: 0, preset: "linear" } });
+    const clip = evaluateSequence(store.project, SEQ).layers[0]?.clips[0];
+    if (!clip) throw new Error("no clip");
+    const at = (t: number) => transformAt(clip.transform, clip.keys, t).effects[0]?.params["tint"];
+    expect(at(0)).toBe("#000000");
+    expect(at(s(1))).toBe("#804000");
+    expect(at(s(2))).toBe("#ff8000");
+    // The last key going leaves the colour as "#rrggbb".
+    ok({ type: "keyframe.remove", payload: { ...fields, time: 0 } });
+    ok({ type: "keyframe.remove", payload: { ...fields, time: s(2) } });
+    expect(effects(CA)[0]?.params["tint"]).toBe("#ff8000");
+    expect(() => projectSchema().parse(store.project)).not.toThrow();
+  });
+
   it("splitting a clip keeps the effect, its keys and its motion on both halves", () => {
     const { store, ok, effects } = setup();
     ok(add([CA], E1, { params: { intensity: 0 } }));

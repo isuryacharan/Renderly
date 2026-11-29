@@ -6,7 +6,15 @@ import type { Draft } from "immer";
 import { z } from "zod";
 import { CommandError, defineCommand } from "./commands";
 import { componentDefaults, componentTypes, REPEATABLE_COMPONENTS } from "./components";
-import { applyEase, insertKey, type Key, type KeyValue } from "./keyframes";
+import {
+  applyEase,
+  colourToKey,
+  insertKey,
+  isHexColour,
+  keyToColour,
+  type Key,
+  type KeyValue,
+} from "./keyframes";
 import { Flicks, Id, type Clip, type Project } from "./schema";
 
 type DClip = Draft<Clip>;
@@ -95,9 +103,10 @@ function fieldTarget(
   };
 }
 
-/** Only numbers and lists of numbers can be animated. */
+/** Only numbers and lists of numbers can be animated, and colours (as their components). */
 function animatable(component: Component, field: string, read?: unknown): KeyValue {
   const value = read === undefined ? component[field] : read;
+  if (isHexColour(value)) return colourToKey(value);
   const numeric =
     typeof value === "number" ||
     (Array.isArray(value) && value.every((v) => typeof v === "number"));
@@ -208,7 +217,11 @@ export const RemoveKeyframes = defineCommand({
         removed++;
         // The last key goes: the property keeps its value, so nothing jumps.
         if (list.length === 0 && key) {
-          access.set(field, key.v);
+          // A colour goes back to its "#rrggbb" form.
+          access.set(
+            field,
+            isHexColour(access.get(field)) && Array.isArray(key.v) ? keyToColour(key.v) : key.v,
+          );
           delete target.keys?.[field];
           if (target.keys && Object.keys(target.keys).length === 0) delete target.keys;
         }

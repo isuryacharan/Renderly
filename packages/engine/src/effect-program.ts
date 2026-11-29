@@ -68,6 +68,11 @@ export interface EffectItemData {
   passFiles: readonly string[];
   /** Shader sources by path from the pack root. */
   shaders: Readonly<Record<string, string>>;
+  /**
+   * The images in the item's folder (and below it), by path from the item file: what an image
+   * parameter's value names (S3.4). PNG, JPEG or WebP bytes.
+   */
+  images?: Readonly<Record<string, Uint8Array>>;
 }
 
 /** `pack/item@version`, as an effect use names its item (core `effectItemKey`). */
@@ -215,9 +220,24 @@ export function effectClock(clipTime: number, rate: Rate): { frame: number; time
   return { frame, time: (frame * perFrame) / FLICKS_PER_SECOND };
 }
 
+/** A colour's components (0 to 1, as colour keyframes hold them) as `#rrggbb` or `#rrggbbaa`. */
+export function unitToHex(values: readonly number[]): string {
+  const hex = (v: number) =>
+    Math.round(Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0)) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${values
+    .slice(0, values.length >= 4 ? 4 : 3)
+    .map(hex)
+    .join("")}`;
+}
+
 /** A parameter's value: the stored one when it fits the declaration, else the default. */
 export function paramValue(param: Param, stored: unknown): ParamValue {
   if (stored === undefined) return paramDefault(param);
+  // An animated colour evaluates to its components (core keeps colour keys as numbers).
+  if (param.type === "color" && Array.isArray(stored) && stored.every((v) => typeof v === "number"))
+    stored = unitToHex(param.alpha ? stored : stored.slice(0, 3));
   const parsed = paramValueSchema(param).safeParse(stored);
   return parsed.success ? parsed.data : paramDefault(param);
 }
@@ -482,22 +502,36 @@ export async function loadTransitionPack(
   return { ok: true, items: transitionItemsOf(result.pack, hash) };
 }
 
-/** The effect items of a pack the validator accepted, as the engine is given them. */
-export function effectItemsOf(pack: LoadedPack, hash: string): EffectItemData[] {
-  return pack.items.flatMap((item) =>
-    item.type === "effect"
-      ? [
-          {
-            pack: pack.manifest.id,
-            version: pack.manifest.version,
-            hash,
-            item: item.def,
-            passFiles: item.compiled.passFiles,
-            shaders: item.compiled.shaders,
-          },
-        ]
-      : [],
-  );
+const IMAGE_FILE = /\.(png|jpe?g|webp)$/i;
+
+/**
+ * The effect items of a pack the validator accepted, as the engine is given them. With the pack's
+ * files, each item also carries the images in its folder (what image parameters choose from).
+ */
+export function effectItemsOf(
+  pack: LoadedPack,
+  hash: string,
+  files?: Readonly<Record<string, Uint8Array | string>>,
+): EffectItemData[] {
+  return pack.items.flatMap((item) => {
+    if (item.type !== "effect") return [];
+    const images: Record<string, Uint8Array> = {};
+    const prefix = item.dir ? `${item.dir}/` : "";
+    for (const [path, bytes] of Object.entries(files ?? {}))
+      if (IMAGE_FILE.test(path) && path.startsWith(prefix) && typeof bytes !== "string")
+        images[path.slice(prefix.length)] = bytes;
+    return [
+      {
+        pack: pack.manifest.id,
+        version: pack.manifest.version,
+        hash,
+        item: item.def,
+        passFiles: item.compiled.passFiles,
+        shaders: item.compiled.shaders,
+        ...(Object.keys(images).length > 0 ? { images } : {}),
+      },
+    ];
+  });
 }
 
 /**
@@ -506,8 +540,10 @@ export function effectItemsOf(pack: LoadedPack, hash: string): EffectItemData[] 
  */
 export async function loadEffectPack(
   files: Readonly<Record<string, Uint8Array | string>>,
+  /** The app's own packs (`builtin.*`) only. */
+  options: { builtin?: boolean } = {},
 ): Promise<{ ok: true; items: EffectItemData[] } | { ok: false; problems: string[] }> {
-  const result = await loadPackFromFiles(files);
+  const result = await loadPackFromFiles(files, options.builtin ? { allowBuiltin: true } : {});
   if (!result.ok)
     return {
       ok: false,
@@ -517,6 +553,6 @@ export async function loadEffectPack(
     };
   return {
     ok: true,
-    items: effectItemsOf(result.pack, await packContentHash(fileMapSource(files))),
+    items: effectItemsOf(result.pack, await packContentHash(fileMapSource(files)), files),
   };
 }

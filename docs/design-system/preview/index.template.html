@@ -272,6 +272,34 @@
   </section>
 
   <section class="g-section">
+    <h2 class="text-heading">Effects library</h2>
+    <p>The library panel's Effects tab: search, a filter, then tiles by category. The pictures here are stand-ins; in the app each is the effect rendered on the sample picture.</p>
+    <div class="g-stage" style="align-items:flex-start">
+      <div class="r-panel" style="width:280px">
+        <div class="r-panel__header r-panel__header--tabs">
+          <div class="r-tabs" role="tablist" aria-label="Library contents"><button role="tab" aria-selected="false">Media</button><button role="tab" aria-selected="true">Effects</button></div>
+        </div>
+        <div class="r-panel__body">
+          <div class="r-library">
+            <div class="r-library__toolbar">
+              <label class="r-field r-field--sm r-library__search"><!--icon:search--><input type="search" aria-label="Search effects" placeholder="Search"></label>
+              <label class="r-field r-field--sm r-library__show"><select aria-label="Show"><option>All</option><option>Favourites</option><option>Recently used</option></select><!--icon:chevron-down--></label>
+            </div>
+            <p class="r-library__hint text-small">Point at an effect to see it on the selected clip. Click to apply it, or drag it onto a clip or an effect track.</p>
+            <section class="r-library__group" aria-label="Looks">
+              <h3 class="r-library__heading text-caption">Looks</h3>
+              <ul class="r-library__items">
+                <li class="r-library__item"><button class="r-library__apply" aria-label="Apply Warm film"><span class="r-library__thumb" style="background:var(--clip-video)"></span><span class="r-library__name">Warm film</span></button><span class="r-library__actions" style="opacity:1"><button class="r-button r-button--icon r-button--sm r-library__favourite--on" aria-label="Favourite Warm film" aria-pressed="true"><!--icon:favourite--></button><button class="r-button r-button--icon r-button--sm" aria-label="Add Warm film at the playhead"><!--icon:add--></button></span></li>
+                <li class="r-library__item"><button class="r-library__apply" aria-label="Apply Broken"><span class="r-library__thumb"><!--icon:effect--></span><span class="r-library__name">Broken</span><span class="r-badge r-badge--danger"><!--icon:error-->Cannot run</span></button></li>
+              </ul>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="g-section">
     <h2 class="text-heading">Project card</h2>
     <div class="g-stage">
       <ul class="r-card-grid" style="width:100%">

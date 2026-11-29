@@ -18,7 +18,7 @@ import {
   type EffectParamValue,
   type MaskShape,
 } from "./components";
-import { valueAt, type Key } from "./keyframes";
+import { isHexColour, keyToColour, valueAt, type Key } from "./keyframes";
 import { clipEnd, clipTiming, sequenceDuration, sourceSpan } from "./timeline";
 import { sourceOffset, type ClipTiming } from "./timemap";
 import { flicksPerFrame } from "./time";
@@ -315,7 +315,13 @@ function effectsAt(transform: LayerTransform, t: number): LayerTransform {
       const { keys, ...rest } = effect;
       const params = { ...effect.params };
       for (const [field, list] of Object.entries(keys))
-        if (list.length > 0) params[field] = valueAt(list, t) as EffectParamValue;
+        if (list.length > 0) {
+          const value = valueAt(list, t);
+          // A colour's keys hold its components: back to "#rrggbb" (S3.4).
+          params[field] = (
+            isHexColour(effect.params[field]) && Array.isArray(value) ? keyToColour(value) : value
+          ) as EffectParamValue;
+        }
       return { ...rest, params };
     }),
   };

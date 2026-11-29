@@ -49,25 +49,57 @@ export function renderGoldenFrames(
   background?: BackgroundSettings,
   options: GoldenOptions = {},
 ): Uint8Array[] {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false });
-  renderer.setPixelRatio(1);
-  renderer.autoClear = false;
-  const compositor = new Compositor(
-    renderer,
-    new MemoryBudget(Infinity),
-    "",
-    options.onEffectError,
-  );
-  const copy = new Pass(COPY, { tImage: { value: null } });
+  const still = new StillRenderer(canvas, width, height, options);
   try {
-    compositor.resize({ width, height });
-    if (background) compositor.setBackground(background);
-    for (const item of options.effects ?? []) compositor.setEffectItem(effectDataKey(item), item);
-    return frames.map((layers) => drawFrame(renderer, compositor, copy, layers));
+    if (background) still.compositor.setBackground(background);
+    return frames.map((layers) => still.render(layers));
   } finally {
-    copy.dispose();
-    compositor.dispose();
-    renderer.dispose();
+    still.dispose();
+  }
+}
+
+/**
+ * The compositor on its own canvas, for pictures that are not video: golden frames, and the
+ * effects library's thumbnails (S3.4), which run an item over a fixed sample picture. One
+ * renderer for many pictures; give it items as they come.
+ */
+export class StillRenderer {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly compositor: Compositor;
+  private readonly copy = new Pass(COPY, { tImage: { value: null } });
+
+  constructor(
+    canvas: HTMLCanvasElement | OffscreenCanvas,
+    width: number,
+    height: number,
+    options: GoldenOptions = {},
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false });
+    this.renderer.setPixelRatio(1);
+    this.renderer.autoClear = false;
+    this.compositor = new Compositor(
+      this.renderer,
+      new MemoryBudget(Infinity),
+      "",
+      options.onEffectError,
+    );
+    this.compositor.resize({ width, height });
+    for (const item of options.effects ?? []) this.setItem(item);
+  }
+
+  setItem(item: EffectItemData): void {
+    this.compositor.setEffectItem(effectDataKey(item), item);
+  }
+
+  /** Composites `layers` (bottom first); 8-bit RGBA, rows bottom first. */
+  render(layers: readonly ReferenceLayer[]): Uint8Array {
+    return drawFrame(this.renderer, this.compositor, this.copy, layers);
+  }
+
+  dispose(): void {
+    this.copy.dispose();
+    this.compositor.dispose();
+    this.renderer.dispose();
   }
 }
 

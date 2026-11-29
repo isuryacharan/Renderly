@@ -29,6 +29,33 @@ export interface Key {
 
 // --- values ---
 
+// Colours (an effect's colour parameters, S3.4) are stored as "#rrggbb" or "#rrggbbaa"; their keys
+// hold the components as numbers from 0 to 1, so they ease like any other list of numbers.
+const HEX_COLOUR = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+/** True for "#rrggbb" and "#rrggbbaa". */
+export const isHexColour = (value: unknown): value is string =>
+  typeof value === "string" && HEX_COLOUR.test(value);
+
+/** "#rrggbb(aa)" as components from 0 to 1, for a colour's keys. */
+export function colourToKey(hex: string): number[] {
+  const out: number[] = [];
+  for (let i = 1; i < hex.length; i += 2) out.push(parseInt(hex.slice(i, i + 2), 16) / 255);
+  return out;
+}
+
+/** A colour key's components (0 to 1) as "#rrggbb", or "#rrggbbaa" when there are four. */
+export function keyToColour(values: readonly number[]): string {
+  const hex = (v: number) =>
+    Math.round(Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0)) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${values
+    .slice(0, values.length >= 4 ? 4 : 3)
+    .map(hex)
+    .join("")}`;
+}
+
 const asArray = (v: KeyValue): number[] => (typeof v === "number" ? [v] : v);
 const like = (template: KeyValue, values: number[]): KeyValue =>
   typeof template === "number" ? (values[0] ?? 0) : values;

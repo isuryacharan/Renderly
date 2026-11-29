@@ -1,10 +1,11 @@
-// The pack effects the editor knows (S3.2, S3.5). Installed packs are the example packs that ship
-// with the app (docs/packs/examples) and every pack in this browser's pack cache (OPFS
-// `pack-cache/`, shared by all projects, several versions side by side); a pack added here is
-// kept in the cache too. The add menu offers what is installed. The open project's packs are
+// The pack effects the editor knows (S3.2, S3.4, S3.5). Installed packs are the app's own packs
+// (packs/builtin, never pinned, never cached: they ship with the app), the example packs
+// (docs/packs/examples), and every pack in this browser's pack cache (OPFS `pack-cache/`, shared
+// by all projects, several versions side by side); a pack added here is kept in the cache too.
+// The library panel and the add menu offer what is installed. The open project's packs are
 // resolved by `ProjectPacks` (project folder, cache, store) and handed in with `setProject`: only
 // the copy a project pins runs for it (`effective.ts`), so installing a newer version, or another
-// copy of the same version, never changes a clip. The full library panel is S3.4.
+// copy of the same version, never changes a clip.
 //
 // It also keeps what the renderer reports about each item: an effect whose shader does not compile
 // (skipped, with the reason) and the time per frame of those that ran (a "slow" badge past the
@@ -43,17 +44,39 @@ const EXAMPLES = import.meta.glob("../../../../docs/packs/examples/*/**/*", {
   import: "default",
   eager: true,
 }) as Record<string, string>;
+const BUILTIN = import.meta.glob("../../../../packs/builtin/*/**/*", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
 
-/** The example packs' files, by pack folder, with paths from each pack's root. */
-function examplePacks(): Record<string, Record<string, string>> {
+/** Packs' files by pack folder, with paths from each pack's root. */
+function packsIn(
+  files: Record<string, string>,
+  root: RegExp,
+): Record<string, Record<string, string>> {
   const packs: Record<string, Record<string, string>> = {};
-  for (const [path, text] of Object.entries(EXAMPLES)) {
-    const m = /docs\/packs\/examples\/([^/]+)\/(.+)$/.exec(path);
+  for (const [path, text] of Object.entries(files)) {
+    const m = root.exec(path);
     if (!m) continue;
     const [, folder = "", file = ""] = m;
     (packs[folder] ??= {})[file] = text;
   }
   return packs;
+}
+
+/** A thing the library panel lists (S3.4): an item of a pack, by kind. */
+export interface LibraryEntry {
+  /** `pack/item@version`. */
+  key: string;
+  /** "effect" now; transitions and filters list under their own tabs when they are added. */
+  kind: string;
+  name: string;
+  description: string;
+  category: string;
+  tags: readonly string[];
+  /** The app's own pack (`builtin.*`). */
+  builtin: boolean;
 }
 
 export class EffectLibrary {
@@ -81,7 +104,12 @@ export class EffectLibrary {
     } catch {
       this.cache = null; // no private file system: installed packs last for this session only
     }
-    for (const files of Object.values(examplePacks())) await this.install(packBytes(files));
+    for (const files of Object.values(packsIn(BUILTIN, /packs\/builtin\/([^/]+)\/(.+)$/))) {
+      const problems = await this.install(packBytes(files), { keep: false, builtin: true });
+      if (problems.length > 0) console.warn("A shipped pack does not load:", problems);
+    }
+    for (const files of Object.values(packsIn(EXAMPLES, /docs\/packs\/examples\/([^/]+)\/(.+)$/)))
+      await this.install(packBytes(files));
     // Everything installed in this browser before, every version (copies that fail their hash
     // are left out).
     if (this.cache) {
@@ -89,19 +117,22 @@ export class EffectLibrary {
       for (const pin of pins) {
         if (this.files.has(pinKey(pin))) continue;
         const files = await this.cache.read(pin).catch(() => null);
-        if (files) await this.install(files, false);
+        if (files) await this.install(files, { keep: false });
       }
     }
     this.recompute();
   }
 
   /**
-   * Installs a pack: validated, kept in the cache (unless it came from there), its effect items
-   * added. Returns the problems when it is not valid. Filters and transitions are other item types;
+   * Installs a pack: validated, kept in the cache (unless it came from there or is the app's own),
+   * its effect items added. Returns the problems when it is not valid. Filters and transitions are other item types;
    * a pack with no effects adds nothing.
    */
-  private async install(files: PackFiles, keep = true): Promise<string[]> {
-    const loaded = await loadEffectPack(files);
+  private async install(
+    files: PackFiles,
+    { keep = true, builtin = false }: { keep?: boolean; builtin?: boolean } = {},
+  ): Promise<string[]> {
+    const loaded = await loadEffectPack(files, { builtin });
     if (!loaded.ok) return loaded.problems;
     const first = loaded.items[0];
     if (!first) return [];
@@ -138,6 +169,21 @@ export class EffectLibrary {
   }
 
   /** The item effects named `key` run with in the open project; none when it is missing. */
+  /** What the library panel lists: every item, the app's own first. */
+  entries(): LibraryEntry[] {
+    return this.all()
+      .map((data) => ({
+        key: effectDataKey(data),
+        kind: "effect",
+        name: data.item.name,
+        description: data.item.description ?? "",
+        category: data.item.category ?? "other",
+        tags: data.item.tags ?? [],
+        builtin: data.pack.startsWith("builtin."),
+      }))
+      .sort((a, b) => Number(b.builtin) - Number(a.builtin));
+  }
+
   get(key: string): EffectItemData | undefined {
     return this.effective.get(key);
   }
@@ -232,4 +278,4 @@ export class EffectLibrary {
 
 /** The app's one library. */
 export const effectLibrary = new EffectLibrary();
-if (import.meta.env.DEV) window.renderlyEffects = effectLibrary;
+if (import.meta.env.DEV && typeof window !== "undefined") window.renderlyEffects = effectLibrary;

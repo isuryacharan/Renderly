@@ -1,0 +1,58 @@
+{
+  "id": "colour-isolation",
+  "name": "Colour isolation",
+  "description": "Keeps one colour and turns everything else black and white.",
+  "category": "looks",
+  "tags": ["colour", "pop", "isolate", "black-and-white", "hue"],
+  "slot": "grade",
+  "shader": "glsl300es",
+  "params": [
+    { "key": "color", "type": "color", "default": "#e0302a", "label": "Colour to keep" },
+    {
+      "key": "hueRange",
+      "type": "range",
+      "min": 2,
+      "max": 90,
+      "step": 1,
+      "default": 22,
+      "unit": "°",
+      "label": "Hue range"
+    },
+    {
+      "key": "softness",
+      "type": "range",
+      "min": 0,
+      "max": 60,
+      "step": 1,
+      "default": 18,
+      "unit": "°"
+    },
+    {
+      "key": "minSaturation",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0.25,
+      "label": "Least saturation"
+    },
+    {
+      "key": "backgroundColour",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "label": "Colour left in the rest"
+    },
+    { "key": "contrast", "type": "range", "min": 0.5, "max": 2, "default": 1.2 },
+    { "key": "brightness", "type": "range", "min": 0.2, "max": 1.5, "default": 0.92 },
+    {
+      "key": "boost",
+      "type": "range",
+      "min": 0.5,
+      "max": 2.5,
+      "default": 1.35,
+      "label": "Kept colour boost"
+    }
+  ],
+  "passes": [{ "frag": "isolate.frag", "inputs": ["source"], "target": "out" }]
+}

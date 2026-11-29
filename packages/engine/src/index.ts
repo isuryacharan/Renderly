@@ -1,8 +1,17 @@
 export { createPreview, testSeekDelayMs } from "./preview";
 export { DECODER_POOL_SIZE } from "./preview";
 export type { LoadedTimeline, OpenedMedia, Preview } from "./preview";
-export { IDENTITY, frameDraws, runTransformAt, toTimeline, toTransform } from "./timeline";
-export type { Cut, CutPair, Run, Transform, TransformInput } from "./timeline";
+export {
+  IDENTITY,
+  frameDraws,
+  runTransformAt,
+  toTimeline,
+  toTransform,
+  withOverride,
+} from "./timeline";
+export type { Cut, CutPair, PreviewOverride, Run, Transform, TransformInput } from "./timeline";
+export { heldFrame, heldTime, holdOf, shownHold, FPS_LAG_ITEM, FPS_LAG_PACK } from "./fps-lag";
+export type { Hold } from "./fps-lag";
 export type { LoadResult } from "./protocol";
 export type { LayerStats, RenderStats } from "./protocol";
 export { fitUvScale, pictureBox, viewRect } from "./layout";
@@ -12,7 +21,9 @@ export type { ExportJob, Exporter, ExportProgress } from "./export";
 export type { ExportContainer, ExportQuality, ExportResult, ExportSettings } from "./exporter";
 export { GifWriter, gifDelays, lzwEncode, quantise } from "./gif";
 export { cutsFromGraph } from "./project";
-export { renderGolden, renderGoldenFrames, type GoldenOptions } from "./golden";
+export { renderGolden, renderGoldenFrames, StillRenderer, type GoldenOptions } from "./golden";
+export { samplePicture } from "./sample-picture";
+export { createThumbnailer, type Thumbnailer } from "./thumbnails";
 export {
   buildProgram,
   bloomAmount,
@@ -28,6 +39,7 @@ export {
   resolvedParams,
   transitionHostValues,
   transitionItemsOf,
+  unitToHex,
   type EffectItemData,
   type EffectProgram,
 } from "./effect-program";

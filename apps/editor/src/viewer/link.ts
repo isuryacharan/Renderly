@@ -9,6 +9,11 @@
 //
 // The matte view (S2.7) shows the selected clip's layer as its alpha; it follows the selection.
 // `pickKeyColour` is the eyedropper: the clip's own picture under a point of the frame.
+//
+// The hover preview (S3.4): `previewEffect` shows a library item on one clip through the engine's
+// override channel. It sends no command and changes nothing in the project, so it adds no undo
+// step and never reaches the saved project or an export (the export worker is given the project,
+// not this link's override). The override follows the clip as edits move it between layers.
 
 import type { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
@@ -35,6 +40,7 @@ import {
   type EffectItemData,
   type MixPlan,
   type Preview,
+  type PreviewOverride,
   type RenderStats,
   type ViewerView,
 } from "@renderly/engine";
@@ -71,6 +77,9 @@ export class EngineLink {
   private startRefresh = 0;
   /** A peek was showing: when it ends, the viewer goes back to the playhead. */
   private peeking = false;
+  /** The hover preview: a library item shown on a clip (S3.4), and what was last sent for it. */
+  private hover: { clip: string; key: string } | null = null;
+  private sentOverride = "null";
   /** The matte view is on, and the layer it was last sent for (null: the picture). */
   private matteOn = false;
   private matteLayer: number | null = null;
@@ -250,6 +259,53 @@ export class EngineLink {
     return index < 0 ? null : index;
   }
 
+  /**
+   * The hover preview: shows item `key` on `clip` (no command, no undo step, never saved or
+   * exported); null puts the picture back as the project has it.
+   */
+  previewEffect(target: { clip: string; key: string } | null): void {
+    this.hover = target;
+    this.sendOverride();
+  }
+
+  /** The item the hover preview shows now, and on which clip (tests). */
+  get previewing(): { clip: string; key: string } | null {
+    return this.hover;
+  }
+
+  private sendOverride(): void {
+    const hover = this.hover;
+    const graph = this.graph;
+    let override: PreviewOverride | null = null;
+    const item = hover ? effectLibrary.get(hover.key) : undefined;
+    if (hover && graph && item) {
+      const layer = graph.layers.findIndex((l) => l.clips.some((c) => c.clip === hover.clip));
+      const kind = graph.layers[layer]?.kind;
+      const clip = graph.layers[layer]?.clips.find((c) => c.clip === hover.clip);
+      if (clip && kind)
+        override = {
+          layer,
+          start: clip.start,
+          end: clip.start + clip.duration,
+          adjustment: kind === "adjustment",
+          use: {
+            id: "preview".padEnd(16, "0"),
+            pack: item.pack,
+            item: item.item.id,
+            version: item.version,
+            hash: item.hash,
+            params: {},
+            seed: seedOf(hover.clip),
+            rate: [graph.fps[0], graph.fps[1]],
+          },
+        };
+    }
+    const sent = JSON.stringify(override);
+    if (sent === this.sentOverride) return;
+    this.sentOverride = sent;
+    this.preview.setPreviewEffect(override);
+  }
+
   private sendMatte(): void {
     const layer = this.matteOn ? this.selectedLayer() : null;
     if (layer === this.matteLayer) return;
@@ -393,8 +449,9 @@ export class EngineLink {
     this.lastUpdateMs = performance.now() - started;
     this.updates++;
     this.sentHash = hash;
-    // Layers may have moved: the matte view follows the selected clip.
+    // Layers may have moved: the matte view follows the selected clip, the hover preview its clip.
     this.sendMatte();
+    this.sendOverride();
   }
 
   private indexOf(file: File, add: boolean): number {
@@ -641,4 +698,11 @@ export class EngineLink {
       if (peeked && !this.view.get().playing) this.seek(this.view.get().playhead);
     });
   }
+}
+
+/** A fixed seed for the hover preview's random, from the clip's id (FNV-1a). */
+function seedOf(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return h >>> 0;
 }

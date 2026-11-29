@@ -1,0 +1,23 @@
+{
+  "id": "dust-scratches",
+  "name": "Dust and scratches",
+  "description": "Specks of dust and the odd vertical scratch, new on every film frame.",
+  "category": "film",
+  "tags": ["dust", "scratch", "film", "old", "texture"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    { "key": "amount", "type": "range", "min": 0, "max": 1, "default": 0.5 },
+    {
+      "key": "filmRate",
+      "type": "range",
+      "min": 6,
+      "max": 30,
+      "step": 1,
+      "default": 24,
+      "unit": "fps",
+      "label": "Film frames a second"
+    }
+  ],
+  "passes": [{ "frag": "dust.frag", "inputs": ["source"], "target": "out" }]
+}

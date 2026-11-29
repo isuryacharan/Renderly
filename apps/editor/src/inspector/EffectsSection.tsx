@@ -1,9 +1,11 @@
-// The inspector's pack effects (S3.2), kept minimal: the full effects library with hover preview
-// and generated controls for every parameter type is S3.4. For one selected clip (or adjustment
-// layer): a menu of the effects the app knows to add one, then each of the clip's effects in its
-// order, with its parameters as property rows (numbers and angles keyframable, toggles, choices,
-// colours and points), on and off, reorder and remove. An effect that cannot run (its shader does
-// not compile) says why; one over its share of the frame says it is slow.
+// The inspector's pack effects (S3.2, S3.4). For one selected clip (or adjustment layer): a menu of
+// the effects the app knows to add one (the effects library is the main way), then each of the
+// clip's effects in its order, with on and off, reorder and remove, and a control generated for
+// every parameter type of the format: ranges, angles and points as property rows, colours with a
+// colour field, all four keyframable; toggles and choices; curves and gradients as canvas editors
+// with rows for the selected point or stop; images as a choice of the item's own images. An
+// effect that cannot run (its shader does not compile) says why; one over its share of the frame
+// says it is slow.
 
 import {
   createId,
@@ -20,6 +22,7 @@ import { parameterLabel, type Param } from "@renderly/packs";
 import {
   Icon,
   IconButton,
+  KeyframeControl,
   PropertyChoice,
   PropertyRow,
   PropertySection,
@@ -28,6 +31,7 @@ import {
   type KeyframeState,
 } from "@renderly/ui/react";
 import { useRef, useSyncExternalStore } from "react";
+import { CurveEditor, GradientEditor, type ValueGesture } from "./ParamEditors";
 import { ActionButton, ActionTextButton, useActions } from "../actions/react";
 import { effectLibrary } from "../effects/library";
 import { t } from "../i18n";
@@ -210,6 +214,32 @@ function EffectBlock({
     };
   };
 
+  /** A gesture for any value of a parameter (curves, gradients): a drag is one undo step. */
+  const valueGesture = <T,>(param: string): ValueGesture<T> => ({
+    begin: () => {
+      if (view.get().playing) actions.run("playback.pause");
+      try {
+        gesture.current = store.beginGesture(
+          `inspector:effect.${effect.id}.${param}`,
+          "effect.set",
+        );
+      } catch (error) {
+        toast(error instanceof Error ? error.message : String(error), { kind: "danger" });
+      }
+    },
+    preview: (v: T) => gesture.current?.preview(set(param, v)),
+    commit: (v: T) => {
+      const running = gesture.current;
+      gesture.current = null;
+      if (running) report(running.commit(set(param, v)));
+      else report(store.dispatch({ type: "effect.set", payload: set(param, v) }));
+    },
+    cancel: () => {
+      gesture.current?.cancel();
+      gesture.current = null;
+    },
+  });
+
   /** A parameter's keyframe control: keys through the keyframe commands, named by the effect. */
   const keyframe = (param: string): KeyframeState => {
     const keys = effect.keys?.[param] ?? [];
@@ -366,6 +396,8 @@ function EffectBlock({
           readOnly={readOnly}
           handlers={handlers}
           keyframe={keyframe}
+          valueGesture={valueGesture}
+          images={Object.keys(item.images ?? {}).sort()}
           setNow={(value) =>
             report(store.dispatch({ type: "effect.set", payload: set(param.key, value) }))
           }
@@ -382,6 +414,8 @@ function ParamControl({
   readOnly,
   handlers,
   keyframe,
+  valueGesture,
+  images,
   setNow,
 }: {
   param: Param;
@@ -400,6 +434,9 @@ function ParamControl({
     disabled: boolean;
   };
   keyframe: (param: string) => KeyframeState;
+  valueGesture: <T>(param: string) => ValueGesture<T>;
+  /** The item's own images (what an image parameter chooses from), by path. */
+  images: readonly string[];
   setNow: (value: unknown) => void;
 }) {
   const label = parameterLabel(param);
@@ -494,29 +531,75 @@ function ParamControl({
           </div>
         </PropertyChoice>
       );
-    case "color":
+    case "color": {
+      // Keyframable (S3.4): a key at the playhead takes the colour typed there.
+      const hex = value as string;
+      const alpha = param.alpha && hex.length === 9 ? hex.slice(7) : "";
       return (
         <PropertyChoice label={label} id={id}>
-          <div
-            className={`r-field r-field--sm inspector__colour${readOnly ? " r-field--disabled" : ""}`}
-          >
-            <input
-              id={id}
-              type="color"
-              value={(value as string).slice(0, 7)}
-              disabled={readOnly}
-              onChange={(event) => setNow(event.target.value.toLowerCase())}
-            />
-            <span className="r-tabular">{value as string}</span>
+          <div className="inspector__param-colour">
+            <div
+              className={`r-field r-field--sm inspector__colour${readOnly ? " r-field--disabled" : ""}`}
+            >
+              <input
+                id={id}
+                type="color"
+                value={hex.slice(0, 7)}
+                disabled={readOnly}
+                onChange={(event) => setNow(`${event.target.value.toLowerCase()}${alpha}`)}
+              />
+              <span className="r-tabular">{hex}</span>
+            </div>
+            <KeyframeControl label={label} keyframe={keyframe(param.key)} disabled={readOnly} />
           </div>
         </PropertyChoice>
       );
-    default:
-      // Curves, gradients and images get their controls with the effects library (S3.4).
+    }
+    case "curve":
       return (
-        <p className="inspector__note text-small">
-          {t("inspector.effects.laterControl", { name: label })}
-        </p>
+        <CurveEditor
+          label={label}
+          id={id}
+          points={value as [number, number][]}
+          min={param.min ?? 0}
+          max={param.max ?? 1}
+          interpolation={param.interpolation ?? "smooth"}
+          defaultPoints={param.default}
+          readOnly={readOnly}
+          gesture={valueGesture<[number, number][]>(param.key)}
+        />
+      );
+    case "gradient":
+      return (
+        <GradientEditor
+          label={label}
+          id={id}
+          stops={value as { at: number; color: string }[]}
+          defaultStops={param.default}
+          readOnly={readOnly}
+          gesture={valueGesture<{ at: number; color: string }[]>(param.key)}
+        />
+      );
+    case "image":
+      return (
+        <PropertyChoice label={label} id={id}>
+          <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
+            <select
+              id={id}
+              value={value as string}
+              disabled={readOnly}
+              onChange={(event) => setNow(event.target.value)}
+            >
+              <option value="">{t("inspector.effects.image.none")}</option>
+              {images.map((path) => (
+                <option key={path} value={path}>
+                  {path.split("/").pop()}
+                </option>
+              ))}
+            </select>
+            <Icon name="chevron-down" />
+          </div>
+        </PropertyChoice>
       );
   }
 }

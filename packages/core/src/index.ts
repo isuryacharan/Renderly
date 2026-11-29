@@ -212,7 +212,10 @@ export {
 } from "./evaluate";
 export {
   applyEase,
+  colourToKey,
   insertKey,
+  isHexColour,
+  keyToColour,
   shiftKeys as shiftKeyframes,
   valueAt,
   type EasePreset,

@@ -11,6 +11,8 @@ export const ICONS = {
   "more": [["path",{"d":"M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}]],
   /** Create or add something new. Tabler: plus. */
   "add": [["path",{"d":"M12 5l0 14"}],["path",{"d":"M5 12l14 0"}]],
+  /** Mark a library item as a favourite (pressed when it is one). Tabler: star. */
+  "favourite": [["path",{"d":"M12 17.75l-6.172 3.245l1.179 -6.873l-5 -4.867l6.9 -1l3.086 -6.253l3.086 6.253l6.9 1l-5 4.867l1.179 6.873l-6.158 -3.245"}]],
   /** Close a dialog, panel or toast. Tabler: x. */
   "close": [["path",{"d":"M18 6l-12 12"}],["path",{"d":"M6 6l12 12"}]],
   /** Done, saved, chosen. Tabler: check. */

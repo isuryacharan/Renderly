@@ -1,0 +1,33 @@
+{
+  "id": "fps-lag",
+  "name": "FPS lag",
+  "description": "A choppy low frame rate with random double holds; each new frame lands with a jolt.",
+  "category": "motion",
+  "tags": ["lag", "stutter", "choppy", "frame-rate", "time"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    {
+      "key": "fps",
+      "type": "range",
+      "min": 3,
+      "max": 24,
+      "step": 1,
+      "default": 9,
+      "unit": "fps",
+      "label": "Frame rate",
+      "description": "Pictures a second. The frame rate and the stutter are not animated by keyframes."
+    },
+    {
+      "key": "stutter",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0.3,
+      "label": "Stutter",
+      "description": "The chance that a frame is held twice as long."
+    },
+    { "key": "jolt", "type": "range", "min": 0, "max": 1, "default": 0.35, "label": "Jolt" }
+  ],
+  "passes": [{ "frag": "jolt.frag", "inputs": ["source"], "target": "out" }]
+}
