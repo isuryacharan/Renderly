@@ -75,7 +75,7 @@ import {
   type Run,
   type Timeline,
   runDraw,
-  adjustmentDraws,
+  frameDraws,
 } from "./timeline";
 
 /** Where the export goes: a video container, a sound-only one, or an animated GIF. */
@@ -454,9 +454,7 @@ export function serveExporter(endpoint: Endpoint): void {
         if (!shown || id < 0) return [];
         return [runDraw(layer, this.timeline.runs[id] as Run, t)];
       });
-      this.compositor.composite(
-        [...draws, ...adjustmentDraws(this.timeline, t)].sort((a, b) => a.layer - b.layer),
-      );
+      this.compositor.composite(frameDraws(this.timeline, draws, t));
       const texture = this.compositor.texture;
       const { width, height } = this.settings;
       if (texture)

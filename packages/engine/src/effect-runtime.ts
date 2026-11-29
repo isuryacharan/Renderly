@@ -266,7 +266,7 @@ export class EffectRuntime {
       if (!state?.passes) continue;
       const output = this.work[next] as THREE.WebGLRenderTarget;
       const started = this.begin(step.program.key);
-      const ok = this.runItem(state, step, input, output, size);
+      const ok = this.runItem(state, step, { u_source: input }, output, size);
       this.end(step.program.key, started);
       if (!ok) continue;
       this.used.add(step.program.key);
@@ -277,10 +277,31 @@ export class EffectRuntime {
     return ran ? input : null;
   }
 
+  /**
+   * Runs a transition item over two pictures at `size` (S3.3): `from` and `to` reach its passes
+   * as u_from and u_to. Returns the result, valid until the next call, or null when it cannot run.
+   */
+  runTransition(
+    step: EffectStep,
+    from: THREE.Texture,
+    to: THREE.Texture,
+    size: { width: number; height: number },
+  ): THREE.Texture | null {
+    const state = this.items.get(step.program.key);
+    if (!state?.passes || !this.workTargets(size)) return null;
+    const output = this.work[0] as THREE.WebGLRenderTarget;
+    const started = this.begin(step.program.key);
+    const ok = this.runItem(state, step, { u_from: from, u_to: to }, output, size);
+    this.end(step.program.key, started);
+    if (!ok) return null;
+    this.used.add(step.program.key);
+    return output.texture;
+  }
+
   private runItem(
     state: ItemState,
     step: EffectStep,
-    source: THREE.Texture,
+    pictures: Readonly<Record<string, THREE.Texture>>,
     output: THREE.WebGLRenderTarget,
     size: { width: number; height: number },
   ): boolean {
@@ -306,7 +327,7 @@ export class EffectRuntime {
       const target = writes ? (writes[writes.length - 1] as THREE.WebGLRenderTarget) : out;
       const host = passUniforms(program, index, values, step.host, [target.width, target.height]);
       for (const [name, value] of Object.entries(host)) this.setUniform(u, name, value);
-      setValue(u, "u_source", source);
+      for (const [name, picture] of Object.entries(pictures)) setValue(u, name, picture);
       for (const t of program.targets) {
         const list = state.targets.get(t.name);
         // A ping-pong target reads what was written last (the first of the two).
@@ -566,6 +587,9 @@ export class EffectRuntime {
 function uniformNames(program: EffectProgram, pass: Readonly<Record<string, unknown>>): string[] {
   return [
     "u_source",
+    "u_from",
+    "u_to",
+    "u_progress",
     "u_time",
     "u_frame",
     "u_resolution",
@@ -588,8 +612,9 @@ function setValue(u: Record<string, THREE.IUniform>, name: string, value: unknow
 function placeholder(data: EffectItemData): EffectProgram {
   return {
     key: effectDataKey(data),
+    kind: data.kind ?? "effect",
     name: data.item.name,
-    slot: data.item.slot,
+    slot: "slot" in data.item ? data.item.slot : "stylize",
     params: data.item.params,
     targets: [],
     passes: [],

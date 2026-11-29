@@ -1,0 +1,14 @@
+{
+  "id": "hyperspace",
+  "name": "Hyperspace",
+  "description": "The outgoing clip shrinks away down a light-speed tunnel made of its own edge pixels, with star streaks, and the incoming clip drops out of it.",
+  "category": "cinematic",
+  "tags": ["space", "tunnel", "speed"],
+  "shader": "glsl300es",
+  "defaultDuration": 1.6,
+  "overlap": true,
+  "easing": "linear",
+  "params": [{ "key": "color", "type": "color", "default": "#99ccff" }],
+  "bloom": "progress > 0 ? (progress < 1 ? pow(sin(progress * PI), 2) * 0.35 : 0) : 0",
+  "passes": [{ "frag": "hyperspace.frag", "inputs": ["from", "to"], "target": "out" }]
+}

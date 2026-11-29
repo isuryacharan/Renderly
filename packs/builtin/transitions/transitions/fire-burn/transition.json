@@ -1,0 +1,14 @@
+{
+  "id": "fire-burn",
+  "name": "Fire Burn",
+  "description": "The outgoing clip catches fire at two points and burns away like paper, with scorched edges, glowing embers, flame tongues and heat haze.",
+  "category": "cinematic",
+  "tags": ["fire", "burn", "paper"],
+  "shader": "glsl300es",
+  "defaultDuration": 2,
+  "overlap": true,
+  "easing": "linear",
+  "params": [{ "key": "glow", "type": "range", "min": 0, "max": 1, "default": 1 }],
+  "bloom": "progress > 0 ? (progress < 1 ? sin(progress * PI) * 0.3 * glow : 0) : 0",
+  "passes": [{ "frag": "fire-burn.frag", "inputs": ["from", "to"], "target": "out" }]
+}

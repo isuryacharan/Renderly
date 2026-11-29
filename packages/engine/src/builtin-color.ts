@@ -39,6 +39,7 @@ const pass = builtinPassSource(GRADE_GLSL, MAIN);
 
 export const BUILTIN_COLOR: EffectProgram = {
   key: BUILTIN_COLOR_KEY,
+  kind: "effect",
   name: "Colour",
   slot: "adjust",
   params: [],

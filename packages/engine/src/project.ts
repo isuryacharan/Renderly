@@ -7,7 +7,8 @@ import type { Cut } from "./timeline";
 /**
  * One cut per clip on every drawing layer; layer numbers are the graph's (0 is the bottom), and
  * layer 0's sound is muted when its track is. `source` gives a media item's index in the engine's
- * source list, or null to leave its clips out (the file cannot be read).
+ * source list, or null to leave its clips out (the file cannot be read). A transition's pieces
+ * (S3.3) go on layer `graph.layers.length + i` for the transition on layer i, muted.
  */
 export function cutsFromGraph(
   graph: SequenceGraph,
@@ -45,6 +46,33 @@ export function cutsFromGraph(
         ...(clip.freeze ? { freeze: true } : {}),
         ...(clip.timing ? { timing: clip.timing } : {}),
       });
+    }
+    // A transition's pieces play on a layer of their own above every real layer (timeline.ts).
+    for (const transition of layer.transitions ?? []) {
+      const pair = {
+        layer: index,
+        start: transition.start,
+        at: transition.at,
+        end: transition.end,
+        use: transition.use,
+      };
+      for (const clip of transition.pieces) {
+        const i = source(clip.media);
+        if (i === null) continue;
+        cuts.push({
+          source: i,
+          in: clip.in,
+          out: clip.out,
+          start: clip.start,
+          layer: graph.layers.length + index,
+          transform: clip.transform,
+          muted: true,
+          ...(clip.keys ? { keys: clip.keys } : {}),
+          ...(clip.freeze ? { freeze: true } : {}),
+          ...(clip.origin !== undefined ? { origin: clip.origin } : {}),
+          pair,
+        });
+      }
     }
   });
   return cuts;

@@ -31,6 +31,13 @@
 // and may spread past its edges (a glow). An adjustment layer runs its stack over everything
 // below it: builtin.color first (a runtime pass of its own), then its pack effects, mixed in by
 // its opacity.
+//
+// Transitions (S3.3): a transition draw holds its two clips. Each is drawn whole as it sits in the
+// frame (keyed, graded, through its effects, masked, at its opacity) into a picture of its own,
+// the transition item runs over the two (u_from, u_to), and the result is drawn over what is below
+// with the clips' blend mode when they share one (normal otherwise). Drawn into a cleared picture
+// and then over the composite, an opaque pixel keeps exactly the value a plain draw gives it, so a
+// transition that returns u_from at progress 0 (u_to at 1) shows exactly the plain clip there.
 
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
@@ -52,7 +59,7 @@ import {
   colorIsOn,
   colorUniforms,
 } from "./builtin-color";
-import { bySlot, hostValues, type EffectItemData } from "./effect-program";
+import { bySlot, hostValues, transitionHostValues, type EffectItemData } from "./effect-program";
 import { EffectRuntime, type EffectStatus, type EffectStep } from "./effect-runtime";
 import { effectItemKey } from "@renderly/core";
 import type { Size } from "./layout";
@@ -60,7 +67,7 @@ import { MATTE_GLSL, applyMatte, matteUniforms } from "./matte-shader";
 import { layerCoordinate } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { LruKeys } from "./scrub";
-import type { Transform } from "./timeline";
+import type { CutPair, Transform } from "./timeline";
 
 /** Composited frames kept for scrubbing. */
 export const FRAME_CACHE_ENTRIES = 12;
@@ -243,6 +250,8 @@ export interface LayerDraw {
   seed?: number;
   /** Time since the clip started, in flicks: what its pack effects animate with. */
   clipTime?: number;
+  /** A transition between two clips at timeline time `t` (timeline.ts `frameDraws`). */
+  transition?: { from: LayerDraw; to: LayerDraw; pair: CutPair; t: number };
 }
 
 function mappingUniforms(): Record<string, THREE.IUniform> {
@@ -310,6 +319,8 @@ export class Compositor {
   private readonly effects: EffectRuntime;
   /** A clip as it sits in the frame, keyed and graded: what its pack effects read. */
   private placed: THREE.WebGLRenderTarget | null = null;
+  /** A transition's two clips, each drawn whole as it sits in the frame. */
+  private sides: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null = null;
   /** Layers refused a target because of the memory ceiling, since the last reset. */
   refused = 0;
 
@@ -348,6 +359,7 @@ export class Compositor {
     this.releaseSpare();
     this.releaseBlur();
     this.releasePlaced();
+    this.releaseSides();
     this.effects.releaseTargetsAll();
     if (
       this.budget.reserve(`${this.name}composite`, halfFloatTargetBytes(size.width, size.height))
@@ -415,32 +427,124 @@ export class Compositor {
     const bottom = draws.find((d) => this.layers.has(d.layer));
     if (this.background.kind === "blur" && bottom) this.drawBlurredFill(bottom.layer);
     for (const draw of draws) {
-      if (draw.adjustment) {
-        this.drawAdjustment(draw);
-        continue;
-      }
-      const target = this.layers.get(draw.layer);
-      const t = draw.transform;
-      if (!target || t.opacity <= 0) continue;
-      const processed = this.runClipEffects(target, draw);
-      const mode = blendIndex(t.blend);
-      const spare = mode === 0 ? null : this.spareTarget();
-      const pass = spare ? this.blended : this.normal;
-      this.setMapping(pass.uniforms, target, draw);
-      bindColor(this.grades, pass.uniforms, t, draw.seed ?? 0);
-      (pass.uniforms["uMatte"] as THREE.IUniform).value = 0;
-      (pass.uniforms["uProcessed"] as THREE.IUniform).value = processed ? 1 : 0;
-      (pass.uniforms["tProcessed"] as THREE.IUniform).value = processed;
-      if (spare) {
-        (pass.uniforms["tBackdrop"] as THREE.IUniform).value = this.output.texture;
-        (pass.uniforms["uMode"] as THREE.IUniform).value = mode;
-        pass.run(r, spare);
-        this.spare = this.output;
-        this.output = spare;
-      } else {
-        pass.run(r, this.output);
-      }
+      if (draw.adjustment) this.drawAdjustment(draw);
+      else if (draw.transition) this.drawTransition(draw);
+      else this.drawLayer(draw);
     }
+  }
+
+  /** One clip over the composite so far, with its effects, mask, opacity and blend mode. */
+  private drawLayer(draw: LayerDraw): void {
+    const target = this.layers.get(draw.layer);
+    const t = draw.transform;
+    if (!target || !this.output || t.opacity <= 0) return;
+    const processed = this.runClipEffects(target, draw);
+    this.drawPicture(target, draw, processed, blendIndex(t.blend), true);
+  }
+
+  /**
+   * Draws a layer into the composite through the mapping pass: from its own picture, or (with
+   * `processed`) from a picture of the frame already made of it. `own` false draws `processed`
+   * as it is (no mask, full opacity): a transition's result.
+   */
+  private drawPicture(
+    target: THREE.WebGLRenderTarget,
+    draw: LayerDraw,
+    processed: THREE.Texture | null,
+    mode: number,
+    own: boolean,
+  ): void {
+    if (!this.output) return;
+    const spare = mode === 0 ? null : this.spareTarget();
+    const pass = spare ? this.blended : this.normal;
+    this.setMapping(pass.uniforms, target, draw);
+    bindColor(this.grades, pass.uniforms, draw.transform, draw.seed ?? 0);
+    (pass.uniforms["uMatte"] as THREE.IUniform).value = 0;
+    (pass.uniforms["uProcessed"] as THREE.IUniform).value = processed ? 1 : 0;
+    (pass.uniforms["tProcessed"] as THREE.IUniform).value = processed;
+    if (!own) {
+      (pass.uniforms["uMaskOn"] as THREE.IUniform).value = 0;
+      (pass.uniforms["uOpacity"] as THREE.IUniform).value = 1;
+    }
+    if (spare) {
+      (pass.uniforms["tBackdrop"] as THREE.IUniform).value = this.output.texture;
+      (pass.uniforms["uMode"] as THREE.IUniform).value = mode;
+      pass.run(this.renderer, spare);
+      this.spare = this.output;
+      this.output = spare;
+    } else {
+      pass.run(this.renderer, this.output);
+    }
+  }
+
+  /**
+   * A transition (see the top): both clips drawn whole into pictures of their own, the item over
+   * the two, the result over the composite. When the item cannot run (unknown, does not compile,
+   * no memory) the nearer clip is drawn as a plain cut.
+   */
+  private drawTransition(draw: LayerDraw): void {
+    const tr = draw.transition;
+    const target = this.layers.get(draw.layer);
+    if (!tr || !target) return;
+    const { width, height } = this.size;
+    const host = transitionHostValues(tr.pair, tr.pair.use, tr.t, width, height);
+    const program = this.effects.program(effectItemKey(tr.pair.use));
+    const sides = program?.kind === "transition" ? this.sideTargets() : null;
+    const result =
+      program &&
+      sides &&
+      this.drawWhole(tr.from, sides[0]) &&
+      this.drawWhole(tr.to, sides[1]) &&
+      this.effects.runTransition(
+        { program, params: tr.pair.use.params, host },
+        sides[0].texture,
+        sides[1].texture,
+        this.size,
+      );
+    if (!result) {
+      this.drawLayer((host.progress ?? 0) < 0.5 ? tr.from : tr.to);
+      return;
+    }
+    const a = tr.from.transform.blend;
+    this.drawPicture(target, draw, result, a === tr.to.transform.blend ? blendIndex(a) : 0, false);
+  }
+
+  /** Draws one clip whole (effects, mask, opacity; no blend) into a cleared picture of the frame. */
+  private drawWhole(draw: LayerDraw, into: THREE.WebGLRenderTarget): boolean {
+    const r = this.renderer;
+    const target = this.layers.get(draw.layer);
+    const processed = target ? this.runClipEffects(target, draw) : null;
+    r.setRenderTarget(into);
+    r.setClearColor(new THREE.Color(0, 0, 0), 0);
+    r.clear(true, false, false);
+    if (!target || draw.transform.opacity <= 0) return true;
+    const u = this.normal.uniforms;
+    this.setMapping(u, target, draw);
+    bindColor(this.grades, u, draw.transform, draw.seed ?? 0);
+    (u["uMatte"] as THREE.IUniform).value = 0;
+    (u["uProcessed"] as THREE.IUniform).value = processed ? 1 : 0;
+    (u["tProcessed"] as THREE.IUniform).value = processed;
+    this.normal.run(r, into);
+    return true;
+  }
+
+  /** The two pictures a transition's clips are drawn into; null past the memory ceiling. */
+  private sideTargets(): [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null {
+    if (this.sides) return this.sides;
+    const { width, height } = this.size;
+    if (!this.budget.reserve(`${this.name}transition`, 2 * halfFloatTargetBytes(width, height))) {
+      this.refused++;
+      return null;
+    }
+    this.sides = [makeTarget(width, height), makeTarget(width, height)];
+    return this.sides;
+  }
+
+  private releaseSides(): void {
+    if (!this.sides) return;
+    for (const target of this.sides) target.dispose();
+    this.sides = null;
+    this.budget.release(`${this.name}transition`);
   }
 
   /** The matte view: `draw`'s alpha as grey on black (black when the layer is not drawn). */
@@ -701,6 +805,7 @@ export class Compositor {
     this.releaseSpare();
     this.releaseBlur();
     this.releasePlaced();
+    this.releaseSides();
     this.effects.dispose();
     this.grades.dispose();
     for (const pass of [

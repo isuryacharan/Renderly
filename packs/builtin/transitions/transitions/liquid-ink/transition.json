@@ -1,0 +1,14 @@
+{
+  "id": "liquid-ink",
+  "name": "Liquid Ink",
+  "description": "Ink drops land on the outgoing clip and spread into liquid pools that refract, shimmer and ripple into the incoming clip.",
+  "category": "cinematic",
+  "tags": ["ink", "liquid", "organic"],
+  "shader": "glsl300es",
+  "defaultDuration": 1.6,
+  "overlap": true,
+  "easing": "linear",
+  "params": [{ "key": "color", "type": "color", "default": "#04050f" }],
+  "bloom": "progress > 0 ? (progress < 1 ? sin(progress * PI) * 0.2 : 0) : 0",
+  "passes": [{ "frag": "liquid-ink.frag", "inputs": ["from", "to"], "target": "out" }]
+}

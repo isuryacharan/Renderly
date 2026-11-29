@@ -145,6 +145,16 @@ async function main() {
       );
       if (!pass) failed++;
     }
+    // Transitions (S3.3): every built-in transition renders exactly the outgoing clip at progress
+    // 0 and the incoming clip at 1 (within one step of the plain clips), something else at 0.5,
+    // and frame N the same cold as after playing from 0.
+    for (const result of await page.evaluate(() => window.golden.transitions())) {
+      const pass = result.start <= 1 && result.end <= 1 && result.middleDiffers && result.identical;
+      log(
+        `${pass ? "PASS" : "FAIL"} transition: ${result.name} — progress 0 within ${result.start} of the outgoing clip, 1 within ${result.end} of the incoming; 0.5 ${result.middleDiffers ? "differs from both" : "equals an end"}; frame 13 cold ${result.identical ? "equals" : "differs from"} frame 13 after 0-12; ${result.animates ? "animates" : "still"}`,
+      );
+      if (!pass) failed++;
+    }
     const errors = await page.evaluate(() => window.golden.effectErrors());
     const { broken } = await page.evaluate(() => window.golden.keys());
     const message = errors[broken] ?? "";

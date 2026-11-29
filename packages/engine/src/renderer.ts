@@ -41,7 +41,7 @@ import {
   runDraw,
   runIdAt,
   runTransformAt,
-  adjustmentDraws,
+  frameDraws,
   adjustmentsChange,
   sourceTime,
   timelineDuration,
@@ -191,7 +191,7 @@ export function serveRenderer(scope: RendererScope): void {
   let slots: Slot[] = [];
   let reserved: Slot | null = null;
   let sources: { input: MediaInput; info: SourceInfo | null }[] = [];
-  let timeline: Timeline = { runs: [], layers: [], adjustments: [], duration: 0 };
+  let timeline: Timeline = { runs: [], layers: [], adjustments: [], transitions: [], duration: 0 };
   let sequence: Size = { width: 2, height: 2 };
   let canvasSize: Size = { width: 1, height: 1 };
   let scale: PreviewScale = 1;
@@ -539,9 +539,7 @@ export function serveRenderer(scope: RendererScope): void {
       if (!state || state.currentRun < 0 || !state.shown) return [];
       return [runDraw(layer, runOf(state.currentRun), playhead)];
     });
-    gpu.compositor.composite(
-      [...draws, ...adjustmentDraws(timeline, playhead)].sort((a, b) => a.layer - b.layer),
-    );
+    gpu.compositor.composite(frameDraws(timeline, draws, playhead));
     composedAt = playhead;
     display = null;
     dirty = true;
@@ -702,9 +700,7 @@ export function serveRenderer(scope: RendererScope): void {
         const current = runIdAt(timeline, i, scrubTarget);
         return current < 0 ? [] : [runDraw(l, runOf(current), scrubTarget)];
       });
-      gpu.scrubCompositor.composite(
-        [...draws, ...adjustmentDraws(timeline, scrubTarget)].sort((a, b) => a.layer - b.layer),
-      );
+      gpu.scrubCompositor.composite(frameDraws(timeline, draws, scrubTarget));
       display = gpu.scrubCompositor.texture;
       dirty = true;
       return true;
@@ -1156,7 +1152,7 @@ export function serveRenderer(scope: RendererScope): void {
     if (!reserved) throw new Error("Renderer is not initialised");
     stopPlayback();
     endScrub();
-    timeline = { runs: [], layers: [], adjustments: [], duration: 0 };
+    timeline = { runs: [], layers: [], adjustments: [], transitions: [], duration: 0 };
     layers = [];
     sources = inputs.map((input) => ({ input, info: null }));
     // Open each source once to learn its size and duration, spreading them over the decoders.

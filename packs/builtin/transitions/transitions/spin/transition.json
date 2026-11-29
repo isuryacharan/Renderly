@@ -1,0 +1,24 @@
+{
+  "id": "spin",
+  "name": "Spin",
+  "description": "One full turn with a rotational blur that peaks at the cut; mirrored edges fill the corners.",
+  "category": "cinematic",
+  "tags": ["spin", "rotate", "blur"],
+  "shader": "glsl300es",
+  "defaultDuration": 0.8,
+  "overlap": false,
+  "easing": "linear",
+  "params": [
+    { "key": "blur", "type": "range", "min": 0, "max": 1, "default": 1 },
+    {
+      "key": "direction",
+      "type": "select",
+      "default": "clockwise",
+      "options": [
+        { "value": "clockwise", "label": "Clockwise" },
+        { "value": "anticlockwise", "label": "Anticlockwise" }
+      ]
+    }
+  ],
+  "passes": [{ "frag": "spin.frag", "inputs": ["from", "to"], "target": "out" }]
+}

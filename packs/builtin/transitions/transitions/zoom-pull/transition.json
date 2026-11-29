@@ -1,0 +1,14 @@
+{
+  "id": "zoom-pull",
+  "name": "Zoom Pull",
+  "description": "The outgoing clip rushes into the lens with a radial blur and colour fringes; a flash hides the cut and the incoming clip pulls back out of the zoom.",
+  "category": "cinematic",
+  "tags": ["zoom", "blur", "flash"],
+  "shader": "glsl300es",
+  "defaultDuration": 0.8,
+  "overlap": false,
+  "easing": "linear",
+  "params": [{ "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 1 }],
+  "bloom": "progress > 0 ? (progress < 1 ? pow(1 - abs(progress * 2 - 1), 6) * 0.3 * intensity : 0) : 0",
+  "passes": [{ "frag": "zoom-pull.frag", "inputs": ["from", "to"], "target": "out" }]
+}
