@@ -1,0 +1,25 @@
+{
+  "id": "cinema-bars",
+  "name": "Cinema bars",
+  "description": "Bars above and below the picture for a wide cinema frame.",
+  "category": "cinematic",
+  "tags": ["bars", "letterbox", "cinema", "widescreen", "frame"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    {
+      "key": "ratio",
+      "type": "select",
+      "default": "scope",
+      "label": "Frame",
+      "options": [
+        { "value": "scope", "label": "2.39:1" },
+        { "value": "wide", "label": "2:1" },
+        { "value": "flat", "label": "1.85:1" }
+      ]
+    },
+    { "key": "color", "type": "color", "default": "#000000" }
+  ],
+  "uniforms": { "u_ratio": "ratio == 0 ? 2.39 : ratio == 1 ? 2.0 : 1.85" },
+  "passes": [{ "frag": "bars.frag", "inputs": ["source"], "target": "out" }]
+}

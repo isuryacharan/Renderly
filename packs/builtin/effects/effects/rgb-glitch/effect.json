@@ -1,0 +1,50 @@
+{
+  "id": "rgb-glitch",
+  "name": "RGB glitch",
+  "description": "Bursts of colour split, torn lines and broken blocks, with shake and scanlines.",
+  "category": "glitch",
+  "tags": ["glitch", "rgb", "split", "digital", "distortion"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    {
+      "key": "split",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0.5,
+      "label": "Colour split"
+    },
+    {
+      "key": "direction",
+      "type": "select",
+      "default": "horizontal",
+      "options": [
+        { "value": "horizontal", "label": "Sideways" },
+        { "value": "radial", "label": "From the centre" },
+        { "value": "random", "label": "Random" }
+      ]
+    },
+    { "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 0.45 },
+    {
+      "key": "rate",
+      "type": "range",
+      "min": 0.25,
+      "max": 8,
+      "step": 0.05,
+      "default": 2.5,
+      "label": "Bursts per second"
+    },
+    { "key": "shake", "type": "range", "min": 0, "max": 1, "default": 0.35, "label": "Shake" },
+    {
+      "key": "scanlines",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0.25,
+      "label": "Scanlines"
+    },
+    { "key": "noise", "type": "range", "min": 0, "max": 1, "default": 0.15 }
+  ],
+  "passes": [{ "frag": "glitch.frag", "inputs": ["source"], "target": "out" }]
+}

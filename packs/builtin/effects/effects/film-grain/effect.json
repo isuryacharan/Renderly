@@ -1,0 +1,14 @@
+{
+  "id": "film-grain",
+  "name": "Film grain",
+  "description": "Moving grain, strongest in the mid-tones the way film grain is.",
+  "category": "film",
+  "tags": ["grain", "film", "noise", "texture"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    { "key": "grain", "type": "range", "min": 0, "max": 1, "default": 0.35 },
+    { "key": "size", "type": "range", "min": 0.5, "max": 3, "default": 1 }
+  ],
+  "passes": [{ "frag": "grain.frag", "inputs": ["source"], "target": "out" }]
+}

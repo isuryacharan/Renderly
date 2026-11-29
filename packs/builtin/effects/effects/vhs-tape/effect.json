@@ -1,0 +1,21 @@
+{
+  "id": "vhs-tape",
+  "name": "VHS tape",
+  "description": "Colour smears sideways, the picture wobbles and a tracking band rolls up the frame.",
+  "category": "retro",
+  "tags": ["vhs", "tape", "retro", "wobble", "noise"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    { "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 0.8 },
+    {
+      "key": "wobble",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0.5,
+      "label": "Wobble"
+    }
+  ],
+  "passes": [{ "frag": "vhs.frag", "inputs": ["source"], "target": "out" }]
+}
