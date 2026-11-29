@@ -12,10 +12,29 @@ export type MediaState =
 
 export class MediaStatus {
   private states = new Map<string, MediaState>();
+  /** Why an item's sound cannot play, from probing (the bin) or the audio decoder (the engine link). */
+  private sounds = new Map<string, string>();
   private readonly listeners = new Set<() => void>();
 
   get(id: string): MediaState | undefined {
     return this.states.get(id);
+  }
+
+  /** Why the item's sound cannot play, or undefined when it plays (or has none). */
+  soundProblem(id: string): string | undefined {
+    return this.sounds.get(id);
+  }
+
+  soundProblems(): ReadonlyMap<string, string> {
+    return this.sounds;
+  }
+
+  setSoundProblem(id: string, reason: string | undefined): void {
+    if (this.sounds.get(id) === reason) return;
+    this.sounds = new Map(this.sounds);
+    if (reason === undefined) this.sounds.delete(id);
+    else this.sounds.set(id, reason);
+    for (const listener of this.listeners) listener();
   }
 
   /** Every state, as an immutable map (a new map after each change). */
@@ -38,5 +57,13 @@ export function useMediaStates(status: MediaStatus): ReadonlyMap<string, MediaSt
   return useSyncExternalStore(
     (listener) => status.subscribe(listener),
     () => status.all(),
+  );
+}
+
+/** Why each item's sound cannot play, as an immutable map (a new map after each change). */
+export function useSoundProblems(status: MediaStatus): ReadonlyMap<string, string> {
+  return useSyncExternalStore(
+    (listener) => status.subscribe(listener),
+    () => status.soundProblems(),
   );
 }

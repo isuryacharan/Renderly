@@ -9,6 +9,7 @@ import { effectItemKey, type Project } from "@renderly/core";
 import { effectDataKey, loadTransitionPack, type EffectItemData } from "@renderly/engine";
 import type { PackFiles, TransitionItem } from "@renderly/packs";
 import { catalogue as appCatalogue, type Catalogue } from "./catalogue";
+import type { LibraryEntry } from "./library";
 
 /** The item a transition names, `pack/item@version`. */
 export const transitionKey = (t: { pack: string; item: string; version: string }) =>
@@ -27,19 +28,8 @@ export interface TransitionInfo {
   easing: TransitionItem["easing"];
 }
 
-/** A transition the library lists. */
-export interface TransitionEntry {
-  key: string;
-  name: string;
-  description: string;
-  category: string;
-  tags: readonly string[];
-  builtin: boolean;
-  /** A still (a URL), when the catalogue has one. */
-  thumbnail?: string;
-  /** A looping preview (a URL), fetched only when the item is hovered. */
-  preview?: string;
-}
+/** A transition the library lists (its Transitions tab). */
+export type TransitionEntry = LibraryEntry;
 
 export class TransitionLibrary {
   private readonly items = new Map<string, EffectItemData>();
@@ -69,13 +59,17 @@ export class TransitionLibrary {
     return [...this.items.values()];
   }
 
-  /** Every transition the catalogue lists (loaded or not), the app's own first. */
+  /**
+   * What the library's Transitions tab and the inspector list: every transition of the catalogue
+   * (loaded or not) and every other loaded one (a pack a project pins), the app's own first.
+   */
   entries(): TransitionEntry[] {
-    return this.catalogue
-      .items()
-      .filter((i) => i.kind === "transition")
-      .map((i) => ({
+    const out = new Map<string, TransitionEntry>();
+    for (const i of this.catalogue.items()) {
+      if (i.kind !== "transition") continue;
+      out.set(i.key, {
         key: i.key,
+        kind: "transition",
         name: i.name,
         description: i.description ?? "",
         category: i.category ?? "other",
@@ -83,8 +77,22 @@ export class TransitionLibrary {
         builtin: i.pack.startsWith("builtin."),
         ...(i.thumbnail ? { thumbnail: this.catalogue.url(i.thumbnail) } : {}),
         ...(i.preview ? { preview: this.catalogue.url(i.preview) } : {}),
-      }))
-      .sort((a, b) => Number(b.builtin) - Number(a.builtin));
+      });
+    }
+    for (const data of this.all()) {
+      const key = effectDataKey(data);
+      if (out.has(key)) continue;
+      out.set(key, {
+        key,
+        kind: "transition",
+        name: data.item.name,
+        description: data.item.description ?? "",
+        category: data.item.category ?? "other",
+        tags: data.item.tags ?? [],
+        builtin: data.pack.startsWith("builtin."),
+      });
+    }
+    return [...out.values()].sort((a, b) => Number(b.builtin) - Number(a.builtin));
   }
 
   get(key: string): EffectItemData | undefined {

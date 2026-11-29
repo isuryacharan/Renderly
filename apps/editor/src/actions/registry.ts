@@ -130,6 +130,19 @@ export interface ActionContext {
   openTour?: (() => void) | undefined;
   /** The open project's packs; attached by the editor frame (S3.5). */
   packs?: PacksApi | null;
+  /** Applying and importing LUTs; attached by the library's LUTs tab. */
+  luts?: LutsApi | null;
+}
+
+/** The library's LUTs tab: applying a LUT and importing one. */
+export interface LutsApi {
+  /** Puts the LUT a library key names on `clips` (one undo step); why not, if it could not. */
+  apply(
+    key: string,
+    clips: readonly string[],
+  ): Promise<{ ok: true } | { ok: false; message: string }>;
+  /** Opens the file picker for a `.cube` file, imported into the project. */
+  importFile(): void;
 }
 
 export interface Action {

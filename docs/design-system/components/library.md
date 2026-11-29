@@ -1,8 +1,18 @@
 # Effects library
 
-The library panel's tabs after **Media**: one per kind of pack item the app knows (Effects now;
-Transitions and Filters get their tab as soon as items of that kind are listed). It sits on
-`surface` like any panel.
+The library panel's tabs after **Media**: **Effects**, **Transitions** and **LUTs**, in that
+order, each built the same way (toolbar, hint, groups, tiles). It sits on `surface` like any
+panel.
+
+- **Transitions:** a tile is the transition 30% of the way from the sample picture into its dusk
+  twin. Clicking adds it after the selected clips (on the cut each one ends at); "+" adds it at the
+  cut nearest the playhead. No hover preview.
+- **LUTs:** the project's own LUTs first, under **In this project**, then the pack filters
+  installed in this browser by category; a project LUT copied from an installed filter shows as
+  that filter only. A tile is the LUT over the sample picture at full intensity. A second toolbar
+  row holds **Import a LUT** (a word with the icon: a rare action). Clicking applies the LUT to the
+  selected clips, "+" to the clip under the playhead, and a tile dragged onto a clip applies it
+  there. No hover preview.
 
 - **Tabs** sit in the panel's header, in the place of its title: the current one has the 2px
   `accent` underline. Every tab's content stays mounted, so the bin keeps its state.
@@ -31,6 +41,8 @@ Transitions and Filters get their tab as soon as items of that kind are listed).
 - **Styles**: `packages/ui/src/styles/components/library.css` (`.r-library`, `__toolbar`,
   `__search`, `__show`, `__hint`, `__empty`, `__group`, `__heading`, `__items`, `__item`,
   `__apply`, `__thumb`, `__name`, `__actions`, `__favourite--on`; `.r-panel__header--tabs`)
-- **App**: `apps/editor/src/effects/EffectsLibrary.tsx`; actions `effects.apply`,
-  `effects.addAtPlayhead`, `effects.favourite`
+- **App**: `apps/editor/src/effects/EffectsLibrary.tsx` (one panel per tab, given a
+  `LibrarySource`), `apps/editor/src/luts/LutLibrary.tsx`; actions `effects.apply`,
+  `effects.addAtPlayhead`, `effects.favourite` (every tab), `transitions.apply`,
+  `transitions.addAtPlayhead`, `luts.apply`, `luts.addAtPlayhead`, `luts.import`
 - **Preview**: `docs/design-system/preview/index.html`

@@ -1,4 +1,4 @@
-# 0004. Packs on demand: a catalogue index, archives fetched when used, animated previews
+# 0005. Packs on demand: a catalogue index, archives fetched when used, animated previews
 
 - Status: Proposed
 - Date: 2026-11-30
@@ -65,5 +65,11 @@ intact: a fetched copy that does not hash to its pin is refused.
   lists the item by name only.
 - Hovering an item fetches its pack, so hovering through a store-sized catalogue would fetch
   many packs; the store (S3.8) should keep live hover previews to installed packs.
-- Filters (LUT packs) are listed in the index but the library has no tab for them yet.
+- Filters (LUT packs) are listed in the LUTs tab from the index, with a still and preview of the
+  LUT over the footage (.cube filters; a PNG filter keeps the engine thumbnail). Applying one
+  fetches its pack first, then writes the table into the project and applies it in one undo step.
+  Once a project has LUTs, the catalogue's filter packs are fetched so a project LUT applied from
+  one is listed as that filter.
+- Transitions use the index stills and hover previews too; engine thumbnails remain for items
+  without a still (packs added by hand, project LUTs).
 - Without a service worker (the dev server), stills are not available offline.

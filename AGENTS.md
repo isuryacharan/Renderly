@@ -122,6 +122,11 @@ Read `docs/design-system/README.md` before building or changing any interface.
   licensed.
 - Pack licences are limited to an allow-list: MIT, Apache-2.0, BSD, CC0, CC-BY-4.0, and OFL-1.1
   for fonts.
+- One narrow exception (owner, 2026-11-30): the preview footage and pictures of the app's own
+  built-in packs may come from Pexels or Pixabay under their own licences. They live in one
+  folder with a credits file (source link and licence of each file) and a line in NOTICE, are not
+  Apache-2.0, show no recognisable faces, logos or brands, and are used only as previews with an
+  effect applied. Community packs keep the strict allow-list.
 
 ## Writing and naming rules
 

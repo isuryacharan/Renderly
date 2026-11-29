@@ -6,6 +6,7 @@
 //
 // - Effects: 2.5 s of a clip with the item at its defaults, timed by the clip (they animate).
 // - Transitions: 0.5 s of one clip, the item over 1.5 s into a second clip, 0.5 s of it.
+// - Filters (LUT packs, .cube only): 2.5 s of a clip through the LUT at its starting intensity.
 // Footage is chosen by the item's place in its pack, so a regenerated preview looks the same.
 
 import { flicksPerFrame, type EffectUse, type TransitionUse } from "@renderly/core";
@@ -13,6 +14,8 @@ import {
   effectDataKey,
   loadEffectPack,
   loadTransitionPack,
+  parseCube,
+  type LutData,
   StillRenderer,
   toTransform,
   type CutPair,
@@ -20,7 +23,7 @@ import {
   type Image,
   type ReferenceLayer,
 } from "@renderly/engine";
-import type { TransitionItem } from "@renderly/packs";
+import { loadPackFromFiles, type TransitionItem } from "@renderly/packs";
 import {
   ALL_FORMATS,
   BufferTarget,
@@ -78,6 +81,8 @@ function packsIn(files: Record<string, string>, root: RegExp) {
 
 interface Entry {
   data: EffectItemData;
+  /** A filter item (a LUT pack): its table and starting intensity; `data` is unused. */
+  filter?: { lut: LutData; intensity: number };
   /** Its place in its pack. */
   index: number;
 }
@@ -103,6 +108,22 @@ async function loadItems(): Promise<void> {
     else throw new Error(effects.problems.join("; "));
     const transitions = await loadTransitionPack(files, { builtin });
     if (transitions.ok) add(transitions.items);
+    // Filters (LUT packs): .cube tables only (a PNG LUT keeps its engine thumbnail).
+    const pack = await loadPackFromFiles(files, { allowBuiltin: builtin });
+    if (!pack.ok) continue;
+    const { id, version } = pack.pack.manifest;
+    pack.pack.items.forEach((item, index) => {
+      if (item.type !== "filter" || !/.cube$/i.test(item.lutFile)) return;
+      const parsed = parseCube(files[item.lutFile] ?? "");
+      if (!parsed.ok) return;
+      const key = `${id}/${item.def.id}@${version}`;
+      const data = { pack: id, version, hash: "", item: item.def, passFiles: [], shaders: {} };
+      items.set(key, {
+        data: data as unknown as EffectItemData,
+        filter: { lut: parsed.lut, intensity: item.def.intensity },
+        index,
+      });
+    });
   }
 }
 
@@ -135,12 +156,23 @@ async function loadFootage(): Promise<void> {
   }
 }
 
+/** The id a filter's table goes by in its preview. */
+const FILTER_LUT = "preview-lut";
+
 const plain = (image: Image): ReferenceLayer => ({ image, transform: toTransform({}) });
 
 /** The layers of frame `i` of an item's preview. */
 function frameLayers(entry: Entry, i: number): ReferenceLayer[] {
   const { data, index } = entry;
   const a = footage[index % footage.length] as Image[];
+  if (entry.filter)
+    return [
+      {
+        image: a[i] as Image,
+        transform: toTransform({ lut: FILTER_LUT, lutIntensity: entry.filter.intensity }),
+        lut: entry.filter.lut,
+      },
+    ];
   if (data.kind !== "transition") {
     const use: EffectUse = {
       id: "preview".padEnd(16, "0"),
@@ -219,7 +251,7 @@ async function encode(
   if (!entry) throw new Error(`No item ${key}`);
   const errors: string[] = [];
   const still = new StillRenderer(new OffscreenCanvas(WIDTH, HEIGHT), WIDTH, HEIGHT, {
-    effects: [entry.data],
+    effects: entry.filter ? [] : [entry.data],
     onEffectError: (_key, message) => errors.push(message),
   });
   const canvas = new OffscreenCanvas(WIDTH, HEIGHT);

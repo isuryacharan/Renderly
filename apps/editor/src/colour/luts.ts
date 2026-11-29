@@ -82,23 +82,35 @@ export class ProjectLuts {
    * LUT's id, or a reason it was refused.
    */
   async import(file: File): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
-    const text = await file.text();
-    const parsed = parseCube(text);
-    if (!parsed.ok) return { ok: false, reason: `${file.name}: ${parsed.reason}` };
-    const id = createId();
-    const path = await saveLut(this.dir, id, text);
-    this.loaded.set(id, parsed.lut);
-    const name = parsed.title?.trim() || file.name.replace(/\.cube$/i, "") || "LUT";
-    const result = this.store.dispatch({
-      type: "lut.add",
-      payload: { id, name, size: parsed.lut.size, file: path },
-    });
+    const written = await this.write(await file.text(), file.name.replace(/\.cube$/i, ""));
+    if (!written.ok) return { ok: false, reason: `${file.name}: ${written.reason}` };
+    const result = this.store.dispatch({ type: "lut.add", payload: written.lut });
     if (!result.ok) {
-      this.loaded.delete(id);
+      this.loaded.delete(written.lut.id);
       return { ok: false, reason: result.error.message };
     }
     this.changed();
-    return { ok: true, id };
+    return { ok: true, id: written.lut.id };
+  }
+
+  /**
+   * Checks `.cube` text and writes it into the project's luts/ folder under a new id, without
+   * adding it: the caller dispatches `lut.add` with the returned record (with other commands in
+   * one undo step, if it likes). The file is on disk before any clip can name it.
+   */
+  async write(
+    text: string,
+    fallbackName: string,
+  ): Promise<{ ok: true; lut: ProjectLut } | { ok: false; reason: string }> {
+    const parsed = parseCube(text);
+    if (!parsed.ok) return { ok: false, reason: parsed.reason };
+    const id = createId();
+    const file = await saveLut(this.dir, id, text);
+    this.loaded.set(id, parsed.lut);
+    // The engine link hands it to the renderer now, before a clip names it.
+    this.changed();
+    const name = parsed.title?.trim() || fallbackName || "LUT";
+    return { ok: true, lut: { id, name, size: parsed.lut.size, file } };
   }
 
   dispose(): void {
