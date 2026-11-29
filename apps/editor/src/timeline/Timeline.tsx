@@ -113,7 +113,8 @@ export function Timeline({
       // A library transition dropped on a cut: `transition.add` on the outgoing clip, replacing
       // one it has (one undo step); the clip is selected so its Transition section shows.
       transitionDefaults: (key) => {
-        const item = transitionLibrary.item(key);
+        // From the index when the pack is not here yet (packs load on demand).
+        const item = transitionLibrary.info(key);
         return item
           ? { duration: secondsToFlicks(item.defaultDuration), overlap: item.overlap }
           : null;

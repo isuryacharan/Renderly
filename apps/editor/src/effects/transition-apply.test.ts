@@ -1,5 +1,7 @@
 import { newProject, ProjectStore, type Project, type Sequence } from "@renderly/core";
-import { describe, expect, it } from "vitest";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { beforeAll, describe, expect, it } from "vitest";
 import { applyTransition, cutNearest, selectedCutClips } from "./transition-apply";
 import { DEFAULT_TRANSITION, transitionLibrary } from "./transitions";
 
@@ -53,6 +55,28 @@ function project(): Project {
     ],
   } as Project;
 }
+
+/** A pack folder's files, by path from its root. */
+function folder(root: string): Record<string, Uint8Array> {
+  const out: Record<string, Uint8Array> = {};
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else out[relative(root, path).replace(/\\/g, "/")] = new Uint8Array(readFileSync(path));
+    }
+  };
+  walk(root);
+  return out;
+}
+
+// Packs load on demand from the app's catalogue, which tests have no server for: the transition
+// packs are installed from disk, as a fetched pack would be.
+beforeAll(async () => {
+  const repo = join(__dirname, "../../../..");
+  await transitionLibrary.install(folder(join(repo, "packs/builtin/transitions")), true);
+  await transitionLibrary.install(folder(join(repo, "docs/packs/examples/soft-wipe")));
+});
 
 describe("transitions from the library", () => {
   it("aims a click at the selected clips another clip follows", () => {

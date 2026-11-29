@@ -1,11 +1,14 @@
-// The pack effects the editor knows (S3.2, S3.4, S3.5). Installed packs are the app's own packs
-// (packs/builtin, never pinned, never cached: they ship with the app), the example packs
-// (docs/packs/examples), and every pack in this browser's pack cache (OPFS `pack-cache/`, shared
-// by all projects, several versions side by side); a pack added here is kept in the cache too.
-// The library panel and the add menu offer what is installed. The open project's packs are
-// resolved by `ProjectPacks` (project folder, cache, store) and handed in with `setProject`: only
-// the copy a project pins runs for it (`effective.ts`), so installing a newer version, or another
-// copy of the same version, never changes a clip.
+// The pack effects the editor knows (S3.2, S3.4, S3.5; on demand since 2026-11-30). What the
+// library lists comes from the app's pack catalogue (catalogue.ts): the app's own packs
+// (packs/builtin, never pinned) and the example packs (docs/packs/examples), named in a small
+// index, plus every other pack in this browser's pack cache (OPFS `pack-cache/`, shared by all
+// projects, several versions side by side; a pack added here is kept there too). A catalogue
+// pack's files are fetched when an item of it is first hovered or used by the open project
+// (applying one uses it), then kept in the cache; until then an item is only its index entry
+// (`info`). The open project's packs are resolved by `ProjectPacks` (project folder, cache, the
+// app, the store) and handed in with `setProject`: only the copy a project pins runs for it
+// (`effective.ts`), so installing a newer version, or another copy of the same version, never
+// changes a clip.
 //
 // It also keeps what the renderer reports about each item: an effect whose shader does not compile
 // (skipped, with the reason) and the time per frame of those that ran (a "slow" badge past the
@@ -29,7 +32,7 @@ import {
   type PackPin,
   type PackShelf,
 } from "@renderly/packs";
-import { browserPackCache } from "@renderly/storage";
+import { catalogue as appCatalogue, type Catalogue } from "./catalogue";
 import { filterLibrary } from "../luts/filters";
 import { effectiveItems, newerItem } from "./effective";
 
@@ -38,32 +41,6 @@ declare global {
     /** Dev builds only: the effect library, for the end-to-end checks (they add test packs). */
     renderlyEffects?: EffectLibrary;
   }
-}
-
-const EXAMPLES = import.meta.glob("../../../../docs/packs/examples/*/**/*", {
-  query: "?raw",
-  import: "default",
-  eager: true,
-}) as Record<string, string>;
-const BUILTIN = import.meta.glob("../../../../packs/builtin/*/**/*", {
-  query: "?raw",
-  import: "default",
-  eager: true,
-}) as Record<string, string>;
-
-/** Packs' files by pack folder, with paths from each pack's root. */
-function packsIn(
-  files: Record<string, string>,
-  root: RegExp,
-): Record<string, Record<string, string>> {
-  const packs: Record<string, Record<string, string>> = {};
-  for (const [path, text] of Object.entries(files)) {
-    const m = root.exec(path);
-    if (!m) continue;
-    const [, folder = "", file = ""] = m;
-    (packs[folder] ??= {})[file] = text;
-  }
-  return packs;
 }
 
 /** A thing the library panel lists (S3.4): an item of a pack, by kind. */
@@ -78,10 +55,26 @@ export interface LibraryEntry {
   tags: readonly string[];
   /** The app's own pack (`builtin.*`). */
   builtin: boolean;
+  /** A still of the item (a URL), when the catalogue has one. */
+  thumbnail?: string;
+  /** A short looping video of the item (a URL), fetched only when the item is hovered. */
+  preview?: string;
 }
 
+/** What adding an item needs, known from the index before its pack is here. */
+export interface ItemInfo {
+  pack: string;
+  item: string;
+  version: string;
+  /** The pack's content hash (what a project pins). */
+  hash: string;
+  name: string;
+}
+
+export type ItemLoad = { ok: true; item: EffectItemData } | { ok: false; message: string };
+
 export class EffectLibrary {
-  /** Installed items, by `pack/item@version`. */
+  /** Installed items whose pack is here, by `pack/item@version`. */
   private readonly installed = new Map<string, EffectItemData>();
   /** Installed packs' files, by pin: what projects copy from (also when the cache cannot keep them). */
   private readonly files = new Map<string, PackFiles>();
@@ -95,28 +88,25 @@ export class EffectLibrary {
   private cache: PackShelf | null = null;
   readonly ready: Promise<void>;
 
-  constructor() {
+  constructor(private readonly catalogue: Catalogue = appCatalogue) {
     this.ready = this.start();
+    // A catalogue pack that arrives (hovered, used by the project): its effects install.
+    catalogue.onPack(async (files, pack) => {
+      await this.install(files, { keep: false, builtin: pack.builtin });
+      this.recompute();
+    });
   }
 
   private async start(): Promise<void> {
-    try {
-      this.cache = await browserPackCache();
-    } catch {
-      this.cache = null; // no private file system: installed packs last for this session only
-    }
-    for (const files of Object.values(packsIn(BUILTIN, /packs\/builtin\/([^/]+)\/(.+)$/))) {
-      const problems = await this.install(packBytes(files), { keep: false, builtin: true });
-      if (problems.length > 0) console.warn("A shipped pack does not load:", problems);
-    }
-    for (const files of Object.values(packsIn(EXAMPLES, /docs\/packs\/examples\/([^/]+)\/(.+)$/)))
-      await this.install(packBytes(files));
-    // Everything installed in this browser before, every version (copies that fail their hash
-    // are left out).
+    await this.catalogue.ready;
+    this.cache = this.catalogue.cache;
+    // Packs installed in this browser that the catalogue does not list (added by hand, later the
+    // store), every version; copies that fail their hash are left out. Catalogue packs load when
+    // used, from the cache when it has them.
     if (this.cache) {
       const pins = await verifiedPins(this.cache).catch(() => []);
       for (const pin of pins) {
-        if (this.files.has(pinKey(pin))) continue;
+        if (this.files.has(pinKey(pin)) || this.catalogue.lists(pin)) continue;
         const files = await this.cache.read(pin).catch(() => null);
         if (files) await this.install(files, { keep: false });
       }
@@ -125,9 +115,9 @@ export class EffectLibrary {
   }
 
   /**
-   * Installs a pack: validated, kept in the cache (unless it came from there or is the app's own),
-   * its effect items added. Returns the problems when it is not valid. Filters and transitions are other item types;
-   * a pack with no effects adds nothing.
+   * Installs a pack: validated, kept in the cache (unless it came from there or the catalogue,
+   * which keeps its own), its effect items added. Returns the problems when it is not valid.
+   * Filters and transitions are other item types; a pack with no effects adds nothing.
    */
   private async install(
     files: PackFiles,
@@ -140,6 +130,7 @@ export class EffectLibrary {
     const first = loaded.items[0];
     if (!first) return [];
     const pin = { id: first.pack, version: first.version, hash: await hashOf(files) };
+    if (this.files.has(pinKey(pin))) return []; // this very copy is already here
     if (keep && this.cache) {
       // A copy already kept is never written again (a pack version never changes in place).
       const kept = await this.cache.read(pin).catch(() => null);
@@ -166,27 +157,104 @@ export class EffectLibrary {
     return problems;
   }
 
-  /** Installed items: what can be added. */
+  /** Installed items whose pack is here (loaded). */
   all(): EffectItemData[] {
     return [...this.installed.values()];
   }
 
-  /** The item effects named `key` run with in the open project; none when it is missing. */
-  /** What the library panel lists: every item, the app's own first. */
+  /**
+   * What the library panel and the add menu list: every effect of the catalogue (loaded or not)
+   * and every other installed one, the app's own first.
+   */
   entries(): LibraryEntry[] {
-    return this.all()
-      .map((data) => ({
-        key: effectDataKey(data),
+    const out = new Map<string, LibraryEntry>();
+    for (const item of this.catalogue.items()) {
+      if (item.kind !== "effect") continue;
+      out.set(item.key, {
+        key: item.key,
+        kind: "effect",
+        name: item.name,
+        description: item.description ?? "",
+        category: item.category ?? "other",
+        tags: item.tags ?? [],
+        builtin: item.pack.startsWith("builtin."),
+        ...(item.thumbnail ? { thumbnail: this.catalogue.url(item.thumbnail) } : {}),
+        ...(item.preview ? { preview: this.catalogue.url(item.preview) } : {}),
+      });
+    }
+    for (const data of this.all()) {
+      const key = effectDataKey(data);
+      if (out.has(key)) continue;
+      out.set(key, {
+        key,
         kind: "effect",
         name: data.item.name,
         description: data.item.description ?? "",
         category: data.item.category ?? "other",
         tags: data.item.tags ?? [],
         builtin: data.pack.startsWith("builtin."),
-      }))
-      .sort((a, b) => Number(b.builtin) - Number(a.builtin));
+      });
+    }
+    return [...out.values()].sort((a, b) => Number(b.builtin) - Number(a.builtin));
   }
 
+  /** What adding an item needs: from its loaded data, else from the index. */
+  info(key: string): ItemInfo | undefined {
+    const data = this.effective.get(key) ?? this.installed.get(key);
+    if (data)
+      return {
+        pack: data.pack,
+        item: data.item.id,
+        version: data.version,
+        hash: data.hash,
+        name: data.item.name,
+      };
+    const item = this.catalogue.item(key);
+    const pack = item && this.catalogue.pack(item.pack, item.version);
+    if (!item || !pack || item.kind !== "effect") return undefined;
+    return {
+      pack: item.pack,
+      item: item.item,
+      version: item.version,
+      hash: pack.hash,
+      name: item.name,
+    };
+  }
+
+  /** Makes sure an item's pack is here (fetched once if needed): the item, or why it is not. */
+  async load(key: string): Promise<ItemLoad> {
+    await this.ready;
+    const known = this.effective.get(key);
+    if (known) return { ok: true, item: known };
+    const entry = this.catalogue.item(key);
+    if (!entry) return { ok: false, message: "That effect is not in the library." };
+    const loaded = await this.catalogue.load(entry.pack, entry.version);
+    if (!loaded.ok)
+      return {
+        ok: false,
+        message: `${entry.name} could not be loaded: ${loaded.reasons.join("; ")}.`,
+      };
+    await this.install(loaded.files, { keep: false, builtin: loaded.pack.builtin });
+    this.recompute();
+    const item = this.effective.get(key);
+    return item ? { ok: true, item } : { ok: false, message: `${entry.name} cannot run here.` };
+  }
+
+  /**
+   * Makes sure a catalogue pack is here (its effects, and through the catalogue its transitions):
+   * null when it is, else the reasons it is not.
+   */
+  async loadPack(id: string, version: string): Promise<string[] | null> {
+    const loading = this.catalogue.load(id, version); // asked at once: `catalogue.idle` waits for it
+    await this.ready;
+    const loaded = await loading;
+    if (!loaded.ok) return loaded.reasons;
+    await this.install(loaded.files, { keep: false, builtin: loaded.pack.builtin });
+    this.recompute();
+    return null;
+  }
+
+  /** The item effects named `key` run with in the open project; none when it is missing. */
   get(key: string): EffectItemData | undefined {
     return this.effective.get(key);
   }
@@ -211,6 +279,16 @@ export class EffectLibrary {
     name: "cache",
     read: async (pin) => this.files.get(pinKey(pin)) ?? (await this.cache?.read(pin)) ?? null,
   };
+
+  /** The app's own packs as a shelf (a project pinning an example pack finds it there). */
+  get appShelf(): PackShelf {
+    return this.catalogue.shelf;
+  }
+
+  /** Keeps a copy fetched from the app in the pack cache. */
+  keep(pin: PackPin, files: PackFiles): Promise<void> {
+    return this.catalogue.keep(pin, files);
+  }
 
   /** The open project's pins and the items resolved for them (ProjectPacks). */
   setProject(pins: readonly PackPin[], pinned: ReadonlyMap<string, EffectItemData>): void {

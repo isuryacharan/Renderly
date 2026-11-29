@@ -105,6 +105,9 @@ importers:
       '@renderly/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      mediabunny:
+        specifier: ^1.66.4
+        version: 1.66.4
     devDependencies:
       '@types/node':
         specifier: ^26.6.6

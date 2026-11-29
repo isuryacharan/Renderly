@@ -76,7 +76,10 @@ async function asset(request) {
   if (cached) return isolated(cached);
   const response = await fetch(request);
   const url = new URL(request.url);
-  if (response.ok && url.pathname.startsWith(new URL("assets/", scope).pathname)) {
+  const kept = ["assets/", "packs/"].some((dir) =>
+    url.pathname.startsWith(new URL(dir, scope).pathname),
+  );
+  if (response.ok && kept) {
     const cache = await caches.open(CACHE);
     await cache.put(request, response.clone());
   }

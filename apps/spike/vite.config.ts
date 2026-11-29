@@ -22,6 +22,7 @@ export default defineConfig({
         preview: resolve(import.meta.dirname, "preview.html"),
         storage: resolve(import.meta.dirname, "storage.html"),
         golden: resolve(import.meta.dirname, "golden.html"),
+        previews: resolve(import.meta.dirname, "previews.html"),
       },
     },
   },
