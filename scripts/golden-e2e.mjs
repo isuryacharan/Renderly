@@ -18,7 +18,7 @@ const arg = (name, fallback) => {
 };
 const channel = arg("browser", "msedge");
 const root = join(import.meta.dirname, "..");
-const PORT = 5184;
+const PORT = Number(process.env.PORT ?? 5184);
 const BASE = `http://localhost:${PORT}`;
 /** Allowed difference per channel, in 8-bit steps (half-float storage and GPU rounding). */
 const TOLERANCE = 3;

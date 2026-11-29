@@ -17,7 +17,7 @@ const channel = arg("browser", "msedge");
 const only = arg("only", null);
 // Slows the page CPU this many times (DevTools throttling) to catch races a fast machine hides.
 const slowdown = Number(arg("cpu-slowdown", "1"));
-const PORT = 5181;
+const PORT = Number(process.env.PORT ?? 5181);
 const BASE = `http://localhost:${PORT}`;
 
 const log = (...parts) => console.log(new Date().toISOString().slice(11, 19), ...parts);
