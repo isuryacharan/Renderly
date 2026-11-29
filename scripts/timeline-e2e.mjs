@@ -1640,7 +1640,7 @@ const scenarios = {
     const page = await playbackProject(context, "Transition drop");
     const FADE = "builtin.transitions/crossfade@1.0.0";
     const DIP = "builtin.transitions/dip@1.0.0";
-    await until(page, (key) => window.renderlyTransitions?.get(key) !== undefined, DIP);
+    await until(page, (key) => window.renderlyTransitions?.info(key) !== undefined, DIP);
     // Only the bottom track: A (p1) from 0 to 4 s, then B (p2) from 4 to 8 s.
     const ids = await page.evaluate(() => {
       const t = window.renderlyTimeline;
