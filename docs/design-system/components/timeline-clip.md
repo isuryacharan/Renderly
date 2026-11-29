@@ -19,7 +19,12 @@ The preview is a styling reference: in the app the track area is drawn on one ca
 - **Keyframes**: 8px `selection` diamonds with a 1px `selection-edge` ring, over the filmstrip.
 - **Offline media**: the clip keeps its position and size, shows a `warning` icon with the word "Offline", and loses its thumbnails.
 - **Disabled or hidden**: the clip is drawn at half strength; its label stays readable.
+- **Colour label**: a labelled clip is filled with its `label-*` colour instead of its kind's; nothing else about it changes. Wherever a label is chosen, its colour is named in words.
+- A track's height is set by dragging the bottom edge of its header (28 to 240 px); the heights are a view setting kept per project in the browser, not part of the project.
+- **Drop mode**: while a clip is dropped or dragged onto a free track, a small `accent` label with `on-accent` text says "Insert" or "Overwrite" (and "new track" below the last track) beside it.
 - The playhead is a 1px `playhead` line with a small handle in the ruler. It is the only thing on the timeline in that colour.
+- **Markers** are flags along the top of the ruler in their colour (`accent` by default, or a `label-*` colour), with a 1px line down the ruler and their name in `caption`, `text-secondary`, on the ruler colour. A selected marker has a `selection` ring with a `selection-edge` line.
+- **In and out marks**: a `selection` band at 35% along the bottom of the ruler between them, with a bracket at each mark.
 - Ruler labels use `timecode` at 11px in `text-tertiary`.
 
 Clips never animate into place. Moving, trimming and snapping show the result immediately.

@@ -66,6 +66,7 @@ export function EditingDialogs({
   return (
     <>
       <PasteAttributesDialog
+        key={pasting === null ? "closed" : `open:${pasting.join()}`}
         types={pasting}
         onClose={() => setPasting(null)}
         onPaste={(types) => {
@@ -105,8 +106,8 @@ function PasteAttributesDialog({
   onClose: () => void;
   onPaste: (types: string[]) => void;
 }) {
-  const [chosen, setChosen] = useState<Set<string>>(new Set());
-  useEffect(() => setChosen(new Set(types ?? [])), [types]);
+  // Every attribute is ticked when it opens (it remounts each time: see its key).
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set(types ?? []));
   return (
     <Dialog
       open={types !== null}

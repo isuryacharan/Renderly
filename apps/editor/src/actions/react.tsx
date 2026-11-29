@@ -164,7 +164,10 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
         })}
         <p className="shortcuts__note">
           Shortcuts do not fire while you type in a field. In the library, Enter or E adds the
-          focused file to the timeline at the playhead, and Delete removes it from the project.
+          focused file to the timeline at the playhead, Shift+Enter (or a double-click) shows it in
+          the viewer without adding it, and Delete removes it from the project. Hold Ctrl while
+          dragging clips or files to insert instead of overwrite (or the other way round in insert
+          mode).
         </p>
       </div>
     </Dialog>

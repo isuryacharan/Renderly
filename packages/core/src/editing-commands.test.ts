@@ -282,6 +282,11 @@ describe("clip.deleteSide", () => {
   it("deletes left of the playhead and closes the space on that track only", () => {
     const { ok, layout } = setup();
     ok({ type: "clip.deleteSide", payload: { clips: [id("cc")], t: s(2), side: "left" } });
+    // The clip keeps its id (so it stays selected).
+    expect(layout(V2)).toEqual([
+      ["c", 1, 2, 6],
+      ["d", 4, 5, 0],
+    ]);
     expect(layout(V2).map((r) => r.slice(1))).toEqual([
       [1, 2, 6],
       [4, 5, 0],

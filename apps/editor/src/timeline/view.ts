@@ -1522,8 +1522,13 @@ export class TimelineView {
       ctx.closePath();
       ctx.fillStyle = labelColor(c, marker.color);
       ctx.fill();
-      ctx.lineWidth = selected.has(marker.id) ? 2 : 1;
-      ctx.strokeStyle = selected.has(marker.id) ? c.playhead : c.selectionEdge;
+      if (selected.has(marker.id)) {
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = c.selection;
+        ctx.stroke();
+      }
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = c.selectionEdge;
       ctx.stroke();
       ctx.fillStyle = labelColor(c, marker.color);
       ctx.fillRect(x - 0.5, MARKER_HEIGHT, 1, RULER_HEIGHT - MARKER_HEIGHT - 1);

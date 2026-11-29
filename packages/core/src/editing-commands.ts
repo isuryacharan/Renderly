@@ -25,7 +25,14 @@ import {
   speedCurveOf,
 } from "./timeline";
 import { flicksPerFrame } from "./time";
-import { AddClips, RippleDeleteClips, SetSpeed, SplitClips, withLinked } from "./timeline-commands";
+import {
+  AddClips,
+  RippleDeleteClips,
+  SetSpeed,
+  SplitClips,
+  TrimClips,
+  withLinked,
+} from "./timeline-commands";
 
 type DProject = Draft<Project>;
 type DClip = Draft<Clip>;
@@ -204,11 +211,25 @@ export const DeleteSide = defineCommand({
     });
     if (spanning.length === 0)
       throw new CommandError("rejected", "None of the clips spans the playhead", "t");
-    // Split, then ripple delete the halves on the chosen side. The right half of each split is the
-    // clip that starts at the cut on the same track.
+    // Each clip keeps its id (and so the selection): the left side is trimmed off its start and
+    // the rest of the track pulled back; the right side is split off and ripple deleted.
+    if (side === "left") {
+      for (const id of spanning) {
+        const { track, clip } = locate(project, id);
+        const removed = at - clip.start;
+        applyInner(
+          TrimClips,
+          project,
+          { clips: [id], edge: "start", delta: removed, linked: false },
+          "clips",
+        );
+        if (!track.magnetic)
+          for (const other of track.clips) if (other.start >= at) other.start -= removed;
+      }
+      return;
+    }
     applyInner(SplitClips, project, { clips: spanning, t: at, linked: false }, "clips");
     const doomed = spanning.map((id) => {
-      if (side === "left") return id;
       const { track } = locate(project, id);
       const right = track.clips.find((c) => c.start === at);
       if (!right) throw new CommandError("rejected", "The cut was not made", "t");

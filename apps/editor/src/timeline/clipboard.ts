@@ -97,11 +97,21 @@ export function planPaste(
   const used = new Set<string>();
   const targets = new Map<string, string>();
   const newTracks: PastePlan["newTracks"] = [];
+  const kindOf = (source: string) => data.items.find((i) => i.track === source)?.kind ?? "video";
+  // Tracks still there take their own clips first; the others take free tracks of their kind.
   for (const source of sources) {
-    const kind = data.items.find((i) => i.track === source)?.kind ?? "video";
-    const same = sequence.tracks.find((t) => t.id === source && !t.locked && t.kind === kind);
-    const other = sequence.tracks.find((t) => t.kind === kind && !t.locked && !used.has(t.id));
-    let target = same && !used.has(same.id) ? same.id : other?.id;
+    const same = sequence.tracks.find(
+      (t) => t.id === source && !t.locked && t.kind === kindOf(source),
+    );
+    if (same) {
+      used.add(same.id);
+      targets.set(source, same.id);
+    }
+  }
+  for (const source of sources) {
+    if (targets.has(source)) continue;
+    const kind = kindOf(source);
+    let target = sequence.tracks.find((t) => t.kind === kind && !t.locked && !used.has(t.id))?.id;
     if (!target) {
       target = id();
       newTracks.push({ id: target, kind });

@@ -15,6 +15,9 @@
 // waveforms (and the cache on reopening), detach, volume from the inspector, solo and meters.
 // S1.8: the viewer plays what the timeline says (transport, frame step, cuts, loop), edits during
 // playback reach the engine within a frame and never break it, and trimming shows the edge frame.
+// S2.9: markers (add, edit, snap to), colour labels, copy, paste, duplicate, paste attributes,
+// delete either side of the playhead, rejoin, in and out marks, the undo history, track heights,
+// a drop below the tracks, an insert drop, and source preview.
 // The media lab makes the test files (see media-e2e.mjs).
 //
 //   pnpm test:timeline                    installed Edge
@@ -1941,6 +1944,353 @@ const scenarios = {
       `undo restores V2 and its clip: ${JSON.stringify(back)}`,
     );
     return "b dragged before a floats at the pointer and lands first in one undo step; V2 deleted and restored";
+  },
+
+  async "editing depth: markers, labels, copy and paste, paste attributes, delete either side, rejoin, in and out, history"({
+    context,
+  }) {
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      await mediaLab.makeClip("a.webm", 4, "a");
+      await mediaLab.makeClip("b.webm", 3, "b");
+      const folder = await mediaLab.createProject("Editing depth");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["a.webm", "b.webm"]);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+    const canvas = await page.locator(".timeline__canvas").boundingBox();
+    const ruler = async (t) => page.mouse.click(await pageX(page, t), canvas.y + 18);
+    const project = () =>
+      page.evaluate(() => {
+        const t = window.renderlyTimeline;
+        const seq = t.sequence;
+        return {
+          markers: seq.markers,
+          range: seq.range ?? null,
+          clips: seq.tracks.flatMap((tr) =>
+            tr.clips.map((c) => ({
+              id: c.id,
+              track: tr.id,
+              start: c.start,
+              duration: c.duration,
+              in: c.in,
+              media: c.media,
+              label: c.label ?? null,
+              components: c.components,
+            })),
+          ),
+          undo: t["options"].store.undoLabels,
+          playhead: t["options"].view.get().playhead,
+        };
+      });
+    const select = (ids) =>
+      page.evaluate((ids) => window.renderlyTimeline["options"].view.set({ selection: ids }), ids);
+
+    // a at 0 on V1 (switched to a free track), b at about 6 s.
+    await dropMedia(page, 0, 3, 60);
+    await until(page, () => window.renderlyTimeline.sequence.tracks.length === 1);
+    await page.click('button[aria-label^="Stop V1 closing up"]');
+    await until(page, () => window.renderlyTimeline.sequence.tracks[0].magnetic === false);
+    const area = await page.locator(".timeline__tracks").boundingBox();
+    await dropMedia(page, 1, (await pageX(page, 6 * SECOND)) - area.x, 60);
+    let p = await project();
+    check(p.clips.length === 2, `two clips: ${p.clips.length}`);
+    const [a, b] = [...p.clips].sort((x, y) => x.start - y.start);
+
+    // M adds a marker at the playhead; Shift+M edits its name, note and colour.
+    await ruler(5 * SECOND);
+    await page.keyboard.press("m");
+    p = await project();
+    check(p.markers.length === 1 && p.markers[0].t === 5 * SECOND, "a marker at 5 s");
+    await page.keyboard.press("Shift+M");
+    await page.locator("#marker-name").fill("Beat");
+    await page.locator("#marker-note").fill("Cut on the snare");
+    await page.getByRole("radio", { name: "Teal" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    p = await project();
+    const marker = p.markers[0];
+    check(
+      marker.name === "Beat" && marker.note === "Cut on the snare" && marker.color === "teal",
+      `marker edited: ${JSON.stringify(marker)}`,
+    );
+    await page.screenshot({ path: "test-results/editing-marker-dark.png" });
+
+    // Snapping to the marker: b dragged so it starts near 5 s lands on 5 s.
+    await ruler(8.5 * SECOND);
+    let r = await box(page, b.id);
+    const y = r.y + r.height / 2;
+    const shift = (await pageX(page, 5.03 * SECOND)) - (await pageX(page, b.start));
+    await drag(page, r.x + r.width / 2, y, r.x + r.width / 2 + shift, y, { steps: 25 });
+    p = await project();
+    const movedB = p.clips.find((c) => c.id === b.id);
+    check(movedB.start === 5 * SECOND, `b snapped to the marker: ${movedB.start / SECOND}`);
+
+    // A colour label from the toolbar menu.
+    await select([a.id]);
+    await page.getByRole("button", { name: "Colour label for the selected clips" }).click();
+    await page.getByRole("menuitem", { name: "Green" }).click();
+    p = await project();
+    check(p.clips.find((c) => c.id === a.id).label === "green", "a is labelled green");
+
+    // Copy a and paste it at 10 s: a new clip with a's label, one undo step.
+    await page.keyboard.press("Control+c");
+    await ruler(10 * SECOND);
+    await page.keyboard.press("Control+v");
+    p = await project();
+    const pasted = p.clips.find((c) => c.start === 10 * SECOND);
+    check(pasted && pasted.media === a.media && pasted.label === "green", "a pasted at 10 s");
+    check(p.undo[0] === "Paste 1 clip", `paste is one step: ${p.undo[0]}`);
+    // Duplicate b: right after itself.
+    await select([b.id]);
+    await page.keyboard.press("Control+d");
+    p = await project();
+    const twin = p.clips.find((c) => c.start === 8 * SECOND && c.media === b.media);
+    check(twin !== undefined, `b duplicated at 8 s: ${p.clips.map((c) => c.start / SECOND)}`);
+    check(p.undo[0] === "Duplicate 1 clip", `duplicate is one step: ${p.undo[0]}`);
+
+    // Paste attributes: a gets a blend mode and a mirror; only the blend goes onto b.
+    await page.evaluate((id) => {
+      const store = window.renderlyTimeline["options"].store;
+      store.dispatch({
+        type: "component.setMany",
+        payload: { clips: [id], component: "blend", field: "mode", value: "screen" },
+      });
+      store.dispatch({
+        type: "component.setMany",
+        payload: { clips: [id], component: "transform", field: "flipX", value: true },
+      });
+    }, a.id);
+    await select([a.id]);
+    await page.keyboard.press("Control+c");
+    await select([b.id]);
+    await page.keyboard.press("Control+Alt+v");
+    await page.getByRole("checkbox", { name: "Transform" }).uncheck();
+    await page.screenshot({ path: "test-results/editing-paste-attributes-dark.png" });
+    await page.getByRole("button", { name: "Paste", exact: true }).click();
+    p = await project();
+    const pastedOn = p.clips.find((c) => c.id === b.id).components;
+    check(
+      pastedOn.some((c) => c.type === "blend" && c.mode === "screen") &&
+        !pastedOn.some((c) => c.type === "transform" && c.flipX),
+      `b got the blend mode only: ${JSON.stringify(pastedOn)}`,
+    );
+
+    // Q deletes the part of a before the playhead and closes the gap; W the part after it.
+    await ruler(1 * SECOND);
+    await select([a.id]);
+    await page.keyboard.press("q");
+    p = await project();
+    let ca = p.clips.find((c) => c.id === a.id);
+    check(
+      ca.start === 0 && ca.duration === 3 * SECOND && ca.in === SECOND,
+      `Q left a [0, 3) from 1 s: ${JSON.stringify([ca.start, ca.duration, ca.in])}`,
+    );
+    check(p.clips.find((c) => c.id === b.id).start === 4 * SECOND, "b moved back by 1 s");
+    await until(page, () => window.renderlyTimeline["options"].view.get().playhead === 0);
+    await ruler(2 * SECOND);
+    await page.keyboard.press("w");
+    p = await project();
+    ca = p.clips.find((c) => c.id === a.id);
+    check(ca.duration === 2 * SECOND, `W left a 2 s long: ${ca.duration / SECOND}`);
+
+    // Split a at 1 s, then rejoin the cut from the toolbar: one clip again.
+    await ruler(1 * SECOND);
+    await select([]);
+    await page.keyboard.press("s");
+    const pieces = (q) => q.clips.filter((c) => c.media === a.media && c.start < 2 * SECOND);
+    p = await project();
+    check(pieces(p).length === 2, "a split in two");
+    await page.getByRole("button", { name: /^Rejoin the cut/ }).click();
+    p = await project();
+    ca = p.clips.find((c) => c.id === a.id);
+    check(pieces(p).length === 1 && ca.duration === 2 * SECOND, "the cut is rejoined");
+    check(p.undo[0] === "Rejoin 1 cut", `rejoin is one step: ${p.undo[0]}`);
+
+    // I and O mark in and out on the ruler; Alt+X clears them.
+    await ruler(1 * SECOND);
+    await page.keyboard.press("i");
+    await ruler(3 * SECOND);
+    await page.keyboard.press("o");
+    p = await project();
+    check(
+      p.range?.in === SECOND && p.range?.out === 3 * SECOND,
+      `in and out at 1 s and 3 s: ${JSON.stringify(p.range)}`,
+    );
+    await page.screenshot({ path: "test-results/editing-range-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "test-results/editing-range-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await page.keyboard.press("Alt+x");
+    p = await project();
+    check(p.range === null, "Alt+X cleared the marks");
+
+    // The undo history: clicking "Mark out" goes back to the step before the clear.
+    await page.getByRole("button", { name: "Undo history" }).click();
+    const panel = page.getByRole("complementary", { name: "Undo history" });
+    await panel.waitFor();
+    check(
+      (await panel.getByRole("button", { name: "Clear in and out" }).count()) === 1,
+      "the history lists the clear",
+    );
+    await panel.getByRole("button", { name: "Mark out", exact: true }).click();
+    p = await project();
+    check(p.range?.out === 3 * SECOND, `back to the marks: ${JSON.stringify(p.range)}`);
+    const current = await panel.locator('[aria-current="step"]').textContent();
+    check(current === "Mark out", `the current step is marked: ${current}`);
+    await page.screenshot({ path: "test-results/editing-history-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "test-results/editing-history-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    // Forward again to the clear.
+    await panel.getByRole("button", { name: "Clear in and out" }).click();
+    p = await project();
+    check(p.range === null, "redo to the clear");
+    return `${p.undo.length} undo steps`;
+  },
+
+  async "editing depth: track height from its header edge, drop below the tracks, insert drop, source preview"({
+    context,
+  }) {
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      await mediaLab.makeClip("a.webm", 4, "a");
+      await mediaLab.makeClip("b.webm", 3, "b");
+      const folder = await mediaLab.createProject("Editing depth 2");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["a.webm", "b.webm"]);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+    await dropMedia(page, 0, 3, 60);
+    await until(page, () => window.renderlyTimeline.sequence.tracks.length === 1);
+
+    // Drag V1's header edge 40 px down: the row is 40 px taller (kept for the project: below).
+    const before = await page.evaluate(() => window.renderlyTimeline.rows[0].height);
+    const edge = await page.getByRole("separator", { name: "Resize V1" }).boundingBox();
+    const edgeY = edge.y + edge.height / 2;
+    await drag(page, edge.x + 40, edgeY, edge.x + 40, edgeY + 40, { steps: 10 });
+    const after = await page.evaluate(() => window.renderlyTimeline.rows[0].height);
+    check(after === before + 40, `V1 is 40 px taller: ${before} → ${after}`);
+    const head = await page.locator(".timeline__head").first().boundingBox();
+    check(Math.abs(head.height - after) <= 1, `the header follows: ${head.height}`);
+
+    // Drop b below the last track: a new track for it.
+    const below = await page.evaluate(() => {
+      const rows = window.renderlyTimeline.rows;
+      const last = rows[rows.length - 1];
+      return 24 + last.y + last.height + 20;
+    });
+    const area = await page.locator(".timeline__tracks").boundingBox();
+    await dropMedia(page, 1, (await pageX(page, 1 * SECOND)) - area.x, below);
+    let s = await state(page);
+    check(s.tracks.length === 2 && s.tracks[1].clips.length === 1, "b made a new track");
+    check(!s.tracks[1].magnetic, "the new track is free");
+    const v2 = s.tracks[1];
+    const b = v2.clips[0];
+
+    // Insert mode: a dropped into b on V2 cuts it and pushes the rest along. The ghost says so.
+    await page.locator(".timeline__canvas").focus();
+    await page.keyboard.press("Shift+V");
+    await until(page, () => window.renderlyTimeline.insertMode === true);
+    const v2y = await page.evaluate((id) => {
+      const row = window.renderlyTimeline.rows.find((r) => r.track.id === id);
+      return 24 + row.y + row.height / 2;
+    }, v2.id);
+    const at = (await pageX(page, b.start + 1.5 * SECOND)) - area.x;
+    const ghost = await page.evaluate(
+      ({ x, y }) => {
+        const item = document.querySelectorAll(".r-bin__item")[0];
+        const canvas = document.querySelector(".timeline__canvas");
+        const box = canvas.getBoundingClientRect();
+        const dataTransfer = new DataTransfer();
+        item.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer }));
+        canvas.dispatchEvent(
+          new DragEvent("dragover", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer,
+            clientX: box.left + x,
+            clientY: box.top + y,
+          }),
+        );
+        const g = window.renderlyTimeline["ghost"];
+        return g ? { insert: g.insert, track: g.row?.track.id ?? null } : null;
+      },
+      { x: at, y: v2y },
+    );
+    check(
+      ghost?.insert === true && ghost.track === v2.id,
+      `the ghost shows an insert: ${JSON.stringify(ghost)}`,
+    );
+    await page.evaluate(() => window.renderlyTimeline.redraw());
+    await page.screenshot({ path: "test-results/editing-insert-drop-dark.png" });
+    await dropMedia(page, 0, at, v2y);
+    s = await state(page);
+    const row = s.tracks.find((t) => t.id === v2.id).clips;
+    check(row.length === 3, `b cut around the inserted a: ${row.length}`);
+    check(row[2].start === row[1].start + row[1].duration, "the rest of b starts where a ends");
+    await page.keyboard.press("Shift+V");
+
+    // Source preview: double-click b in the library; the viewer plays b alone, then goes back.
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const sequenceLength = await page.evaluate(() => window.renderlyViewer.duration);
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ playhead: t }),
+      2 * SECOND,
+    );
+    await page.locator(".r-bin__item").nth(1).dblclick();
+    await until(page, () => window.renderlyTimeline["options"].view.get().source !== null);
+    await page.getByText("Source: b.webm").waitFor();
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const sourceLength = await page.evaluate(() => window.renderlyViewer.duration);
+    check(sourceLength === 3 * SECOND, `the viewer shows b alone: ${sourceLength / SECOND} s`);
+    const s2 = await state(page);
+    check(JSON.stringify(s2.tracks) === JSON.stringify(s.tracks), "the timeline is unchanged");
+    await page.screenshot({ path: "test-results/editing-source-preview-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "test-results/editing-source-preview-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await until(
+      page,
+      (half) => window.renderlyTimeline["options"].view.get().playhead > half,
+      SECOND / 2,
+      { timeout: 10_000 },
+    );
+    await page.getByRole("button", { name: "Back to the timeline" }).click();
+    await until(page, () => window.renderlyTimeline["options"].view.get().source === null);
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const back = await page.evaluate(() => ({
+      playhead: window.renderlyTimeline["options"].view.get().playhead,
+      duration: window.renderlyViewer.duration,
+    }));
+    check(back.playhead === 2 * SECOND, `the playhead is back at 2 s: ${back.playhead / SECOND}`);
+    check(back.duration === sequenceLength, "the viewer shows the sequence again");
+    const errors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(errors.length === 0, `no engine errors: ${errors.join("; ")}`);
+
+    // Track heights are kept for the project.
+    await page.reload();
+    await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+      timeout: 20_000,
+    });
+    const kept = await page.evaluate(
+      (id) => window.renderlyTimeline.rows.find((row) => row.track.id === id).height,
+      s.tracks[0].id,
+    );
+    check(kept === after, `the height is kept: ${kept}`);
+    return `track ${before} → ${after} px; source ${sourceLength / SECOND} s`;
   },
 
   async "box select scrolls at the edge, and snapping shows a guide"({ context }) {
