@@ -9,6 +9,7 @@ import {
   upgrade1to2,
   upgrade2to3,
   upgrade3to4,
+  upgrade6to7,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
@@ -84,12 +85,68 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 5 projects to exactly the current fixture", () => {
-    for (const old of [v1, v2, v3, v4, v5]) {
+  const v6 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v6.project.json"),
+    "utf8",
+  );
+
+  it("upgrade version 1 to 6 projects to exactly the current fixture", () => {
+    for (const old of [v1, v2, v3, v4, v5, v6]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
       expect(serialiseProject(result.project)).toBe(fixture);
     }
+  });
+
+  it("6 → 7 gives markers a note and a known colour, without touching the input", () => {
+    const document = JSON.parse(v6) as {
+      sequences: { markers: Record<string, unknown>[] }[];
+    };
+    document.sequences[0]?.markers.push({
+      id: "k9a1b2c3d4e5f6g7",
+      t: 0,
+      name: "",
+      color: "#ff0000",
+    });
+    const before = JSON.stringify(document);
+    const upgraded = upgrade6to7(document) as typeof document;
+    expect(upgraded.sequences[0]?.markers[0]).toMatchObject({ color: "accent", note: "" });
+    expect(upgraded.sequences[0]?.markers[1]).toMatchObject({ color: "accent", note: "" });
+    expect(upgraded.sequences[1]?.markers).toEqual([]);
+    expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("round-trips the version 7 additions: labels, marker notes and in and out marks", () => {
+    const document = JSON.parse(fixture) as {
+      sequences: {
+        range?: unknown;
+        markers: Record<string, unknown>[];
+        tracks: { clips: Record<string, unknown>[] }[];
+      }[];
+    };
+    const sequence = document.sequences[0];
+    const clip = sequence?.tracks[0]?.clips[0];
+    if (!sequence || !clip) throw new Error("fixture has no clip");
+    // Field order: the label comes after `enabled`.
+    const ordered: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(clip)) {
+      ordered[key] = value;
+      if (key === "enabled") ordered["label"] = "teal";
+    }
+    sequence.tracks[0]?.clips.splice(0, 1, ordered);
+    sequence.markers[0] = { ...sequence.markers[0], color: "pink", note: "Cut on the snare" };
+    sequence.range = { in: 705_600_000, out: 2_116_800_000 };
+    const text = `${JSON.stringify(document, null, 2)}
+`;
+    const result = parseProject(text);
+    if (!result.ok) throw new Error(JSON.stringify(result));
+    expect(serialiseProject(result.project)).toBe(text);
+    const bad = JSON.parse(text) as typeof document;
+    (bad.sequences[0] as { range: unknown }).range = { in: 10, out: 5 };
+    expect(problems(migrate(bad))[0]?.path).toBe("sequences[0].range");
+    const badLabel = JSON.parse(text) as typeof document;
+    (badLabel.sequences[0]?.tracks[0]?.clips[0] as Record<string, unknown>)["label"] = "beige";
+    expect(problems(migrate(badLabel))[0]?.path).toBe("sequences[0].tracks[0].clips[0].label");
   });
 
   it("2 → 3 adds the transform's fit and the sequence background, without touching the input", () => {
@@ -237,10 +294,10 @@ describe("invalid documents fail with a path and a reason", () => {
   });
 
   it("refuses a project from a newer version instead of half-loading it", () => {
-    expect(migrate(changed("version", setTo(7)))).toEqual({
+    expect(migrate(changed("version", setTo(8)))).toEqual({
       ok: false,
       reason: "newer",
-      version: 7,
+      version: 8,
     });
   });
 

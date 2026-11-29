@@ -2,7 +2,7 @@
 // step, then validate. Never half-loads: the result is a valid current project or a list of
 // problems, each with a path and a reason.
 
-import { CURRENT_VERSION, formatPath, projectSchema, type Project } from "./schema";
+import { CURRENT_VERSION, formatPath, MARKER_COLORS, projectSchema, type Project } from "./schema";
 
 export interface Problem {
   /** Where in the document, e.g. `sequences[0].tracks[1].clips[2].start`; empty for the root. */
@@ -151,12 +151,44 @@ export function upgrade5to6(document: Record<string, unknown>): Record<string, u
   return next;
 }
 
+/**
+ * 6 → 7 (S2.9, editing depth): every marker has a `note` (empty), and a marker colour that is not
+ * one of MARKER_COLORS becomes "accent" (only "accent" was ever written). Clip colour labels and a
+ * sequence's in and out marks (`range`) are new and optional, not changed.
+ */
+export function upgrade6to7(document: Record<string, unknown>): Record<string, unknown> {
+  const list = (value: unknown) => (Array.isArray(value) ? value : []);
+  const colors: readonly unknown[] = MARKER_COLORS;
+  return {
+    ...document,
+    sequences: list(document["sequences"]).map((sequence: unknown) =>
+      !isObject(sequence)
+        ? sequence
+        : {
+            ...sequence,
+            markers: list(sequence["markers"]).map((marker: unknown) =>
+              !isObject(marker)
+                ? marker
+                : {
+                    ...marker,
+                    color: colors.includes(marker["color"] ?? "accent")
+                      ? (marker["color"] ?? "accent")
+                      : "accent",
+                    note: typeof marker["note"] === "string" ? marker["note"] : "",
+                  },
+            ),
+          },
+    ),
+  };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
   3: upgrade3to4,
   4: upgrade4to5,
   5: upgrade5to6,
+  6: upgrade6to7,
 };
 
 export function migrate(raw: unknown): MigrateResult {

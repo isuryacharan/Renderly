@@ -7,7 +7,7 @@ import { CommandError, defineCommand } from "./commands";
 import { componentDefaults, componentTypes } from "./components";
 import { keyAt } from "./keyframe-commands";
 import type { Key } from "./keyframes";
-import { Flicks, Id, type Project } from "./schema";
+import { Flicks, Id, MARKER_COLORS, type Project } from "./schema";
 
 function findSequence(project: Draft<Project>, id: string) {
   const sequence = project.sequences.find((s) => s.id === id);
@@ -41,14 +41,37 @@ export const AddMarker = defineCommand({
     id: Id,
     t: Flicks,
     name: z.string().default(""),
-    color: z.string().default("accent"),
+    color: z.enum(MARKER_COLORS).default("accent"),
+    note: z.string().default(""),
   }),
   label: () => "Add marker",
-  apply: (project, { sequence, id, t, name, color }) => {
+  apply: (project, { sequence, id, t, name, color, note }) => {
     const markers = findSequence(project, sequence).markers;
     // Markers stay sorted by time; equal times keep insertion order.
     const at = markers.findIndex((m) => m.t > t);
-    markers.splice(at < 0 ? markers.length : at, 0, { id, t, name, color });
+    markers.splice(at < 0 ? markers.length : at, 0, { id, t, name, color, note });
+  },
+});
+
+/** Changes a marker's name, colour or note; fields left out keep their value. */
+export const SetMarker = defineCommand({
+  type: "marker.set",
+  payload: z
+    .strictObject({
+      sequence: Id,
+      id: Id,
+      name: z.string().optional(),
+      color: z.enum(MARKER_COLORS).optional(),
+      note: z.string().optional(),
+    })
+    .refine((p) => Object.keys(p).length > 2, "sets nothing"),
+  label: () => "Edit marker",
+  apply: (project, { sequence, id, name, color, note }) => {
+    const marker = findSequence(project, sequence).markers.find((m) => m.id === id);
+    if (!marker) throw new CommandError("not-found", `No marker ${id}`, "id");
+    if (name !== undefined) marker.name = name;
+    if (color !== undefined) marker.color = color;
+    if (note !== undefined) marker.note = note;
   },
 });
 

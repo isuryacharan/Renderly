@@ -116,6 +116,26 @@ export class ProjectStore {
     return this.undoStack.map((entry) => entry.label).reverse();
   }
 
+  /** Redo labels, the next one first. */
+  get redoLabels(): string[] {
+    return this.redoStack.map((entry) => entry.label).reverse();
+  }
+
+  /**
+   * Moves through the history (the undo history panel): `steps` below 0 undoes that many, above
+   * 0 redoes that many. Stops early when there is nothing more or an undo is refused; returns how
+   * many steps were taken.
+   */
+  travel(steps: number): number {
+    let taken = 0;
+    while (taken < Math.abs(steps)) {
+      const result = steps < 0 ? this.undo() : this.redo();
+      if (!result.ok) break;
+      taken++;
+    }
+    return taken;
+  }
+
   /**
    * Swaps in a whole project (a newer version from disk, a restored backup). Undo history and
    * remembered request ids are dropped: they describe a document that is gone.
