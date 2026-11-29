@@ -1,0 +1,563 @@
+# Pack format, version 1
+
+A **pack** is a versioned folder of items that extend Renderly: effects, transitions and filters
+in this version of the format. The packs that ship with the app use the same format under the
+reserved `builtin.` namespace.
+
+This page is the reference for pack authors and for the tools that read packs. The rules here are
+the rules the validator (`packages/packs`) checks; the app, the command-line tool and the
+registry's CI all run that same validator, so a pack that passes one passes them all.
+
+- [Layout](#layout)
+- [pack.json](#packjson)
+- [Items](#items) — [effect](#effects), [transition](#transitions), [filter](#filters)
+- [Parameters](#parameters)
+- [Uniform expressions](#uniform-expressions)
+- [Shaders](#shaders) — [host inputs](#host-inputs), [the prelude](#the-prelude)
+- [Passes and render targets](#passes-and-render-targets)
+- [Validation and loading](#validation-and-loading)
+- [Versions and licences](#versions-and-licences)
+
+Three complete example packs, one per item type, are in [`examples/`](examples/). The validator's
+tests load each of them from a folder, from files in memory and from a zip archive, and accept
+them with no warnings.
+
+JSON Schemas of the four file kinds are generated into [`schema/`](schema/) (`pack.v1`,
+`effect.v1`, `transition.v1`, `filter.v1`). They help editors complete fields. They cannot express
+every rule (for example "a pass may only read a target an earlier pass wrote"), so always run the
+validator as well.
+
+## Layout
+
+```
+retro-vhs/                     the pack's root folder (or the root of a .zip)
+  pack.json                    the manifest
+  effects/retro-vhs/
+    effect.json                an item file
+    bleed.frag                 shaders, LUTs and images sit next to the item that uses them
+    vhs.frag
+```
+
+- Paths in a pack are relative, use forward slashes, and are **case-sensitive** (a pack made on a
+  machine that ignores case must still name its files exactly).
+- Paths inside an item file are relative to that item file's folder. A path may use `..` but may
+  never leave the pack.
+- Files and folders whose names start with `.` (`.git`, `.DS_Store`) are ignored.
+- URLs are not allowed where a file is expected. Packs never fetch anything.
+
+## pack.json
+
+```json
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "example.retro-vhs",
+  "version": "1.0.0",
+  "name": "Retro VHS",
+  "description": "A worn tape look: colour that bleeds sideways, tracking wobble and line noise.",
+  "author": { "name": "Renderly contributors" },
+  "license": "Apache-2.0",
+  "requires": { "renderly": ">=1.0", "inputs": [] },
+  "items": [{ "type": "effect", "path": "effects/retro-vhs/effect.json" }]
+}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `format` | yes | Always `"renderly-pack"`. |
+| `formatVersion` | yes | Always `1` for this format. |
+| `id` | yes | Reverse-dotted lowercase words: `community.vhs`, `studio-name.film-looks`. At most 64 characters. `builtin.*` is reserved for the app. |
+| `version` | yes | `MAJOR.MINOR.PATCH`, such as `"1.0.0"`. No pre-release or build part. |
+| `name` | yes | Shown in the store and library. 1 to 60 characters. |
+| `description` | no | Up to 500 characters. |
+| `author` | yes | `{ "name": "…", "url": "https://…" }`; `url` is optional and must be `https://`. |
+| `license` | yes | An SPDX identifier from the allow-list (see [licences](#versions-and-licences)). |
+| `attribution` | with CC-BY-4.0 | The credit line shown in the app's Attributions panel. |
+| `homepage` | no | An `https://` address. |
+| `requires.renderly` | no | Versions of Renderly the pack works with, such as `">=1.0"` (see [versions](#versions-and-licences)). |
+| `requires.inputs` | no | Every AI input any item reads (`personMask`, `depth`, `face`, `pose`). |
+| `items` | yes | 1 to 500 entries of `{ "type": "effect" \| "transition" \| "filter", "path": "….json" }`. |
+
+Unknown fields are errors in every file of the format, so a misspelt field never goes unnoticed.
+
+## Items
+
+Every item file has these fields:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | Lowercase words joined by dashes, unique within the pack. The app refers to an item as `packId/itemId@version`. |
+| `name` | yes | 1 to 60 characters. |
+| `description` | no | Up to 500 characters. |
+| `category` | no | A lowercase slug for the library: `retro`, `glitch`, `light`, `wipe`, `cinematic` and so on. |
+| `tags` | no | Up to 16 slugs, for search. |
+| `preview` | no | A short looping `.webm` or `.mp4` of the item. The pack tooling (S3.6) generates it. |
+| `thumbnail` | no | A `.png`, `.jpg` or `.webp` still. |
+| `license` | no | Overrides the pack's licence for this item. |
+| `attribution` | with CC-BY-4.0 | Credit line for this item. |
+
+Effects and transitions are **shader items**. They also have:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `shader` | yes | Always `"glsl300es"`: fragment shaders in GLSL ES 3.00. |
+| `params` | no | Up to 32 [parameters](#parameters). |
+| `uniforms` | no | Shaped uniforms: a name such as `u_bleed` to an [expression](#uniform-expressions). |
+| `targets` | no | Up to 8 named [render targets](#passes-and-render-targets). |
+| `passes` | yes | 1 to 16 fragment passes, run in order. |
+| `inputs` | no | AI inputs the item reads. Each must also be in `requires.inputs`. |
+| `bloom` | no | Bloom over the result, 0 to 1, or an expression for it. |
+
+### Effects
+
+An effect is shader passes over a clip's picture (or, on an adjustment layer, over everything
+below it). It reads the picture as `source`.
+
+`slot` places the effect in a clip's stack, which is always applied in this order:
+source → `filter` → `adjust` → `grade` (curves, HSL, wheels) → `stylize` → mask → blend. The
+default is `stylize`. Stylize effects keep the order the user adds them in; the other slots fix
+the order so that adding things in a different order never changes the picture unexpectedly.
+
+**Worked example: Retro VHS** ([`examples/retro-vhs/`](examples/retro-vhs/)). The first pass blurs
+the picture sideways into a half-size target; the second takes brightness from the sharp picture
+and colour from the blurred one, then adds wobble, line noise and a tint.
+
+```json
+{
+  "id": "retro-vhs",
+  "name": "Retro VHS",
+  "description": "Colour bleeds sideways, the picture wobbles and lines of noise roll past.",
+  "category": "retro",
+  "tags": ["vhs", "tape", "noise"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    { "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 0.6 },
+    {
+      "key": "tracking",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0.3,
+      "label": "Tracking noise",
+      "labels": { "de": "Spurrauschen" }
+    },
+    { "key": "tint", "type": "color", "default": "#ffe8d6" }
+  ],
+  "uniforms": {
+    "u_bleed": "mix(1.0, 6.0, pow(intensity, 0.5))",
+    "u_wobble": "tracking * 0.006"
+  },
+  "targets": [{ "name": "blur", "scale": 0.5 }],
+  "passes": [
+    { "frag": "bleed.frag", "inputs": ["source"], "target": "blur" },
+    { "frag": "vhs.frag", "inputs": ["source", "blur"], "target": "out" }
+  ]
+}
+```
+
+- `intensity` is a vocabulary key, so its label ("Intensity") comes translated from the app.
+  `tracking` is a custom key, so it brings its own label, with a German translation.
+- The slider stores `intensity` from 0 to 1; the shader receives `u_bleed`, shaped from it by an
+  expression. Stored values are always what the control shows.
+- Each parameter also reaches the shader directly as `p_<key>`: `p_intensity`, `p_tracking`,
+  `p_tint`.
+
+`bleed.frag`:
+
+```glsl
+// Pass 1: a sideways blur of the picture into the half-size "blur" target.
+// u_bleed (from the uniforms) is how many pixels apart the blur's taps are.
+void main() {
+  vec2 dir = vec2(u_bleed / u_resolution.x, 0.0);
+  o_color = rl_blur9(u_source, v_uv, dir);
+}
+```
+
+`vhs.frag`:
+
+```glsl
+void main() {
+  float band = smoothstep(0.08, 0.0, abs(fract(v_uv.y * 0.5 + u_time * 0.1) - 0.5));
+  float shift = (rl_noise(vec2(v_uv.y * 90.0, u_time * 20.0)) - 0.5) * u_wobble + band * 2.0 * u_wobble;
+  vec2 uv = v_uv + vec2(shift, 0.0);
+
+  vec4 sharp = rl_unpremultiply(texture(u_source, uv));
+  vec4 soft = rl_unpremultiply(texture(t_blur, uv));
+  vec3 luma = rl_rgbToYcbcr(sharp.rgb);
+  vec3 chroma = rl_rgbToYcbcr(soft.rgb);
+  vec3 ycc = vec3(luma.x, mix(luma.yz, chroma.yz * 1.2, p_intensity));
+  vec3 rgb = rl_ycbcrToRgb(ycc);
+
+  rgb += (rl_random(ivec2(gl_FragCoord.xy)) - 0.5) * 0.08 * p_intensity;
+  rgb *= 1.0 - 0.06 * p_intensity * (0.5 + 0.5 * sin(gl_FragCoord.y * 1.5));
+  rgb *= mix(vec3(1.0), p_tint.rgb, p_intensity);
+
+  o_color = rl_premultiply(vec4(clamp(rgb, 0.0, 1.0), sharp.a));
+}
+```
+
+Everything moves with `u_time` and `u_frame`, and the noise comes from the prelude's seeded
+random, so any frame renders the same every time, in preview and in export.
+
+### Transitions
+
+A transition is shader passes over two pictures, `from` (the outgoing clip) and `to` (the
+incoming clip), and a progress value. Extra fields:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `defaultDuration` | yes | Seconds, 0.05 to 10. The app turns it into whole frames of the sequence. |
+| `overlap` | yes | `true`: the two clips overlap for the length of the transition. `false`: the transition sits on the cut and uses the clips' handles. |
+| `easing` | no | How progress runs: `"linear"` (default), `"easeIn"`, `"easeOut"`, `"easeInOut"`, or a cubic Bézier `[x1, y1, x2, y2]` with x1 and x2 from 0 to 1. `u_progress` is the eased value. |
+
+A transition **must render exactly the outgoing picture at progress 0 and exactly the incoming
+picture at progress 1**. The registry's CI and Pack Studio check this frame by frame.
+
+**Worked example: Soft Wipe** ([`examples/soft-wipe/`](examples/soft-wipe/)):
+
+```json
+{
+  "id": "soft-wipe",
+  "name": "Soft Wipe",
+  "description": "The incoming clip sweeps in behind a soft edge, at any angle.",
+  "category": "wipe",
+  "shader": "glsl300es",
+  "defaultDuration": 0.8,
+  "overlap": true,
+  "easing": "easeInOut",
+  "params": [
+    { "key": "angle", "type": "angle", "default": 0, "min": -180, "max": 180 },
+    { "key": "softness", "type": "range", "min": 0, "max": 1, "default": 0.25 }
+  ],
+  "uniforms": { "u_soft": "mix(0.002, 0.5, softness)" },
+  "passes": [{ "frag": "wipe.frag", "inputs": ["from", "to"], "target": "out" }]
+}
+```
+
+`wipe.frag`:
+
+```glsl
+// A straight edge crosses the frame along p_angle (radians here; degrees in the inspector).
+// At progress 0 the result is exactly the outgoing clip and at 1 exactly the incoming one.
+void main() {
+  vec2 dir = vec2(cos(p_angle), -sin(p_angle));
+  vec2 p = (v_uv - 0.5) * vec2(rl_aspect(), 1.0);
+  float extent = 0.5 * (abs(dir.x) * rl_aspect() + abs(dir.y));
+  float d = dot(p, dir) / extent;                       // -1 to 1 across the frame
+  float edge = mix(-1.0 - 2.0 * u_soft, 1.0 + 2.0 * u_soft, u_progress);
+  float w = 1.0 - smoothstep(edge - u_soft, edge + u_soft, d);
+  if (u_progress <= 0.0) w = 0.0;
+  if (u_progress >= 1.0) w = 1.0;
+  o_color = mix(texture(u_from, v_uv), texture(u_to, v_uv), w);
+}
+```
+
+The edge starts and ends beyond the frame, and the last two lines make the end points exact
+whatever the arithmetic does in between.
+
+### Filters
+
+A filter is a 3D LUT with an intensity. It has no shader and no parameters; the app gives every
+filter an `intensity` control.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `lut` | yes | A `.cube` file, or a `.png` laid out as `lutLayout` says. |
+| `lutLayout` | for PNG | `"hald"`: a Hald image, square, level³ pixels on a side (level 2 to 8, so 8×8 up to 512×512). `"strip"`: n tiles of n×n in a row, n² wide and n high (n from 2 to 65). |
+| `intensity` | no | Where a new use of the filter starts, 0 to 1 (default 1). |
+
+`.cube` files must be 3D (`LUT_3D_SIZE` from 2 to 65), with the domain 0 to 1 (`DOMAIN_MIN 0 0 0`
+and `DOMAIN_MAX 1 1 1`, or no domain lines), and exactly size³ rows of three numbers, red
+changing fastest. 1D LUTs and shaper input ranges are refused with a reason. The LUT maps display
+values to display values, like the app's own LUT tool.
+
+**Worked example: Teal and Orange** ([`examples/teal-orange/`](examples/teal-orange/)):
+
+```json
+{
+  "id": "teal-orange",
+  "name": "Teal and Orange",
+  "description": "Shadows lean teal, skin and highlights lean warm.",
+  "category": "cinematic",
+  "lut": "teal-orange.cube",
+  "intensity": 0.8
+}
+```
+
+```
+TITLE "Teal and Orange (example)"
+LUT_3D_SIZE 9
+DOMAIN_MIN 0 0 0
+DOMAIN_MAX 1 1 1
+0.000000 0.020000 0.060000
+0.077665 0.018958 0.056811
+…                                   (729 rows in all)
+```
+
+The example LUT is made by `packages/packs/scripts/make-example-lut.mjs` from its own simple
+formula, and its pack is CC0, so it can be copied freely.
+
+## Parameters
+
+Every parameter has a `key` and a `type`. Keys are camelCase: a lowercase letter, then letters and
+digits, at most 32 characters, unique within the item.
+
+| Field | Meaning |
+|---|---|
+| `key` | The parameter's name. Stored in projects, read by expressions, and `p_<key>` in shaders. |
+| `type` | One of the types below. |
+| `label` | The label in the inspector. Required for a key outside the vocabulary; replaces the vocabulary label otherwise. At most 60 characters. |
+| `labels` | Translations of `label` by locale: `{ "de": "…", "pt-BR": "…" }`. |
+| `description` | A tooltip, up to 200 characters. |
+| `group` | The inspector section the control sits in. |
+
+### Types
+
+| Type | Declaration | Stored value | Expressions see | Shader uniform `p_<key>` |
+|---|---|---|---|---|
+| `range` | `min`, `max`, `default` (within them), optional `step` and `unit` (`"%"`, `"px"`, …) | the number | the number | `float` |
+| `toggle` | `default`: `true` or `false` | `true` / `false` | 1 or 0 | `bool` |
+| `select` | `options`: 2 to 64 of `{ "value": "slug", "label": "…" }` (values unique), `default`: one of the values | the value | the option's index, from 0 | `int` (the index) |
+| `color` | `default`: `"#rrggbb"`; `"alpha": true` allows `"#rrggbbaa"` | the hex text | — | `vec4`: straight RGBA, 0 to 1, display values (alpha 1 without an alpha part) |
+| `point` | `default`: `[x, y]`, fractions of the frame from its top-left corner, -4 to 4 (a point may sit off the frame); `"pickable": false` turns off picking it on the viewer | `[x, y]` | — | `vec2` in texture coordinates: x as stored, y = 1 − y |
+| `angle` | `default` in degrees, clockwise; optional `min` and `max` (default ±36000) | degrees | degrees | `float` in **radians** |
+| `curve` | `default`: 2 to 32 points `[x, y]`, x from exactly 0 to exactly 1 and strictly increasing, y within `min` and `max` (default 0 and 1); `interpolation`: `"smooth"` (default, monotone cubic: never overshoots its points) or `"linear"` | the points | — | `sampler2D`: 256×1, red is y at x |
+| `gradient` | `default`: 2 to 32 stops `{ "at": 0..1, "color": "#rrggbb" }`, `at` never decreasing (two stops at the same place make a hard edge) | the stops | — | `sampler2D`: 256×1 RGBA, stops mixed in display space |
+| `image` | optional `default`: a `.png`, `.jpg` or `.webp` in the pack | a reference to the image | — | `sampler2D` |
+
+`range`, `angle`, `color` and `point` values can be keyframed in the app; the others change in
+steps. Text and font parameters arrive with text and captions (M4).
+
+### The vocabulary
+
+Parameters whose key is in the shared vocabulary get their label from the app, translated, and
+mean the same thing in every pack, which also makes them predictable for tools and the assistant.
+Some keys allow only certain types:
+
+| Keys | Types |
+|---|---|
+| `intensity`, `amount`, `mix`, `opacity`, `speed`, `size`, `scale`, `radius`, `length`, `thickness`, `blur`, `softness`, `feather`, `sharpness`, `detail`, `threshold`, `brightness`, `contrast`, `saturation`, `glow`, `grain`, `noise`, `distortion`, `frequency`, `amplitude`, `density`, `count`, `spread`, `variation` | range |
+| `hue` | range or angle |
+| `offset` | range or point |
+| `angle`, `rotation` | angle |
+| `direction` | angle or select |
+| `color`, `secondaryColor` | color |
+| `tint` | color or range |
+| `center`, `position` | point |
+| `mode` | select |
+| `invert` | toggle |
+| `curve` | curve |
+| `gradient` | gradient |
+| `image` | image |
+
+Any other key is a **custom key** and must carry a `label` (and may carry `labels`). Choosing a
+vocabulary key when one fits is better: the label is translated for free.
+
+Some keys are **reserved** and cannot name a parameter: the host inputs (`source`, `from`, `to`,
+`time`, `progress`, `resolution`, `frame`, `seed`, `random`, `targetSize`), the AI inputs, `width`,
+`height`, `out`, `pi`, `e`, `true`, `false`, and function names of the expression language and
+GLSL that read like keys (`pow`, `mix`, `clamp`, `smoothstep`, `step`, `logistic`, `min`, `max`,
+`abs`, `sin`, `cos`, …).
+
+## Uniform expressions
+
+The `uniforms` field shapes parameter values into shader values with small, safe expressions:
+
+```json
+"uniforms": { "u_bleed": "mix(1.0, 6.0, pow(intensity, 0.5))" }
+```
+
+- A uniform's name is `u_` then a letter, then letters and digits, and must not be a host input's
+  name. It reaches the shader as a `float`.
+- An expression may read the item's `range`, `angle`, `toggle` and `select` parameters (as in the
+  types table), and the host values `time` (seconds since the clip, or the transition, started),
+  `frame`, `width` and `height` (the output size in pixels), and, in transitions, `progress`.
+- Expressions are evaluated by the app's core, not the GPU, once per frame. They have numbers,
+  arithmetic, parentheses and the functions in the expression language: `pow`, `mix`,
+  `clamp`, `smoothstep`, `logistic` and the other functions listed with the language in
+  `packages/packs/src/expr/`. There are no loops, no assignments, no I/O and no way to keep
+  state, and an expression has a size limit (`MAX_EXPRESSION_LENGTH`).
+- `bloom` can be an expression too, such as `"intensity * 0.3"`.
+- A pass can have its own `uniforms`, shaped the same way, for values only that pass needs (for
+  example the direction of one half of a two-pass blur). Their names must differ from the item's.
+
+An expression that does not parse is reported with its file, its JSON path, the reason and the
+character it went wrong at:
+
+```
+e/effect.json  $.uniforms.u_amount  unknown variable "intensty" (at character 1 of "intensty * 2.0")
+```
+
+## Shaders
+
+Pack shaders are GLSL ES 3.00 fragment shaders. **The host writes every declaration**; the
+author's file holds only functions, constants and `void main()`, which sets `o_color`. The host
+puts these lines above the author's file, in this order:
+
+1. `#version 300 es` and `highp` precision for floats, ints and samplers;
+2. `in vec2 v_uv;` (texture coordinates, origin bottom-left) and
+   `layout(location = 0) out vec4 o_color;`;
+3. the host inputs for the item's kind, and its AI inputs;
+4. the prelude;
+5. the item's parameters (`p_<key>`), render targets (`t_<name>`) and shaped uniforms (`u_<name>`,
+   the item's and this pass's).
+
+Names belong to groups by their prefix: `u_` host inputs and shaped uniforms, `p_` parameters,
+`t_` render targets, `rl_` the prelude. A shader may not define a name with these prefixes, and
+the validator reports every one it reads that does not exist (`p_strength` when there is no
+`strength` parameter, `u_progress` in an effect, `rl_glow`).
+
+Pictures are **premultiplied** and **display-referred** (sRGB-encoded values), the same as the
+rest of the app's grade. Use `rl_unpremultiply` before colour maths and `rl_premultiply` after.
+
+The validator also refuses a shader that: has a `#version`, `#extension` or `#include` line;
+declares uniforms, inputs or outputs; uses GLSL ES 1.00 names (`gl_FragColor`, `texture2D`,
+`varying`, `attribute`); has no `void main()`; is over 64 KiB; or samples a picture its pass does
+not list in `inputs`. It does not compile GLSL: the runtime (S3.2) compiles it and reports compiler
+errors against the author's file and line.
+
+### Determinism
+
+Every item is a pure function of its inputs, its parameters and timeline time (rule 4 of
+`AGENTS.md`). In a shader that means: animate only with `u_time`, `u_frame` and `u_progress`; take
+randomness only from the prelude (`rl_random`, `rl_noise`, `u_random`), which is seeded by
+`u_seed`; and never read a target from a previous frame (there is no way to, and items that need
+history are a later, scripted tier). The registry's CI renders frame N cold and after playing from
+frame 0, and the two must match.
+
+### Host inputs
+
+| Manifest name | GLSL | Type | Effects | Transitions | Meaning |
+|---|---|---|---|---|---|
+| `source` | `u_source` | `sampler2D` | yes | — | The clip's picture (on an adjustment layer, everything below it). |
+| `from` | `u_from` | `sampler2D` | — | yes | The outgoing clip's picture. |
+| `to` | `u_to` | `sampler2D` | — | yes | The incoming clip's picture. |
+| `time` | `u_time` | `float` | yes | yes | Seconds since the clip (the transition) started. Timeline time, never wall-clock time. |
+| `progress` | `u_progress` | `float` | — | yes | 0 at the transition's start, 1 at its end, after easing. |
+| `resolution` | `u_resolution` | `vec2` | yes | yes | The output size in pixels. |
+| `frame` | `u_frame` | `int` | yes | yes | Frames since the clip (the transition) started, at the sequence's rate. |
+| `seed` | `u_seed` | `uint` | yes | yes | Fixed for this use of the item (derived from the clip's id): the same on every frame. |
+| `random` | `u_random` | `float` | yes | yes | A value in [0, 1) for this frame: `rl_random01(u_seed, uint(u_frame))`. |
+| `targetSize` | `u_targetSize` | `vec2` | yes | yes | Size in pixels of the target this pass writes. |
+
+**AI inputs** are declared, not called: an item lists them in `inputs` (and the pack in
+`requires.inputs`), and the engine decides when to run the model, at what size, and caches the
+result. Each arrives as a `sampler2D`: `u_personMask`, `u_depth`, `u_face`, `u_pose`. The layout of
+the face and pose textures is defined with the models (M7). A pass that samples one lists it in
+its `inputs`.
+
+### The prelude
+
+The prelude's source is exported as `PRELUDE` from `@renderly/packs`. Every name starts with
+`rl_`.
+
+| Function | Returns |
+|---|---|
+| `rl_PI`, `rl_TAU` | π and 2π. |
+| `rl_hash(uint)`, `rl_hash(uvec2)`, `rl_hash(uvec3)`, `rl_hash(uvec4)` | A 32-bit integer hash. |
+| `rl_unit(uint h)` | The top 24 bits of `h` as a float in [0, 1). |
+| `rl_random(ivec2 pixel)` | A random value in [0, 1) for this pixel on this frame. |
+| `rl_random(ivec2 pixel, uint stream)` | Further independent values for the same pixel and frame. |
+| `rl_random01(uint seed, uint n)` | A random value in [0, 1) for a seed and a number. |
+| `rl_noise(vec2 p)`, `rl_noise(vec3 p)` | Value noise in [0, 1): random values on the integer lattice, with a quintic fade between them. Seeded by `u_seed`; animate it by moving `p` with `u_time`. |
+| `rl_fbm(vec2 p, int octaves)` | 1 to 8 octaves of noise, each twice the frequency and half the weight, scaled back to [0, 1). |
+| `rl_blur5(sampler2D t, vec2 uv, vec2 dir)` | A 5-tap binomial blur (1 4 6 4 1) in 3 fetches. `dir` is one step in texture coordinates, such as `vec2(1.0 / width, 0.0)`. |
+| `rl_blur9(sampler2D t, vec2 uv, vec2 dir)` | A 9-tap binomial blur (1 8 28 56 70 56 28 8 1) in 5 fetches. Run it once across and once down for a 2D blur. |
+| `rl_box4(sampler2D t, vec2 uv, vec2 texel)` | The mean of the 4×4 texels around `uv` in 4 fetches, for halving a picture's size. |
+| `rl_premultiply(vec4)`, `rl_unpremultiply(vec4)` | Between premultiplied and straight colour. |
+| `rl_srgbToLinear`, `rl_linearToSrgb` (`float` or `vec3`) | The sRGB transfer function (IEC 61966-2-1) and its inverse. |
+| `rl_luma(vec3)` | Rec. 709 luma of display values. |
+| `rl_rgbToHsl(vec3)`, `rl_hslToRgb(vec3)` | Hue, saturation and lightness, each 0 to 1. |
+| `rl_rgbToYcbcr(vec3)`, `rl_ycbcrToRgb(vec3)` | Rec. 709 Y′CbCr, full range: Y 0 to 1, Cb and Cr −0.5 to 0.5. |
+| `rl_aspect()` | Width over height of the output. |
+
+**Seeded random, exactly.** `rl_hash` on one word is the "lowbias32" integer finaliser (public
+domain):
+
+```
+x ^= x >> 16;  x *= 0x7feb352d;  x ^= x >> 15;  x *= 0x846ca68b;  x ^= x >> 16;   (mod 2³²)
+```
+
+A vector is folded from its last word: `hash(a, b) = hash(a ^ hash(b))`,
+`hash(a, b, c) = hash(a ^ hash(b ^ hash(c)))`. `rl_random(pixel)` is
+`rl_unit(rl_hash(uvec4(pixel.x, pixel.y, frame, seed)))`. Because the hash is integer arithmetic
+and `rl_unit` keeps 24 bits, which a 32-bit float holds exactly, every GPU gives the same values,
+and `@renderly/packs` has a CPU mirror (`hash32`, `hashWords`, `unit`, `randomAt`, `random01`,
+`noise2`, `noise3`, `fbm2`) that gives them bit for bit (noise agrees to float precision). These
+are part of the format: changing them would change every pack's look, so it would need a new
+format version.
+
+## Passes and render targets
+
+```json
+"targets": [{ "name": "blur", "scale": 0.5 }],
+"passes": [
+  { "frag": "bleed.frag", "inputs": ["source"], "target": "blur" },
+  { "frag": "vhs.frag", "inputs": ["source", "blur"], "target": "out" }
+]
+```
+
+- A **target** has a camelCase `name`, a `scale` from 1/16 to 1 of the output size (default 1),
+  and `pingPong`. It is a half-float picture with linear filtering. In the shader it is
+  `t_<name>`.
+- A **pass** has a `frag` file (ending `.frag`), the pictures it reads (`inputs`: up to 8 of the
+  host pictures, the item's AI inputs and its targets), the `target` it writes (a target's name,
+  or `out` for the item's result) and optional pass `uniforms`.
+- A pass may read a target only after an earlier pass wrote it in the same frame. To read the
+  target it writes (an iterative blur, for example), the target needs `"pingPong": true`: it is
+  then two pictures, and the pass reads what the previous pass left while it writes the other.
+- The last pass writes `out`. Targets are cleared every frame; nothing carries over from one frame
+  to the next.
+- A target no pass writes is a warning.
+
+## Validation and loading
+
+`@renderly/packs` loads a pack from files in memory (`loadPackFromFiles`), from a folder the user
+picked (`loadPackFromDirectory`, a File System Access directory handle) or from a zip archive
+(`loadPackFromArchive`, a `File`, `Blob` or bytes). Each validates the pack and returns either the
+loaded pack or the problems:
+
+```ts
+{ ok: true, pack, issues }      // issues holds only warnings
+{ ok: false, issues }
+```
+
+Each issue names the **file** (from the pack root), the **JSON path** in it (such as
+`$.params[1].default`, or empty for the whole file), the **reason**, its severity, and for shaders
+and LUTs the **line**:
+
+```
+pack.json           $.license            must be one of MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, CC0-1.0, CC-BY-4.0, OFL-1.1 (SPDX identifiers)
+e/effect.json       $.params[0].default  must be within min and max (0 to 1)
+e/effect.json       $.passes[0].inputs[1]  reads "half", which this pass writes; set "pingPong": true on the target to do that
+e/a.frag  line 2                         "p_strength" is not a parameter of this item (declared: p_intensity, p_spread)
+```
+
+The validator reports every problem it finds, not only the first. It reads only small files whole
+(manifests, shaders, `.cube` LUTs) and only the header of images; previews are sized, never read.
+
+Limits: 100 MB and 2,000 files per pack; 1 MiB per JSON file; 64 KiB per shader; 8 MiB per
+`.cube` file.
+
+**Archives** are ordinary zip files, stored or deflated. The pack root is the archive's root, or
+its only top folder when that holds `pack.json` (as most zip tools make it). Refused, with a
+reason: ZIP64 and multi-disk archives, encrypted entries, other compression methods, entry names
+that are absolute or contain `..`, a backslash or a drive letter, repeated names, and entries that
+fail their CRC-32 or inflate past their declared size.
+
+## Versions and licences
+
+- A published version is **never changed**. A fix is a new version. Projects pin
+  `packId/itemId@version` together with the pack's content hash, and keep working with the version
+  they pinned.
+- `requires.renderly` is one or more comparators separated by spaces, all of which must hold:
+  `>=1.0`, `>1.2.3`, `<2`, `<=1.4`, `=1.0.0` (or a bare version), `^1.2` (same major version) and
+  `~1.2` (same minor version). Missing parts count as 0.
+- **Licences** allowed: `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `CC0-1.0` and
+  `CC-BY-4.0`. `CC-BY-4.0` needs an `attribution` line (on the pack or on the item), which the app
+  lists in its Attributions panel and can export as credits. `OFL-1.1` is for fonts only; this
+  version of the format has no font items, so it is refused for now. An item's own `license`
+  overrides the pack's.
+- Clean-room rule: implement techniques from public standards and literature. Do not copy,
+  convert or import other products' shaders, LUTs, presets or assets into a pack.
