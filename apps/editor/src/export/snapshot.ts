@@ -15,6 +15,7 @@ import {
   OUTPUT_SAMPLE_RATE,
   planMix,
   type Cut,
+  type EffectItemData,
   type LutData,
   type MixPlan,
 } from "@renderly/engine";
@@ -29,6 +30,8 @@ export interface ExportSnapshot {
   fps: Rate;
   background: BackgroundSettings;
   luts: Record<string, LutData>;
+  /** The pack effects the clips use, by pack/item@version (S3.2). */
+  effects: Record<string, EffectItemData>;
   /** The sequence's length, pictures and sound. */
   duration: number;
   /** Clips left out because their file cannot be read now. */
@@ -44,6 +47,7 @@ export function snapshotForExport(
   sequenceId: string,
   fileOf: (media: string) => File | null,
   luts: ReadonlyMap<string, LutData>,
+  effects: Record<string, EffectItemData> = {},
 ): ExportSnapshot {
   const available = (media: string) => fileOf(media) !== null;
   const graph = evaluateSequence(project, sequenceId, { available });
@@ -78,6 +82,7 @@ export function snapshotForExport(
     fps: graph.fps,
     background: graph.background,
     luts: named,
+    effects,
     duration: Math.max(graph.duration, sound.duration),
     missing: graph.skipped.filter((s) => s.reason === "unavailable").length,
   };

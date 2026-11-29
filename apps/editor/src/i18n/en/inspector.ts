@@ -113,6 +113,24 @@ export const inspector = {
   "inspector.canvas.blur": "Blur",
 
   // Colour: the LUT, then the adjust controls in groups.
+  // Pack effects (S3.2): the effects a clip has, in order, and their parameters.
+  "inspector.effects": "Effects",
+  "inspector.effects.oneClip": "Select one clip to add or change its effects.",
+  "inspector.effects.add": "Add",
+  "inspector.effects.choose": "Add an effect…",
+  "inspector.effects.noneKnown": "No effects installed",
+  "inspector.effects.cannotRun": "Cannot run",
+  "inspector.effects.slow": "Slow: {ms} ms",
+  "inspector.effects.slowHint":
+    "This effect takes {ms} ms of each frame; playback may drop frames. Lower the preview quality or turn it off while editing.",
+  "inspector.effects.missing": "Missing",
+  "inspector.effects.earlier": "Move earlier",
+  "inspector.effects.later": "Move later",
+  "inspector.effects.turnOff": "Turn off",
+  "inspector.effects.turnOn": "Turn on",
+  "inspector.effects.remove": "Remove {name}",
+  "inspector.effects.keyStep": "Keyframe an effect",
+  "inspector.effects.laterControl": "{name}: its control comes with the effects library.",
   "inspector.lut": "LUT",
   "inspector.lut.import": "Import .cube…",
   "inspector.lut.importLabel": "Import a .cube LUT",

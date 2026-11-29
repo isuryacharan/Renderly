@@ -118,6 +118,14 @@ source → `filter` → `adjust` → `grade` (curves, HSL, wheels) → `stylize`
 default is `stylize`. Stylize effects keep the order the user adds them in; the other slots fix
 the order so that adding things in a different order never changes the picture unexpectedly.
 
+How the app runs them ([decision record 0003](../decisions/0003-pack-runtime.md)): the app's own
+colour tools (`builtin.color`: a clip's LUT and adjust values) fill the filter and adjust slots and
+always come first, after the chroma key; pack effects follow in slot order, then the clip's mask,
+opacity and blend mode. An effect sees the clip as it sits in the frame, at the output's size (so
+`source` is transparent where the clip is not, and the result may reach past the clip's edges);
+the crop applies before it, the mask after. `u_time` and `u_frame` step by whole frames of the
+sequence, so every frame is the same in preview and export.
+
 **Worked example: Retro VHS** ([`examples/retro-vhs/`](examples/retro-vhs/)). The first pass blurs
 the picture sideways into a half-size target; the second takes brightness from the sharp picture
 and colour from the blurred one, then adds wobble, line noise and a tint.

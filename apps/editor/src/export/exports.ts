@@ -12,6 +12,7 @@ import {
 } from "@renderly/core";
 import { createExporter, type ExportSettings } from "@renderly/engine";
 import type { ProjectLuts } from "../colour/luts";
+import { effectLibrary } from "../effects/library";
 import type { MediaStatus } from "../editor/media-status";
 import { blamedEncoders, rememberEncoders } from "./memory";
 import { toSettings, type ExportChoice, type ExportRange } from "./options";
@@ -57,7 +58,13 @@ export class Exports {
       const state = this.status.get(media);
       return state?.status === "online" && !state.unsupported ? state.file : null;
     };
-    return snapshotForExport(this.store.project, id, fileOf, this.luts.all());
+    return snapshotForExport(
+      this.store.project,
+      id,
+      fileOf,
+      this.luts.all(),
+      effectLibrary.used(this.store.project),
+    );
   }
 
   /** Starts a video, sound or GIF export of `range` (null: all of it) into `file`. */
@@ -113,6 +120,37 @@ export class Exports {
     return job;
   }
 
+  /**
+   * Test hook: the frame at `time` composited by the export path, as 8-bit RGBA (rows bottom
+   * first), to compare with the preview's. Development builds only.
+   */
+  async exportPixels(time: number): Promise<Uint8Array> {
+    if (!import.meta.env.DEV) throw new Error("exportPixels is a development hook");
+    const snap = this.snapshot();
+    if (!snap) throw new Error("There is no sequence to export");
+    const exporter = createExporter();
+    try {
+      return await exporter.renderFrame(
+        snap.files,
+        snap.cuts,
+        {
+          width: snap.width,
+          height: snap.height,
+          fps: Math.round(snap.fps[0] / snap.fps[1]),
+          frameRate: snap.fps,
+          videoBitrate: 0,
+          audioBitrate: 0,
+          background: snap.background,
+          luts: snap.luts,
+          effects: snap.effects,
+        },
+        time,
+      );
+    } finally {
+      exporter.dispose();
+    }
+  }
+
   /** Writes the frame at the playhead, composited by the export path, as a PNG into `file`. */
   startFrame(file: FileSystemFileHandle): { id: number; done: Promise<JobResult<ExportOutcome>> } {
     const snap = this.snapshot();
@@ -134,6 +172,7 @@ export class Exports {
         audioBitrate: 0,
         background: snap.background,
         luts: snap.luts,
+        effects: snap.effects,
       };
       let cancelled = false;
       const exporter = createExporter();

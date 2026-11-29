@@ -11,6 +11,7 @@
 // `pickKeyColour` is the eyedropper: the clip's own picture under a point of the frame.
 
 import type { ProjectLuts } from "../colour/luts";
+import { effectLibrary } from "../effects/library";
 import {
   audioGraphHash,
   cutPoints,
@@ -27,6 +28,7 @@ import {
 } from "@renderly/core";
 import {
   cutsFromGraph,
+  effectDataKey,
   OUTPUT_SAMPLE_RATE,
   planMix,
   type MixPlan,
@@ -116,8 +118,28 @@ export class EngineLink {
       push();
       this.cleanup.push(luts.subscribe(push));
     }
+    // Pack effects (S3.2): every item the library has goes to the renderer. One that cannot run
+    // is skipped there; its reason shows once here (not an engine error: the editor carries on).
+    const sentEffects = new Set<string>();
+    const pushEffects = () => {
+      for (const item of effectLibrary.all()) {
+        const key = effectDataKey(item);
+        if (sentEffects.has(key)) continue;
+        sentEffects.add(key);
+        preview.setEffectItem(key, item);
+      }
+    };
+    pushEffects();
+    this.cleanup.push(effectLibrary.subscribe(pushEffects));
+    preview.onEffectError((key, message) => {
+      effectLibrary.reportError(key, message);
+      this.onError(message);
+    });
     preview.onError((message) => this.errors.push(message));
-    preview.onStats((stats) => (this.stats = stats));
+    preview.onStats((stats) => {
+      this.stats = stats;
+      effectLibrary.reportTimes(stats.effects);
+    });
     this.cleanup.push(store.subscribe(() => this.sync()));
     this.cleanup.push(status.subscribe(() => this.sync()));
     this.cleanup.push(
