@@ -1,7 +1,7 @@
-// The pack effects the editor knows (S3.2): for now the example packs that ship with the app
-// (docs/packs/examples), validated and hashed once at start. The full library, the pack cache and
-// sideloading arrive with S3.4 and S3.5. The engine link gives every item to the renderer, export
-// gives the ones a project uses to the export worker, and the inspector lists them.
+// The pack effects the editor knows: the app's own packs (packs/builtin, S3.4) and the example
+// packs (docs/packs/examples), validated and hashed once at start. The pack cache and sideloading
+// arrive with S3.5. The engine link gives every item to the renderer, export gives the ones a
+// project uses to the export worker, and the library panel and the inspector list them.
 //
 // It also keeps what the renderer reports about each item: an effect whose shader does not compile
 // (skipped, with the reason) and the time per frame of those that ran (a "slow" badge past the
@@ -27,17 +27,39 @@ const EXAMPLES = import.meta.glob("../../../../docs/packs/examples/*/**/*", {
   import: "default",
   eager: true,
 }) as Record<string, string>;
+const BUILTIN = import.meta.glob("../../../../packs/builtin/*/**/*", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
 
-/** The example packs' files, by pack folder, with paths from each pack's root. */
-function examplePacks(): Record<string, Record<string, string>> {
+/** Packs' files by pack folder, with paths from each pack's root. */
+function packsIn(
+  files: Record<string, string>,
+  root: RegExp,
+): Record<string, Record<string, string>> {
   const packs: Record<string, Record<string, string>> = {};
-  for (const [path, text] of Object.entries(EXAMPLES)) {
-    const m = /docs\/packs\/examples\/([^/]+)\/(.+)$/.exec(path);
+  for (const [path, text] of Object.entries(files)) {
+    const m = root.exec(path);
     if (!m) continue;
     const [, folder = "", file = ""] = m;
     (packs[folder] ??= {})[file] = text;
   }
   return packs;
+}
+
+/** A thing the library panel lists (S3.4): an item of a pack, by kind. */
+export interface LibraryEntry {
+  /** `pack/item@version`. */
+  key: string;
+  /** "effect" now; transitions and filters list under their own tabs when they are added. */
+  kind: string;
+  name: string;
+  description: string;
+  category: string;
+  tags: readonly string[];
+  /** The app's own pack (`builtin.*`). */
+  builtin: boolean;
 }
 
 export class EffectLibrary {
@@ -48,15 +70,21 @@ export class EffectLibrary {
   readonly ready: Promise<void>;
 
   constructor() {
-    this.ready = this.loadExamples();
+    this.ready = this.loadShipped();
   }
 
-  private async loadExamples(): Promise<void> {
-    for (const files of Object.values(examplePacks())) {
-      // Filters and transitions are other item types; a pack with no effects adds nothing.
-      const loaded = await loadEffectPack(files);
-      if (loaded.ok) for (const item of loaded.items) this.items.set(effectDataKey(item), item);
-    }
+  private async loadShipped(): Promise<void> {
+    const sets: [Record<string, Record<string, string>>, boolean][] = [
+      [packsIn(BUILTIN, /packs\/builtin\/([^/]+)\/(.+)$/), true],
+      [packsIn(EXAMPLES, /docs\/packs\/examples\/([^/]+)\/(.+)$/), false],
+    ];
+    for (const [packs, builtin] of sets)
+      for (const files of Object.values(packs)) {
+        // Filters and transitions are other item types; a pack with no effects adds nothing.
+        const loaded = await loadEffectPack(files, { builtin });
+        if (loaded.ok) for (const item of loaded.items) this.items.set(effectDataKey(item), item);
+        else console.warn("A shipped pack does not load:", loaded.problems);
+      }
     this.changed();
   }
 
@@ -77,6 +105,21 @@ export class EffectLibrary {
 
   all(): EffectItemData[] {
     return [...this.items.values()];
+  }
+
+  /** What the library panel lists: every item, the app's own first. */
+  entries(): LibraryEntry[] {
+    return this.all()
+      .map((data) => ({
+        key: effectDataKey(data),
+        kind: "effect",
+        name: data.item.name,
+        description: data.item.description ?? "",
+        category: data.item.category ?? "other",
+        tags: data.item.tags ?? [],
+        builtin: data.pack.startsWith("builtin."),
+      }))
+      .sort((a, b) => Number(b.builtin) - Number(a.builtin));
   }
 
   get(key: string): EffectItemData | undefined {

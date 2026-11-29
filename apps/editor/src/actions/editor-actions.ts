@@ -15,6 +15,7 @@ import {
   markedRange,
 } from "@renderly/core";
 import { EDITING_ACTIONS } from "./editing-actions";
+import { EFFECT_ACTIONS } from "./effect-actions";
 import { LAYOUT_ACTIONS } from "./layout-actions";
 import type { Action, ActionContext } from "./registry";
 
@@ -911,6 +912,7 @@ export const EDITOR_ACTIONS: Action[] = [
   },
 
   ...EDITING_ACTIONS,
+  ...EFFECT_ACTIONS,
   ...LAYOUT_ACTIONS,
 ];
 

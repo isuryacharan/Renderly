@@ -11,3 +11,9 @@
   cursor: crosshair;
   touch-action: none;
 }
+
+/* A gradient: the colours in a bar with the stops as markers under it (S3.4). */
+.r-curve-editor--gradient {
+  height: calc(var(--control-md) + var(--space-12));
+  cursor: default;
+}

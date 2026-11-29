@@ -14,7 +14,9 @@ export type { ExportJob, Exporter, ExportProgress } from "./export";
 export type { ExportContainer, ExportQuality, ExportResult, ExportSettings } from "./exporter";
 export { GifWriter, gifDelays, lzwEncode, quantise } from "./gif";
 export { cutsFromGraph } from "./project";
-export { renderGolden, renderGoldenFrames, type GoldenOptions } from "./golden";
+export { renderGolden, renderGoldenFrames, StillRenderer, type GoldenOptions } from "./golden";
+export { samplePicture } from "./sample-picture";
+export { createThumbnailer, type Thumbnailer } from "./thumbnails";
 export {
   buildProgram,
   bySlot,

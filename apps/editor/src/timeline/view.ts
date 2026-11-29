@@ -9,6 +9,7 @@ import {
   createId,
   clipTiming,
   flicksPerFrame,
+  FLICKS_PER_SECOND,
   isAdjustment,
   sequenceDuration,
   snapTargets,
@@ -29,7 +30,7 @@ import { ICONS } from "@renderly/ui";
 import { colors, fonts, radius, spacing, textStyles, type ThemeId } from "@renderly/ui/tokens";
 import type { MediaStatus } from "../editor/media-status";
 import { onThemeChange, resolvedTheme } from "../theme";
-import { draggedMedia } from "./drag";
+import { draggedEffect, draggedMedia } from "./drag";
 import {
   CLIP_INSET,
   clampTrackHeight,
@@ -154,7 +155,15 @@ export interface TimelineOptions {
   waveforms?: Waveforms;
   /** A marker was double-clicked: open its editor. */
   onEditMarker?: (id: string) => void;
+  /**
+   * A library effect was dropped (S3.4): on a clip, or at a time on an effect track's empty
+   * stretch. Returns false when it cannot go there (the drag then shows no drop).
+   */
+  onEffectDrop?: (key: string, target: EffectDropTarget) => void;
 }
+
+/** Where a dragged library effect lands: a clip, or a time on an effect track. */
+export type EffectDropTarget = { clip: string } | { track: string; time: number };
 
 export class TimelineView {
   readonly canvas = document.createElement("canvas");
@@ -186,6 +195,8 @@ export class TimelineView {
   private snapLine: number | null = null;
   private bladeAt: number | null = null;
   private ghost: Ghost | null = null;
+  /** A library effect dragged over the timeline: what it would land on (S3.4). */
+  private effectGhost: { target: EffectDropTarget; row: Row; x0: number; x1: number } | null = null;
   /**
    * Clips being dragged onto a magnetic track: drawn where the pointer has them, over an outline
    * of the place they will land (a magnetic track packs them into a slot while dragging).
@@ -283,6 +294,7 @@ export class TimelineView {
     on("dragover", (e) => this.onDragOver(e));
     on("dragleave", () => {
       this.ghost = null;
+      this.effectGhost = null;
       this.snapLine = null;
       this.invalidate();
     });
@@ -1230,7 +1242,53 @@ export class TimelineView {
     };
   }
 
+  /**
+   * Where a dragged library effect would land: a picture clip or an adjustment layer under the
+   * pointer, or the empty stretch of an effect track under it.
+   */
+  private effectTarget(e: DragEvent): TimelineView["effectGhost"] {
+    if (!draggedEffect(e) || this.options.readOnly() || !this.options.onEffectDrop) return null;
+    const { x, y } = this.local(e);
+    const cy = this.contentY(y);
+    const row = rowAt(this.rows, cy);
+    if (!row || row.track.locked) return null;
+    const view = this.viewport;
+    const hit = hitClip(this.rows, view, x, cy);
+    const clip = hit?.clip;
+    if (clip) {
+      const takes =
+        (row.track.kind === "video" && clip.media !== undefined) ||
+        (row.track.kind === "effect" && clip.media === undefined && clip.sequence === undefined);
+      if (!takes) return null;
+      return {
+        target: { clip: clip.id },
+        row,
+        x0: timeToX(view, clip.start),
+        x1: timeToX(view, clipEnd(clip)),
+      };
+    }
+    if (row.track.kind !== "effect") return null;
+    const time = Math.max(0, this.snapFrame(xToTime(view, x)));
+    const next = row.track.clips.find((c) => c.start > time);
+    const end = Math.min(time + 5 * FLICKS_PER_SECOND, next?.start ?? Infinity);
+    return {
+      target: { track: row.track.id, time },
+      row,
+      x0: timeToX(view, time),
+      x1: timeToX(view, end),
+    };
+  }
+
   private onDragOver(e: DragEvent): void {
+    if (draggedEffect(e)) {
+      const target = this.effectTarget(e);
+      this.effectGhost = target;
+      this.invalidate();
+      if (!target) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      return;
+    }
     const ghost = this.dropTarget(e);
     if (!ghost) return;
     e.preventDefault();
@@ -1241,6 +1299,16 @@ export class TimelineView {
   }
 
   private onDrop(e: DragEvent): void {
+    const key = draggedEffect(e);
+    if (key) {
+      const target = this.effectTarget(e);
+      this.effectGhost = null;
+      this.invalidate();
+      if (!target) return;
+      e.preventDefault();
+      this.options.onEffectDrop?.(key, target.target);
+      return;
+    }
     const ghost = this.dropTarget(e);
     this.ghost = null;
     this.snapLine = null;
@@ -1374,6 +1442,7 @@ export class TimelineView {
       ctx.globalAlpha = 1;
     }
     if (this.ghost) this.drawGhost(this.ghost, rows, view);
+    if (this.effectGhost) this.drawEffectGhost(this.effectGhost);
     if (this.drag?.kind === "move" && !this.floating) {
       const insert = this.dropMode(this.pointer.ctrl) === "insert";
       this.drawBadge(insert ? "Insert" : "Overwrite", this.pointer.x + 12, this.pointer.y + 14);
@@ -1589,6 +1658,29 @@ export class TimelineView {
       ...(ghost.row ? [] : ["new track"]),
     ];
     this.drawBadge(words.join(" · "), x0 + 4, y + 4);
+  }
+
+  /** Where a dragged library effect lands: a dashed outline in `selection` and what happens. */
+  private drawEffectGhost(ghost: NonNullable<TimelineView["effectGhost"]>): void {
+    const { ctx } = this;
+    const c = colors[this.theme];
+    const y = RULER_HEIGHT + ghost.row.y - this.scrollY + CLIP_INSET;
+    const h = ghost.row.height - CLIP_INSET * 2;
+    ctx.strokeStyle = c.selectionEdge;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(ghost.x0 + 1, y + 1, ghost.x1 - ghost.x0 - 2, h - 2, radius.radiusSm);
+    ctx.stroke();
+    ctx.strokeStyle = c.selection;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    this.drawBadge(
+      "clip" in ghost.target ? "Apply effect" : "New adjustment layer",
+      ghost.x0 + 4,
+      y + 4,
+    );
   }
 
   /** A small amber label (the drop mode) at (x, y), kept inside the canvas. */

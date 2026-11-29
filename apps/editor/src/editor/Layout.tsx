@@ -4,14 +4,16 @@
 
 import type { Project, ViewStore } from "@renderly/core";
 import type { ProjectSession } from "@renderly/storage";
-import { Splitter } from "@renderly/ui/react";
-import { useSyncExternalStore } from "react";
+import { Splitter, Tabs } from "@renderly/ui/react";
+import { useState, useSyncExternalStore } from "react";
 import type { ProjectLuts } from "../colour/luts";
 import { Inspector } from "../inspector/Inspector";
 import { Timeline } from "../timeline/Timeline";
 import { Viewer } from "../viewer/Viewer";
 import { LIMITS, type LayoutStore } from "./layouts";
 import { MediaBin } from "./MediaBin";
+import { EffectsLibrary } from "../effects/EffectsLibrary";
+import { effectLibrary } from "../effects/library";
 import type { MediaStatus } from "./media-status";
 import { t } from "../i18n";
 
@@ -42,6 +44,17 @@ export function Layout({
     layouts.set({ [key]: value });
   // Hidden panels stay mounted (display: none), so the bin and inspector keep their state.
   const shown = (on: boolean) => (on ? {} : { display: "none" });
+  // The library's tabs (S3.4): media, then one per kind of item the library holds, so a new kind
+  // (transitions, filters) gets its tab as soon as items of it are listed.
+  useSyncExternalStore(
+    (listener) => effectLibrary.subscribe(listener),
+    () => effectLibrary.revision,
+  );
+  const kinds = LIBRARY_KINDS.filter((kind) =>
+    effectLibrary.entries().some((e) => e.kind === kind),
+  );
+  const [tab, setTab] = useState("media");
+  const current = tab === "media" || kinds.includes(tab) ? tab : "media";
 
   return (
     <div className="editor">
@@ -51,10 +64,38 @@ export function Layout({
           style={{ width: sizes.library, ...shown(sizes.showLibrary) }}
           aria-label={t("editor.panel.library")}
         >
-          <h2 className="r-panel__header text-body-strong">{t("editor.panel.library")}</h2>
-          <div className="r-panel__body">
+          <div className="r-panel__header r-panel__header--tabs">
+            <h2 className="r-visually-hidden">{t("editor.panel.library")}</h2>
+            <Tabs
+              label={t("library.tabs")}
+              tabs={[
+                { id: "media", label: t("library.tab.media") },
+                ...kinds.map((kind) => ({ id: kind, label: kindLabel(kind) })),
+              ]}
+              value={current}
+              onChange={setTab}
+            />
+          </div>
+          {/* Every tab stays mounted, so the bin keeps its state while another tab shows. */}
+          <div
+            className="r-panel__body"
+            role="tabpanel"
+            aria-label={t("library.tab.media")}
+            hidden={current !== "media"}
+          >
             <MediaBin session={session} project={project} readOnly={readOnly} status={status} />
           </div>
+          {kinds.map((kind) => (
+            <div
+              key={kind}
+              className="r-panel__body"
+              role="tabpanel"
+              aria-label={kindLabel(kind)}
+              hidden={current !== kind}
+            >
+              <EffectsLibrary store={session.store} view={view} readOnly={readOnly} kind={kind} />
+            </div>
+          ))}
         </section>
         {sizes.showLibrary && (
           <Splitter
@@ -115,4 +156,17 @@ export function Layout({
       </div>
     </div>
   );
+}
+
+/** The kinds of library item that get a tab, in tab order. */
+const LIBRARY_KINDS = ["effect", "transition", "filter"];
+
+function kindLabel(kind: string): string {
+  return kind === "effect"
+    ? t("library.tab.effect")
+    : kind === "transition"
+      ? t("library.tab.transition")
+      : kind === "filter"
+        ? t("library.tab.filter")
+        : kind;
 }

@@ -837,3 +837,28 @@ body {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* Inspector: an effect's colour parameter, its field and keyframe control on one line (S3.4). */
+.inspector__param-colour {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.inspector__param-colour > .r-field {
+  flex: 1;
+  min-width: 0;
+}
+/* Inspector: an effect's curve or gradient parameter: a title row, the canvas, then the rows of
+   the selected point or stop (S3.4). */
+.inspector__param-editor {
+  display: grid;
+  gap: var(--space-2);
+}
+.inspector__param-editor-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: var(--control-sm);
+  font-size: 12px;
+}
