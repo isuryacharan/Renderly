@@ -48,6 +48,7 @@ import {
   type VideoContainer,
 } from "./options";
 import type { VideoCodec } from "mediabunny";
+import { t } from "../i18n";
 
 /** What the dialog needs to know about the sequence. */
 export interface DialogSequence {
@@ -63,10 +64,10 @@ export interface DialogSequence {
 type RangeMode = "all" | "given" | "selection" | "custom";
 
 const KINDS: { id: ExportKind; label: string }[] = [
-  { id: "video", label: "Video" },
-  { id: "audio", label: "Audio" },
-  { id: "gif", label: "GIF" },
-  { id: "frame", label: "Image" },
+  { id: "video", label: t("export.kind.video") },
+  { id: "audio", label: t("export.kind.audio") },
+  { id: "gif", label: t("export.kind.gif") },
+  { id: "frame", label: t("export.kind.frame") },
 ];
 
 /** GIFs longer than this are large and slow to open: say so. */
@@ -190,20 +191,26 @@ export function ExportDialog({
       : (encoders?.audio.has(choice.audioCodec) ?? false);
   const problem =
     kind !== "frame" && span.to <= span.from
-      ? "The range is empty."
+      ? t("export.problem.emptyRange")
       : kind === "video" && encoders && !canVideo
-        ? `This browser cannot encode ${CODEC_NAMES[choice.videoCodec]} video at ${preview.width} × ${preview.height}.`
+        ? t("export.problem.video", {
+            codec: CODEC_NAMES[choice.videoCodec] ?? choice.videoCodec,
+            width: preview.width,
+            height: preview.height,
+          })
         : kind === "video" && encoders && !canAudio
-          ? `This browser cannot encode ${CODEC_NAMES[choice.audioCodec]} sound.`
+          ? t("export.problem.sound", {
+              codec: CODEC_NAMES[choice.audioCodec] ?? choice.audioCodec,
+            })
           : kind === "audio" && encoders && !canAudio
-            ? `This browser cannot encode ${AUDIO_FORMATS[choice.audioFormat].label}.`
+            ? t("export.problem.audioFormat", { format: AUDIO_FORMATS[choice.audioFormat].label })
             : null;
   const waiting = kind !== "frame" && kind !== "gif" && encoders === null;
   const picker = window as unknown as SavePicker;
 
   const start = async () => {
     if (!picker.showSaveFilePicker) {
-      onError("This browser cannot save files directly. Use a current desktop Chrome or Edge.");
+      onError(t("export.error.cannotSave"));
       return;
     }
     const type = fileType(choice);
@@ -220,7 +227,11 @@ export function ExportDialog({
     } catch (error) {
       // Closing the picker is not an error.
       if (!(error instanceof DOMException && error.name === "AbortError"))
-        onError(`Cannot save there: ${error instanceof Error ? error.message : String(error)}`);
+        onError(
+          t("export.error.saveThere", {
+            reason: error instanceof Error ? error.message : String(error),
+          }),
+        );
     } finally {
       setBusy(false);
     }
@@ -260,28 +271,38 @@ export function ExportDialog({
   const unavailable = (codec: string) =>
     encoders !== null &&
     !(encoders.video.has(codec as VideoCodec) || encoders.audio.has(codec as SoundCodec));
-  const codecLabel = (kindOf: string, codec: string) =>
-    `${CODEC_NAMES[codec] ?? codec}${unavailable(codec) ? " (not available here)" : record[`${kindOf}:${codec}`] === "failed" ? " (failed last time)" : ""}`;
+  const codecLabel = (kindOf: string, codec: string) => {
+    const name = CODEC_NAMES[codec] ?? codec;
+    return unavailable(codec)
+      ? t("export.codec.unavailable", { codec: name })
+      : record[`${kindOf}:${codec}`] === "failed"
+        ? t("export.codec.failed", { codec: name })
+        : name;
+  };
 
   const rangeRows = (
     <>
       {select<RangeMode>(
-        "Range",
+        t("export.range"),
         rangeMode,
         [
-          { value: "all", label: "Whole sequence" },
-          ...(givenRange ? [{ value: "given" as const, label: "In to out" }] : []),
-          { value: "selection", label: "Selected clips", disabled: !sequence.selection },
-          { value: "custom", label: "Custom" },
+          { value: "all", label: t("export.range.all") },
+          ...(givenRange ? [{ value: "given" as const, label: t("export.range.given") }] : []),
+          {
+            value: "selection",
+            label: t("export.range.selection"),
+            disabled: !sequence.selection,
+          },
+          { value: "custom", label: t("export.range.custom") },
         ],
         setRangeMode,
       )}
       {rangeMode === "custom" && (
         <>
-          <span className="r-label">From, to</span>
+          <span className="r-label">{t("export.range.fromTo")}</span>
           <div className="export__range">
             <NumericField
-              label="Range start in seconds"
+              label={t("export.range.start")}
               value={flicksToSeconds(custom.from)}
               min={0}
               max={flicksToSeconds(sequence.duration)}
@@ -296,7 +317,7 @@ export function ExportDialog({
               }
             />
             <NumericField
-              label="Range end in seconds"
+              label={t("export.range.end")}
               value={flicksToSeconds(custom.to)}
               min={0}
               max={flicksToSeconds(sequence.duration)}
@@ -319,19 +340,29 @@ export function ExportDialog({
   const frames = kind === "video" || kind === "gif" ? frameCount(preview, span) : 0;
   const summary =
     kind === "frame"
-      ? `${sequence.width} × ${sequence.height} PNG of the frame at ${formatTimecode(Math.floor(sequence.playhead / frame) * frame, sequence.fps)}`
+      ? t("export.summary.frame", {
+          width: sequence.width,
+          height: sequence.height,
+          timecode: formatTimecode(Math.floor(sequence.playhead / frame) * frame, sequence.fps),
+        })
       : kind === "audio"
-        ? `${formatSeconds(seconds)} of stereo sound at 48 kHz`
-        : `${preview.width} × ${preview.height} · ${rateLabel(preview.frameRate ?? [preview.fps, 1])} fps · ${formatSeconds(seconds)} · ${frames} frames`;
+        ? t("export.summary.audio", { duration: formatSeconds(seconds) })
+        : t("export.summary.video", {
+            width: preview.width,
+            height: preview.height,
+            fps: rateLabel(preview.frameRate ?? [preview.fps, 1]),
+            duration: formatSeconds(seconds),
+            frames,
+          });
 
   return (
     <Dialog
       open={open}
       onClose={onClose}
-      title="Export"
+      title={t("export.title")}
       actions={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{t("export.cancel")}</Button>
           <Button
             variant="primary"
             type="submit"
@@ -339,13 +370,13 @@ export function ExportDialog({
             disabled={busy || waiting || problem !== null}
           >
             <Icon name="export" />
-            Export…
+            {t("export.start")}
           </Button>
         </>
       }
     >
       <Tabs
-        label="What to export"
+        label={t("export.kind.label")}
         tabs={KINDS}
         value={kind}
         onChange={(k) => setChoice((c) => ({ ...c, kind: k as ExportKind }))}
@@ -366,16 +397,16 @@ export function ExportDialog({
         {kind === "video" && (
           <>
             {select(
-              "Preset",
+              t("export.field.preset"),
               choice.preset,
               [
                 ...PRESETS.map((p) => ({ value: p.id, label: p.label })),
-                { value: "custom", label: "Custom" },
+                { value: "custom", label: t("export.preset.custom") },
               ],
               (value) => setChoice((c) => applyPreset(c, value)),
             )}
             {select<VideoContainer>(
-              "Format",
+              t("export.field.format"),
               choice.container,
               (Object.keys(CONTAINER_NAMES) as VideoContainer[]).map((c) => ({
                 value: c,
@@ -384,7 +415,7 @@ export function ExportDialog({
               (container) => set({ container }),
             )}
             {select<VideoCodec>(
-              "Video codec",
+              t("export.field.videoCodec"),
               choice.videoCodec,
               videoCodecs.map((c) => ({
                 value: c,
@@ -394,7 +425,7 @@ export function ExportDialog({
               (videoCodec) => set({ videoCodec }),
             )}
             {select<number>(
-              "Resolution",
+              t("export.field.resolution"),
               choice.size,
               SIZES.map((size) => {
                 const s = toSettings({ ...choice, size }, basis, null);
@@ -402,20 +433,26 @@ export function ExportDialog({
                   value: size,
                   label:
                     size === 0
-                      ? `Sequence size (${s.width} × ${s.height})`
+                      ? t("export.resolution.sequence", { width: s.width, height: s.height })
                       : `${s.width} × ${s.height}`,
                 };
               }),
               (size) => set({ size }),
             )}
             {select<string>(
-              "Frame rate",
+              t("export.field.frameRate"),
               choice.rate,
-              [{ value: "sequence", label: `Sequence (${rateLabel(sequence.fps)} fps)` }, ...RATES],
+              [
+                {
+                  value: "sequence",
+                  label: t("export.frameRate.sequence", { fps: rateLabel(sequence.fps) }),
+                },
+                ...RATES,
+              ],
               (rate) => set({ rate }),
             )}
             {select<ExportChoice["quality"]>(
-              "Quality",
+              t("export.field.quality"),
               choice.quality,
               (Object.keys(QUALITY_NAMES) as ExportChoice["quality"][]).map((q) => ({
                 value: q,
@@ -425,9 +462,9 @@ export function ExportDialog({
             )}
             {choice.quality === "bitrate" && (
               <>
-                <span className="r-label">Bitrate</span>
+                <span className="r-label">{t("export.field.bitrate")}</span>
                 <NumericField
-                  label="Video bitrate in megabits a second"
+                  label={t("export.videoBitrate")}
                   value={choice.videoMbps}
                   min={0.5}
                   max={200}
@@ -439,7 +476,7 @@ export function ExportDialog({
               </>
             )}
             {select<SoundCodec>(
-              "Audio codec",
+              t("export.field.audioCodec"),
               choice.audioCodec,
               audioCodecs.map((c) => ({
                 value: c,
@@ -449,7 +486,7 @@ export function ExportDialog({
               (audioCodec) => set({ audioCodec }),
             )}
             {select<number>(
-              "Audio bitrate",
+              t("export.field.audioBitrate"),
               choice.audioKbps,
               AUDIO_KBPS.map((k) => ({
                 value: k,
@@ -464,7 +501,7 @@ export function ExportDialog({
         {kind === "audio" && (
           <>
             {select<AudioFormat>(
-              "Format",
+              t("export.field.format"),
               choice.audioFormat,
               (Object.keys(AUDIO_FORMATS) as AudioFormat[]).map((f) => ({
                 value: f,
@@ -474,7 +511,7 @@ export function ExportDialog({
             )}
             {choice.audioFormat !== "wav" &&
               select<number>(
-                "Bitrate",
+                t("export.field.bitrate"),
                 choice.audioKbps,
                 AUDIO_KBPS.map((k) => ({
                   value: k,
@@ -493,13 +530,13 @@ export function ExportDialog({
         {kind === "gif" && (
           <>
             {select<number>(
-              "Width",
+              t("export.field.width"),
               choice.gifWidth,
               GIF_WIDTHS.map((w) => ({ value: w, label: `${w} px` })),
               (gifWidth) => setChoice((c) => ({ ...c, gifWidth })),
             )}
             {select<number>(
-              "Frame rate",
+              t("export.field.frameRate"),
               choice.gifFps,
               GIF_FPS.map((f) => ({ value: f, label: `${f} fps` })),
               (gifFps) => setChoice((c) => ({ ...c, gifFps })),
@@ -508,7 +545,7 @@ export function ExportDialog({
           </>
         )}
       </form>
-      <p className="r-dialog__text export__summary r-tabular" aria-label="Summary">
+      <p className="r-dialog__text export__summary r-tabular" aria-label={t("export.summary")}>
         {summary}
       </p>
       {kind === "video" && preset?.hint && (
@@ -517,17 +554,16 @@ export function ExportDialog({
       {kind === "video" && aspectMismatch(preset, sequence.width, sequence.height) && (
         <p className="r-field-message export__note" role="note">
           <Icon name="warning" />
-          The sequence is {sequence.width} × {sequence.height}: the export keeps its shape. Change
-          the canvas in the inspector first.
+          {t("export.note.aspect", { width: sequence.width, height: sequence.height })}
         </p>
       )}
       {kind === "gif" && seconds > LONG_GIF_SECONDS && (
         <p className="r-field-message export__note" role="note">
           <Icon name="warning" />
-          GIFs longer than {LONG_GIF_SECONDS} s are large. Choose a shorter range.
+          {t("export.note.longGif", { seconds: LONG_GIF_SECONDS })}
         </p>
       )}
-      {waiting && <p className="r-dialog__text">Checking which encoders this browser has…</p>}
+      {waiting && <p className="r-dialog__text">{t("export.checking")}</p>}
       {problem && (
         <p className="r-field-message" role="alert">
           <Icon name="error" />

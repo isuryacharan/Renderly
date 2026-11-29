@@ -4,6 +4,7 @@
 import { FLICKS_PER_SECOND, type Rate } from "@renderly/core";
 import type { ExportContainer, ExportQuality, ExportSettings } from "@renderly/engine";
 import type { VideoCodec } from "mediabunny";
+import { t } from "../i18n";
 
 export type ExportKind = "video" | "audio" | "gif" | "frame";
 export type VideoContainer = "mp4" | "mov" | "webm" | "mkv";
@@ -69,17 +70,17 @@ export const CONTAINER_AUDIO: Record<VideoContainer, SoundCodec[]> = {
 };
 
 export const AUDIO_FORMATS: Record<AudioFormat, { label: string; codec: SoundCodec | null }> = {
-  wav: { label: "WAV (uncompressed)", codec: null },
-  m4a: { label: "M4A (AAC)", codec: "aac" },
-  ogg: { label: "Ogg (Opus)", codec: "opus" },
+  wav: { label: t("export.audioFormat.wav"), codec: null },
+  m4a: { label: t("export.audioFormat.m4a"), codec: "aac" },
+  ogg: { label: t("export.audioFormat.ogg"), codec: "opus" },
 };
 
 export const QUALITY_NAMES: Record<ExportChoice["quality"], string> = {
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  "very-high": "Very high",
-  bitrate: "Bitrate…",
+  low: t("export.quality.low"),
+  medium: t("export.quality.medium"),
+  high: t("export.quality.high"),
+  "very-high": t("export.quality.veryHigh"),
+  bitrate: t("export.quality.bitrate"),
 };
 
 export const SIZES = [0, 2160, 1440, 1080, 720, 540, 360];
@@ -120,8 +121,8 @@ export interface Preset {
 export const PRESETS: Preset[] = [
   {
     id: "hd",
-    label: "Full HD 1080p (H.264)",
-    hint: "Plays almost everywhere: video sites, phones, televisions.",
+    label: t("export.preset.hd"),
+    hint: t("export.preset.hd.hint"),
     choice: {
       container: "mp4",
       videoCodec: "avc",
@@ -134,8 +135,8 @@ export const PRESETS: Preset[] = [
   },
   {
     id: "uhd",
-    label: "4K UHD (H.264)",
-    hint: "For video sites that accept 4K, and large screens.",
+    label: t("export.preset.uhd"),
+    hint: t("export.preset.uhd.hint"),
     choice: {
       container: "mp4",
       videoCodec: "avc",
@@ -148,8 +149,8 @@ export const PRESETS: Preset[] = [
   },
   {
     id: "vertical",
-    label: "Vertical 1080×1920 (H.264)",
-    hint: "Short-form video for phones. Set the canvas to 9:16 first.",
+    label: t("export.preset.vertical"),
+    hint: t("export.preset.vertical.hint"),
     aspect: [9, 16],
     choice: {
       container: "mp4",
@@ -163,8 +164,8 @@ export const PRESETS: Preset[] = [
   },
   {
     id: "square",
-    label: "Square 1080×1080 (H.264)",
-    hint: "Social feeds. Set the canvas to 1:1 first.",
+    label: t("export.preset.square"),
+    hint: t("export.preset.square.hint"),
     aspect: [1, 1],
     choice: {
       container: "mp4",
@@ -178,8 +179,8 @@ export const PRESETS: Preset[] = [
   },
   {
     id: "web",
-    label: "Small web 720p (VP9, WebM)",
-    hint: "A small file for a web page.",
+    label: t("export.preset.web"),
+    hint: t("export.preset.web.hint"),
     choice: {
       container: "webm",
       videoCodec: "vp9",
@@ -192,8 +193,8 @@ export const PRESETS: Preset[] = [
   },
   {
     id: "master",
-    label: "Master (sequence size, very high quality)",
-    hint: "A large file to keep or to work on elsewhere.",
+    label: t("export.preset.master"),
+    hint: t("export.preset.master.hint"),
     choice: {
       container: "mp4",
       videoCodec: "avc",
@@ -298,15 +299,15 @@ export function fileType(choice: ExportChoice): {
 } {
   switch (choice.kind) {
     case "frame":
-      return { extension: "png", mime: "image/png", description: "PNG image" };
+      return { extension: "png", mime: "image/png", description: t("export.fileType.png") };
     case "gif":
-      return { extension: "gif", mime: "image/gif", description: "Animated GIF" };
+      return { extension: "gif", mime: "image/gif", description: t("export.fileType.gif") };
     case "audio":
       return choice.audioFormat === "wav"
-        ? { extension: "wav", mime: "audio/wav", description: "WAV sound" }
+        ? { extension: "wav", mime: "audio/wav", description: t("export.fileType.wav") }
         : choice.audioFormat === "ogg"
-          ? { extension: "ogg", mime: "audio/ogg", description: "Ogg sound" }
-          : { extension: "m4a", mime: "audio/mp4", description: "M4A sound" };
+          ? { extension: "ogg", mime: "audio/ogg", description: t("export.fileType.ogg") }
+          : { extension: "m4a", mime: "audio/mp4", description: t("export.fileType.m4a") };
     default: {
       const types: Record<VideoContainer, [string, string]> = {
         mp4: ["mp4", "video/mp4"],
@@ -315,7 +316,11 @@ export function fileType(choice: ExportChoice): {
         mkv: ["mkv", "video/x-matroska"],
       };
       const [extension, mime] = types[choice.container];
-      return { extension, mime, description: `${CONTAINER_NAMES[choice.container]} video` };
+      return {
+        extension,
+        mime,
+        description: t("export.fileType.video", { format: CONTAINER_NAMES[choice.container] }),
+      };
     }
   }
 }
@@ -328,7 +333,7 @@ export function fileName(project: string, choice: ExportChoice): string {
       .replace(/\p{Cc}/gu, " ")
       .replace(/\s+/g, " ")
       .trim()
-      .slice(0, 100) || "Export";
+      .slice(0, 100) || t("export.fileName.fallback");
   return `${base}.${fileType(choice).extension}`;
 }
 

@@ -18,15 +18,16 @@ import {
   useToast,
 } from "@renderly/ui/react";
 import { useRef } from "react";
+import { t } from "../i18n";
 
 /** Aspect ratio presets, as width : height. */
 const RATIOS: { label: string; ratio: [number, number] }[] = [
-  { label: "16:9 landscape", ratio: [16, 9] },
-  { label: "9:16 portrait", ratio: [9, 16] },
-  { label: "1:1 square", ratio: [1, 1] },
-  { label: "4:5 portrait", ratio: [4, 5] },
-  { label: "4:3", ratio: [4, 3] },
-  { label: "21:9 wide", ratio: [21, 9] },
+  { label: t("inspector.canvas.ratio.landscape"), ratio: [16, 9] },
+  { label: t("inspector.canvas.ratio.portrait"), ratio: [9, 16] },
+  { label: t("inspector.canvas.ratio.square"), ratio: [1, 1] },
+  { label: t("inspector.canvas.ratio.portrait45"), ratio: [4, 5] },
+  { label: t("inspector.canvas.ratio.43"), ratio: [4, 3] },
+  { label: t("inspector.canvas.ratio.wide"), ratio: [21, 9] },
 ];
 
 const even = (n: number) => Math.min(16384, Math.max(16, 2 * Math.round(n / 2)));
@@ -80,8 +81,8 @@ export function CanvasSection({
   const disabled = readOnly ? " r-field--disabled" : "";
 
   return (
-    <PropertySection title="Canvas">
-      <PropertyChoice label="Ratio" id="canvas-ratio">
+    <PropertySection title={t("inspector.canvas")}>
+      <PropertyChoice label={t("inspector.canvas.ratio")} id="canvas-ratio">
         <div className={`r-field r-field--sm${disabled}`}>
           <select
             id="canvas-ratio"
@@ -92,7 +93,7 @@ export function CanvasSection({
               if (preset) set(sizeForRatio(sequence, preset.ratio));
             }}
           >
-            {ratio < 0 && <option value={-1}>Custom</option>}
+            {ratio < 0 && <option value={-1}>{t("inspector.custom")}</option>}
             {RATIOS.map(({ label }, i) => (
               <option key={label} value={i}>
                 {label}
@@ -102,10 +103,10 @@ export function CanvasSection({
           <Icon name="chevron-down" />
         </div>
       </PropertyChoice>
-      <PropertyChoice label="Size">
+      <PropertyChoice label={t("inspector.canvas.size")}>
         <div className="inspector__size">
           <NumericField
-            label="Canvas width"
+            label={t("inspector.canvas.width")}
             size="sm"
             value={sequence.width}
             min={16}
@@ -118,7 +119,7 @@ export function CanvasSection({
             ×
           </span>
           <NumericField
-            label="Canvas height"
+            label={t("inspector.canvas.height")}
             size="sm"
             value={sequence.height}
             min={16}
@@ -129,7 +130,7 @@ export function CanvasSection({
           />
         </div>
       </PropertyChoice>
-      <PropertyChoice label="Frame rate" id="canvas-rate">
+      <PropertyChoice label={t("inspector.canvas.frameRate")} id="canvas-rate">
         <div className={`r-field r-field--sm${disabled}`}>
           <select
             id="canvas-rate"
@@ -149,12 +150,16 @@ export function CanvasSection({
           <Icon name="chevron-down" />
         </div>
       </PropertyChoice>
-      <PropertyChoice label="Background">
-        <div className="r-segmented r-segmented--sm" role="group" aria-label="Background">
+      <PropertyChoice label={t("inspector.canvas.background")}>
+        <div
+          className="r-segmented r-segmented--sm"
+          role="group"
+          aria-label={t("inspector.canvas.background")}
+        >
           {(
             [
-              ["color", "Colour"],
-              ["blur", "Blur"],
+              ["color", t("inspector.canvas.background.color")],
+              ["blur", t("inspector.canvas.background.blur")],
             ] as const
           ).map(([kind, label]) => (
             <button
@@ -169,7 +174,7 @@ export function CanvasSection({
           ))}
         </div>
       </PropertyChoice>
-      <PropertyChoice label="Colour" id="canvas-colour">
+      <PropertyChoice label={t("inspector.canvas.colour")} id="canvas-colour">
         <div className={`r-field r-field--sm inspector__colour${disabled}`}>
           <input
             id="canvas-colour"
@@ -183,7 +188,7 @@ export function CanvasSection({
       </PropertyChoice>
       {background.kind === "blur" && (
         <PropertyRow
-          label="Blur"
+          label={t("inspector.canvas.blur")}
           value={background.blur}
           min={0}
           max={1}

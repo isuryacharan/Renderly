@@ -11,6 +11,7 @@ import { Timeline } from "../timeline/Timeline";
 import { Viewer } from "../viewer/Viewer";
 import { MediaBin } from "./MediaBin";
 import type { MediaStatus } from "./media-status";
+import { t } from "../i18n";
 
 interface Sizes {
   library: number;
@@ -65,15 +66,19 @@ export function Layout({
   return (
     <div className="editor">
       <div className="editor__top">
-        <section className="r-panel" style={{ width: sizes.library }} aria-label="Library">
-          <h2 className="r-panel__header text-body-strong">Library</h2>
+        <section
+          className="r-panel"
+          style={{ width: sizes.library }}
+          aria-label={t("editor.panel.library")}
+        >
+          <h2 className="r-panel__header text-body-strong">{t("editor.panel.library")}</h2>
           <div className="r-panel__body">
             <MediaBin session={session} project={project} readOnly={readOnly} status={status} />
           </div>
         </section>
         <Splitter
           orientation="vertical"
-          label="Resize the library"
+          label={t("editor.resize.library")}
           value={sizes.library}
           min={LIMITS.library[0]}
           max={LIMITS.library[1]}
@@ -82,15 +87,19 @@ export function Layout({
         <Viewer store={session.store} project={project} view={view} status={status} luts={luts} />
         <Splitter
           orientation="vertical"
-          label="Resize the inspector"
+          label={t("editor.resize.inspector")}
           value={sizes.inspector}
           min={LIMITS.inspector[0]}
           max={LIMITS.inspector[1]}
           invert
           onChange={set("inspector")}
         />
-        <section className="r-panel" style={{ width: sizes.inspector }} aria-label="Inspector">
-          <h2 className="r-panel__header text-body-strong">Inspector</h2>
+        <section
+          className="r-panel"
+          style={{ width: sizes.inspector }}
+          aria-label={t("editor.panel.inspector")}
+        >
+          <h2 className="r-panel__header text-body-strong">{t("editor.panel.inspector")}</h2>
           <div className="r-panel__body">
             <Inspector
               store={session.store}
@@ -104,7 +113,7 @@ export function Layout({
       </div>
       <Splitter
         orientation="horizontal"
-        label="Resize the timeline"
+        label={t("editor.resize.timeline")}
         value={sizes.timeline}
         min={LIMITS.timeline[0]}
         max={LIMITS.timeline[1]}

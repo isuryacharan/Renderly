@@ -31,6 +31,12 @@ export interface RenderStats {
   /** CPU time of the worker's per-refresh work, in ms. */
   tickMeanMs: number;
   tickMaxMs: number;
+  /**
+   * Playback frames decoded over the last report interval: their mean time from submission to
+   * the decoder to its output (includes waiting in the decoder's queue), and how many a second.
+   */
+  decodeMeanMs: number;
+  decodedPerSecond: number;
   /** Longest gap between two display refreshes in the worker. */
   refreshMaxMs: number;
   playhead: Flicks;

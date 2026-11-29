@@ -567,3 +567,112 @@ body {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* --- performance HUD (S2.11) --- */
+
+.viewer__hud {
+  position: absolute;
+  top: var(--space-8);
+  left: var(--space-8);
+  padding: var(--space-6) var(--space-8);
+  color: var(--text);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  pointer-events: none;
+  font-family: var(--font-mono);
+}
+.viewer__hud p {
+  margin: 0;
+}
+.viewer__hud-list {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: var(--space-2) var(--space-12);
+  margin: 0;
+}
+.viewer__hud-row {
+  display: contents;
+}
+.viewer__hud-row dt {
+  color: var(--text-secondary);
+}
+.viewer__hud-row dd {
+  margin: 0;
+}
+
+/* --- first-run tour (S2.11) --- */
+
+.tour {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  max-width: 28rem;
+}
+.tour p,
+.tour h3 {
+  margin: 0;
+}
+.tour__step,
+.tour__note {
+  color: var(--text-secondary);
+}
+.tour__dots {
+  display: flex;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tour__dot {
+  width: var(--space-8);
+  height: var(--space-8);
+  background: var(--groove);
+  border-radius: var(--radius-full);
+}
+.tour__dot--on {
+  background: var(--accent);
+}
+
+/* --- error screen (S2.11) --- */
+
+.recovery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  max-width: 36rem;
+  margin: var(--space-32) auto;
+  padding: 0 var(--space-16);
+}
+.recovery p {
+  margin: 0;
+}
+.recovery__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--danger);
+}
+.recovery__detail {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+.recovery__actions {
+  display: flex;
+  gap: var(--space-8);
+}
+.recovery__failed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--warning);
+}
+
+/* Reduced motion: no smooth scrolling either (transitions are off in the base styles). */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    scroll-behavior: auto !important;
+  }
+}

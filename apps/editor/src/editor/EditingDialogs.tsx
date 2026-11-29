@@ -11,6 +11,7 @@ import {
 import { Button, Dialog, useToast } from "@renderly/ui/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ActionButton, useActions } from "../actions/react";
+import { t } from "../i18n";
 import {
   ATTRIBUTE_NAMES,
   clipboard,
@@ -19,15 +20,15 @@ import {
 } from "../timeline/clipboard";
 
 const COLOR_WORDS: Record<MarkerColor, string> = {
-  accent: "Amber",
-  red: "Red",
-  orange: "Orange",
-  yellow: "Yellow",
-  green: "Green",
-  teal: "Teal",
-  blue: "Blue",
-  purple: "Purple",
-  pink: "Pink",
+  accent: t("dialogs.color.accent"),
+  red: t("dialogs.color.red"),
+  orange: t("dialogs.color.orange"),
+  yellow: t("dialogs.color.yellow"),
+  green: t("dialogs.color.green"),
+  teal: t("dialogs.color.teal"),
+  blue: t("dialogs.color.blue"),
+  purple: t("dialogs.color.purple"),
+  pink: t("dialogs.color.pink"),
 };
 
 export function EditingDialogs({
@@ -112,25 +113,23 @@ function PasteAttributesDialog({
     <Dialog
       open={types !== null}
       onClose={onClose}
-      title="Paste attributes"
+      title={t("dialogs.paste.title")}
       actions={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{t("dialogs.cancel")}</Button>
           <Button
             variant="primary"
             disabled={chosen.size === 0}
             onClick={() => onPaste([...chosen])}
           >
-            Paste
+            {t("dialogs.paste.confirm")}
           </Button>
         </>
       }
     >
-      <p className="paste-attributes__hint">
-        Settings of the copied clip to paste onto the selected clips. Keyframes come too.
-      </p>
+      <p className="paste-attributes__hint">{t("dialogs.paste.hint")}</p>
       <fieldset className="paste-attributes">
-        <legend className="r-label">Paste</legend>
+        <legend className="r-label">{t("dialogs.paste.legend")}</legend>
         {(types ?? []).map((type) => (
           <label key={type} className="r-choice">
             <input
@@ -180,7 +179,7 @@ function MarkerDialog({
     <Dialog
       open
       onClose={onClose}
-      title="Marker"
+      title={t("dialogs.marker.title")}
       actions={
         <>
           <Button
@@ -190,12 +189,12 @@ function MarkerDialog({
               onClose();
             }}
           >
-            Remove
+            {t("dialogs.marker.remove")}
           </Button>
           <span className="r-toolbar__spacer" />
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{t("dialogs.cancel")}</Button>
           <Button variant="primary" onClick={save}>
-            Save
+            {t("dialogs.marker.save")}
           </Button>
         </>
       }
@@ -207,7 +206,7 @@ function MarkerDialog({
           save();
         }}
       >
-        <label htmlFor="marker-name">Name</label>
+        <label htmlFor="marker-name">{t("dialogs.marker.name")}</label>
         <div className="r-field">
           <input
             id="marker-name"
@@ -216,12 +215,12 @@ function MarkerDialog({
             onChange={(event) => setName(event.target.value)}
           />
         </div>
-        <label htmlFor="marker-note">Note</label>
+        <label htmlFor="marker-note">{t("dialogs.marker.note")}</label>
         <div className="r-field">
           <input id="marker-note" value={note} onChange={(event) => setNote(event.target.value)} />
         </div>
         <span className="r-label" id="marker-colour">
-          Colour: {COLOR_WORDS[color]}
+          {t("dialogs.marker.colour", { colour: COLOR_WORDS[color] })}
         </span>
         <div className="label-swatches" role="radiogroup" aria-labelledby="marker-colour">
           {MARKER_COLORS.map((option) => (
@@ -252,12 +251,12 @@ function HistoryPanel({ store }: { store: ProjectStore }) {
   );
   const done = [...store.undoLabels].reverse();
   const undone = store.redoLabels;
-  const steps = ["Opened", ...done, ...undone];
+  const steps = [t("dialogs.history.opened"), ...done, ...undone];
   const current = done.length;
   return (
-    <aside className="r-popover history-panel" aria-label="Undo history">
+    <aside className="r-popover history-panel" aria-label={t("dialogs.history.label")}>
       <div className="history-panel__header">
-        <h2 className="text-body-strong">History</h2>
+        <h2 className="text-body-strong">{t("dialogs.history.title")}</h2>
         <ActionButton id="edit.history" />
       </div>
       <ol className="history-panel__list">

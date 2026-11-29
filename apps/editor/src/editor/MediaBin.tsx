@@ -28,14 +28,15 @@ import {
   useActions,
 } from "../actions/react";
 import { formatDuration } from "../format";
+import { t } from "../i18n";
 import { startMediaDrag } from "../timeline/drag";
 import { useMediaStates, type MediaState, type MediaStatus } from "./media-status";
 
 const OFFLINE_WORDS: Record<OfflineReason, string> = {
-  missing: "The file has moved or was deleted.",
-  permission: "Renderly needs your permission again to read it.",
-  changed: "The file at its place is a different file.",
-  unlinked: "This browser has no link to the file.",
+  missing: t("bin.offline.missing"),
+  permission: t("bin.offline.permission"),
+  changed: t("bin.offline.changed"),
+  unlinked: t("bin.offline.unlinked"),
 };
 
 interface PickerWindow {
@@ -45,7 +46,7 @@ interface PickerWindow {
 const picker = globalThis as PickerWindow;
 const PICKER_TYPES = [
   {
-    description: "Video and audio",
+    description: t("bin.picker.types"),
     accept: {
       "video/*": [".mp4", ".m4v", ".mov", ".webm", ".mkv"],
       "audio/*": [".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus"],
@@ -128,9 +129,9 @@ export function MediaBin({
           const unsupported = !probed.ok
             ? probed.detail
             : probed.video && !probed.video.decodable
-              ? `This browser cannot decode ${codecName(probed.video.codec)} video.`
+              ? t("bin.cannotDecodeVideo", { codec: codecName(probed.video.codec) })
               : !probed.video && probed.audio && !probed.audio.decodable
-                ? `This browser cannot decode ${codecName(probed.audio.codec)} audio.`
+                ? t("bin.cannotDecodeAudio", { codec: codecName(probed.audio.codec) })
                 : undefined;
           state = unsupported
             ? { status: "online", file: resolved.file, unsupported }
@@ -163,11 +164,13 @@ export function MediaBin({
         onProgress: setProgress,
       });
       if (result.imported.length > 0)
-        toast(`Imported ${result.imported.length} file${result.imported.length === 1 ? "" : "s"}`, {
-          action: { label: "Undo", onSelect: () => session.store.undo() },
+        toast(t("bin.toast.imported", { count: result.imported.length }), {
+          action: { label: t("bin.toast.undo"), onSelect: () => session.store.undo() },
         });
       for (const failure of result.failed)
-        toast(`${failure.name}: ${failure.reason}`, { kind: "danger" });
+        toast(t("bin.toast.importFailed", { name: failure.name, reason: failure.reason }), {
+          kind: "danger",
+        });
     } catch (error) {
       if (!isAbort(error))
         toast(error instanceof Error ? error.message : String(error), { kind: "danger" });
@@ -294,8 +297,8 @@ export function MediaBin({
       const relinked = await relinkFromFolder(projectId, offline, folder);
       toast(
         relinked.length > 0
-          ? `Relinked ${relinked.length} of ${offline.length} files`
-          : "None of the offline files are in that folder",
+          ? t("bin.toast.relinked", { done: relinked.length, total: offline.length })
+          : t("bin.toast.noneInFolder"),
       );
       await recheck(offline);
     } catch (error) {
@@ -311,7 +314,9 @@ export function MediaBin({
       if (!handle) return;
       const result = await relinkMedia(projectId, item, handle);
       if (!result.ok)
-        toast(`${handle.name} is not the same file as ${item.name}`, { kind: "danger" });
+        toast(t("bin.toast.notSameFile", { picked: handle.name, name: item.name }), {
+          kind: "danger",
+        });
       await recheck([item]);
     } catch (error) {
       if (!isAbort(error))
@@ -337,8 +342,8 @@ export function MediaBin({
       payload: { ids: [item.id], withClips },
     });
     if (result.ok)
-      toast(`Removed ${item.name}`, {
-        action: { label: "Undo", onSelect: () => session.store.undo() },
+      toast(t("bin.toast.removed", { name: item.name }), {
+        action: { label: t("bin.toast.undo"), onSelect: () => session.store.undo() },
       });
     else toast(result.error.message, { kind: "danger" });
   };
@@ -367,10 +372,10 @@ export function MediaBin({
               remember("renderly:bin-copy", event.target.checked ? "copy" : "link");
             }}
           />
-          Copy into project
+          {t("bin.copyIntoProject")}
         </label>
         <span className="r-toolbar__spacer" />
-        <ActionSegment ids={["media.showGrid", "media.showList"]} label="Show media as" />
+        <ActionSegment ids={["media.showGrid", "media.showList"]} label={t("bin.showAs")} />
         <input
           ref={fileInput}
           type="file"
@@ -388,8 +393,11 @@ export function MediaBin({
       {progress && (
         <p className="r-bin__notice" role="status">
           {progress.copying
-            ? `Copying ${progress.copying.name}: ${Math.round(progress.copying.share * 100)}%`
-            : `Importing ${progress.done} of ${progress.total}…`}
+            ? t("bin.progress.copying", {
+                name: progress.copying.name,
+                percent: Math.round(progress.copying.share * 100),
+              })
+            : t("bin.progress.importing", { done: progress.done, total: progress.total })}
         </p>
       )}
 
@@ -397,35 +405,31 @@ export function MediaBin({
         <div className="r-bin__notice" role="status">
           <span className="r-badge r-badge--warning">
             <Icon name="warning" />
-            Offline
+            {t("bin.badge.offline")}
           </span>
-          <span>
-            {offline.length} file{offline.length === 1 ? " is" : "s are"} offline.
-          </span>
+          <span>{t("bin.offlineCount", { count: offline.length })}</span>
           {needPermission.length > 0 && (
             <Button size="sm" onClick={() => void reconnect()}>
               <Icon name="reconnect" />
-              Reconnect
+              {t("bin.reconnect")}
             </Button>
           )}
           {offline.length > needPermission.length && picker.showDirectoryPicker && !readOnly && (
             <Button size="sm" onClick={() => void findInFolder()}>
               <Icon name="relink" />
-              Find in a folder…
+              {t("bin.findInFolder")}
             </Button>
           )}
           {offline.length > needPermission.length && !picker.showDirectoryPicker && (
-            <span>To relink them, open this project in Chrome or Edge on a desktop.</span>
+            <span>{t("bin.relinkElsewhere")}</span>
           )}
         </div>
       )}
 
       {project.media.length === 0 ? (
-        <p className="r-panel__empty">
-          {readOnly ? "No media yet." : "No media yet. Import files, or drop them here."}
-        </p>
+        <p className="r-panel__empty">{readOnly ? t("bin.empty.readOnly") : t("bin.empty")}</p>
       ) : (
-        <ul className={`r-bin__items r-bin__items--${view}`} aria-label="Media">
+        <ul className={`r-bin__items r-bin__items--${view}`} aria-label={t("bin.list")}>
           {project.media.map((item) => {
             const state = states.get(item.id) ?? { status: "checking" as const };
             const used = usage.get(item.id) ?? 0;
@@ -441,7 +445,7 @@ export function MediaBin({
                 className="r-bin__item"
                 data-media-id={item.id}
                 tabIndex={0}
-                aria-label={`${item.name}${readOnly ? "" : ". Enter adds it to the timeline at the playhead"}`}
+                aria-label={readOnly ? item.name : t("bin.item.label", { name: item.name })}
                 draggable={!readOnly}
                 onDragStart={(event) => startMediaDrag(event.nativeEvent, item.id)}
                 onDoubleClick={() => actions.run("media.preview", { media: item.id })}
@@ -473,12 +477,9 @@ export function MediaBin({
                     )}
                     {codec && <span className="r-badge">{codec}</span>}
                     {used > 0 && (
-                      <span
-                        className="r-badge"
-                        title={`Used by ${used} clip${used === 1 ? "" : "s"}`}
-                      >
+                      <span className="r-badge" title={t("bin.item.usedBy", { count: used })}>
                         <Icon name="check" />
-                        In timeline
+                        {t("bin.badge.inTimeline")}
                       </span>
                     )}
                     {state.status === "offline" && (
@@ -487,13 +488,13 @@ export function MediaBin({
                         title={OFFLINE_WORDS[state.reason]}
                       >
                         <Icon name="warning" />
-                        Offline
+                        {t("bin.badge.offline")}
                       </span>
                     )}
                     {state.status === "online" && state.unsupported && (
                       <span className="r-badge r-badge--danger" title={state.unsupported}>
                         <Icon name="error" />
-                        Cannot play
+                        {t("bin.badge.cannotPlay")}
                       </span>
                     )}
                   </span>
@@ -502,8 +503,8 @@ export function MediaBin({
                   <div className="r-bin__menu">
                     <MenuButton
                       label={<Icon name="more" />}
-                      aria-label={`More actions for ${item.name}`}
-                      tooltip="More actions"
+                      aria-label={t("bin.item.moreFor", { name: item.name })}
+                      tooltip={t("bin.item.more")}
                       className="r-button r-button--icon r-button--sm"
                       items={[
                         actionItem(actions, "media.append", { media: item.id }),
@@ -527,10 +528,10 @@ export function MediaBin({
       <Dialog
         open={removing !== null}
         onClose={() => setRemoving(null)}
-        title="Remove from the project?"
+        title={t("bin.remove.title")}
         actions={
           <>
-            <Button onClick={() => setRemoving(null)}>Cancel</Button>
+            <Button onClick={() => setRemoving(null)}>{t("bin.remove.cancel")}</Button>
             <Button
               variant="primary"
               onClick={() => {
@@ -538,14 +539,13 @@ export function MediaBin({
                 setRemoving(null);
               }}
             >
-              Remove
+              {t("bin.remove.confirm")}
             </Button>
           </>
         }
       >
         <p className="r-dialog__text">
-          {removing?.item.name} is used by {removing?.clips} clip{removing?.clips === 1 ? "" : "s"}{" "}
-          on the timeline. They will be removed too. The file itself stays where it is.
+          {t("bin.remove.text", { name: removing?.item.name ?? "", count: removing?.clips ?? 0 })}
         </p>
       </Dialog>
     </div>

@@ -12,6 +12,7 @@ import {
   type IconName,
 } from "@renderly/ui/react";
 import { ActionButton, ActionSegment, actionItem, useActions } from "../actions/react";
+import { t } from "../i18n";
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { MediaStatus } from "../editor/media-status";
 import { layoutRows, RULER_HEIGHT, TRACK_MAX_HEIGHT, TRACK_MIN_HEIGHT } from "./geometry";
@@ -26,12 +27,6 @@ declare global {
   }
 }
 
-const KIND_LETTER: Record<Track["kind"], string> = {
-  video: "V",
-  audio: "A",
-  text: "T",
-  effect: "E",
-};
 const KIND_ICON: Record<Track["kind"], IconName> = {
   video: "video",
   audio: "audio",
@@ -106,7 +101,7 @@ export function Timeline({
   for (const track of sequence?.tracks ?? []) {
     const n = (counts.get(track.kind) ?? 0) + 1;
     counts.set(track.kind, n);
-    labels.set(track.id, `${KIND_LETTER[track.kind]}${n}`);
+    labels.set(track.id, t(`timeline.trackName.${track.kind}`, { n }));
   }
 
   const setFlags = (
@@ -124,10 +119,13 @@ export function Timeline({
   const empty = rows.length === 0;
 
   return (
-    <section className="r-panel timeline" aria-label="Timeline">
+    <section className="r-panel timeline" aria-label={t("timeline.title")}>
       <div className="r-panel__header timeline__toolbar">
-        <h2 className="text-body-strong timeline__title">Timeline</h2>
-        <ActionSegment ids={["timeline.selectTool", "timeline.bladeTool"]} label="Tool" />
+        <h2 className="text-body-strong timeline__title">{t("timeline.title")}</h2>
+        <ActionSegment
+          ids={["timeline.selectTool", "timeline.bladeTool"]}
+          label={t("timeline.tool")}
+        />
         <ActionButton id="timeline.split" />
         <ActionButton id="clip.rejoin" />
         <ActionButton id="timeline.deleteLeft" />
@@ -141,8 +139,8 @@ export function Timeline({
         <ActionButton id="timeline.delete" />
         <MenuButton
           label={<Icon name="label" />}
-          aria-label="Colour label for the selected clips"
-          tooltip="Colour label"
+          aria-label={t("timeline.label.menu")}
+          tooltip={t("timeline.label.tooltip")}
           className="r-button r-button--icon r-button--sm"
           disabled={readOnly || !actions.isEnabled("clip.label.none")}
           items={[...LABEL_COLORS, "none"].map((label) =>
@@ -174,7 +172,7 @@ export function Timeline({
           >
             <ul
               className="timeline__heads-list"
-              aria-label="Tracks"
+              aria-label={t("timeline.tracks")}
               style={{ transform: `translateY(${-scrollY}px)` }}
             >
               {rows.map(({ track, height }) => {
@@ -189,7 +187,7 @@ export function Timeline({
                     <div className="timeline__head-resize">
                       <Splitter
                         orientation="horizontal"
-                        label={`Resize ${name}`}
+                        label={t("timeline.track.resize", { name })}
                         value={height}
                         min={TRACK_MIN_HEIGHT}
                         max={TRACK_MAX_HEIGHT}
@@ -205,14 +203,14 @@ export function Timeline({
                         link={meterLink}
                         levels={(state) => [state.track(track.id)]}
                         className="timeline__meter"
-                        label={`${name} level`}
+                        label={t("timeline.track.level", { name })}
                       />
                     )}
                     <span className="timeline__head-buttons">
                       <MenuButton
                         label={<Icon name="more" />}
-                        aria-label={`More actions for ${name}`}
-                        tooltip="More actions"
+                        aria-label={t("timeline.track.moreFor", { name })}
+                        tooltip={t("timeline.track.more")}
                         className="r-button r-button--icon r-button--sm"
                         disabled={readOnly}
                         items={[
@@ -221,7 +219,11 @@ export function Timeline({
                       />
                       <IconButtonPressed
                         icon={track.locked ? "locked" : "unlocked"}
-                        label={track.locked ? `Unlock ${name}` : `Lock ${name}`}
+                        label={
+                          track.locked
+                            ? t("timeline.track.unlock", { name })
+                            : t("timeline.track.lock", { name })
+                        }
                         pressed={track.locked}
                         disabled={readOnly}
                         onClick={() => setFlags(track, { locked: !track.locked })}
@@ -229,7 +231,11 @@ export function Timeline({
                       {track.kind !== "audio" && (
                         <IconButtonPressed
                           icon={track.hidden ? "hidden" : "visible"}
-                          label={track.hidden ? `Show ${name}` : `Hide ${name}`}
+                          label={
+                            track.hidden
+                              ? t("timeline.track.show", { name })
+                              : t("timeline.track.hide", { name })
+                          }
                           pressed={track.hidden}
                           disabled={readOnly}
                           onClick={() => setFlags(track, { hidden: !track.hidden })}
@@ -238,7 +244,11 @@ export function Timeline({
                       {(track.kind === "audio" || track.kind === "video") && (
                         <IconButtonPressed
                           icon={track.muted ? "muted" : "volume"}
-                          label={track.muted ? `Unmute ${name}` : `Mute ${name}`}
+                          label={
+                            track.muted
+                              ? t("timeline.track.unmute", { name })
+                              : t("timeline.track.mute", { name })
+                          }
                           pressed={track.muted}
                           disabled={readOnly}
                           onClick={() => setFlags(track, { muted: !track.muted })}
@@ -249,8 +259,8 @@ export function Timeline({
                           icon="magnetic"
                           label={
                             track.magnetic
-                              ? `Stop ${name} closing up (clips may have gaps)`
-                              : `Make ${name} magnetic (clips close up, edits ripple)`
+                              ? t("timeline.track.magnetOff", { name })
+                              : t("timeline.track.magnetOn", { name })
                           }
                           pressed={track.magnetic}
                           disabled={readOnly || track.locked}
@@ -260,7 +270,11 @@ export function Timeline({
                       {(track.kind === "audio" || track.kind === "video") && (
                         <IconButtonPressed
                           icon="solo"
-                          label={track.solo ? `Stop soloing ${name}` : `Solo ${name}`}
+                          label={
+                            track.solo
+                              ? t("timeline.track.unsolo", { name })
+                              : t("timeline.track.solo", { name })
+                          }
                           pressed={track.solo}
                           disabled={readOnly}
                           onClick={() => setFlags(track, { solo: !track.solo })}
@@ -276,7 +290,7 @@ export function Timeline({
         <div className="timeline__tracks" ref={host}>
           {empty && (
             <p className="timeline__empty">
-              {readOnly ? "The timeline is empty." : "Drag media here from the library."}
+              {readOnly ? t("timeline.empty.readOnly") : t("timeline.empty")}
             </p>
           )}
         </div>

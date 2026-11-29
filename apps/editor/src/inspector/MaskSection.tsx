@@ -13,6 +13,7 @@ import {
 } from "@renderly/core";
 import { Icon, PropertyChoice, PropertyRow, PropertySection } from "@renderly/ui/react";
 import { ActionButton } from "../actions/react";
+import { t } from "../i18n";
 import { useComponentEditor, type Fields } from "./Inspector";
 
 interface MaskFields extends Fields {
@@ -36,11 +37,11 @@ interface KeyFields extends Fields {
 }
 
 const SHAPE_LABELS: Record<MaskShape, string> = {
-  none: "None",
-  rectangle: "Rectangle",
-  ellipse: "Ellipse",
-  linear: "Linear",
-  mirror: "Mirror",
+  none: t("inspector.mask.none"),
+  rectangle: t("inspector.mask.rectangle"),
+  ellipse: t("inspector.mask.ellipse"),
+  linear: t("inspector.mask.linear"),
+  mirror: t("inspector.mask.mirror"),
 };
 
 /** A share of something shown as a percentage. */
@@ -68,12 +69,12 @@ export function MaskSection({
   const sized = shape === "rectangle" || shape === "ellipse";
   return (
     <PropertySection
-      title="Mask"
+      title={t("inspector.mask")}
       keyframe={on ? keyframe(MASK_ANIMATABLE) : undefined}
       resetDisabled={readOnly || isDefault}
       onReset={reset}
     >
-      <PropertyChoice label="Shape" id="inspector-mask-shape">
+      <PropertyChoice label={t("inspector.mask.shape")} id="inspector-mask-shape">
         <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
           <select
             id="inspector-mask-shape"
@@ -81,7 +82,7 @@ export function MaskSection({
             disabled={readOnly}
             onChange={(event) => setNow("shape", event.target.value)}
           >
-            {shape === null && <option value="">Mixed</option>}
+            {shape === null && <option value="">{t("inspector.mixed")}</option>}
             {MASK_SHAPES.map((s) => (
               <option key={s} value={s}>
                 {SHAPE_LABELS[s]}
@@ -94,7 +95,7 @@ export function MaskSection({
       {on && (
         <>
           <PropertyRow
-            label="Position X"
+            label={t("inspector.positionX")}
             keyframe={keyframe(["position"])}
             value={pick((m) => m.position[0])}
             min={-1}
@@ -104,7 +105,7 @@ export function MaskSection({
             {...handlers("position", 0)}
           />
           <PropertyRow
-            label="Position Y"
+            label={t("inspector.positionY")}
             keyframe={keyframe(["position"])}
             value={pick((m) => m.position[1])}
             min={-1}
@@ -115,7 +116,7 @@ export function MaskSection({
           />
           {sized && (
             <PropertyRow
-              label="Width"
+              label={t("inspector.width")}
               keyframe={keyframe(["size"])}
               value={pick((m) => m.size[0])}
               min={0}
@@ -127,7 +128,9 @@ export function MaskSection({
           )}
           {(sized || shape === "mirror") && (
             <PropertyRow
-              label={shape === "mirror" ? "Band width" : "Height"}
+              label={
+                shape === "mirror" ? t("inspector.mask.bandWidth") : t("inspector.mask.height")
+              }
               keyframe={keyframe(["size"])}
               value={pick((m) => m.size[1])}
               min={0}
@@ -138,7 +141,7 @@ export function MaskSection({
             />
           )}
           <PropertyRow
-            label="Rotation"
+            label={t("inspector.rotation")}
             keyframe={keyframe(["rotation"])}
             value={pick((m) => m.rotation)}
             min={-360}
@@ -150,7 +153,7 @@ export function MaskSection({
             {...handlers("rotation")}
           />
           <PropertyRow
-            label="Feather"
+            label={t("inspector.mask.feather")}
             keyframe={keyframe(["feather"])}
             value={pick((m) => m.feather)}
             min={0}
@@ -160,7 +163,7 @@ export function MaskSection({
             {...handlers("feather")}
           />
           <PropertyRow
-            label="Expand"
+            label={t("inspector.mask.expand")}
             keyframe={keyframe(["expand"])}
             value={pick((m) => m.expand)}
             min={-1}
@@ -171,7 +174,7 @@ export function MaskSection({
           />
           {shape === "rectangle" && (
             <PropertyRow
-              label="Corner radius"
+              label={t("inspector.mask.radius")}
               keyframe={keyframe(["radius"])}
               value={pick((m) => m.radius)}
               min={0}
@@ -181,15 +184,19 @@ export function MaskSection({
               {...handlers("radius")}
             />
           )}
-          <PropertyChoice label="Keep">
-            <div className="r-segmented r-segmented--sm" role="group" aria-label="Keep">
+          <PropertyChoice label={t("inspector.mask.keep")}>
+            <div
+              className="r-segmented r-segmented--sm"
+              role="group"
+              aria-label={t("inspector.mask.keep")}
+            >
               <button
                 type="button"
                 aria-pressed={invert === false}
                 disabled={readOnly}
                 onClick={() => setNow("invert", false)}
               >
-                Inside
+                {t("inspector.mask.inside")}
               </button>
               <button
                 type="button"
@@ -197,7 +204,7 @@ export function MaskSection({
                 disabled={readOnly}
                 onClick={() => setNow("invert", true)}
               >
-                Outside
+                {t("inspector.mask.outside")}
               </button>
             </div>
           </PropertyChoice>
@@ -226,27 +233,27 @@ export function ChromaKeySection({
   const enabled = pick((k) => k.enabled);
   const color = pick((k) => k.color);
   const rows: { field: (typeof KEY_ANIMATABLE)[number]; label: string; value: number }[] = [
-    { field: "tolerance", label: "Tolerance", value: 0.25 },
-    { field: "softness", label: "Softness", value: 0.1 },
-    { field: "spill", label: "Spill", value: 0.5 },
-    { field: "smoothing", label: "Smoothing", value: 0 },
+    { field: "tolerance", label: t("inspector.key.tolerance"), value: 0.25 },
+    { field: "softness", label: t("inspector.key.softness"), value: 0.1 },
+    { field: "spill", label: t("inspector.key.spill"), value: 0.5 },
+    { field: "smoothing", label: t("inspector.key.smoothing"), value: 0 },
   ];
   return (
     <PropertySection
-      title="Chroma key"
+      title={t("inspector.key")}
       keyframe={enabled ? keyframe(KEY_ANIMATABLE) : undefined}
       resetDisabled={readOnly || isDefault}
       onReset={reset}
     >
-      <PropertyChoice label="Key">
-        <div className="r-segmented r-segmented--sm" role="group" aria-label="Chroma key">
+      <PropertyChoice label={t("inspector.key.key")}>
+        <div className="r-segmented r-segmented--sm" role="group" aria-label={t("inspector.key")}>
           <button
             type="button"
             aria-pressed={enabled === false}
             disabled={readOnly}
             onClick={() => setNow("enabled", false)}
           >
-            Off
+            {t("inspector.key.off")}
           </button>
           <button
             type="button"
@@ -254,11 +261,11 @@ export function ChromaKeySection({
             disabled={readOnly}
             onClick={() => setNow("enabled", true)}
           >
-            On
+            {t("inspector.key.on")}
           </button>
         </div>
       </PropertyChoice>
-      <PropertyChoice label="Key colour" id="inspector-key-colour">
+      <PropertyChoice label={t("inspector.key.colour")} id="inspector-key-colour">
         <div className="inspector__key-colour">
           <div
             className={`r-field r-field--sm inspector__colour${readOnly ? " r-field--disabled" : ""}`}

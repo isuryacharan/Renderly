@@ -175,6 +175,12 @@
     { "name": "video", "tabler": "movie", "usage": "Video clips and tracks" },
     { "name": "audio", "tabler": "music", "usage": "Audio clips and tracks" },
     { "name": "text", "tabler": "typography", "usage": "Text clips and tracks" },
-    { "name": "effect", "tabler": "sparkles", "usage": "Effect clips and tracks" }
+    { "name": "effect", "tabler": "sparkles", "usage": "Effect clips and tracks" },
+    {
+      "name": "performance",
+      "tabler": "gauge",
+      "usage": "Show or hide the performance overlay on the viewer"
+    },
+    { "name": "tour", "tabler": "help-circle", "usage": "Show the first-run tour again" }
   ]
 }

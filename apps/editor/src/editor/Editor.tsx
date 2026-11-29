@@ -5,6 +5,7 @@ import { ViewStore, type Project } from "@renderly/core";
 import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/storage";
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { APP_ACTIONS } from "../actions/app-actions";
 import { EDITOR_ACTIONS } from "../actions/editor-actions";
 import { ActionButton, ActionsProvider, ActionTextButton, ShortcutsDialog } from "../actions/react";
 import { Actions } from "../actions/registry";
@@ -16,10 +17,14 @@ import { Exports } from "../export/exports";
 import { EditingDialogs } from "./EditingDialogs";
 import { Layout } from "./Layout";
 import { MediaStatus } from "./media-status";
+import { t } from "../i18n";
+import { registerOpenProject } from "../recovery";
+import { Tour, tourPending } from "./Tour";
+import type { Dir } from "@renderly/storage";
 
 type State =
   | { status: "loading" }
-  | { status: "ready"; session: ProjectSession }
+  | { status: "ready"; session: ProjectSession; root: Dir }
   | { status: "needs-permission" }
   | { status: "error"; message: string };
 
@@ -34,11 +39,11 @@ export function Editor({ place, folder }: { place: Place; folder: string }) {
       const root = await openRoot(place);
       if (root.status === "needs-permission") return setState({ status: "needs-permission" });
       if (root.status !== "ready")
-        return setState({ status: "error", message: "The project's folder is not available." });
+        return setState({ status: "error", message: t("editor.folderUnavailable") });
       session = await ProjectSession.open(await subdir(root.root, folder, false));
       if (cancelled) return void session.close();
       saveLastProject({ place, folder, name: session.store.project.name });
-      setState({ status: "ready", session });
+      setState({ status: "ready", session, root: root.root });
     })().catch((error: unknown) =>
       setState({
         status: "error",
@@ -52,27 +57,32 @@ export function Editor({ place, folder }: { place: Place; folder: string }) {
   }, [place, folder, attempt]);
 
   if (state.status === "ready")
-    return <Frame session={state.session} place={place} folder={folder} />;
+    return <Frame session={state.session} root={state.root} place={place} folder={folder} />;
   return (
     <div className="r-app">
       <header className="r-toolbar">
-        <IconButton icon="home" label="Home" size="sm" onClick={() => navigate({ name: "home" })} />
+        <IconButton
+          icon="home"
+          label={t("editor.home")}
+          size="sm"
+          onClick={() => navigate({ name: "home" })}
+        />
       </header>
       <main className="editor-message">
-        {state.status === "loading" && <p className="r-panel__empty">Opening the project…</p>}
+        {state.status === "loading" && <p className="r-panel__empty">{t("editor.opening")}</p>}
         {state.status === "error" && (
           <p>
-            <span className="editor-message__kind">Cannot open the project.</span> {state.message}
+            <span className="editor-message__kind">{t("editor.cannotOpen")}</span> {state.message}
           </p>
         )}
         {state.status === "needs-permission" && (
           <p>
-            Renderly needs your permission again to open this folder.{" "}
+            {t("editor.needsPermission")}{" "}
             <Button
               size="sm"
               onClick={() => void reconnectFolder().then(() => setAttempt((n) => n + 1))}
             >
-              Reconnect
+              {t("editor.reconnect")}
             </Button>
           </p>
         )}
@@ -90,10 +100,12 @@ function useProject(session: ProjectSession): Project {
 
 function Frame({
   session,
+  root,
   place,
   folder,
 }: {
   session: ProjectSession;
+  root: Dir;
   place: Place;
   folder: string;
 }) {
@@ -115,9 +127,14 @@ function Frame({
   );
 
   useEffect(() => {
-    if (session.recovered !== null)
-      toast("Recovered edits that were not saved when the page closed");
+    if (session.recovered !== null) toast(t("editor.recovered"));
   }, [session, toast]);
+
+  // The error screen saves a copy of this project when the interface fails (recovery.ts).
+  useEffect(
+    () => registerOpenProject({ root, folder, project: () => session.store.project }),
+    [root, folder, session],
+  );
 
   useEffect(
     () => saveLastProject({ place, folder, name: project.name }),
@@ -147,6 +164,8 @@ function Frame({
     };
   }, [exports]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // The first-run tour opens by itself once, and again from Help.
+  const [tourOpen, setTourOpen] = useState(tourPending);
   const actions = useMemo(() => {
     const created = new Actions({
       store: session.store,
@@ -158,8 +177,10 @@ function Frame({
       viewer: null,
       showShortcuts: () => setShortcutsOpen(true),
       navigateHome: () => navigate({ name: "home" }),
+      openTour: () => setTourOpen(true),
     });
     created.register(EDITOR_ACTIONS);
+    created.register(APP_ACTIONS);
     if (import.meta.env.DEV) window.renderlyActions = created;
     return created;
   }, [session, view]);
@@ -196,9 +217,9 @@ function Frame({
   }, [actions]);
 
   useEffect(() => {
-    document.title = `${project.name} · Renderly`;
+    document.title = t("editor.documentTitle", { name: project.name });
     return () => {
-      document.title = "Renderly";
+      document.title = t("editor.appTitle");
     };
   }, [project.name]);
 
@@ -220,17 +241,18 @@ function Frame({
             projectName={project.name}
           />
           <ActionTextButton id="export.open" />
+          <ActionButton id="help.tour" />
           <ActionButton id="help.shortcuts" />
         </header>
         {role === "follower" && (
           <div className="r-banner r-banner--warning" role="status">
             <span className="r-banner__kind">
               <Icon name="locked" />
-              Read-only
+              {t("editor.readOnly")}
             </span>
-            <span>This project is open in another tab.</span>
+            <span>{t("editor.openElsewhere")}</span>
             <Button size="sm" onClick={() => void session.takeOver()}>
-              Take over editing
+              {t("editor.takeOver")}
             </Button>
           </div>
         )}
@@ -238,26 +260,24 @@ function Frame({
           <div className="r-banner r-banner--warning" role="alert">
             <span className="r-banner__kind">
               <Icon name="warning" />
-              Changed outside
+              {t("editor.changedOutside")}
             </span>
-            <span>
-              Another program changed this project&apos;s file. Choose which version to keep.
-            </span>
+            <span>{t("editor.changedOutsideBody")}</span>
             <Button size="sm" onClick={() => void session.autosave?.resolve("mine")}>
-              Keep mine
+              {t("editor.keepMine")}
             </Button>
             <Button
               size="sm"
               onClick={() =>
                 void session.autosave?.resolve("disk").then((result) => {
                   if (!result.ok)
-                    toast("The version on disk is not a valid project. Keep yours.", {
+                    toast(t("editor.diskInvalid"), {
                       kind: "danger",
                     });
                 })
               }
             >
-              Load the version on disk
+              {t("editor.loadDisk")}
             </Button>
           </div>
         )}
@@ -270,6 +290,7 @@ function Frame({
           luts={luts}
         />
         <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        <Tour open={tourOpen} onClose={() => setTourOpen(false)} />
         <EditingDialogs store={session.store} project={project} view={view} />
       </div>
     </ActionsProvider>
@@ -281,19 +302,21 @@ function SaveStatus({ role, save }: { role: Role; save: SaveEvent | null }) {
     return (
       <span className="r-status">
         <Icon name="locked" />
-        Read-only
+        {t("editor.readOnly")}
       </span>
     );
   const words: Record<SaveEvent["status"], [string, string, IconName | null]> = {
-    saved: ["Saved", "", "check"],
-    unsaved: ["Unsaved", "", null],
-    saving: ["Saving…", "", null],
+    saved: [t("editor.save.saved"), "", "check"],
+    unsaved: [t("editor.save.unsaved"), "", null],
+    saving: [t("editor.save.saving"), "", null],
     error: [
-      `Not saved. Retrying${save.retryIn ? ` in ${Math.round(save.retryIn / 1000)} s` : ""}`,
+      save.retryIn
+        ? t("editor.save.retryingIn", { seconds: Math.round(save.retryIn / 1000) })
+        : t("editor.save.retrying"),
       "r-status--danger",
       "error",
     ],
-    conflict: ["Changed outside", "r-status--warning", "warning"],
+    conflict: [t("editor.changedOutside"), "r-status--warning", "warning"],
   };
   const [text, tone, icon] = words[save.status];
   return (

@@ -130,6 +130,7 @@ export function serveDecoder(endpoint: Endpoint): void {
     frame: VideoFrame,
     timestamp: number,
     duration: number,
+    decodeMs?: number,
   ): Promise<boolean> {
     framesHeld++;
     let sent = false;
@@ -147,6 +148,7 @@ export function serveDecoder(endpoint: Endpoint): void {
           frame,
           time: sourceFlicks(timestamp, f.first),
           duration: secondsToFlicks(duration),
+          ...(decodeMs === undefined ? {} : { decodeMs }),
         },
         [frame],
       );
@@ -173,7 +175,8 @@ export function serveDecoder(endpoint: Endpoint): void {
       end: f.first + flicksToSeconds(to),
       pace: () => paces.get(id) ?? 0,
       cancelled: () => current !== id,
-      deliver: (frame, timestamp, duration) => send(f, id, frame, timestamp, duration),
+      deliver: (frame, timestamp, duration, decodeMs) =>
+        send(f, id, frame, timestamp, duration, decodeMs),
     });
   }
 

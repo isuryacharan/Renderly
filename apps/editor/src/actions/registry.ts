@@ -8,6 +8,7 @@
 import type { Jobs, ProjectStore, ViewStore } from "@renderly/core";
 import type { IconName } from "@renderly/ui/react";
 import type { ExportKind, ExportRange } from "../export/options";
+import { actionLabel } from "../i18n";
 import type { TimelineView } from "../timeline/view";
 import type { EngineLink } from "../viewer/link";
 
@@ -65,6 +66,15 @@ export interface DialogsApi {
   toggleHistory(): void;
 }
 
+/** Preview quality and the performance HUD (S2.11). */
+export interface PreviewApi {
+  hud: boolean;
+  setHud(on: boolean): void;
+  /** The chosen quality; "auto" follows the load. */
+  quality: "auto" | 1 | 0.5 | 0.25;
+  setQuality(quality: "auto" | 1 | 0.5 | 0.25): void;
+}
+
 export interface ActionContext {
   store: ProjectStore;
   view: ViewStore;
@@ -81,6 +91,10 @@ export interface ActionContext {
   /** Tells the person why an action did nothing (a toast). */
   notify?: ((message: string) => void) | undefined;
   navigateHome: () => void;
+  /** Preview quality and the performance HUD; attached by the viewer (S2.11). */
+  preview?: PreviewApi | null;
+  /** Opens the first-run tour again (S2.11). */
+  openTour?: (() => void) | undefined;
 }
 
 export interface Action {
@@ -202,7 +216,8 @@ export class Actions {
   register(list: readonly Action[]): void {
     for (const action of list) {
       if (this.actions.has(action.id)) throw new Error(`Action ${action.id} is registered twice`);
-      this.actions.set(action.id, action);
+      // A locale may translate the label (the English one is the action's own).
+      this.actions.set(action.id, { ...action, label: actionLabel(action.id, action.label) });
       for (const key of action.keys ?? []) {
         const existing = this.byKey.get(key) ?? [];
         this.byKey.set(key, [...existing, action]);

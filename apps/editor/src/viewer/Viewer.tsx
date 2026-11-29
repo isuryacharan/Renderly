@@ -9,7 +9,7 @@ import {
   type ProjectStore,
   type ViewStore,
 } from "@renderly/core";
-import { createPreview } from "@renderly/engine";
+import { createPreview, type PreviewScale } from "@renderly/engine";
 import { colors } from "@renderly/ui/tokens";
 import { Icon, MenuButton, useToast } from "@renderly/ui/react";
 import { ActionButton, ActionTextButton, actionItem, useActions } from "../actions/react";
@@ -20,6 +20,9 @@ import { LevelMeter } from "./LevelMeter";
 import type { MeterState } from "./meters";
 import { EngineLink } from "./link";
 import { ViewerOverlay } from "./overlay";
+import { t } from "../i18n";
+import { PerformanceHud, StatsFeed } from "./PerformanceHud";
+import { AutoQuality, savedQuality, saveQuality, type QualitySetting } from "./quality";
 
 declare global {
   interface Window {
@@ -32,7 +35,7 @@ declare global {
 
 /** The zoom menu: each entry is an action (see editor-actions.ts). */
 const ZOOMS: { label: string; zoom: number | null; action: string }[] = [
-  { label: "Fit", zoom: null, action: "viewer.fit" },
+  { label: t("editor.viewer.fit"), zoom: null, action: "viewer.fit" },
   { label: "25%", zoom: 0.25, action: "viewer.zoom25" },
   { label: "50%", zoom: 0.5, action: "viewer.zoom50" },
   { label: "100%", zoom: 1, action: "viewer.zoom100" },
@@ -51,7 +54,7 @@ async function pickKeyColour(
   link: EngineLink | null,
   point: { x: number; y: number },
 ): Promise<string | null> {
-  if (!link) return "The preview is not ready yet.";
+  if (!link) return t("editor.viewer.notReady");
   const id = view.get().sequence;
   const sequence = store.project.sequences.find((s) => s.id === id) ?? store.project.sequences[0];
   const selected = new Set(view.get().selection);
@@ -61,7 +64,7 @@ async function pickKeyColour(
       .flatMap((track) => track.clips)
       .filter((clip) => selected.has(clip.id)) ?? [];
   const clip = clips[0];
-  if (clips.length !== 1 || !clip) return "Select one clip to pick its key colour.";
+  if (clips.length !== 1 || !clip) return t("editor.viewer.selectOneToPick");
   const picked = await link.pickKeyColour(clip.id, point.x, point.y);
   if (!picked.ok) return picked.reason;
   const set = (field: string, value: unknown) =>
@@ -70,14 +73,29 @@ async function pickKeyColour(
       payload: { clips: [clip.id], component: "chromaKey", field, value },
     }).ok;
   const done = store.transaction(
-    "Pick key colour",
+    t("editor.viewer.pickKeyColour"),
     () => set("color", picked.color) && set("enabled", true),
   );
-  return done ? null : "The key colour could not be set.";
+  return done ? null : t("editor.viewer.keyColourFailed");
 }
 
 /** The master meter shows the left and right sides. */
 const masterLevels = (state: MeterState) => state.master;
+
+/** The quality menu: each entry is an action (see app-actions.ts). */
+const QUALITIES: { setting: QualitySetting; action: string }[] = [
+  { setting: "auto", action: "viewer.qualityAuto" },
+  { setting: 1, action: "viewer.qualityFull" },
+  { setting: 0.5, action: "viewer.qualityHalf" },
+  { setting: 0.25, action: "viewer.qualityQuarter" },
+];
+
+const scaleName = (scale: PreviewScale) =>
+  scale === 1
+    ? t("app.quality.full")
+    : scale === 0.5
+      ? t("app.quality.half")
+      : t("app.quality.quarter");
 
 export function Viewer({
   store,
@@ -111,6 +129,15 @@ export function Viewer({
   const latestToast = useRef(toast);
   latestToast.current = toast;
   const actions = useActions();
+  // Preview quality and the performance HUD (S2.11).
+  const [quality, setQuality] = useState<QualitySetting>(savedQuality);
+  const [autoScale, setAutoScale] = useState<PreviewScale>(1);
+  const [hud, setHud] = useState(false);
+  const [feed] = useState(() => new StatsFeed());
+  const [auto] = useState(() => new AutoQuality());
+  const qualityNow = useRef(quality);
+  qualityNow.current = quality;
+  const scale: PreviewScale = quality === "auto" ? autoScale : quality;
 
   const playing = useSyncExternalStore(
     (listener) => view.select((s) => s.playing, listener),
@@ -146,6 +173,46 @@ export function Viewer({
       overlay.current.invalidate();
     }
   }, [actions, zoom, overlays, matte, picking]);
+
+  useEffect(() => {
+    actions.attach({
+      preview: {
+        hud,
+        setHud,
+        quality,
+        setQuality: (next) => {
+          saveQuality(next);
+          auto.reset();
+          setAutoScale(1);
+          setQuality(next);
+        },
+      },
+    });
+  }, [actions, hud, quality, auto]);
+  useEffect(() => () => actions.attach({ preview: null }), [actions]);
+
+  // The engine's stats: the HUD shows them, and Auto quality reads them. Export renders in its
+  // own worker at full size, so nothing here reaches it.
+  useEffect(() => {
+    if (!link) return;
+    let live = true;
+    link.preview.onStats((stats) => {
+      if (!live) return;
+      feed.set(stats);
+      if (qualityNow.current !== "auto") return;
+      const sequence = store.project.sequences.find((s) => s.id === view.get().sequence);
+      const fps = sequence ? sequence.fps[0] / sequence.fps[1] : 30;
+      const next = auto.update(stats, fps);
+      if (next !== null) setAutoScale(next);
+    });
+    return () => {
+      live = false;
+    };
+  }, [link, feed, auto, store, view]);
+
+  useEffect(() => {
+    link?.preview.setPreviewScale(scale);
+  }, [link, scale]);
 
   // The matte view goes through the engine: the selected clip's layer drawn as its alpha.
   useEffect(() => {
@@ -242,16 +309,21 @@ export function Viewer({
     return view.select((s) => s.playhead, write);
   }, [view, fps]);
 
-  const zoomLabel = ZOOMS.find((z) => z.zoom === zoom)?.label ?? "Fit";
+  const zoomLabel = ZOOMS.find((z) => z.zoom === zoom)?.label ?? t("editor.viewer.fit");
+  const qualityLabel =
+    quality === "auto" ? t("app.quality.autoAt", { scale: scaleName(scale) }) : scaleName(quality);
 
   return (
-    <section className="r-panel r-panel--viewer editor__viewer" aria-label="Viewer">
+    <section
+      className="r-panel r-panel--viewer editor__viewer"
+      aria-label={t("editor.panel.viewer")}
+    >
       <div className="r-panel__header viewer__header">
-        <h2 className="text-body-strong viewer__title">Viewer</h2>
+        <h2 className="text-body-strong viewer__title">{t("editor.panel.viewer")}</h2>
         {sourceItem && (
           <span className="viewer__source text-caption" role="status">
             <Icon name="source-preview" />
-            Source: {sourceItem.name}
+            {t("editor.viewer.source", { name: sourceItem.name })}
           </span>
         )}
         {sourceItem && <ActionTextButton id="viewer.showSequence" />}
@@ -259,6 +331,19 @@ export function Viewer({
         <ActionButton id="viewer.matte" />
         <ActionButton id="viewer.safeArea" />
         <ActionButton id="viewer.thirds" />
+        <ActionButton id="viewer.hud" />
+        <MenuButton
+          label={
+            <>
+              {qualityLabel}
+              <Icon name="chevron-down" />
+            </>
+          }
+          aria-label={t("app.quality.button", { quality: qualityLabel })}
+          tooltip={t("app.quality.menu")}
+          className="r-button r-button--ghost r-button--sm"
+          items={QUALITIES.map((option) => actionItem(actions, option.action))}
+        />
         <MenuButton
           label={
             <>
@@ -266,8 +351,8 @@ export function Viewer({
               <Icon name="chevron-down" />
             </>
           }
-          aria-label={`Zoom: ${zoomLabel}`}
-          tooltip="Zoom"
+          aria-label={t("editor.viewer.zoomIs", { zoom: zoomLabel })}
+          tooltip={t("editor.viewer.zoom")}
           className="r-button r-button--ghost r-button--sm"
           items={ZOOMS.map((option) => actionItem(actions, option.action))}
         />
@@ -297,15 +382,26 @@ export function Viewer({
           target.addEventListener("pointerup", up);
         }}
       >
-        <canvas ref={canvas} className="viewer__canvas" aria-label="Picture" />
+        <canvas
+          ref={canvas}
+          className="viewer__canvas"
+          role="img"
+          aria-label={t("editor.viewer.picture")}
+        />
+        {hud && <PerformanceHud feed={feed} scale={scale} auto={quality === "auto"} />}
         {failed && (
           <p className="viewer__message" role="alert">
-            The preview cannot start: {failed}
+            {t("editor.viewer.cannotStart", { message: failed })}
           </p>
         )}
       </div>
-      <div className="viewer__transport" role="group" aria-label="Transport">
-        <span className="viewer__timecode r-tabular" ref={timecode} aria-label="Playhead" />
+      <div className="viewer__transport" role="group" aria-label={t("editor.viewer.transport")}>
+        <span
+          className="viewer__timecode r-tabular"
+          ref={timecode}
+          role="timer"
+          aria-label={t("editor.viewer.playhead")}
+        />
         <span className="r-toolbar__spacer" />
         <ActionButton id="playback.start" />
         <ActionButton id="playback.previousCut" />
@@ -319,9 +415,13 @@ export function Viewer({
           link={meterLink}
           levels={masterLevels}
           className="viewer__meter"
-          label="Master level, left and right"
+          label={t("editor.viewer.masterLevel")}
         />
-        <span className="viewer__duration r-tabular" aria-label="Duration">
+        <span
+          className="viewer__duration r-tabular"
+          role="note"
+          aria-label={t("editor.viewer.duration")}
+        >
           {sequence && fps
             ? formatTimecode(sourceItem ? sourceItem.duration : sequenceDuration(sequence), fps)
             : ""}
