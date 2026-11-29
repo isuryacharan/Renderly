@@ -9,6 +9,7 @@ import {
   upgrade1to2,
   upgrade2to3,
   upgrade3to4,
+  upgrade6to7,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
@@ -84,8 +85,13 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 5 projects to exactly the current fixture", () => {
-    for (const old of [v1, v2, v3, v4, v5]) {
+  const v6 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v6.project.json"),
+    "utf8",
+  );
+
+  it("upgrade version 1 to 6 projects to exactly the current fixture", () => {
+    for (const old of [v1, v2, v3, v4, v5, v6]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
       expect(serialiseProject(result.project)).toBe(fixture);
@@ -107,6 +113,15 @@ describe("upgrades", () => {
       blur: 0.5,
     });
     expect(upgraded.sequences[0]?.tracks[0]?.clips[0]?.components[0]?.["fit"]).toBe("fit");
+    expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("6 → 7 changes nothing stored (masks and keys are new), without touching the input", () => {
+    const document = JSON.parse(v6) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    const upgraded = upgrade6to7(document);
+    expect(upgraded).not.toBe(document);
+    expect(JSON.stringify(upgraded)).toBe(before);
     expect(JSON.stringify(document)).toBe(before);
   });
 
@@ -237,10 +252,10 @@ describe("invalid documents fail with a path and a reason", () => {
   });
 
   it("refuses a project from a newer version instead of half-loading it", () => {
-    expect(migrate(changed("version", setTo(7)))).toEqual({
+    expect(migrate(changed("version", setTo(8)))).toEqual({
       ok: false,
       reason: "newer",
-      version: 7,
+      version: 8,
     });
   });
 

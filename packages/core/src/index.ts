@@ -9,6 +9,9 @@ export {
   BLEND_MODES,
   CHANNEL_MAPS,
   FADE_CURVES,
+  KEY_ANIMATABLE,
+  MASK_ANIMATABLE,
+  MASK_SHAPES,
   componentDefaults,
   componentSchema,
   componentTypes,
@@ -20,6 +23,7 @@ export {
   type BlendMode,
   type ChannelMap,
   type FadeCurve,
+  type MaskShape,
 } from "./components";
 export {
   Background,
@@ -155,7 +159,9 @@ export {
   type GradeValues,
   type GraphClip,
   type GraphLayer,
+  type KeyValues,
   type LayerTransform,
+  type MaskValues,
   type SequenceGraph,
   type TransformKeys,
 } from "./evaluate";
