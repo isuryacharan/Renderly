@@ -32,6 +32,10 @@ export type MaskHandle = "mask-move" | "mask-width" | "mask-height" | "mask-size
 const HANDLE = 8;
 const HIT = 10;
 const ROTATE_OFFSET = 28;
+
+/** A circle mask's radius in picture pixels: its diameter is `width` of the shorter side. */
+const circleRadius = (mask: MaskValues, size: [number, number]) =>
+  (mask.width * Math.min(size[0], size[1])) / 2;
 /** CSS pixels within which a moved clip snaps to the frame's centre or edges. */
 const SNAP = 6;
 
@@ -728,6 +732,14 @@ export class ViewerOverlay {
     const list: [MaskHandle, number, number][] = [["mask-move", 0, 0]];
     if (box) list.push(["mask-width", hx, 0], ["mask-size", hx, hy]);
     if (box || mask.shape === "mirror") list.push(["mask-height", 0, hy]);
+    if (mask.shape === "circle") {
+      // Both handles set the radius, so the circle stays round; turning it changes nothing.
+      const r = circleRadius(mask, size);
+      list.push(["mask-width", r, 0], ["mask-height", 0, r]);
+      return list
+        .map(([handle, u, v]) => ({ handle, at: this.maskPoint(frame, u, v) }))
+        .filter((h): h is { handle: MaskHandle; at: Point } => h.at !== null);
+    }
     const out = list
       .map(([handle, u, v]) => ({ handle, at: this.maskPoint(frame, u, v) }))
       .filter((h): h is { handle: MaskHandle; at: Point } => h.at !== null);
@@ -795,36 +807,42 @@ export class ViewerOverlay {
       round(Math.min(4, Math.max(0.001, (2 * Math.abs(d)) / side)));
     let field: string;
     let value: unknown;
-    switch (drag.handle) {
-      case "mask-move":
-        field = "position";
-        value = [
-          round(m.x + (at.x - drag.start.x) / size[0]),
-          round(m.y + (at.y - drag.start.y) / size[1]),
-        ];
-        break;
-      case "mask-width":
-        field = "size";
-        value = [extent(u, size[0]), m.height];
-        break;
-      case "mask-height":
-        field = "size";
-        value = [m.width, extent(v, size[1])];
-        break;
-      case "mask-size":
-        field = "size";
-        value = [extent(u, size[0]), extent(v, size[1])];
-        break;
-      case "mask-rotate": {
-        let angle = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
-        // Keep turning continuous from where it was (no jump at ±180°).
-        angle += 360 * Math.round((m.rotation - angle) / 360);
-        if (e.shiftKey) angle = Math.round(angle / 15) * 15;
-        field = "rotation";
-        value = Math.round(angle * 10) / 10;
-        break;
+    if (m.shape === "circle" && drag.handle !== "mask-move" && drag.handle !== "mask-rotate") {
+      // The diameter as a share of the shorter side, from the pointer's distance to the centre.
+      const d = extent(Math.hypot(u, v), Math.min(size[0], size[1]));
+      field = "size";
+      value = [d, d];
+    } else
+      switch (drag.handle) {
+        case "mask-move":
+          field = "position";
+          value = [
+            round(m.x + (at.x - drag.start.x) / size[0]),
+            round(m.y + (at.y - drag.start.y) / size[1]),
+          ];
+          break;
+        case "mask-width":
+          field = "size";
+          value = [extent(u, size[0]), m.height];
+          break;
+        case "mask-height":
+          field = "size";
+          value = [m.width, extent(v, size[1])];
+          break;
+        case "mask-size":
+          field = "size";
+          value = [extent(u, size[0]), extent(v, size[1])];
+          break;
+        case "mask-rotate": {
+          let angle = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+          // Keep turning continuous from where it was (no jump at ±180°).
+          angle += 360 * Math.round((m.rotation - angle) / 360);
+          if (e.shiftKey) angle = Math.round(angle / 15) * 15;
+          field = "rotation";
+          value = Math.round(angle * 10) / 10;
+          break;
+        }
       }
-    }
     const payload = {
       clips: [drag.clip],
       component: "mask",
@@ -859,11 +877,13 @@ export class ViewerOverlay {
           path.push([x + r * Math.cos(angle), y + r * Math.sin(angle)]);
         }
       paths.push(path);
-    } else if (mask.shape === "ellipse") {
+    } else if (mask.shape === "ellipse" || mask.shape === "circle") {
+      const r = circleRadius(mask, size);
+      const [rx, ry] = mask.shape === "circle" ? [r, r] : [hx, hy];
       paths.push(
         Array.from({ length: 65 }, (_, i) => {
           const angle = (i / 64) * Math.PI * 2;
-          return [hx * Math.cos(angle), hy * Math.sin(angle)] as [number, number];
+          return [rx * Math.cos(angle), ry * Math.sin(angle)] as [number, number];
         }),
       );
     } else if (mask.shape === "linear") {
@@ -893,7 +913,7 @@ export class ViewerOverlay {
         if (i === 0) ctx.moveTo(at.x, at.y);
         else ctx.lineTo(at.x, at.y);
       });
-      if (mask.shape === "rectangle" || mask.shape === "ellipse") ctx.closePath();
+      if (mask.shape !== "linear" && mask.shape !== "mirror") ctx.closePath();
       ctx.lineWidth = 3;
       ctx.strokeStyle = c.selectionEdge;
       ctx.stroke();

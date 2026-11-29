@@ -14,6 +14,13 @@ export const inspector = {
 
   // What is selected: one clip's name, or how many clips.
   "inspector.subject.count": "{count} clips",
+  "inspector.tabs": "Inspector sections",
+  "inspector.tab.video": "Video",
+  "inspector.tab.colour": "Colour",
+  "inspector.tab.effects": "Effects",
+  "inspector.tab.transition": "Transition",
+  "inspector.tab.audio": "Audio",
+  "inspector.tab.speed": "Speed",
   "inspector.clip": "Clip",
   "inspector.adjustmentLayer": "Adjustment layer",
   "inspector.adjustmentLayer.note": "Grades everything below it on the timeline, where it is.",
@@ -190,6 +197,8 @@ export const inspector = {
   "inspector.mask.none": "None",
   "inspector.mask.rectangle": "Rectangle",
   "inspector.mask.ellipse": "Ellipse",
+  "inspector.mask.circle": "Circle",
+  "inspector.mask.diameter": "Diameter",
   "inspector.mask.linear": "Linear",
   "inspector.mask.mirror": "Mirror",
   "inspector.mask.bandWidth": "Band width",

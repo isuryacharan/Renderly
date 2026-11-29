@@ -65,7 +65,7 @@ const track = (trackId: string, kind: Track["kind"], clips: Clip[], magnetic = f
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 10,
+    version: 11,
     id: id("pj"),
     name: "Timeline",
     revision: 0,
@@ -1056,4 +1056,6 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "sequence.mark",
   ])
     expect(counts.get(`${type} ok`) ?? 0).toBeGreaterThan(20);
-});
+  // 1,500 runs take ~1.3 s alone and ~2.5 s beside the other test files; the default 5 s limit
+  // was hit once on a busy machine (2026-11-30).
+}, 30_000);

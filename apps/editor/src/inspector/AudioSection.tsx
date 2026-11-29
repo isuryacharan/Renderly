@@ -12,7 +12,12 @@ import {
   type Project,
   type ProjectStore,
 } from "@renderly/core";
-import { Icon, PropertyChoice, PropertyRow, PropertySection } from "@renderly/ui/react";
+import {
+  PropertyChoice,
+  PropertyRow,
+  PropertySection,
+  Select as ChoiceSelect,
+} from "@renderly/ui/react";
 import { t } from "../i18n";
 import { useComponentEditor, type Fields } from "./Inspector";
 
@@ -65,25 +70,15 @@ function Select<T extends string | number>({
 }) {
   return (
     <PropertyChoice label={label} id={id}>
-      <div className={`r-field r-field--sm${disabled ? " r-field--disabled" : ""}`}>
-        <select
-          id={id}
-          value={value === null ? "" : String(value)}
-          disabled={disabled}
-          onChange={(event) => {
-            const chosen = options.find((o) => String(o.value) === event.target.value);
-            if (chosen) onChange(chosen.value);
-          }}
-        >
-          {value === null && <option value="">{t("inspector.mixed")}</option>}
-          {options.map((o) => (
-            <option key={String(o.value)} value={String(o.value)}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <Icon name="chevron-down" />
-      </div>
+      <ChoiceSelect
+        id={id}
+        size="sm"
+        value={value}
+        placeholder={t("inspector.mixed")}
+        disabled={disabled}
+        options={options}
+        onChange={onChange}
+      />
     </PropertyChoice>
   );
 }

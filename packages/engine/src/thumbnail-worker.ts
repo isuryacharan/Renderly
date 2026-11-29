@@ -1,11 +1,13 @@
-// Worker entry point of the effects library's thumbnails (S3.4). Created by
-// `createThumbnailer()`: renders one item at a time over the sample picture with the real
-// compositor and pack runtime, and answers with a WebP still.
+// Worker entry point of the library's thumbnails (S3.4). Created by `createThumbnailer()`:
+// renders one item at a time over the sample picture with the real compositor and pack runtime,
+// and answers with a WebP still. Effects run on the picture; transitions go from the picture into
+// its dusk twin; LUTs are the layer's own LUT stage, as on a clip.
 
-import { flicksPerFrame, type EffectUse } from "@renderly/core";
-import { effectDataKey } from "./effect-program";
+import { flicksPerFrame, type EffectUse, type TransitionUse } from "@renderly/core";
+import { effectDataKey, type EffectItemData } from "./effect-program";
 import { StillRenderer } from "./golden";
-import { samplePicture } from "./sample-picture";
+import type { ReferenceLayer } from "./reference";
+import { samplePicture, samplePictureTo } from "./sample-picture";
 import { toTransform } from "./timeline";
 import type { ThumbnailReply, ThumbnailRequest } from "./thumbnails";
 
@@ -22,8 +24,14 @@ const known = new Set<string>();
 const failures = new Map<string, string>();
 let chain: Promise<void> = Promise.resolve();
 
-async function render(request: Extract<ThumbnailRequest, { type: "render" }>) {
-  const { width, height, item } = request;
+const RATE: [number, number] = [30, 1];
+const FRAME = flicksPerFrame(RATE);
+/** Transition thumbnails use a 30-frame window, so progress steps by thirtieths. */
+const WINDOW = 30;
+/** The one LUT slot thumbnails use: each LUT thumbnail replaces the last. */
+const LUT_ID = "thumbnail-lut";
+
+function renderer(width: number, height: number): StillRenderer {
   if (`${width}x${height}` !== size || !still) {
     still?.dispose();
     still = new StillRenderer(new OffscreenCanvas(width, height), width, height, {
@@ -32,13 +40,57 @@ async function render(request: Extract<ThumbnailRequest, { type: "render" }>) {
     size = `${width}x${height}`;
     known.clear();
   }
+  return still;
+}
+
+async function withItem(r: StillRenderer, item: EffectItemData): Promise<string> {
   const key = effectDataKey(item);
   if (!known.has(key)) {
-    still.setItem(item);
+    r.setItem(item);
     known.add(key);
   }
-  await still.compositor.effectsReady();
-  const rate: [number, number] = [30, 1];
+  await r.compositor.effectsReady();
+  return key;
+}
+
+function layersFor(request: ThumbnailRequest): ReferenceLayer[] {
+  const { width, height } = request;
+  const picture = samplePicture(width, height);
+  if (request.type === "renderLut") {
+    return [
+      {
+        image: picture,
+        lut: request.lut,
+        transform: toTransform({ lut: LUT_ID, lutIntensity: request.intensity }),
+      },
+    ];
+  }
+  const { item } = request;
+  if (request.type === "renderTransition") {
+    const use: TransitionUse = {
+      pack: item.pack,
+      item: item.item.id,
+      version: item.version,
+      hash: item.hash,
+      params: {},
+      easing: "linear",
+      overlap: true,
+      seed: 0x5eed,
+      rate: RATE,
+    };
+    const end = WINDOW * FRAME;
+    return [
+      {
+        image: picture,
+        transform: toTransform({}),
+        transition: {
+          to: { image: samplePictureTo(width, height), transform: toTransform({}) },
+          pair: { layer: 0, start: 0, at: end, end, use },
+          t: Math.round(Math.min(1, Math.max(0, request.progress)) * WINDOW) * FRAME,
+        },
+      },
+    ];
+  }
   const use: EffectUse = {
     id: "thumbnail".padEnd(16, "0"),
     pack: item.pack,
@@ -47,17 +99,23 @@ async function render(request: Extract<ThumbnailRequest, { type: "render" }>) {
     hash: item.hash,
     params: {},
     seed: 0x5eed,
-    rate,
+    rate: RATE,
   };
-  const picture = samplePicture(width, height);
-  const pixels = still.render([
+  return [
     {
       image: picture,
       transform: toTransform({ effects: [use] }),
-      clipTime: Math.round(request.seconds * 30) * flicksPerFrame(rate),
+      clipTime: Math.round(request.seconds * 30) * FRAME,
     },
-  ]);
-  const error = failures.get(key) ?? null;
+  ];
+}
+
+async function render(request: ThumbnailRequest) {
+  const { width, height } = request;
+  const r = renderer(width, height);
+  const key = request.type === "renderLut" ? null : await withItem(r, request.item);
+  const pixels = r.render(layersFor(request));
+  const error = key ? (failures.get(key) ?? null) : null;
   // Rows come bottom first: flip them into a canvas for the encoder.
   const canvas = new OffscreenCanvas(width, height);
   const g = canvas.getContext("2d");
@@ -73,7 +131,12 @@ async function render(request: Extract<ThumbnailRequest, { type: "render" }>) {
 
 scope.onmessage = (event) => {
   const request = event.data;
-  if (request.type !== "render") return;
+  if (
+    request.type !== "render" &&
+    request.type !== "renderTransition" &&
+    request.type !== "renderLut"
+  )
+    return;
   chain = chain
     .then(() => render(request))
     .catch((reason: unknown) =>

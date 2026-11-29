@@ -12,6 +12,7 @@ import {
   type Track,
   type ViewStore,
 } from "@renderly/core";
+import { isLutKey } from "../luts/apply";
 import { effectLibrary } from "./library";
 import { libraryPrefs } from "./prefs";
 
@@ -72,13 +73,31 @@ export function previewTarget(store: ProjectStore, view: ViewStore): string | nu
 
 export type ApplyResult = { ok: true } | { ok: false; message: string };
 
+/**
+ * Set by the library's LUTs tab while it is mounted: puts a LUT tile's key on clips (a LUT tile
+ * dropped on a clip in the timeline arrives here, through `applyEffect`). It reports its own
+ * failures, since a filter new to the project is written into its folder first.
+ */
+let lutApplier: ((key: string, clips: readonly string[]) => void) | null = null;
+export function setLutApplier(apply: ((key: string, clips: readonly string[]) => void) | null) {
+  lutApplier = apply;
+}
+
 /** Adds the item `key` to `clips` (one undo step), and counts it as recently used. */
 export function applyEffect(
   store: ProjectStore,
   key: string,
   clips: readonly string[],
 ): ApplyResult {
-  const item = effectLibrary.get(key);
+  if (isLutKey(key)) {
+    if (!lutApplier) return { ok: false, message: "LUTs cannot be applied here." };
+    if (clips.length === 0) return { ok: false, message: "Select a clip to put the LUT on." };
+    lutApplier(key, clips);
+    return { ok: true };
+  }
+  // The index says all an effect use names, so it goes on before its pack is here: the project
+  // using it is what fetches the pack (ProjectPacks), once, and the clip draws it from then on.
+  const item = effectLibrary.info(key);
   if (!item) return { ok: false, message: "That effect is not in the library." };
   if (clips.length === 0) return { ok: false, message: "Select a clip to put the effect on." };
   const result = store.dispatch({
@@ -87,7 +106,7 @@ export function applyEffect(
       clips: [...clips],
       id: createId(),
       pack: item.pack,
-      item: item.item.id,
+      item: item.item,
       version: item.version,
       ...(item.pack.startsWith("builtin.") ? {} : { hash: item.hash }),
     },
@@ -108,6 +127,7 @@ export function applyOnNewAdjustment(
   time: number,
   key: string,
 ): { ok: true; clip: string } | { ok: false; message: string } {
+  if (isLutKey(key)) return { ok: false, message: "Drop a LUT on a clip or an adjustment layer." };
   const track = sequence.tracks.find((t) => t.id === trackId);
   if (!track || track.kind !== "effect" || track.locked)
     return { ok: false, message: "Drop effects on a clip or on an effect track." };

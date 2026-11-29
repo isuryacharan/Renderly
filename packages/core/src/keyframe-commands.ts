@@ -237,23 +237,37 @@ export const MoveKeyframe = defineCommand({
     component: z.string().min(1),
     effect: Id.optional(),
     fields: z.array(z.string().min(1)).min(1),
+    /**
+     * Keys of other components (or effects) at the same time that move with these, as one step:
+     * the timeline's diamond stands for every key at its time.
+     */
+    also: z
+      .array(
+        z.strictObject({
+          component: z.string().min(1),
+          effect: Id.optional(),
+          fields: z.array(z.string().min(1)).min(1),
+        }),
+      )
+      .optional(),
     /** Timeline times. */
     from: Flicks,
     to: Flicks,
   }),
   label: () => "Move keyframe",
-  apply: (project, { clip: clipId, component, effect, fields, from, to }) => {
-    for (const field of fields) {
-      const { clip, list } = keysOf(project, clipId, component, field, effect);
-      const source = from - clip.start;
-      const target = clipTime(clip, to);
-      const key = list.find((k) => k.t === source);
-      if (!key) throw new CommandError("not-found", "No keyframe at that time", "from");
-      if (target !== source && list.some((k) => k.t === target))
-        throw new CommandError("rejected", "There is already a keyframe there", "to");
-      key.t = target;
-      list.sort((a, b) => a.t - b.t);
-    }
+  apply: (project, { clip: clipId, component, effect, fields, also, from, to }) => {
+    for (const group of [{ component, effect, fields }, ...(also ?? [])])
+      for (const field of group.fields) {
+        const { clip, list } = keysOf(project, clipId, group.component, field, group.effect);
+        const source = from - clip.start;
+        const target = clipTime(clip, to);
+        const key = list.find((k) => k.t === source);
+        if (!key) throw new CommandError("not-found", "No keyframe at that time", "from");
+        if (target !== source && list.some((k) => k.t === target))
+          throw new CommandError("rejected", "There is already a keyframe there", "to");
+        key.t = target;
+        list.sort((a, b) => a.t - b.t);
+      }
   },
 });
 

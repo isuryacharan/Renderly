@@ -14,6 +14,13 @@ export const bin = {
   "bin.cannotDecodeVideo": "This browser cannot decode {codec} video.",
   "bin.cannotDecodeAudio": "This browser cannot decode {codec} audio.",
 
+  // Why a clip's sound cannot play (the "No sound" mark on the clip and its tooltip in the bin).
+  "bin.sound.badge": "No sound",
+  "bin.sound.codec": "This browser cannot decode {codec} audio, so the clip is silent.",
+  "bin.sound.rate": "The sound is at {rate} Hz, which cannot be played, so the clip is silent.",
+  "bin.sound.format": "The sound in this file cannot be read, so the clip is silent.",
+  "bin.sound.failed": "The sound stopped decoding ({message}); the clip is silent from there.",
+
   "bin.toast.imported": { one: "Imported {count} file", other: "Imported {count} files" },
   "bin.toast.importFailed": "{name}: {reason}",
   "bin.toast.undo": "Undo",

@@ -28,6 +28,16 @@
 // reaches export; apply by click, "+" and a drop on a clip or an effect track; favourites,
 // recents, search, thumbnails) and a generated control for every parameter type (each edit lands
 // as a command and changes the picture; colours keyframed).
+// Owner's requests of 2026-11-30: a library transition dropped near a cut goes on it (one undo
+// step, replacing one there); off a cut it is refused with a message; clips with effects show a
+// mark (faint when all are off, hidden when narrow); keys of every property (mask, effect
+// parameters, transform) show as diamonds, and dragging one retimes every key at its time.
+// Library tabs (owner, 2026-11-30): Transitions and LUTs get their own tabs with categories,
+// search, favourites, recents and engine-rendered thumbnails; transitions go on cuts by click and
+// "+", LUTs on clips by click, "+" and a drop (a pack filter is written into the project once).
+// Sample rates: a 44.1 kHz mono MP3 and a 96 kHz video (made with ffmpeg) play every beep in
+// place, preview equals export, sound alone plays, and a clip whose sound cannot be decoded
+// says "No sound" with its reason.
 // The media lab makes the test files (see media-e2e.mjs).
 //
 //   pnpm test:timeline                    installed Edge
@@ -35,10 +45,13 @@
 //   pnpm test:timeline --only redraw      one scenario
 //   pnpm test:timeline --slow-seek 300    every decoder seek takes 300 ms longer (slow machine)
 //   pnpm test:timeline --cpu-slowdown 6   the editor page's main thread six times slower
+//   pnpm test:timeline --only "sample rates" --extra-audio FILE   also plays a local sound file
 
 /* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
 
 import { execSync, spawn } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { chromium } from "playwright-core";
 
 const arg = (name, fallback) => {
@@ -54,6 +67,9 @@ const slowSeek = Number(arg("slow-seek", "0"));
 const slowStart = Number(arg("slow-start", "0"));
 // --software: render with SwiftShader, the software GPU CI has (slow drawing, as on CI).
 const software = process.argv.includes("--software");
+// --extra-audio FILE: also plays a local sound file (never copied into the repository) in the
+// "sample rates" scenario and reports its level as heard.
+const extraAudio = arg("extra-audio", null);
 /** The query that slows the editor down, for pages opened on the editor. */
 const slowQuery = () => {
   const parts = [
@@ -147,6 +163,40 @@ function until(target, fn, arg, options = {}) {
       `${error instanceof Error ? error.message : String(error)} — waiting for: ${condition}`,
     );
   });
+}
+
+/**
+ * Test media at other sample rates, made with ffmpeg (as `pnpm test:export` uses ffprobe):
+ * a 44.1 kHz mono MP3 (the common case of a downloaded voice or music file), an H.264 video
+ * with 96 kHz stereo AAC, and an H.264 video with TrueHD sound, which browsers do not decode.
+ * Returns each file as base64, by name.
+ */
+function makeRateMedia() {
+  const dir = "test-results/rates";
+  mkdirSync(dir, { recursive: true });
+  const beeps = (offset, hz) => `aevalsrc=0.5*sin(2*PI*${hz}*t)*lt(mod(t+${offset}\\,1)\\,0.02)`;
+  const video = "-f lavfi -i testsrc=size=320x180:rate=30";
+  const h264 = "-c:v libx264 -pix_fmt yuv420p -g 30";
+  const run = (args) => execSync(`ffmpeg -hide_banner -loglevel error -y ${args}`);
+  run(
+    `-f lavfi -i "${beeps(0.75, 1000)}:s=44100:d=6" -ac 1 -c:a libmp3lame -b:a 128k ${dir}/beeps-44k-mono.mp3`,
+  );
+  run(
+    `${video} -f lavfi -i "${beeps(0.25, 2000)}:s=96000:d=6" ${h264} -ac 2 -c:a aac -b:a 192k -t 6 ${dir}/beeps-96k.mp4`,
+  );
+  run(
+    `${video} -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=3" ${h264} -c:a truehd -strict -2 -t 3 ${dir}/truehd-sound.mkv`,
+  );
+  const files = Object.fromEntries(
+    ["beeps-44k-mono.mp3", "beeps-96k.mp4", "truehd-sound.mkv"].map((name) => [
+      name,
+      readFileSync(`${dir}/${name}`).toString("base64"),
+    ]),
+  );
+  if (extraAudio)
+    files[`extra-${basename(extraAudio).replace(/[^\w.-]+/g, "_")}`] =
+      readFileSync(extraAudio).toString("base64");
+  return files;
 }
 
 class Failure extends Error {}
@@ -282,6 +332,42 @@ async function tabTo(page, name, limit = 300) {
   throw new Failure(`could not reach "${name}" with Tab`);
 }
 
+/** Shows the inspector's tab `name` (Video, Colour, Effects, Transition, Audio, Speed). */
+async function inspectorTab(page, name) {
+  const tab = page
+    .getByRole("tablist", { name: "Inspector sections" })
+    .getByRole("tab", { name, exact: true });
+  await tab.waitFor({ timeout: 10000 });
+  if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+  await until(
+    page,
+    (name) =>
+      [
+        ...document.querySelectorAll(
+          '[role="tablist"][aria-label="Inspector sections"] [role="tab"]',
+        ),
+      ]
+        .find((t) => t.textContent === name)
+        ?.getAttribute("aria-selected") === "true",
+    name,
+  );
+}
+
+/**
+ * Chooses an option of a design-system select (a combobox button with a listbox popover) with
+ * the mouse: `value` is the option's value, or `{ label }` its text.
+ */
+async function choose(page, selector, value) {
+  const field = typeof selector === "string" ? page.locator(selector) : selector;
+  await field.click();
+  const list = page.locator(`[id="${await field.getAttribute("aria-controls")}"]`);
+  const option =
+    typeof value === "string"
+      ? list.locator(`[role="option"][data-value="${value}"]`)
+      : list.getByRole("option", { name: value.label, exact: true });
+  await option.click();
+}
+
 /**
  * A project for playback: an 8 s clip on V1 at 0 (two 4 s files back to back) and a 1 s clip on
  * V2 at 2 s. Returns the editor page once the viewer's engine is up.
@@ -378,6 +464,7 @@ const scenarios = {
       (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
       detached.clip,
     );
+    await inspectorTab(page, "Audio");
     const volume = page.locator('section[aria-label="Audio"] input[aria-label="Volume value"]');
     await volume.fill("-12");
     await volume.press("Enter");
@@ -514,6 +601,7 @@ const scenarios = {
       (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
       ids.a,
     );
+    await inspectorTab(page, "Speed");
     const speed = page.locator('section[aria-label="Speed"] input[aria-label="Speed value"]');
     await speed.fill("0.25");
     await speed.press("Enter");
@@ -545,7 +633,7 @@ const scenarios = {
       ids.a,
     );
     check((await layout())[0].duration === 8 * SECOND, "a flat curve keeps the length");
-    await page.selectOption("#inspector-speed-preset", "hero");
+    await choose(page, "#inspector-speed-preset", "hero");
     await until(
       page,
       (S) => window.renderlyTimeline.sequence.tracks[0].clips[0].duration !== 8 * S,
@@ -696,6 +784,231 @@ const scenarios = {
     return `beeps within ${(worst * 1000).toFixed(1)} ms of the time map; preview and export differ by ${compared.maxDifference}; ${judged ? `${heard.sync.checks} refreshes in sync` : "picture sync not judged (slow machine)"}`;
   },
 
+  async "sample rates: a 44.1 kHz mono MP3 and a 96 kHz video play in time; undecodable sound says so"({
+    context,
+  }) {
+    // Made with ffmpeg: beeps of 20 ms, the MP3's at 1 kHz from 0.25 s, the video's at 2 kHz
+    // from 0.75 s, once a second; a video whose sound (TrueHD) no browser decodes.
+    const made = makeRateMedia();
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async (files) => {
+      for (const [name, base64] of Object.entries(files)) await mediaLab.writeBase64(name, base64);
+      const folder = await mediaLab.createProject("Rates");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(Object.keys(files));
+      await mediaLab.close();
+      return folder;
+    }, made);
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
+    await until(
+      page,
+      (n) => document.querySelectorAll(".r-bin__item").length === n,
+      Object.keys(made).length,
+    );
+    const ids = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const byName = (name) => t["project"].media.find((m) => m.name === name);
+      const mp3 = byName("beeps-44k-mono.mp3");
+      const video = byName("beeps-96k.mp4");
+      const bad = byName("truehd-sound.mkv");
+      t.addMedia(video, 0, null);
+      t.addMedia(mp3, 0, null);
+      t.addMedia(bad, 0, null);
+      return {
+        mp3: mp3.id,
+        video: video.id,
+        bad: bad.id,
+        rates: [mp3.audio?.sampleRate, mp3.audio?.channels, video.audio?.sampleRate],
+      };
+    });
+    log(`  media: MP3 ${ids.rates[0]} Hz × ${ids.rates[1]}, video ${ids.rates[2]} Hz`);
+    check(
+      ids.rates[0] === 44_100 && ids.rates[1] === 1 && ids.rates[2] === 96_000,
+      `the test media are 44.1 kHz mono and 96 kHz: ${ids.rates}`,
+    );
+    // The clip whose sound cannot be decoded says so, in the timeline and the bin, with why.
+    await until(
+      page,
+      (id) => window.renderlyTimeline["options"].status.soundProblem(id) !== undefined,
+      ids.bad,
+      { timeout: 20_000 },
+    );
+    const problems = await page.evaluate(
+      (all) => all.map((id) => window.renderlyTimeline["options"].status.soundProblem(id) ?? null),
+      [ids.mp3, ids.video, ids.bad],
+    );
+    log(`  sound problems: ${JSON.stringify(problems)}`);
+    check(
+      problems[0] === null && problems[1] === null && /TrueHD|decode/i.test(problems[2] ?? ""),
+      `only the TrueHD clip is marked, with its reason: ${JSON.stringify(problems)}`,
+    );
+    check(
+      (await page.locator(".r-bin__item", { hasText: "truehd-sound.mkv" }).innerText()).includes(
+        "No sound",
+      ),
+      "the bin marks the item No sound",
+    );
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    await page.screenshot({ path: "test-results/sound-problem-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    await page.screenshot({ path: "test-results/sound-problem-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+
+    // The null test: the AudioWorklet's mix equals export's, sample for sample.
+    await until(page, () => window.renderlyViewer.updates > 0);
+    const compared = await Promise.race([
+      page.evaluate((from) => window.renderlyViewer.compareMix(from, 4), 0.4 * SECOND),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("compareMix took over 60 s")), 60_000),
+      ),
+    ]);
+    check(compared.peak > 0.1, `the mix is not silent: peak ${compared.peak}`);
+    check(
+      compared.maxDifference <= 1e-6,
+      `preview and export mix the same samples: largest difference ${compared.maxDifference}`,
+    );
+
+    // Played from the start: every beep where it belongs (energy centre), at its pitch.
+    await page.evaluate(() => window.renderlyViewer.preview.audio.resetDiagnostics());
+    const heard = await page.evaluate(async (seconds) => {
+      const viewer = window.renderlyViewer;
+      const { first, left } = await viewer.captureMix(0, seconds);
+      const rate = 48_000;
+      const beeps = [];
+      let start = -1;
+      let quiet = Infinity;
+      const close = (end) => {
+        let energy = 0;
+        let moment = 0;
+        let crossings = 0;
+        for (let j = start; j < end; j++) {
+          energy += left[j] * left[j];
+          moment += left[j] * left[j] * j;
+          if (j > start && left[j - 1] < 0 && left[j] >= 0) crossings++;
+        }
+        beeps.push({
+          at: (first + moment / energy) / rate,
+          hz: (crossings * rate) / (end - start),
+          peak: Math.max(...left.subarray(start, end).map(Math.abs)),
+        });
+      };
+      for (let i = 0; i < left.length; i++) {
+        const loud = Math.abs(left[i]) > 0.02;
+        if (loud && start < 0) start = i;
+        quiet = loud ? 0 : quiet + 1;
+        if (start >= 0 && quiet > rate / 20) {
+          close(i - quiet + 1);
+          start = -1;
+        }
+      }
+      if (start >= 0) close(left.length);
+      return {
+        beeps,
+        diagnostics: viewer.preview.audio.diagnostics(),
+        errors: viewer.errors,
+      };
+    }, 5.9);
+    log(
+      `  beeps: ${heard.beeps.map((b) => `${b.at.toFixed(4)} s ${Math.round(b.hz)} Hz ${b.peak.toFixed(2)}`).join("; ")}`,
+    );
+    const expected = [
+      ...Array.from({ length: 6 }, (_, k) => ({ at: 0.26 + k, hz: 1000, name: "MP3" })),
+      ...Array.from({ length: 6 }, (_, k) => ({ at: 0.76 + k, hz: 2000, name: "video" })),
+    ];
+    const misses = [];
+    let worst = 0;
+    for (const want of expected) {
+      const got = heard.beeps.find((b) => Math.abs(b.at - want.at) < 0.05);
+      if (!got || Math.abs(got.hz - want.hz) > 150) {
+        misses.push(`${want.name} ${want.at}`);
+        continue;
+      }
+      worst = Math.max(worst, Math.abs(got.at - want.at));
+    }
+    check(misses.length === 0, `every beep heard at its pitch: missing ${misses.join(", ")}`);
+    check(
+      heard.beeps.length === expected.length,
+      `no other sound: ${heard.beeps.length} beeps for ${expected.length}`,
+    );
+    check(
+      worst <= 0.003,
+      `every beep within 3 ms of its place: worst ${(worst * 1000).toFixed(2)} ms`,
+    );
+    check(heard.diagnostics.underruns === 0, `no drop-outs: ${JSON.stringify(heard.diagnostics)}`);
+    check(heard.errors.length === 0, `no engine errors: ${heard.errors}`);
+
+    // Sound alone: with no picture on the timeline, the MP3 plays on the audio clock (before, the
+    // viewer refused to start without something to draw, so a sound-only edit was silent).
+    // --extra-audio FILE: a local file (never in the repository) played alone the same way, with
+    // its level as heard, to check a file someone reported silent.
+    const playAlone = async (name, seconds) => {
+      const info = await page.evaluate((wanted) => {
+        const t = window.renderlyTimeline;
+        const clips = t.sequence.tracks.flatMap((track) => track.clips.map((c) => c.id));
+        if (clips.length > 0)
+          t["options"].store.dispatch({ type: "clip.delete", payload: { clips } });
+        const media = t["project"].media.find((m) => m.name === wanted);
+        t.addMedia(media, 0, null);
+        return { rate: media.audio?.sampleRate, channels: media.audio?.channels };
+      }, name);
+      const heardAlone = await page.evaluate(async (length) => {
+        const viewer = window.renderlyViewer;
+        await viewer.settled();
+        const { first, left } = await viewer.captureMix(0, length);
+        let peak = 0;
+        let energy = 0;
+        let moment = 0;
+        for (let i = 0; i < left.length; i++) {
+          const e = left[i] * left[i];
+          peak = Math.max(peak, Math.abs(left[i]));
+          energy += e;
+          if (i < 48_000 / 2) moment += e * i;
+        }
+        let firstHalf = 0;
+        for (let i = 0; i < 48_000 / 2; i++) firstHalf += left[i] * left[i];
+        return {
+          peak,
+          rms: Math.sqrt(energy / left.length),
+          firstBeep: (first + moment / firstHalf) / 48_000,
+        };
+      }, seconds);
+      return { ...info, ...heardAlone };
+    };
+    const alone = await playAlone("beeps-44k-mono.mp3", 2);
+    log(
+      `  the MP3 alone: peak ${alone.peak.toFixed(3)}, first beep at ${alone.firstBeep.toFixed(4)} s`,
+    );
+    check(
+      alone.peak > 0.3 && Math.abs(alone.firstBeep - 0.26) <= 0.003,
+      `the MP3 alone plays, its first beep in place: ${JSON.stringify(alone)}`,
+    );
+    const comparedAlone = await page.evaluate(
+      (from) => window.renderlyViewer.compareMix(from, 1.5),
+      0.1 * SECOND,
+    );
+    check(
+      comparedAlone.peak > 0.3 && comparedAlone.maxDifference <= 1e-6,
+      `the MP3 alone exports the samples it plays: ${JSON.stringify(comparedAlone)}`,
+    );
+    let extraNote = "";
+    if (extraAudio) {
+      const extraName = Object.keys(made).find((name) => name.startsWith("extra-"));
+      const extra = await playAlone(extraName, 8);
+      const db = (x) => (20 * Math.log10(Math.max(x, 1e-9))).toFixed(1);
+      extraNote = `; ${basename(extraAudio)} (${extra.rate} Hz × ${extra.channels}): peak ${db(extra.peak)} dBFS, RMS ${db(extra.rms)} dBFS over its first 8 s`;
+      log(`  extra file${extraNote}`);
+      check(extra.peak > 0.01, `the extra file is heard: ${JSON.stringify(extra)}`);
+    }
+    return `beeps within ${(worst * 1000).toFixed(2)} ms; preview and export differ by ${compared.maxDifference}; the MP3 alone plays; the TrueHD clip says "${problems[2]}"${extraNote}`;
+  },
+
   async "colour: adjust, a LUT from a .cube file, an adjustment layer over what is below, presets"({
     context,
   }) {
@@ -747,6 +1060,7 @@ const scenarios = {
       (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
       ids.bottom,
     );
+    await inspectorTab(page, "Colour");
     const saturation = page.locator('input[aria-label="Saturation value"]');
     await saturation.fill("-100");
     await saturation.press("Enter");
@@ -842,7 +1156,7 @@ const scenarios = {
         window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 2 * 705_600_000 }),
       ids.upper,
     );
-    await page.selectOption("#inspector-adjust-preset", "Punchy");
+    await choose(page, "#inspector-adjust-preset", "Punchy");
     check((await component(ids.upper, "adjust"))?.contrast === 0.5, "the preset gives contrast 50");
 
     // Apply to all: every picture clip gets the values, in one undo step.
@@ -903,7 +1217,7 @@ const scenarios = {
   }) {
     const page = await playbackProject(context, "Effects");
     const VHS = "example.retro-vhs/retro-vhs@1.0.0";
-    await until(page, (key) => window.renderlyEffects?.get(key) !== undefined, VHS);
+    await until(page, (key) => window.renderlyEffects?.info(key) !== undefined, VHS);
     const ids = await page.evaluate(() => ({
       bottom: window.renderlyTimeline.sequence.tracks[0].clips[0].id,
       upper: window.renderlyTimeline.sequence.tracks[1].clips[0].id,
@@ -959,7 +1273,8 @@ const scenarios = {
       (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
       ids.bottom,
     );
-    await page.selectOption("#inspector-effect-add", VHS);
+    await inspectorTab(page, "Effects");
+    await choose(page, "#inspector-effect-add", VHS);
     await until(
       page,
       (id) => {
@@ -1085,7 +1400,8 @@ const scenarios = {
           }
       }).observe(document.body, { childList: true, subtree: true, characterData: true });
     });
-    await page.selectOption("#inspector-effect-add", "test.broken/broken@1.0.0");
+    await inspectorTab(page, "Effects");
+    await choose(page, "#inspector-effect-add", "test.broken/broken@1.0.0");
     await until(page, () =>
       [...document.querySelectorAll(".r-toast")].some((t) =>
         /broken\.frag line 3/.test(t.textContent ?? ""),
@@ -1133,7 +1449,7 @@ const scenarios = {
     const page = await playbackProject(context, "Transitions");
     const FADE = "builtin.transitions/crossfade@1.0.0";
     const DIP = "builtin.transitions/dip@1.0.0";
-    await until(page, (key) => window.renderlyTransitions?.get(key) !== undefined, FADE);
+    await until(page, (key) => window.renderlyTransitions?.info(key) !== undefined, FADE);
     // Only the bottom track: A (p1) from 0 to 4 s, then B (p2) from 4 to 8 s.
     const ids = await page.evaluate(() => {
       const t = window.renderlyTimeline;
@@ -1205,7 +1521,8 @@ const scenarios = {
         }),
       ids.a,
     );
-    await page.selectOption("#inspector-transition", FADE);
+    await inspectorTab(page, "Transition");
+    await choose(page, "#inspector-transition", FADE);
     await until(
       page,
       (id) => {
@@ -1295,8 +1612,8 @@ const scenarios = {
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
 
     // Dip to black at the cut: the frame on the cut is the colour.
-    await page.selectOption("#inspector-transition", DIP);
-    await page.selectOption("#inspector-transition-placement", "cut");
+    await choose(page, "#inspector-transition", DIP);
+    await choose(page, "#inspector-transition-placement", "cut");
     await until(
       page,
       (id) => {
@@ -1359,6 +1676,340 @@ const scenarios = {
     check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
     return `ends max ${start.max}/${after.max}, middle mean ${mixed.mean.toFixed(1)}, export max ${parity.max}, dip on the cut ${black.toFixed(1)}`;
   },
+  async "transition drop: on a cut adds or replaces in one step; off a cut is refused"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Transition drop");
+    const FADE = "builtin.transitions/crossfade@1.0.0";
+    const DIP = "builtin.transitions/dip@1.0.0";
+    await until(page, (key) => window.renderlyTransitions?.info(key) !== undefined, DIP);
+    // Only the bottom track: A (p1) from 0 to 4 s, then B (p2) from 4 to 8 s.
+    const ids = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const upper = t.sequence.tracks[1].clips[0].id;
+      t["options"].store.dispatch({ type: "clip.delete", payload: { clips: [upper] } });
+      const [a, b] = t.sequence.tracks[0].clips;
+      return { a: a.id, b: b.id };
+    });
+    const S = SECOND;
+    /**
+     * Drags library item `key` over the timeline to page point (x, y) as a person's drag does
+     * (dragenter, dragover; drop and dragend unless `hold`), and returns what the timeline said
+     * it would do there before the drop.
+     */
+    const dropAt = (key, x, y, hold = false) =>
+      page.evaluate(
+        ({ key, x, y, hold }) => {
+          const canvas = document.querySelector(".timeline__canvas");
+          const dataTransfer = new DataTransfer();
+          dataTransfer.setData("application/x-renderly-effect", key);
+          const at = { clientX: x, clientY: y };
+          const fire = (type) =>
+            canvas.dispatchEvent(
+              new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, ...at }),
+            );
+          fire("dragenter");
+          const taken = !fire("dragover"); // a cancelled dragover takes the drop
+          const preview = window.renderlyTimeline.dropPreview;
+          if (!hold) {
+            fire("drop");
+            canvas.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer }));
+          }
+          return { taken, preview };
+        },
+        { key, x, y, hold },
+      );
+    const store = () =>
+      page.evaluate(() => {
+        const s = window.renderlyTimeline["options"].store;
+        return {
+          undo: s.undoLabels,
+          revision: s.project.revision,
+          track: s.project.sequences[0].tracks[0],
+        };
+      });
+    const transitionOf = (s, id) =>
+      s.track.clips.find((c) => c.id === id)?.components.find((c) => c.type === "transitionOut");
+    const clipA = await box(page, ids.a);
+    const y = clipA.y + clipA.height / 2;
+    const cutX = await pageX(page, 4 * S);
+
+    // Near the cut (10 px off it), the crossfade: the cut is highlighted, then one undo step.
+    const before = await store();
+    const over = await dropAt(FADE, cutX + 10, y, true);
+    check(
+      over.taken &&
+        over.preview?.kind === "cut" &&
+        over.preview.clip === ids.a &&
+        !over.preview.replace,
+      `over the cut it shows where it goes: ${JSON.stringify(over)}`,
+    );
+    await page.evaluate(() => window.renderlyTimeline.redraw());
+    await page.screenshot({ path: "test-results/transition-drop-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await until(page, () => document.documentElement.dataset.theme === "light");
+    await page.evaluate(() => window.renderlyTimeline.redraw());
+    await page.screenshot({ path: "test-results/transition-drop-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await page.evaluate(() =>
+      document.querySelector(".timeline__canvas").dispatchEvent(new DragEvent("dragleave")),
+    );
+    await dropAt(FADE, cutX + 10, y);
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.some((c) => c.type === "transitionOut");
+      },
+      ids.a,
+    );
+    const added = await store();
+    const fade = transitionOf(added, ids.a);
+    check(
+      fade.item === "crossfade" && fade.overlap && fade.duration === S,
+      `dropped crossfade stored: ${JSON.stringify(fade)}`,
+    );
+    check(
+      added.undo.length === before.undo.length + 1,
+      `the drop is one undo step (${added.undo[0]})`,
+    );
+    const selected = await page.evaluate(
+      () => window.renderlyTimeline["options"].view.get().selection,
+    );
+    check(
+      selected.length === 1 && selected[0] === ids.a,
+      "the clip with the transition is selected",
+    );
+
+    // The dip on the same cut replaces the crossfade, in one step.
+    const again = await dropAt(DIP, cutX - 6, y, true);
+    check(
+      again.preview?.kind === "cut" && again.preview.replace,
+      `it says it replaces: ${JSON.stringify(again.preview)}`,
+    );
+    await page.evaluate(() =>
+      document.querySelector(".timeline__canvas").dispatchEvent(new DragEvent("dragleave")),
+    );
+    await dropAt(DIP, cutX - 6, y);
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.find((c) => c.type === "transitionOut")?.item === "dip";
+      },
+      ids.a,
+    );
+    const replaced = await store();
+    check(
+      replaced.undo.length === added.undo.length + 1 &&
+        replaced.track.clips.filter((c) => c.components.some((x) => x.type === "transitionOut"))
+          .length === 1,
+      `replaced in one step, one transition on the track (${replaced.undo[0]})`,
+    );
+
+    // Off a cut (the middle of A, and an empty stretch past B): refused, nothing changes.
+    const middle = await pageX(page, 2 * S);
+    const off = await dropAt(FADE, middle, y);
+    check(
+      off.taken && off.preview?.kind === "refused",
+      `off a cut it says why: ${JSON.stringify(off.preview)}`,
+    );
+    await until(page, () => document.body.textContent.includes("Drop on a cut between two clips"));
+    const past = await pageX(page, 7.9 * S);
+    const end = await dropAt(FADE, past, y);
+    check(
+      end.preview?.kind === "refused",
+      `at B's free end it is refused: ${JSON.stringify(end.preview)}`,
+    );
+    const after = await store();
+    check(
+      after.revision === replaced.revision &&
+        JSON.stringify(after.track) === JSON.stringify(replaced.track) &&
+        after.undo.length === replaced.undo.length,
+      "a refused drop changes nothing",
+    );
+
+    // Undo brings the crossfade back; undo again leaves the cut bare.
+    await page.evaluate(() => window.renderlyActions.run("edit.undo"));
+    check(
+      transitionOf(await store(), ids.a)?.item === "crossfade",
+      "undo brings the crossfade back",
+    );
+    await page.evaluate(() => window.renderlyActions.run("edit.undo"));
+    check(transitionOf(await store(), ids.a) === undefined, "undo again takes it off");
+    return `crossfade added, dip replaced it, two refusals: "${off.preview.message}"`;
+  },
+  async "timeline marks: an effect mark on clips with effects; keys of every property, dragged to retime"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Marks");
+    const S = SECOND;
+    const ids = await page.evaluate(() => {
+      const [a, b] = window.renderlyTimeline.sequence.tracks[0].clips;
+      return { a: a.id, b: b.id };
+    });
+    const FX = "e000000000000001";
+    const run = (command) =>
+      page.evaluate((command) => {
+        const result = window.renderlyTimeline["options"].store.dispatch(command);
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+      }, command);
+    const marks = (id) =>
+      page.evaluate((id) => {
+        const t = window.renderlyTimeline;
+        t.redraw();
+        return t.clipMarks(id);
+      }, id);
+    /** The mark's pixels as drawn on the timeline canvas, as one string. */
+    const markPixels = (id) =>
+      page.evaluate((id) => {
+        const t = window.renderlyTimeline;
+        t.redraw();
+        const m = t["effectMarks"].get(id);
+        if (!m) return null;
+        const dpr = t["dpr"];
+        const data = t.canvas
+          .getContext("2d")
+          .getImageData(
+            Math.round(m.x * dpr),
+            Math.round(m.y * dpr),
+            m.size * dpr,
+            m.size * dpr,
+          ).data;
+        return Array.from(data).join(",");
+      }, id);
+
+    // Vignette on A: the mark shows on A, not on B.
+    const plain = await page.evaluate((id) => {
+      const t = window.renderlyTimeline;
+      t.redraw();
+      return t.clipMarks(id);
+    }, ids.a);
+    check(
+      plain.effects === null && plain.effectMark === null,
+      `no mark without effects: ${JSON.stringify(plain)}`,
+    );
+    await run({
+      type: "effect.add",
+      payload: {
+        clips: [ids.a],
+        id: FX,
+        pack: "builtin.effects",
+        item: "vignette",
+        version: "1.0.0",
+        params: { amount: 0.45 },
+      },
+    });
+    const on = await marks(ids.a);
+    check(
+      on.effects === "on" && on.effectMark !== null,
+      `A shows the effect mark: ${JSON.stringify(on)}`,
+    );
+    check((await marks(ids.b)).effectMark === null, "B has no mark");
+    const onPixels = await markPixels(ids.a);
+    // Turned off: still marked, but faint.
+    await run({ type: "effect.set", payload: { clips: [ids.a], id: FX, enabled: false } });
+    const off = await marks(ids.a);
+    check(
+      off.effects === "off" && off.effectMark !== null,
+      `off, the mark stays: ${JSON.stringify(off)}`,
+    );
+    check((await markPixels(ids.a)) !== onPixels, "the mark of effects turned off looks different");
+    await run({ type: "effect.set", payload: { clips: [ids.a], id: FX, enabled: true } });
+    // Zoomed out until A is narrow, the mark goes.
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t["options"].view.set({ zoom: t["options"].view.get().zoom * 40 });
+    });
+    check((await marks(ids.a)).effectMark === null, "a narrow clip has no mark");
+    await page.evaluate(() => window.renderlyTimeline.fit());
+
+    // Keys on the mask, an effect parameter and the transform: one diamond per time.
+    const key = (component, fields, time, effect) =>
+      run({
+        type: "keyframe.add",
+        payload: { clips: [ids.a], component, fields, time, ...(effect ? { effect } : {}) },
+      });
+    await key("mask", ["feather"], 1 * S);
+    await key("effect", ["amount"], 1.5 * S, FX);
+    await key("mask", ["feather"], 2 * S);
+    await key("transform", ["opacity"], 2 * S);
+    const keyed = await marks(ids.a);
+    check(
+      JSON.stringify(keyed.keys) === JSON.stringify([1 * S, 1.5 * S, 2 * S]),
+      `three diamonds (mask, effect, mask and transform): ${keyed.keys.map((t) => t / S)}`,
+    );
+    await page.evaluate(() => window.renderlyTimeline.redraw());
+    await page.screenshot({ path: "test-results/timeline-marks-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await until(page, () => document.documentElement.dataset.theme === "light");
+    await page.evaluate(() => window.renderlyTimeline.redraw());
+    await page.screenshot({ path: "test-results/timeline-marks-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+
+    const clip = await box(page, ids.a);
+    const diamondY = clip.y + 18 + (clip.height - 18) / 2; // the middle under the name row
+    const undoCount = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const component = (type, effect) =>
+      page.evaluate(
+        ({ id, type, effect }) =>
+          window.renderlyTimeline.sequence.tracks[0].clips
+            .find((c) => c.id === id)
+            .components.find((c) => c.type === type && (effect === undefined || c.id === effect)),
+        { id: ids.a, type, effect },
+      );
+
+    // The effect parameter's diamond at 1.5 s, dragged to about 0.5 s: one undo step.
+    let steps = await undoCount();
+    const x15 = await pageX(page, 1.5 * S);
+    const x05 = await pageX(page, 0.5 * S);
+    await drag(page, x15, diamondY, x05, diamondY);
+    await until(
+      page,
+      ({ id, fx }) =>
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          .components.find((c) => c.id === fx)?.keys?.amount?.[0]?.t !==
+        1.5 * 705_600_000,
+      { id: ids.a, fx: FX },
+    );
+    const moved = (await component("effect", FX)).keys.amount.map((k) => k.t);
+    const frame = S / 30;
+    check(
+      moved.length === 1 && Math.abs(moved[0] - 0.5 * S) <= frame * 2 && moved[0] % frame === 0,
+      `the effect key moved to ${(moved[0] / S).toFixed(3)} s, on a frame`,
+    );
+    check((await undoCount()) === steps + 1, "the drag is one undo step");
+
+    // The diamond at 2 s holds the mask's and the transform's keys: both move together.
+    steps = await undoCount();
+    const x2 = await pageX(page, 2 * S);
+    const x3 = await pageX(page, 3.2 * S);
+    await drag(page, x2, diamondY, x3, diamondY);
+    await until(
+      page,
+      (id) =>
+        !window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          .components.find((c) => c.type === "mask")
+          .keys.feather.some((k) => k.t === 2 * 705_600_000),
+      ids.a,
+    );
+    const mask = (await component("mask")).keys.feather.map((k) => k.t);
+    const opacity = (await component("transform")).keys.opacity.map((k) => k.t);
+    check(
+      mask[0] === S && mask[1] === opacity[0] && Math.abs(opacity[0] - 3.2 * S) <= frame * 3,
+      `mask ${mask.map((t) => (t / S).toFixed(3))} and opacity ${opacity.map((t) => (t / S).toFixed(3))} moved together`,
+    );
+    check((await undoCount()) === steps + 1, "both in one undo step");
+    const final = await marks(ids.a);
+    check(
+      final.keys.length === 3,
+      `still three diamonds: ${final.keys.map((t) => (t / S).toFixed(3))}`,
+    );
+    return `mark on and faint; keys at ${final.keys.map((t) => (t / S).toFixed(2)).join(", ")} s`;
+  },
   async "effects library: hover preview makes no revision, apply by click, + and drop, favourites, recents, search, thumbnails"({
     context,
   }) {
@@ -1413,9 +2064,15 @@ const scenarios = {
       );
 
     // The Effects tab lists the app's own effects, by category, with thumbnails as they show.
-    await page.getByRole("tab", { name: "Effects" }).click();
-    const tiles = page.locator(".r-library__item");
-    await until(page, () => document.querySelectorAll(".r-library__item").length >= 16);
+    await page
+      .getByRole("tablist", { name: "Library contents" })
+      .getByRole("tab", { name: "Effects" })
+      .click();
+    const tiles = page.locator("[data-library=effect] .r-library__item");
+    await until(
+      page,
+      () => document.querySelectorAll("[data-library=effect] .r-library__item").length >= 16,
+    );
     const count = await tiles.count();
     const headings = await page.locator(".r-library__heading").allTextContents();
     check(headings.length >= 5, `categories: ${headings.join(", ")}`);
@@ -1471,7 +2128,11 @@ const scenarios = {
 
     // A click applies the item to the selected clip: one command, one undo step, recently used.
     await noir.click();
-    await until(page, () => window.renderlyTimeline["options"].store.project.revision > 0);
+    await until(
+      page,
+      (revision) => window.renderlyTimeline["options"].store.project.revision > revision,
+      before.revision,
+    );
     let now = await store();
     check(
       now.effects.length === 1 &&
@@ -1511,11 +2172,14 @@ const scenarios = {
       "the star is pressed",
     );
     const show = page.getByRole("combobox", { name: "Show" });
-    await show.selectOption("favourites");
-    await until(page, () => document.querySelectorAll(".r-library__item").length === 1);
-    await show.selectOption("recent");
+    await choose(page, show, "favourites");
+    await until(
+      page,
+      () => document.querySelectorAll("[data-library=effect] .r-library__item").length === 1,
+    );
+    await choose(page, show, "recent");
     const recent = await page
-      .locator(".r-library__item")
+      .locator("[data-library=effect] .r-library__item")
       .evaluateAll((els) => els.map((e) => e.getAttribute("data-key")));
     check(
       JSON.stringify(recent) ===
@@ -1524,9 +2188,11 @@ const scenarios = {
     );
     const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("renderly:library:v1")));
     check(kept.favourites.includes("builtin.effects/lens-flare@1.0.0"), "favourites are kept");
-    await show.selectOption("all");
+    await choose(page, show, "all");
     await page.getByRole("searchbox", { name: "Search effects" }).fill("vhs");
-    const found = await page.locator(".r-library__item .r-library__name").allTextContents();
+    const found = await page
+      .locator("[data-library=effect] .r-library__item .r-library__name")
+      .allTextContents();
     check(
       found.length === 2 && found.includes("VHS tape") && found.includes("Retro VHS"),
       `search "vhs": ${found.join(", ")}`,
@@ -1614,6 +2280,458 @@ const scenarios = {
     check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
     const thumbs = await page.locator(".r-library__thumb img").count();
     return `${count} items, ${hovers} hovers with 0 revisions, preview mean change ${shown.mean.toFixed(1)}, ${thumbs} thumbnails`;
+  },
+
+  async "library tabs: transitions get their own tab with categories, search, favourites, recents and thumbnails; click and + put one on a cut"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Transitions tab");
+    const tab = '[data-library="transition"]';
+    const ids = await page.evaluate(() => ({
+      bottom: window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+    }));
+    const store = () =>
+      page.evaluate(() => {
+        const s = window.renderlyTimeline["options"].store;
+        return {
+          undo: s.undoLabels,
+          transitions: s.project.sequences[0].tracks
+            .flatMap((t) => t.clips)
+            .flatMap((c) =>
+              c.components
+                .filter((x) => x.type === "transitionOut")
+                .map((x) => ({ clip: c.id, item: x.item })),
+            ),
+        };
+      });
+
+    // The tab sits beside Effects and lists every transition, by category, with thumbnails.
+    const tabs = await page.getByRole("tab").allTextContents();
+    check(tabs.indexOf("Transitions") === tabs.indexOf("Effects") + 1, `tabs: ${tabs.join(", ")}`);
+    await page
+      .getByRole("tablist", { name: "Library contents" })
+      .getByRole("tab", { name: "Transitions" })
+      .click();
+    await until(
+      page,
+      (tab) => document.querySelectorAll(`${tab} .r-library__item`).length >= 13,
+      tab,
+    );
+    const count = await page.locator(`${tab} .r-library__item`).count();
+    const headings = await page.locator(`${tab} .r-library__heading`).allTextContents();
+    check(
+      headings[0] === "Basic" && headings.includes("Cinematic") && headings.includes("Wipes"),
+      `categories: ${headings.join(", ")}`,
+    );
+    await until(
+      page,
+      (tab) =>
+        [...document.querySelectorAll(`${tab} .r-library__thumb img`)].filter(
+          (img) => img.complete && img.naturalWidth > 0,
+        ).length >= 4,
+      tab,
+      { timeout: 30_000 },
+    );
+    // Each thumbnail is the transition half way: crossfade and wipe are different pictures.
+    const tile = (key) => page.locator(`${tab} .r-library__item[data-key="${key}"]`);
+    for (const key of ["builtin.transitions/crossfade@1.0.0", "builtin.transitions/wipe@1.0.0"]) {
+      await tile(key).scrollIntoViewIfNeeded();
+      await until(
+        page,
+        ({ tab, key }) =>
+          document.querySelector(`${tab} [data-key="${key}"] .r-library__thumb img`)?.complete ===
+          true,
+        { tab, key },
+        { timeout: 30_000 },
+      );
+    }
+    const thumbDifference = await page.evaluate((tab) => {
+      const read = (key) => {
+        const img = document.querySelector(`${tab} [data-key="${key}"] .r-library__thumb img`);
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const g = canvas.getContext("2d");
+        g.drawImage(img, 0, 0);
+        return g.getImageData(0, 0, canvas.width, canvas.height).data;
+      };
+      const a = read("builtin.transitions/crossfade@1.0.0");
+      const b = read("builtin.transitions/wipe@1.0.0");
+      let sum = 0;
+      for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+      return { mean: sum / a.length, width: a.length / 4 };
+    }, tab);
+    check(
+      thumbDifference.mean > 3,
+      `crossfade and wipe thumbnails differ (mean ${thumbDifference.mean.toFixed(1)})`,
+    );
+
+    // Click: on the cut after the selected clip, one undo step.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
+      ids.bottom,
+    );
+    const before = await store();
+    await tile("builtin.transitions/crossfade@1.0.0")
+      .getByRole("button", { name: "Apply Crossfade" })
+      .click();
+    await until(page, () =>
+      window.renderlyTimeline.sequence.tracks[0].clips[0].components.some(
+        (c) => c.type === "transitionOut",
+      ),
+    );
+    let now = await store();
+    check(
+      now.transitions.length === 1 &&
+        now.transitions[0].clip === ids.bottom &&
+        now.transitions[0].item === "crossfade",
+      `click puts Crossfade on the cut: ${JSON.stringify(now.transitions)}`,
+    );
+    check(now.undo.length === before.undo.length + 1, `one undo step (${now.undo[0]})`);
+
+    // "+": on the cut nearest the playhead (nothing selected), replacing the crossfade.
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ selection: [], playhead: t }),
+      3 * SECOND,
+    );
+    const wipe = tile("builtin.transitions/wipe@1.0.0");
+    await wipe.scrollIntoViewIfNeeded();
+    await wipe.hover();
+    await wipe.getByRole("button", { name: "Add Wipe at the playhead" }).click();
+    await until(page, () =>
+      window.renderlyTimeline.sequence.tracks[0].clips[0].components.some(
+        (c) => c.type === "transitionOut" && c.item === "wipe",
+      ),
+    );
+    now = await store();
+    check(
+      now.transitions.length === 1,
+      `+ replaces it with Wipe: ${JSON.stringify(now.transitions)}`,
+    );
+
+    // Favourites, recents and search, as on the Effects tab.
+    await wipe.getByRole("button", { name: "Favourite Wipe" }).click();
+    const show = page.locator(tab).getByRole("combobox", { name: "Show" });
+    await choose(page, show, "favourites");
+    await until(
+      page,
+      (tab) => document.querySelectorAll(`${tab} .r-library__item`).length === 1,
+      tab,
+    );
+    await choose(page, show, "recent");
+    const recent = await page
+      .locator(`${tab} .r-library__item`)
+      .evaluateAll((els) => els.map((e) => e.getAttribute("data-key")));
+    check(
+      JSON.stringify(recent) ===
+        JSON.stringify(["builtin.transitions/wipe@1.0.0", "builtin.transitions/crossfade@1.0.0"]),
+      `recently used, newest first: ${recent.join(", ")}`,
+    );
+    await choose(page, show, "all");
+    const search = page.getByRole("searchbox", { name: "Search transitions" });
+    await search.fill("wipe");
+    const found = await page.locator(`${tab} .r-library__item .r-library__name`).allTextContents();
+    check(
+      found.length === 2 && found.includes("Wipe") && found.includes("Soft Wipe"),
+      `search "wipe": ${found.join(", ")}`,
+    );
+    await search.fill("");
+    // The Effects tab is not affected: it still lists effects only.
+    const effects = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-library="effect"] .r-library__item')].every(
+        (e) =>
+          e.getAttribute("data-key").startsWith("builtin.effects/") ||
+          e.getAttribute("data-key").startsWith("example."),
+      ),
+    );
+    check(effects, "the Effects tab lists effects only");
+
+    await page.locator('section[aria-label="Library"]').screenshot({
+      path: "test-results/library-transitions-dark.png",
+    });
+    const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await until(page, (dark) => getComputedStyle(document.body).backgroundColor !== dark, darkBg);
+    await page.locator('section[aria-label="Library"]').screenshot({
+      path: "test-results/library-transitions-light.png",
+    });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    const engineErrors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
+    return `${count} transitions in ${headings.length} categories, thumbnails differ by ${thumbDifference.mean.toFixed(1)}`;
+  },
+
+  async "library tabs: LUTs get their own tab with thumbnails; apply by click, + and drop through commands, import a .cube"({
+    context,
+  }) {
+    const page = await playbackProject(context, "LUTs tab");
+    const tab = '[data-library="lut"]';
+    const TEAL = "filter:example.teal-orange/teal-orange@1.0.0";
+    const ids = await page.evaluate(() => ({
+      bottom: window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+      upper: window.renderlyTimeline.sequence.tracks[1].clips[0].id,
+    }));
+    const lutOn = (id) =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === id)
+            ?.components.find((c) => c.type === "lut") ?? null,
+        id,
+      );
+    const project = () =>
+      page.evaluate(() => ({
+        luts: window.renderlyTimeline["project"].luts,
+        undo: window.renderlyTimeline["options"].store.undoLabels,
+      }));
+    let frames = 0;
+    const frame = (t, exported = false) =>
+      page.evaluate(
+        async ({ t, name, exported }) => {
+          await window.renderlyViewer.settled();
+          window.lutFrames ??= {};
+          window.lutFrames[name] = exported
+            ? await window.renderlyExports.exportPixels(t)
+            : await window.renderlyViewer.preview.readFrame(t);
+          return name;
+        },
+        { t, name: `frame ${frames++}`, exported },
+      );
+    const difference = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const x = window.lutFrames[a];
+          const y = window.lutFrames[b];
+          if (x.length !== y.length) return { mean: Infinity, max: Infinity };
+          let sum = 0;
+          let max = 0;
+          for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            sum += d;
+            max = Math.max(max, d);
+          }
+          return { mean: sum / x.length, max };
+        },
+        { a, b },
+      );
+    const thumbPixels = (key) =>
+      page.evaluate(
+        ({ tab, key }) => {
+          const img = document.querySelector(`${tab} [data-key="${key}"] .r-library__thumb img`);
+          const canvas = document.createElement("canvas");
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          const g = canvas.getContext("2d");
+          g.drawImage(img, 0, 0);
+          window.lutThumbs ??= {};
+          window.lutThumbs[key] = g.getImageData(0, 0, canvas.width, canvas.height).data;
+          return key;
+        },
+        { tab, key },
+      );
+    const thumbReady = (key) =>
+      until(
+        page,
+        ({ tab, key }) => {
+          const img = document.querySelector(`${tab} [data-key="${key}"] .r-library__thumb img`);
+          return img?.complete === true && img.naturalWidth > 0;
+        },
+        { tab, key },
+        { timeout: 30_000 },
+      );
+
+    // The tab sits after Transitions and lists the installed pack filter, with its thumbnail.
+    const tabs = await page.getByRole("tab").allTextContents();
+    check(tabs.indexOf("LUTs") === tabs.indexOf("Transitions") + 1, `tabs: ${tabs.join(", ")}`);
+    await page
+      .getByRole("tablist", { name: "Library contents" })
+      .getByRole("tab", { name: "LUTs" })
+      .click();
+    await until(page, ({ tab, key }) => document.querySelector(`${tab} [data-key="${key}"]`), {
+      tab,
+      key: TEAL,
+    });
+    await thumbReady(TEAL);
+
+    // Import an inverting .cube from the tab: the project gets it, listed with its thumbnail.
+    const cube = ['TITLE "Invert"', "LUT_3D_SIZE 2"];
+    for (let b = 0; b < 2; b++)
+      for (let g = 0; g < 2; g++)
+        for (let r = 0; r < 2; r++) cube.push(`${1 - r} ${1 - g} ${1 - b}`);
+    const chooser = page.waitForEvent("filechooser");
+    await page.locator(tab).getByRole("button", { name: "Import a LUT" }).click();
+    await (
+      await chooser
+    ).setFiles({
+      name: "invert.cube",
+      mimeType: "text/plain",
+      buffer: Buffer.from(cube.join("\n")),
+    });
+    await until(page, () => window.renderlyTimeline["project"].luts.length === 1);
+    const invert = (await project()).luts[0];
+    const INVERT = `lut:${invert.id}`;
+    check(
+      invert.name === "Invert",
+      `the imported LUT is in the project: ${JSON.stringify(invert)}`,
+    );
+    const heading = await page.locator(`${tab} .r-library__heading`).first().textContent();
+    check(heading === "In this project", `project LUTs come first, under "${heading}"`);
+    await thumbReady(INVERT);
+    // The thumbnails are the LUTs over the sample picture: an inverted one is far from teal and
+    // orange, and its pixels are the inverse of the plain picture's.
+    await thumbPixels(TEAL);
+    await thumbPixels(INVERT);
+    const thumbs = await page.evaluate(
+      ({ a, b }) => {
+        const x = window.lutThumbs[a];
+        const y = window.lutThumbs[b];
+        let sum = 0;
+        for (let i = 0; i < x.length; i++) if (i % 4 !== 3) sum += Math.abs(x[i] - y[i]);
+        return sum / ((x.length / 4) * 3);
+      },
+      { a: TEAL, b: INVERT },
+    );
+    check(thumbs > 40, `teal-orange and invert thumbnails differ (mean ${thumbs.toFixed(1)})`);
+
+    // Click: the filter goes on the selected clip at its own intensity, written into the project
+    // first; one undo step for both.
+    const T = 0.5 * SECOND;
+    await page.evaluate(
+      ({ id, t }) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: t }),
+      { id: ids.bottom, t: T },
+    );
+    const plain = await frame(T);
+    const undoBefore = (await project()).undo.length;
+    await page
+      .locator(`${tab} [data-key="${TEAL}"]`)
+      .getByRole("button", { name: "Apply Teal and Orange" })
+      .click();
+    await until(page, () => window.renderlyTimeline["project"].luts.length === 2);
+    const afterTeal = await project();
+    const teal = afterTeal.luts.find((l) => l.name === "Teal and Orange");
+    const onBottom = await lutOn(ids.bottom);
+    check(
+      teal && onBottom?.lut === teal.id && onBottom.intensity === 0.8,
+      `click applies Teal and Orange at 0.8: ${JSON.stringify(onBottom)}`,
+    );
+    check(
+      afterTeal.undo.length === undoBefore + 1,
+      `writing and applying it is one undo step (${afterTeal.undo[0]})`,
+    );
+    const graded = await frame(T);
+    const change = await difference(plain, graded);
+    check(
+      change.mean > 0.3 && change.max >= 8,
+      `the clip is graded (mean ${change.mean.toFixed(2)}, max ${change.max})`,
+    );
+    const exported = await difference(graded, await frame(T, true));
+    check(exported.max === 0, `export renders the same frame (max ${exported.max})`);
+
+    // "+": the imported LUT on the top clip under the playhead (nothing selected).
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ selection: [], playhead: t }),
+      2.5 * SECOND,
+    );
+    const invertTile = page.locator(`${tab} [data-key="${INVERT}"]`);
+    await invertTile.hover();
+    await invertTile.getByRole("button", { name: "Add Invert at the playhead" }).click();
+    await until(
+      page,
+      ({ id, lut }) =>
+        window.renderlyTimeline.sequence.tracks[1].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "lut" && c.lut === lut),
+      { id: ids.upper, lut: invert.id },
+    );
+    check(true, "+ applies Invert to the top clip under the playhead");
+
+    // A drop on a clip: Invert replaces Teal and Orange on the bottom clip.
+    const target = await box(page, ids.bottom);
+    await page.evaluate(
+      ({ tab, key, x, y }) => {
+        const item = document.querySelector(`${tab} [data-key="${key}"] .r-library__apply`);
+        const canvas = document.querySelector(".timeline__canvas");
+        const dataTransfer = new DataTransfer();
+        const at = { clientX: x, clientY: y };
+        const fire = (target, type, extra = {}) =>
+          target.dispatchEvent(
+            new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, ...extra }),
+          );
+        fire(item, "dragstart");
+        fire(canvas, "dragenter", at);
+        fire(canvas, "dragover", at);
+        fire(canvas, "drop", at);
+        fire(item, "dragend");
+      },
+      { tab, key: INVERT, x: target.x + target.width * 0.3, y: target.y + target.height / 2 },
+    );
+    await until(
+      page,
+      ({ id, lut }) =>
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "lut" && c.lut === lut),
+      { id: ids.bottom, lut: invert.id },
+    );
+    check(true, "dropping Invert on a clip applies it there");
+
+    // Teal and Orange again, on the top clip: the project's copy is reused, not added twice.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id] }),
+      ids.upper,
+    );
+    await page
+      .locator(`${tab} [data-key="${TEAL}"]`)
+      .getByRole("button", { name: "Apply Teal and Orange" })
+      .click();
+    await until(
+      page,
+      ({ id, lut }) =>
+        window.renderlyTimeline.sequence.tracks[1].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "lut" && c.lut === lut),
+      { id: ids.upper, lut: teal.id },
+    );
+    check((await project()).luts.length === 2, "a filter already in the project is reused");
+    const names = await page.locator(`${tab} .r-library__item .r-library__name`).allTextContents();
+    check(
+      names.filter((n) => n === "Teal and Orange").length === 1,
+      `the project's copy of a filter shows as the filter only: ${names.join(", ")}`,
+    );
+
+    // Search and recents.
+    await page.getByRole("searchbox", { name: "Search LUTs" }).fill("teal");
+    const found = await page.locator(`${tab} .r-library__item .r-library__name`).allTextContents();
+    check(
+      found.length === 1 && found[0] === "Teal and Orange",
+      `search "teal": ${found.join(", ")}`,
+    );
+    await page.getByRole("searchbox", { name: "Search LUTs" }).fill("");
+    const show = page.locator(tab).getByRole("combobox", { name: "Show" });
+    await choose(page, show, "recent");
+    const recent = await page
+      .locator(`${tab} .r-library__item`)
+      .evaluateAll((els) => els.map((e) => e.getAttribute("data-key")));
+    check(
+      JSON.stringify(recent) === JSON.stringify([TEAL, INVERT]),
+      `recently used, newest first: ${recent.join(", ")}`,
+    );
+    await choose(page, show, "all");
+
+    await page.locator('section[aria-label="Library"]').screenshot({
+      path: "test-results/library-luts-dark.png",
+    });
+    const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await until(page, (dark) => getComputedStyle(document.body).backgroundColor !== dark, darkBg);
+    await page.locator('section[aria-label="Library"]').screenshot({
+      path: "test-results/library-luts-light.png",
+    });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    const engineErrors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
+    return `grade mean ${change.mean.toFixed(1)}, export max ${exported.max}, thumbnails differ by ${thumbs.toFixed(1)}`;
   },
 
   async "effect controls: every parameter type, edited through its control, lands as a command and changes the picture"({
@@ -1718,13 +2836,16 @@ const scenarios = {
         }),
       bottom,
     );
+    await inspectorTab(page, "Effects");
     await until(
       page,
       (key) =>
-        [...document.querySelectorAll("#inspector-effect-add option")].some((o) => o.value === key),
+        [...document.querySelectorAll('[id="inspector-effect-add-list"] [role="option"]')].some(
+          (o) => o.dataset.value === key,
+        ),
       KEY,
     );
-    await page.selectOption("#inspector-effect-add", KEY);
+    await choose(page, "#inspector-effect-add", KEY);
     await until(
       page,
       (id) => {
@@ -1786,7 +2907,7 @@ const scenarios = {
     await expect("point", "center", (v) => Array.isArray(v) && Math.abs(v[0] - 0.2) < 1e-9);
     await block.getByRole("group", { name: "Invert" }).getByRole("button", { name: "On" }).click();
     await expect("toggle", "invert", (v) => v === true);
-    await page.selectOption(`#inspector-effect-${effectId}-mode`, "swap");
+    await choose(page, `#inspector-effect-${effectId}-mode`, "swap");
     await expect("select", "mode", (v) => v === "swap");
     await page.locator(`#inspector-effect-${effectId}-color`).fill("#00ff40");
     await expect("color", "color", (v) => v === "#00ff40");
@@ -1808,7 +2929,7 @@ const scenarios = {
     );
     await page.locator(`#inspector-effect-${effectId}-gradient-stop-colour`).fill("#ffffff");
     await expect("gradient", "gradient", (v) => Array.isArray(v) && v[0].color === "#ffffff");
-    await page.selectOption(`#inspector-effect-${effectId}-image`, "b.png");
+    await choose(page, `#inspector-effect-${effectId}-image`, "b.png");
     await expect("image", "image", (v) => v === "b.png");
     // Colours are keyframable: two keys, and the picture moves between them.
     const keyButton = block.locator('button[aria-label="Add a Tint keyframe"]');
@@ -2072,7 +3193,7 @@ const scenarios = {
     check(near(await pixel(T, ...ON), upperColour, 6), "matte off: the picture again");
 
     // A mask from the inspector: an ellipse keeps the clip's middle and cuts its corners.
-    await page.selectOption("#inspector-mask-shape", "ellipse");
+    await choose(page, "#inspector-mask-shape", "ellipse");
     check((await component("mask"))?.shape === "ellipse", "the mask is stored");
     const cut = await pixel(T, ...ON);
     check(near(cut, below, 12), `outside the ellipse, the bottom clip shows: ${cut}`);
@@ -2115,6 +3236,80 @@ const scenarios = {
       "Escape puts the mask back",
     );
     check((await undoCount()) === count, "a cancelled drag leaves no undo step");
+
+    // A circle on this 16:9 clip (turned 20°): its matte is a round disc in frame pixels, and
+    // stays round when the handles resize it. The mask's own turn changes nothing.
+    await choose(page, "#inspector-mask-shape", "circle");
+    check((await component("mask"))?.shape === "circle", "the circle is stored");
+    await dispatch({
+      type: "component.setMany",
+      payload: { clips: [upper], component: "mask", field: "position", value: [0, 0] },
+    });
+    await dispatch({
+      type: "component.setMany",
+      payload: { clips: [upper], component: "mask", field: "size", value: [0.5, 0.5] },
+    });
+    await page.click('button[aria-label^="Show the selected clip\'s matte"]');
+    /** The white disc of the matte view at T: its extent across and down, and its area. */
+    const disc = () =>
+      page.evaluate(async (t) => {
+        const viewer = window.renderlyViewer;
+        await viewer.settled();
+        const seq = window.renderlyTimeline.sequence;
+        const data = await viewer.preview.readFrame(t);
+        const height = Math.round(Math.sqrt(((data.length / 4) * seq.height) / seq.width));
+        const width = data.length / 4 / height;
+        let [x0, x1, y0, y1, area] = [width, -1, height, -1, 0];
+        for (let y = 0; y < height; y++)
+          for (let x = 0; x < width; x++) {
+            const v = data[(y * width + x) * 4] / 255;
+            if (v <= 0.02) continue;
+            area += v;
+            if (v < 0.5) continue;
+            x0 = Math.min(x0, x);
+            x1 = Math.max(x1, x);
+            y0 = Math.min(y0, y);
+            y1 = Math.max(y1, y);
+          }
+        return { across: x1 - x0 + 1, down: y1 - y0 + 1, area, height };
+      }, T);
+    const round = (d) => {
+      const r = (d.across + d.down) / 4;
+      return Math.abs(d.across - d.down) <= 2 && Math.abs(d.area - Math.PI * r * r) < 0.04 * d.area;
+    };
+    const small = await disc();
+    // Its diameter is half the clip's shorter side, and the clip is half the frame's height.
+    check(
+      Math.abs(small.across - 0.25 * small.height) <= 3,
+      `the circle's diameter is a share of the shorter side: ${JSON.stringify(small)}`,
+    );
+    check(round(small), `the circle is round on a 16:9 clip: ${JSON.stringify(small)}`);
+    await page.click('button[aria-label^="Show the selected clip\'s matte"]');
+    count = await undoCount();
+    await dragHandle("mask-width", 30, 4);
+    let resized = await component("mask");
+    check(
+      resized.size[0] > 0.5 && resized.size[0] === resized.size[1],
+      `the right handle sets the diameter: ${resized.size}`,
+    );
+    check((await undoCount()) === count + 1, "a circle resize is one undo step");
+    await dragHandle("mask-height", 6, 20);
+    resized = await component("mask");
+    check(
+      resized.size[0] === resized.size[1],
+      `the bottom handle sets the diameter too: ${resized.size}`,
+    );
+    await page.click('button[aria-label^="Show the selected clip\'s matte"]');
+    const large = await disc();
+    check(large.across > small.across + 10, `the circle grew: ${JSON.stringify(large)}`);
+    check(round(large), `resized by its handles, it stays round: ${JSON.stringify(large)}`);
+    check(
+      (await store(() => window.renderlyOverlay.maskHandleAt("mask-rotate"))) === null,
+      "a circle has no turning handle",
+    );
+    await page.click('button[aria-label^="Show the selected clip\'s matte"]');
+    await page.locator('section[aria-label="Mask"]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/mask-circle-dark.png" });
 
     await page.screenshot({ path: "test-results/mask-chroma-dark.png" });
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
@@ -2327,7 +3522,7 @@ const scenarios = {
     const top = before.tracks[1][0];
     await view({ selection: [top.id], playhead: 2.5 * SECOND });
     await page.waitForSelector("#inspector-blend");
-    await page.selectOption("#inspector-blend", "screen");
+    await choose(page, "#inspector-blend", "screen");
     const left = page.locator('section[aria-label="Crop"] input[aria-label="Left value"]');
     await left.fill("20");
     await left.press("Enter");
@@ -2358,7 +3553,7 @@ const scenarios = {
     const wide = await picture(SECOND);
     check(wide.top === 0 && wide.bottom === 0, `16:9 fills the frame: ${JSON.stringify(wide)}`);
     await page.waitForSelector("#canvas-ratio");
-    await page.selectOption("#canvas-ratio", { label: "9:16 portrait" });
+    await choose(page, "#canvas-ratio", { label: "9:16 portrait" });
     await until(
       page,
       () => window.renderlyTimeline.sequence.width < window.renderlyTimeline.sequence.height,
@@ -2681,6 +3876,240 @@ const scenarios = {
       "one undo put both back",
     );
     return "slider, label and three handle drags one step each; Escape cancels; two clips in one step";
+  },
+
+  async "inspector tabs and selects: tabs by mouse and keys, only the selection's, remembered; a select by keyboard alone"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Tabs");
+    const view = (change) =>
+      page.evaluate((c) => window.renderlyTimeline["options"].view.set(c), change);
+    const bottom = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+    );
+    const state = () =>
+      page.evaluate(() => {
+        const list = document.querySelector('[role="tablist"][aria-label="Inspector sections"]');
+        const tabs = [...(list?.querySelectorAll('[role="tab"]') ?? [])];
+        const selected = tabs.find((t) => t.getAttribute("aria-selected") === "true");
+        const panel = document.querySelector('.inspector [role="tabpanel"]');
+        return {
+          tabs: tabs.map((t) => t.textContent),
+          selected: selected?.textContent ?? null,
+          focused: document.activeElement === selected,
+          // Only the current tab is in the Tab order, and it names the panel it shows.
+          tabbable: tabs.filter((t) => t.tabIndex === 0).length,
+          labelled: panel?.getAttribute("aria-labelledby") === selected?.id,
+          sections: [...(panel?.querySelectorAll("section.r-property-section") ?? [])].map((s) =>
+            s.getAttribute("aria-label"),
+          ),
+        };
+      });
+    await view({ selection: [bottom], playhead: SECOND });
+    await inspectorTab(page, "Video");
+    let s = await state();
+    check(
+      ["Video", "Colour", "Effects", "Transition", "Speed"].every((n) => s.tabs.includes(n)),
+      `a picture clip's tabs: ${s.tabs}`,
+    );
+    check(
+      s.sections.includes("Transform") &&
+        s.sections.includes("Mask") &&
+        !s.sections.includes("Adjust"),
+      `Video holds the picture's sections: ${s.sections}`,
+    );
+    check(
+      s.tabbable === 1 && s.labelled,
+      `one tab in the Tab order, naming its panel: ${JSON.stringify(s)}`,
+    );
+
+    // By mouse: Colour shows the grade, and nothing of Video stays in the page to be focused.
+    await page
+      .getByRole("tablist", { name: "Inspector sections" })
+      .getByRole("tab", { name: "Colour" })
+      .click();
+    s = await state();
+    check(s.selected === "Colour" && s.sections.includes("Adjust"), `Colour: ${s.sections}`);
+    check(
+      (await page.locator('section[aria-label="Transform"]').count()) === 0,
+      "the Video sections are gone, not hidden",
+    );
+
+    // By keyboard: Right and Left move and show; Home and End go to the ends; the playhead
+    // does not move (the arrow keys are the tabs', not the timeline's).
+    const playhead = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].view.get().playhead);
+    const at = await playhead();
+    await page.keyboard.press("ArrowRight");
+    s = await state();
+    check(s.selected === "Effects" && s.focused, `Right: ${JSON.stringify(s)}`);
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    s = await state();
+    check(s.selected === "Video" && s.focused, `Left twice: ${JSON.stringify(s)}`);
+    await page.keyboard.press("End");
+    s = await state();
+    check(s.selected === s.tabs[s.tabs.length - 1] && s.focused, `End: ${JSON.stringify(s)}`);
+    await page.keyboard.press("Home");
+    s = await state();
+    check(s.selected === "Video", `Home: ${JSON.stringify(s)}`);
+    check((await playhead()) === at, "the tab keys did not move the playhead");
+    // Tab from the tab list goes into the panel.
+    await page.keyboard.press("Tab");
+    check(
+      await page.evaluate(() => !!document.activeElement?.closest('.inspector [role="tabpanel"]')),
+      "Tab moves from the tabs into the shown panel",
+    );
+
+    // Remembered: Speed stays chosen across selections and a reload.
+    await inspectorTab(page, "Speed");
+    await view({ selection: [] });
+    await view({ selection: [bottom] });
+    check((await state()).selected === "Speed", "the chosen tab is kept for the next selection");
+    await page.reload();
+    await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
+    await until(page, () => window.renderlyTimeline?.sequence.tracks[0]?.clips.length > 0);
+    await view({ selection: [bottom] });
+    await until(page, () => document.querySelector('[aria-label="Inspector sections"]') !== null);
+    check((await state()).selected === "Speed", "the chosen tab is kept after a reload");
+
+    // Only the selection's tabs: an adjustment layer has Video, Colour and Effects; Speed is not
+    // there, so the first tab shows (and Speed comes back with the clip).
+    await view({ selection: [], playhead: SECOND });
+    await page.click('button[aria-label^="Add an adjustment layer"]');
+    const layer = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks.find((t) => t.kind === "effect")?.clips[0]?.id,
+    );
+    await view({ selection: [layer] });
+    await until(
+      page,
+      () => document.querySelector('section[aria-label="Adjustment layer"]') !== null,
+    );
+    s = await state();
+    check(
+      JSON.stringify(s.tabs) === JSON.stringify(["Video", "Colour", "Effects"]) &&
+        s.selected === "Video",
+      `an adjustment layer's tabs: ${JSON.stringify(s)}`,
+    );
+    await view({ selection: [bottom] });
+    check((await state()).selected === "Speed", "back on the clip, Speed again");
+
+    // A select by keyboard alone: the blend mode. Down opens it on the current option, Down
+    // moves, a letter jumps, Enter chooses; Escape closes without a change; Space chooses.
+    await inspectorTab(page, "Video");
+    const blend = () =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks[0].clips
+            .find((c) => c.id === id)
+            ?.components.find((c) => c.type === "blend")?.mode ?? "normal",
+        bottom,
+      );
+    const select = page.locator("#inspector-blend");
+    const listState = () =>
+      select.evaluate((el) => ({
+        expanded: el.getAttribute("aria-expanded"),
+        active:
+          document.getElementById(el.getAttribute("aria-activedescendant") ?? "")?.textContent ??
+          null,
+        focused: document.activeElement === el,
+        open: document.getElementById(el.getAttribute("aria-controls"))?.matches(":popover-open"),
+      }));
+    const clipCount = () =>
+      page.evaluate(() => window.renderlyTimeline.sequence.tracks.flatMap((t) => t.clips).length);
+    const clips = await clipCount();
+    const steps = await page.evaluate(
+      () => window.renderlyTimeline["options"].store.undoLabels.length,
+    );
+    await select.focus();
+    await page.keyboard.press("ArrowDown");
+    let l = await listState();
+    check(
+      l.expanded === "true" && l.open && l.active === "Normal" && l.focused,
+      `opened: ${JSON.stringify(l)}`,
+    );
+    await page.keyboard.press("ArrowDown");
+    check((await listState()).active === "Multiply", "Down moves to Multiply");
+    // "s" jumps to Screen (S would split a clip if the shortcut reached the timeline).
+    await page.keyboard.press("s");
+    check(
+      (await listState()).active === "Screen",
+      `s jumps to Screen: ${JSON.stringify(await listState())}`,
+    );
+    await page.keyboard.press("Enter");
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "blend" && c.mode === "screen"),
+      bottom,
+    );
+    l = await listState();
+    check(
+      l.expanded === "false" && !l.open && l.focused,
+      `Enter chose and closed: ${JSON.stringify(l)}`,
+    );
+    check((await select.textContent()).includes("Screen"), "the field shows Screen");
+    await page.keyboard.press("Enter");
+    check((await listState()).active === "Screen", "it opens on the chosen option");
+    await page.keyboard.press("End");
+    check((await listState()).active === "Luminosity", "End goes to the last option");
+    await page.keyboard.press("Escape");
+    l = await listState();
+    check(
+      l.expanded === "false" && l.focused && (await blend()) === "screen",
+      `Escape keeps Screen: ${JSON.stringify(l)}`,
+    );
+    await page.keyboard.press(" ");
+    await page.keyboard.press("Home");
+    check((await listState()).active === "Normal", "Home goes to the first option");
+    await page.keyboard.press("o");
+    check((await listState()).active === "Overlay", "o jumps to Overlay");
+    // Right after a letter, Space is part of the search; after a move it chooses.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press(" ");
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "blend" && c.mode === "overlay"),
+      bottom,
+    );
+    check((await clipCount()) === clips, "no key reached the timeline (no split)");
+    check((await playhead()) === SECOND, "no key moved the playhead");
+    check(
+      (await page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length)) ===
+        steps + 2,
+      "two choices, two undo steps",
+    );
+    // Tab leaves the field with the list closed.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Tab");
+    l = await listState();
+    check(!l.focused && !l.open, `Tab closes and moves on: ${JSON.stringify(l)}`);
+
+    // Both themes, with a list open (the panel's picture first: taking it scrolls the panel).
+    const opened = () =>
+      until(page, () =>
+        document.querySelector('[id="inspector-blend-list"]')?.matches(":popover-open"),
+      );
+    await page.locator(".inspector").screenshot({ path: "test-results/inspector-tabs-dark.png" });
+    await select.click();
+    await opened();
+    await page.screenshot({ path: "test-results/select-open-dark.png", animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page.locator(".inspector").screenshot({ path: "test-results/inspector-tabs-light.png" });
+    await select.click();
+    await opened();
+    await page.screenshot({ path: "test-results/select-open-light.png", animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    return `tabs ${s.tabs.join(", ")}; blend chosen by keyboard: Screen, then Overlay`;
   },
 
   async "M1 exit by keyboard alone: create, import, cut, play, close and reopen"({ context }) {
@@ -3089,7 +4518,7 @@ const scenarios = {
     // --- a preset keymap replaces the changes; Reset all goes back to the defaults ---
     await page.evaluate(() => window.renderlyActions.run("help.keymap"));
     await until(page, () => document.querySelector("dialog[open] .keymap") !== null);
-    await page.locator("dialog[open] select").selectOption("left-hand");
+    await choose(page, page.locator("dialog[open] #keymap-preset"), "left-hand");
     await page.locator("dialog[open]").getByRole("button", { name: "Save", exact: true }).click();
     await noDialog(page);
     const keys = (id) => page.evaluate((id) => window.renderlyActions.keysOf(id), id);
@@ -4236,6 +5665,59 @@ const scenarios = {
     log(
       `  ${close.visible} clips with filmstrips (${close.thumbs} tiles cached, ${close.pending} pending): median ${f(close.median)} ms, p95 ${f(close.p95)} ms, max ${f(close.max)} ms (slowest ${close.slowest})`,
     );
+    // Every clip with an effect and two keys (its mark and diamonds), zoomed so that a hundred or so
+    // clips are wide enough for both; the same view without them first, to compare.
+    const unmarked = better(await measure(SECOND / 80), await measure(SECOND / 80));
+    await page.evaluate(async () => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const all = t.sequence.tracks.flatMap((track) => track.clips);
+      const ok = (r) => {
+        if (!r.ok) throw new Error(JSON.stringify(r.error));
+      };
+      store.transaction("Marks", () => {
+        ok(
+          store.dispatch({
+            type: "effect.add",
+            payload: {
+              clips: all.map((c) => c.id),
+              id: "e000000000000001",
+              pack: "builtin.effects",
+              item: "vignette",
+              version: "1.0.0",
+              params: { amount: 0.45 },
+            },
+          }),
+        );
+        for (const c of all)
+          for (const [component, field, at] of [
+            ["mask", "feather", 0.25],
+            ["effect", "amount", 0.75],
+          ])
+            ok(
+              store.dispatch({
+                type: "keyframe.add",
+                payload: {
+                  clips: [c.id],
+                  component,
+                  fields: [field],
+                  time: c.start + Math.round((c.duration * at) / 23_520_000) * 23_520_000,
+                  ...(component === "effect" ? { effect: "e000000000000001" } : {}),
+                },
+              }),
+            );
+        return true;
+      });
+    });
+    const marked = better(await measure(SECOND / 80), await measure(SECOND / 80));
+    const drawnMarks = await page.evaluate(() => window.renderlyTimeline["effectMarks"].size);
+    log(
+      `  ${unmarked.visible} clips without marks: median ${f(unmarked.median)} ms, p95 ${f(unmarked.p95)} ms, max ${f(unmarked.max)} ms`,
+    );
+    log(
+      `  ${marked.visible} clips with effect marks and keys (${drawnMarks} marks drawn): median ${f(marked.median)} ms, p95 ${f(marked.p95)} ms, max ${f(marked.max)} ms (slowest ${marked.slowest})`,
+    );
+    check(drawnMarks > 50, `effect marks drawn on ${drawnMarks} clips`);
     check(all.visible === 500, `all 500 clips on screen: ${all.visible}`);
     // The gate is the 95th percentile: single frames can be slow when the browser does other work.
     // The slow-machine pass loads the editor on purpose (to open races), so its drawing times
@@ -4245,6 +5727,7 @@ const scenarios = {
     } else {
       check(all.p95 < 2, `500 clips: p95 ${f(all.p95)} ms < 2 ms`);
       check(close.p95 < 2, `filmstrips: p95 ${f(close.p95)} ms < 2 ms`);
+      check(marked.p95 < 2, `effect marks and keys: p95 ${f(marked.p95)} ms < 2 ms`);
     }
     return `500 clips p95 ${f(all.p95)} ms (median ${f(all.median)}, max ${f(all.max)})`;
   },
@@ -4453,7 +5936,8 @@ const scenarios = {
     const problems = await page.evaluate((files) => window.renderlyEffects.add(files), V1);
     check(problems.length === 0, `the test pack is valid: ${problems}`);
     await selectClip(page);
-    await page.selectOption("#inspector-effect-add", ITEM);
+    await inspectorTab(page, "Effects");
+    await choose(page, "#inspector-effect-add", ITEM);
     await versionIs(page, "1.0.0");
     const effect = await effectOf(page);
     const clip = await clipId(page);
@@ -4514,6 +5998,7 @@ const scenarios = {
       check((await digest(page)) === original, "installing 1.1.0 leaves the pinned clip as it was");
       check((await effectOf(page)).version === "1.0.0", "the clip stays on 1.0.0");
       await selectClip(page);
+      await inspectorTab(page, "Effects");
       await until(page, () => document.querySelector(".inspector__effect-update") !== null);
       await shots(page, "pack-update");
       const steps = await undoSteps(page);
@@ -4559,6 +6044,7 @@ const scenarios = {
       );
       check((await effectOf(page)).params.intensity === 0.7, "its stored value is kept");
       await selectClip(page);
+      await inspectorTab(page, "Effects");
       await until(page, () =>
         [...document.querySelectorAll(".inspector__effect .r-badge--warning")].some((b) =>
           /Missing/.test(b.textContent ?? ""),
@@ -4588,6 +6074,235 @@ const scenarios = {
       await third.close();
     }
     return `${detail}; missing passed through and restored; ${blocked.length} outside requests blocked`;
+  },
+
+  async "packs on demand: only the index at start, a pack once then from the cache, previews on hover, a tampered copy refused, offline after use"({
+    context,
+  }) {
+    // Every request for the catalogue (packs/index.json, archives, stills, previews), in order.
+    const asked = [];
+    context.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith("/packs/")) asked.push(path.slice("/packs/".length));
+    });
+    const EFFECTS = "builtin.effects@1.0.0.zip";
+    const TRANSITIONS = "builtin.transitions@1.0.0.zip";
+    const NOIR = "builtin.effects/noir@1.0.0";
+    const VIGNETTE = "builtin.effects/vignette@1.0.0";
+    const FADE = "builtin.transitions/crossfade@1.0.0";
+    const NOIR_PREVIEW = "previews/builtin.effects@1.0.0/noir.webm";
+    const count = (name) => asked.filter((p) => p === name).length;
+    const zips = () => asked.filter((p) => p.endsWith(".zip"));
+    const T = 0.5 * SECOND;
+    const digest = (page) =>
+      page.evaluate(async (t) => {
+        await window.renderlyViewer.settled();
+        const data = await window.renderlyViewer.preview.readFrame(t);
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+        return `${data.length}:${[...hash].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+      }, T);
+    /** The pack cache's copies, as `id/version` folders. */
+    const cached = (page) =>
+      page.evaluate(async () => {
+        const out = [];
+        const root = await (
+          await navigator.storage.getDirectory()
+        )
+          .getDirectoryHandle("pack-cache")
+          .catch(() => null);
+        if (!root) return out;
+        for await (const id of root.values())
+          for await (const version of id.values()) out.push(`${id.name}/${version.name}`);
+        return out.sort();
+      });
+
+    // 1. The editor opens with a project: the index, and no pack or preview.
+    const page = await playbackProject(context, "On demand");
+    await until(page, () => (window.renderlyEffects?.entries().length ?? 0) >= 15);
+    check(
+      count("index.json") >= 1 && asked.every((p) => p === "index.json"),
+      `at start only the index is fetched: ${asked.join(", ")}`,
+    );
+    const plain = await digest(page);
+    // The library lists every effect with its still; still no pack and no animated preview.
+    await page
+      .getByRole("tablist", { name: "Library contents" })
+      .getByRole("tab", { name: "Effects" })
+      .click();
+    await until(page, () => document.querySelectorAll(".r-library__thumb img").length >= 4);
+    await until(page, () =>
+      [...document.querySelectorAll(".r-library__thumb img")].some((i) => i.naturalWidth > 0),
+    );
+    const stills = asked.filter((p) => p.endsWith(".webp")).length;
+    check(
+      zips().length === 0 && !asked.some((p) => p.endsWith(".webm")),
+      `opening the library fetches stills only: ${asked.join(", ")}`,
+    );
+
+    // 2. Applying an effect fetches its pack, once; a second effect of the same pack fetches
+    // nothing; the clip draws it.
+    const bottom = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+    );
+    await page.evaluate(
+      ({ id, t }) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: t }),
+      { id: bottom, t: T },
+    );
+    await inspectorTab(page, "Effects");
+    await choose(page, "#inspector-effect-add", NOIR);
+    const noir = await digest(page);
+    check(noir !== plain, "Noir from the inspector changes the picture");
+    check(count(EFFECTS) === 1, `its pack was fetched once: ${zips().join(", ")}`);
+    await choose(page, "#inspector-effect-add", VIGNETTE);
+    const both = await digest(page);
+    check(both !== noir, "Vignette on top changes it again");
+    check(zips().length === 1, `the second effect fetched nothing: ${zips().join(", ")}`);
+    check(
+      (await cached(page)).includes("builtin.effects/1.0.0"),
+      `the pack is kept in the pack cache: ${(await cached(page)).join(", ")}`,
+    );
+
+    // 3. Hovering a tile fetches its animated preview, once, and plays it over the still.
+    const tile = page.locator(`.r-library__item[data-key="${NOIR}"]`);
+    for (let i = 0; i < 2; i++) {
+      await tile.scrollIntoViewIfNeeded();
+      await tile.hover();
+      await until(
+        page,
+        (key) =>
+          (document.querySelector(`.r-library__item[data-key="${key}"] video`)?.readyState ?? 0) >=
+          2,
+        NOIR,
+      );
+      // Checked by eye: the preview plays over the still, in both themes.
+      const theme = i === 0 ? "dark" : "light";
+      await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+      await page.screenshot({ path: `test-results/library-preview-${theme}.png` });
+      await page.mouse.move(5, 5);
+      await until(
+        page,
+        (key) => document.querySelector(`.r-library__item[data-key="${key}"] video`) === null,
+        NOIR,
+      );
+    }
+    check(count(NOIR_PREVIEW) === 1, `hovered twice, the preview was fetched once`);
+    check(zips().length === 1, `hovering an item of a pack already here fetches no pack`);
+    check(
+      asked.filter((p) => p.endsWith(".webm")).length === 1,
+      `no other preview was fetched: ${asked.filter((p) => p.endsWith(".webm")).join(", ")}`,
+    );
+
+    // 4. A copy from the server that does not hash to the index is refused: the transition
+    // stays out (the cut draws without it), nothing is kept, and the reason says why.
+    const effectsArchive = await (await fetch(`${BASE}/packs/${EFFECTS}`)).arrayBuffer();
+    await context.route(`**/packs/${TRANSITIONS}`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/zip",
+        body: Buffer.from(effectsArchive),
+      }),
+    );
+    await page.evaluate((id) => {
+      document.activeElement?.blur(); // keys typed in the inspector's menu are the menu's
+      window.renderlyTimeline["options"].view.set({ selection: [id] });
+    }, bottom);
+    await page.keyboard.press("Shift+T");
+    await until(page, () =>
+      window.renderlyTimeline.sequence.tracks[0].clips[0].components.some(
+        (c) => c.type === "transitionOut",
+      ),
+    );
+    await page.evaluate(() => window.renderlyViewer.settled());
+    check(count(TRANSITIONS) >= 1, "the transition's pack was asked for");
+    check(
+      (await page.evaluate((key) => window.renderlyTransitions.get(key), FADE)) === undefined,
+      "the tampered copy was not used",
+    );
+    const reason = await page.evaluate(async () => {
+      const result = await window.renderlyCatalogue.load("builtin.transitions", "1.0.0");
+      return result.ok ? "loaded" : result.reasons.join("; ");
+    });
+    check(/does not match its content hash/.test(reason), `refused: ${reason}`);
+    check(
+      !(await cached(page)).some((c) => c.startsWith("builtin.transitions")),
+      "nothing was kept from the tampered copy",
+    );
+    // The real copy is used once the server sends it.
+    await context.unroute(`**/packs/${TRANSITIONS}`);
+    await page.evaluate((key) => window.renderlyTransitions.load(key), FADE);
+    await until(page, (key) => window.renderlyTransitions.get(key) !== undefined, FADE);
+    check((await cached(page)).includes("builtin.transitions/1.0.0"), "the real copy is kept");
+
+    // 5. A copy in the pack cache changed after it was kept is refused on the next load and
+    // fetched again; the picture is the same.
+    const changed = await page.evaluate(async () => {
+      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("pack-cache");
+      const version = await (
+        await root.getDirectoryHandle("builtin.effects")
+      ).getDirectoryHandle("1.0.0");
+      for await (const copy of version.values()) {
+        const dir = await (await copy.getDirectoryHandle("effects")).getDirectoryHandle("grades");
+        const file = await dir.getFileHandle("noir.frag");
+        const text = await (await file.getFile()).text();
+        const writable = await file.createWritable();
+        await writable.write(text.replace("void main", "// changed\nvoid main"));
+        await writable.close();
+        return `${copy.name}/effects/grades/noir.frag`;
+      }
+      return null;
+    });
+    check(changed !== null, "a file of the cached copy was changed");
+    const before = zips().length;
+    await page.reload();
+    await until(page, () => window.renderlyViewer?.updates > 0, null, { timeout: 20_000 });
+    check((await digest(page)) === both, "after a reload the clip draws the same");
+    check(
+      zips().length === before + 1 && zips().at(-1) === EFFECTS,
+      `the changed copy was refused and the pack fetched again: ${zips().slice(before).join(", ")}`,
+    );
+
+    // 6. The next reload takes everything from the cache: no pack is fetched.
+    const kept = zips().length;
+    await page.reload();
+    await until(page, () => window.renderlyViewer?.updates > 0, null, { timeout: 20_000 });
+    check((await digest(page)) === both, "the next reload draws the same");
+    check(
+      zips().length === kept,
+      `the next reload fetched no pack: ${zips().slice(kept).join(", ")}`,
+    );
+
+    // 7. Offline after use: every catalogue request fails. The library comes from the index kept
+    // in this browser, the project's packs from the pack cache, the hovered preview from its cache.
+    const failed = [];
+    // The catalogue only (module paths such as /packages/packs/src/ stay reachable).
+    const catalogueUrl = (url) => url.pathname.startsWith("/packs/");
+    await context.route(catalogueUrl, (route) => {
+      failed.push(new URL(route.request().url()).pathname);
+      return route.abort("internetdisconnected");
+    });
+    await page.reload();
+    await until(page, () => window.renderlyViewer?.updates > 0, null, { timeout: 20_000 });
+    check((await digest(page)) === both, "offline, the clip draws the same");
+    await until(page, () => (window.renderlyEffects?.entries().length ?? 0) >= 15);
+    await page
+      .getByRole("tablist", { name: "Library contents" })
+      .getByRole("tab", { name: "Effects" })
+      .click();
+    const again = page.locator(`.r-library__item[data-key="${NOIR}"]`);
+    await again.scrollIntoViewIfNeeded();
+    await again.hover();
+    await until(
+      page,
+      (key) =>
+        (document.querySelector(`.r-library__item[data-key="${key}"] video`)?.readyState ?? 0) >= 2,
+      NOIR,
+    );
+    check(
+      !failed.some((p) => p.endsWith(".zip") || p.endsWith(".webm")),
+      `offline, no pack or preview was asked of the network: ${failed.join(", ")}`,
+    );
+    await context.unroute(catalogueUrl);
+    return `${stills} stills on opening the library; packs fetched: ${zips().join(", ")}; offline requests that failed: ${failed.length} (${[...new Set(failed.map((p) => p.split("/").pop()))].join(", ")})`;
   },
 };
 

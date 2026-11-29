@@ -208,6 +208,51 @@ describe("keyframe.remove / move / ease", () => {
     expect(move(5 * SEC)).toMatchObject({ ok: false, error: { code: "rejected" } });
   });
 
+  it("moves keys of several components at one time together, or none of them", () => {
+    const { id, run, store, transform } = animated();
+    const mask = () =>
+      store.project.sequences[0]?.tracks[0]?.clips
+        .find((c) => c.id === id)
+        ?.components.find((c) => (c as { type: string }).type === "mask") as
+        { keys?: Record<string, Key[]> } | undefined;
+    for (const time of [2 * SEC, 3 * SEC])
+      run({
+        type: "keyframe.add",
+        payload: { clips: [id], component: "mask", fields: ["feather"], time },
+      });
+    const steps = store.undoLabels.length;
+    run({
+      type: "keyframe.move",
+      payload: {
+        clip: id,
+        component: "transform",
+        fields: ["opacity"],
+        also: [{ component: "mask", fields: ["feather"] }],
+        from: 2 * SEC,
+        to: SEC,
+      },
+    });
+    expect(store.undoLabels.length).toBe(steps + 1);
+    expect(transform(id)?.keys?.["opacity"]?.map((k) => k.t)).toEqual([0, SEC]);
+    expect(mask()?.keys?.["feather"]?.map((k) => k.t)).toEqual([SEC, 3 * SEC]);
+    // Onto the mask's other key: refused, and the transform key stays too.
+    const before = store.project;
+    expect(
+      store.dispatch({
+        type: "keyframe.move",
+        payload: {
+          clip: id,
+          component: "transform",
+          fields: ["opacity"],
+          also: [{ component: "mask", fields: ["feather"] }],
+          from: SEC,
+          to: 3 * SEC,
+        },
+      }),
+    ).toMatchObject({ ok: false, error: { code: "rejected" } });
+    expect(store.project).toBe(before);
+  });
+
   it("applies an ease preset to the key at a time", () => {
     const { id, run, transform } = animated();
     run({

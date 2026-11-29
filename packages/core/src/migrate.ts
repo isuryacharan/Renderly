@@ -207,6 +207,14 @@ export function upgrade9to10(document: Record<string, unknown>): Record<string, 
   return { ...document };
 }
 
+/**
+ * 10 → 11 (masks get a circle): nothing stored changes. `circle` is a new mask shape, round in
+ * pixels on a picture of any shape; older projects have none.
+ */
+export function upgrade10to11(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -217,6 +225,7 @@ const UPGRADES: Record<number, Upgrade> = {
   7: upgrade7to8,
   8: upgrade8to9,
   9: upgrade9to10,
+  10: upgrade10to11,
 };
 
 export function migrate(raw: unknown): MigrateResult {

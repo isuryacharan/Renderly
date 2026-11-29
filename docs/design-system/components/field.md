@@ -8,7 +8,7 @@ Fields take typed or chosen values: text, numbers, a choice from a list, a slide
 - Focus replaces the edge with a 1px `focus` line plus a 2px `accent-subtle` halo. The ring hugs the field instead of sitting 1px outside it.
 - Selected text is `accent` with `on-accent`. Placeholders and units are `text-tertiary`.
 - Numeric fields are right-aligned in `timecode` with tabular figures. Dragging sideways on one scrubs its value; clicking edits it.
-- A select shows a 16px chevron in `text-tertiary` at the right and opens a Menu.
+- A select shows a 16px chevron in `text-tertiary` at the right and opens a list drawn as a Menu, never the browser's own (see `select.md`).
 - An invalid field has a 1px `danger` edge, and a message underneath in `danger` with an icon that says how to fix it.
 - A disabled field loses its fill and sets its value in `text-disabled`.
 

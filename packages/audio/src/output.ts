@@ -52,6 +52,8 @@ export interface AudioOutput {
   /** Fades out and stops. */
   stop(): void;
   diagnostics(): ReturnType<ClockBuffer["diagnostics"]>;
+  /** Calls `listener` when a source's sound fails to decode during playback (once per source and load). */
+  onSourceError(listener: (source: number, message: string) => void): void;
   /** How the most recent session's decode ended: samples written, or the error. */
   lastFill(): FillResult | null;
   resetDiagnostics(): void;
@@ -80,6 +82,7 @@ export async function createAudioOutput(): Promise<AudioOutput> {
   let nextId = 1;
   const pending = new Map<number, (results: AudioOpenResult[] | Error) => void>();
   let lastFill: FillResult | null = null;
+  const sourceErrorListeners: ((source: number, message: string) => void)[] = [];
   worker.onmessage = (event: MessageEvent<FromAudioDecoder>) => {
     const message = event.data;
     if (message.type === "loaded") {
@@ -88,6 +91,8 @@ export async function createAudioOutput(): Promise<AudioOutput> {
     } else if (message.type === "error" && message.id !== undefined) {
       pending.get(message.id)?.(new Error(message.message));
       pending.delete(message.id);
+    } else if (message.type === "source-error") {
+      for (const listener of sourceErrorListeners) listener(message.source, message.message);
     } else if (message.type === "filled") {
       lastFill = { session: message.session, frames: message.frames, error: null };
     } else if (message.type === "error" && message.session !== undefined) {
@@ -152,6 +157,7 @@ export async function createAudioOutput(): Promise<AudioOutput> {
       toDecoder({ type: "stop" });
     },
     diagnostics: () => clock.diagnostics(),
+    onSourceError: (listener) => void sourceErrorListeners.push(listener),
     lastFill: () => lastFill,
     resetDiagnostics: () => clock.resetDiagnostics(),
     dispose() {

@@ -4,7 +4,7 @@ import prettier from "eslint-config-prettier";
 import globals from "globals";
 
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/coverage/**", "docs/design-system/preview/**"] },
+  { ignores: ["**/dist/**", "**/coverage/**", "docs/design-system/preview/**", ".claude/**"] },
   js.configs.recommended,
   ...tseslint.configs.strict,
   {
@@ -22,6 +22,7 @@ export default tseslint.config(
       "scripts/golden-e2e.mjs",
       "scripts/export-e2e.mjs",
       "scripts/app-e2e.mjs",
+      "scripts/make-pack-previews.mjs",
     ],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },

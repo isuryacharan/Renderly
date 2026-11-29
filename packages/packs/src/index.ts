@@ -16,3 +16,5 @@ export * from "./version";
 export * from "./vocabulary";
 export * from "./zip";
 export * from "./expr";
+export * from "./catalogue";
+export * from "./zip-write";

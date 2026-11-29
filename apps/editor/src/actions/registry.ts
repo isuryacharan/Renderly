@@ -130,6 +130,19 @@ export interface ActionContext {
   openTour?: (() => void) | undefined;
   /** The open project's packs; attached by the editor frame (S3.5). */
   packs?: PacksApi | null;
+  /** Applying and importing LUTs; attached by the library's LUTs tab. */
+  luts?: LutsApi | null;
+}
+
+/** The library's LUTs tab: applying a LUT and importing one. */
+export interface LutsApi {
+  /** Puts the LUT a library key names on `clips` (one undo step); why not, if it could not. */
+  apply(
+    key: string,
+    clips: readonly string[],
+  ): Promise<{ ok: true } | { ok: false; message: string }>;
+  /** Opens the file picker for a `.cube` file, imported into the project. */
+  importFile(): void;
 }
 
 export interface Action {
@@ -224,6 +237,10 @@ export function ignoredTarget(event: KeyboardEvent): boolean {
   const target = targetOf(event);
   if (!target) return false;
   if (target.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']"))
+    return true;
+  // A design-system select keeps its keys (letters, Delete) as a native one does; shortcuts
+  // with Ctrl, Cmd or Alt still work from it.
+  if (target.closest("[role='combobox']") && !event.ctrlKey && !event.metaKey && !event.altKey)
     return true;
   if (target.closest("dialog[open], [role='menu']")) return true;
   if (

@@ -1,7 +1,13 @@
 // The timeline panel: a toolbar, track headers (React, so they are real buttons for keyboard and
 // screen readers) and the canvas track area (TimelineView).
 
-import { LABEL_COLORS, type Project, type Track, type ViewStore } from "@renderly/core";
+import {
+  LABEL_COLORS,
+  secondsToFlicks,
+  type Project,
+  type Track,
+  type ViewStore,
+} from "@renderly/core";
 import type { ProjectSession } from "@renderly/storage";
 import {
   Icon,
@@ -18,6 +24,8 @@ import type { MediaStatus } from "../editor/media-status";
 import { layoutRows, RULER_HEIGHT, TRACK_MAX_HEIGHT, TRACK_MIN_HEIGHT } from "./geometry";
 import { TimelineView } from "./view";
 import { applyEffect, applyOnNewAdjustment, currentSequence } from "../effects/apply";
+import { transitionLibrary } from "../effects/transitions";
+import { transitionFields } from "../actions/transition-actions";
 import { Waveforms } from "./waveforms";
 import { LevelMeter } from "../viewer/LevelMeter";
 
@@ -101,6 +109,25 @@ export function Timeline({
         );
         if (result.ok) view.set({ selection: [result.clip] });
         else report(result.message);
+      },
+      // A library transition dropped on a cut: `transition.add` on the outgoing clip, replacing
+      // one it has (one undo step); the clip is selected so its Transition section shows.
+      transitionDefaults: (key) => {
+        // From the index when the pack is not here yet (packs load on demand).
+        const item = transitionLibrary.info(key);
+        return item
+          ? { duration: secondsToFlicks(item.defaultDuration), overlap: item.overlap }
+          : null;
+      },
+      onTransitionDrop: (key, clip) => {
+        const fields = transitionFields(key);
+        if (!fields) return;
+        const result = session.store.dispatch({
+          type: "transition.add",
+          payload: { clips: [clip], ...fields },
+        });
+        if (result.ok) view.set({ selection: [clip] });
+        else latest.current.toast(result.error.message, { kind: "danger" });
       },
     });
     draw = () => created.invalidate();
