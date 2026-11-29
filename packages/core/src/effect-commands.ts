@@ -2,12 +2,13 @@
 // as pack/item@version; the project's `packs` list pins each pack it uses with its content hash
 // (AGENTS rule 7), so `effect.add` records it and `effect.remove` drops a pack nothing uses any
 // more. Parameter values are what the control shows; numbers and points can be keyframed through
-// the keyframe commands with `component: "effect"` and the effect's id.
+// the keyframe commands with `component: "effect"` and the effect's id. `effect.update` (S3.5)
+// moves a clip's effect to another version of its pack, explicitly and as one undo step.
 
 import type { Draft } from "immer";
 import { z } from "zod";
 import { CommandError, defineCommand } from "./commands";
-import { EffectParamValue } from "./components";
+import { EffectParamValue, Keys } from "./components";
 import { effectOn, keyAt } from "./keyframe-commands";
 import type { Key } from "./keyframes";
 import { Flicks, Id, type Clip, type Project } from "./schema";
@@ -190,5 +191,49 @@ export const MoveEffect = defineCommand({
     // Effects keep their places in the component list; only which effect sits where changes.
     const slots = list.flatMap((c, i) => (c["type"] === "effect" ? [i] : []));
     slots.forEach((slot, i) => (list[slot] = reordered[i] as Component));
+  },
+});
+
+/**
+ * Moves one clip's effect to another version of its pack ("update this clip", S3.5). Installing
+ * a newer version never changes a clip: clips stay pinned until this runs, as one undo step. The
+ * caller maps the stored values onto the new version's parameters (`mapEffectValues` in
+ * `@renderly/packs`: by key, keeping values whose type still fits, new defaults otherwise) and
+ * passes the result, so the command stays deterministic. The new version is pinned like
+ * `effect.add` pins one, and the old one is dropped once nothing uses it.
+ */
+export const UpdateEffect = defineCommand({
+  type: "effect.update",
+  payload: z.strictObject({
+    clip: Id,
+    id: Id,
+    version: VERSION,
+    hash: HASH,
+    params: z.record(z.string(), EffectParamValue).default({}),
+    keys: Keys.default({}),
+  }),
+  label: ({ version }) => `Update effect to ${version}`,
+  apply: (project, { clip: clipId, id, version, hash, params, keys }) => {
+    const clip = unlocked(project, clipId);
+    const effect = effectOn(clip, id);
+    const pack = effect["pack"] as string;
+    const from = effect["version"] as string;
+    if (pack.startsWith("builtin."))
+      throw new CommandError("rejected", "The app's own effects update with the app", "clip");
+    if (from === version)
+      throw new CommandError("rejected", `The effect already uses ${pack}@${version}`, "version");
+    const pinned = project.packs.find((p) => p.id === pack && p.version === version);
+    if (pinned && pinned.hash !== hash)
+      throw new CommandError(
+        "rejected",
+        `The project already uses another copy of ${pack}@${version}; a published version never changes`,
+        "hash",
+      );
+    if (!pinned) project.packs.push({ id: pack, version, hash });
+    effect["version"] = version;
+    effect["params"] = JSON.parse(JSON.stringify(params)) as Record<string, unknown>;
+    if (Object.keys(keys).length > 0) effect.keys = JSON.parse(JSON.stringify(keys)) as never;
+    else delete effect.keys;
+    dropUnusedPack(project, pack, from);
   },
 });

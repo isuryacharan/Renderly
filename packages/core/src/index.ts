@@ -166,7 +166,7 @@ export { newProject, type NewProjectOptions } from "./new-project";
 export { AddKeyframes, EaseKeyframe, MoveKeyframe, RemoveKeyframes } from "./keyframe-commands";
 export { ImportMedia, RemoveMedia } from "./media-commands";
 export { AddLut, RemoveLuts } from "./colour-commands";
-export { AddEffect, MoveEffect, RemoveEffect, SetEffect } from "./effect-commands";
+export { AddEffect, MoveEffect, RemoveEffect, SetEffect, UpdateEffect } from "./effect-commands";
 export {
   cutPoints,
   effectItemKey,
