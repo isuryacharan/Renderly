@@ -36,7 +36,10 @@ export async function computePeaks(
     const track: InputAudioTrack | undefined = tracks[options.stream ?? 0] ?? tracks[0];
     if (!track || !(await track.canDecode())) return { length: 0 };
     const video = await input.getPrimaryVideoTrack();
-    const origin = video ? await video.getFirstTimestamp() : await track.getFirstTimestamp();
+    // Without video, time 0 is the sound's own: encoder priming at negative times is skipped.
+    const origin = video
+      ? await video.getFirstTimestamp()
+      : Math.max(0, await track.getFirstTimestamp());
     const end = await input.computeDuration();
     const length = Math.max(0, Math.ceil((end - origin) * PEAKS_PER_SECOND));
     const per = Math.max(1, Math.round((options.chunkSeconds ?? 10) * PEAKS_PER_SECOND));

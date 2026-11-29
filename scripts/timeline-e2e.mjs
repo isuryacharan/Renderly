@@ -28,6 +28,9 @@
 // reaches export; apply by click, "+" and a drop on a clip or an effect track; favourites,
 // recents, search, thumbnails) and a generated control for every parameter type (each edit lands
 // as a command and changes the picture; colours keyframed).
+// Sample rates: a 44.1 kHz mono MP3 and a 96 kHz video (made with ffmpeg) play every beep in
+// place, preview equals export, sound alone plays, and a clip whose sound cannot be decoded
+// says "No sound" with its reason.
 // The media lab makes the test files (see media-e2e.mjs).
 //
 //   pnpm test:timeline                    installed Edge
@@ -35,10 +38,13 @@
 //   pnpm test:timeline --only redraw      one scenario
 //   pnpm test:timeline --slow-seek 300    every decoder seek takes 300 ms longer (slow machine)
 //   pnpm test:timeline --cpu-slowdown 6   the editor page's main thread six times slower
+//   pnpm test:timeline --only "sample rates" --extra-audio FILE   also plays a local sound file
 
 /* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
 
 import { execSync, spawn } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { chromium } from "playwright-core";
 
 const arg = (name, fallback) => {
@@ -54,6 +60,9 @@ const slowSeek = Number(arg("slow-seek", "0"));
 const slowStart = Number(arg("slow-start", "0"));
 // --software: render with SwiftShader, the software GPU CI has (slow drawing, as on CI).
 const software = process.argv.includes("--software");
+// --extra-audio FILE: also plays a local sound file (never copied into the repository) in the
+// "sample rates" scenario and reports its level as heard.
+const extraAudio = arg("extra-audio", null);
 /** The query that slows the editor down, for pages opened on the editor. */
 const slowQuery = () => {
   const parts = [
@@ -147,6 +156,40 @@ function until(target, fn, arg, options = {}) {
       `${error instanceof Error ? error.message : String(error)} — waiting for: ${condition}`,
     );
   });
+}
+
+/**
+ * Test media at other sample rates, made with ffmpeg (as `pnpm test:export` uses ffprobe):
+ * a 44.1 kHz mono MP3 (the common case of a downloaded voice or music file), an H.264 video
+ * with 96 kHz stereo AAC, and an H.264 video with TrueHD sound, which browsers do not decode.
+ * Returns each file as base64, by name.
+ */
+function makeRateMedia() {
+  const dir = "test-results/rates";
+  mkdirSync(dir, { recursive: true });
+  const beeps = (offset, hz) => `aevalsrc=0.5*sin(2*PI*${hz}*t)*lt(mod(t+${offset}\\,1)\\,0.02)`;
+  const video = "-f lavfi -i testsrc=size=320x180:rate=30";
+  const h264 = "-c:v libx264 -pix_fmt yuv420p -g 30";
+  const run = (args) => execSync(`ffmpeg -hide_banner -loglevel error -y ${args}`);
+  run(
+    `-f lavfi -i "${beeps(0.75, 1000)}:s=44100:d=6" -ac 1 -c:a libmp3lame -b:a 128k ${dir}/beeps-44k-mono.mp3`,
+  );
+  run(
+    `${video} -f lavfi -i "${beeps(0.25, 2000)}:s=96000:d=6" ${h264} -ac 2 -c:a aac -b:a 192k -t 6 ${dir}/beeps-96k.mp4`,
+  );
+  run(
+    `${video} -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=3" ${h264} -c:a truehd -strict -2 -t 3 ${dir}/truehd-sound.mkv`,
+  );
+  const files = Object.fromEntries(
+    ["beeps-44k-mono.mp3", "beeps-96k.mp4", "truehd-sound.mkv"].map((name) => [
+      name,
+      readFileSync(`${dir}/${name}`).toString("base64"),
+    ]),
+  );
+  if (extraAudio)
+    files[`extra-${basename(extraAudio).replace(/[^\w.-]+/g, "_")}`] =
+      readFileSync(extraAudio).toString("base64");
+  return files;
 }
 
 class Failure extends Error {}
@@ -694,6 +737,231 @@ const scenarios = {
         `  picture sync not judged: ${heard.sync.checks} refreshes in 10 s (this machine draws too few)`,
       );
     return `beeps within ${(worst * 1000).toFixed(1)} ms of the time map; preview and export differ by ${compared.maxDifference}; ${judged ? `${heard.sync.checks} refreshes in sync` : "picture sync not judged (slow machine)"}`;
+  },
+
+  async "sample rates: a 44.1 kHz mono MP3 and a 96 kHz video play in time; undecodable sound says so"({
+    context,
+  }) {
+    // Made with ffmpeg: beeps of 20 ms, the MP3's at 1 kHz from 0.25 s, the video's at 2 kHz
+    // from 0.75 s, once a second; a video whose sound (TrueHD) no browser decodes.
+    const made = makeRateMedia();
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async (files) => {
+      for (const [name, base64] of Object.entries(files)) await mediaLab.writeBase64(name, base64);
+      const folder = await mediaLab.createProject("Rates");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(Object.keys(files));
+      await mediaLab.close();
+      return folder;
+    }, made);
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
+    await until(
+      page,
+      (n) => document.querySelectorAll(".r-bin__item").length === n,
+      Object.keys(made).length,
+    );
+    const ids = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const byName = (name) => t["project"].media.find((m) => m.name === name);
+      const mp3 = byName("beeps-44k-mono.mp3");
+      const video = byName("beeps-96k.mp4");
+      const bad = byName("truehd-sound.mkv");
+      t.addMedia(video, 0, null);
+      t.addMedia(mp3, 0, null);
+      t.addMedia(bad, 0, null);
+      return {
+        mp3: mp3.id,
+        video: video.id,
+        bad: bad.id,
+        rates: [mp3.audio?.sampleRate, mp3.audio?.channels, video.audio?.sampleRate],
+      };
+    });
+    log(`  media: MP3 ${ids.rates[0]} Hz × ${ids.rates[1]}, video ${ids.rates[2]} Hz`);
+    check(
+      ids.rates[0] === 44_100 && ids.rates[1] === 1 && ids.rates[2] === 96_000,
+      `the test media are 44.1 kHz mono and 96 kHz: ${ids.rates}`,
+    );
+    // The clip whose sound cannot be decoded says so, in the timeline and the bin, with why.
+    await until(
+      page,
+      (id) => window.renderlyTimeline["options"].status.soundProblem(id) !== undefined,
+      ids.bad,
+      { timeout: 20_000 },
+    );
+    const problems = await page.evaluate(
+      (all) => all.map((id) => window.renderlyTimeline["options"].status.soundProblem(id) ?? null),
+      [ids.mp3, ids.video, ids.bad],
+    );
+    log(`  sound problems: ${JSON.stringify(problems)}`);
+    check(
+      problems[0] === null && problems[1] === null && /TrueHD|decode/i.test(problems[2] ?? ""),
+      `only the TrueHD clip is marked, with its reason: ${JSON.stringify(problems)}`,
+    );
+    check(
+      (await page.locator(".r-bin__item", { hasText: "truehd-sound.mkv" }).innerText()).includes(
+        "No sound",
+      ),
+      "the bin marks the item No sound",
+    );
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    await page.screenshot({ path: "test-results/sound-problem-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    await page.screenshot({ path: "test-results/sound-problem-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+
+    // The null test: the AudioWorklet's mix equals export's, sample for sample.
+    await until(page, () => window.renderlyViewer.updates > 0);
+    const compared = await Promise.race([
+      page.evaluate((from) => window.renderlyViewer.compareMix(from, 4), 0.4 * SECOND),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("compareMix took over 60 s")), 60_000),
+      ),
+    ]);
+    check(compared.peak > 0.1, `the mix is not silent: peak ${compared.peak}`);
+    check(
+      compared.maxDifference <= 1e-6,
+      `preview and export mix the same samples: largest difference ${compared.maxDifference}`,
+    );
+
+    // Played from the start: every beep where it belongs (energy centre), at its pitch.
+    await page.evaluate(() => window.renderlyViewer.preview.audio.resetDiagnostics());
+    const heard = await page.evaluate(async (seconds) => {
+      const viewer = window.renderlyViewer;
+      const { first, left } = await viewer.captureMix(0, seconds);
+      const rate = 48_000;
+      const beeps = [];
+      let start = -1;
+      let quiet = Infinity;
+      const close = (end) => {
+        let energy = 0;
+        let moment = 0;
+        let crossings = 0;
+        for (let j = start; j < end; j++) {
+          energy += left[j] * left[j];
+          moment += left[j] * left[j] * j;
+          if (j > start && left[j - 1] < 0 && left[j] >= 0) crossings++;
+        }
+        beeps.push({
+          at: (first + moment / energy) / rate,
+          hz: (crossings * rate) / (end - start),
+          peak: Math.max(...left.subarray(start, end).map(Math.abs)),
+        });
+      };
+      for (let i = 0; i < left.length; i++) {
+        const loud = Math.abs(left[i]) > 0.02;
+        if (loud && start < 0) start = i;
+        quiet = loud ? 0 : quiet + 1;
+        if (start >= 0 && quiet > rate / 20) {
+          close(i - quiet + 1);
+          start = -1;
+        }
+      }
+      if (start >= 0) close(left.length);
+      return {
+        beeps,
+        diagnostics: viewer.preview.audio.diagnostics(),
+        errors: viewer.errors,
+      };
+    }, 5.9);
+    log(
+      `  beeps: ${heard.beeps.map((b) => `${b.at.toFixed(4)} s ${Math.round(b.hz)} Hz ${b.peak.toFixed(2)}`).join("; ")}`,
+    );
+    const expected = [
+      ...Array.from({ length: 6 }, (_, k) => ({ at: 0.26 + k, hz: 1000, name: "MP3" })),
+      ...Array.from({ length: 6 }, (_, k) => ({ at: 0.76 + k, hz: 2000, name: "video" })),
+    ];
+    const misses = [];
+    let worst = 0;
+    for (const want of expected) {
+      const got = heard.beeps.find((b) => Math.abs(b.at - want.at) < 0.05);
+      if (!got || Math.abs(got.hz - want.hz) > 150) {
+        misses.push(`${want.name} ${want.at}`);
+        continue;
+      }
+      worst = Math.max(worst, Math.abs(got.at - want.at));
+    }
+    check(misses.length === 0, `every beep heard at its pitch: missing ${misses.join(", ")}`);
+    check(
+      heard.beeps.length === expected.length,
+      `no other sound: ${heard.beeps.length} beeps for ${expected.length}`,
+    );
+    check(
+      worst <= 0.003,
+      `every beep within 3 ms of its place: worst ${(worst * 1000).toFixed(2)} ms`,
+    );
+    check(heard.diagnostics.underruns === 0, `no drop-outs: ${JSON.stringify(heard.diagnostics)}`);
+    check(heard.errors.length === 0, `no engine errors: ${heard.errors}`);
+
+    // Sound alone: with no picture on the timeline, the MP3 plays on the audio clock (before, the
+    // viewer refused to start without something to draw, so a sound-only edit was silent).
+    // --extra-audio FILE: a local file (never in the repository) played alone the same way, with
+    // its level as heard, to check a file someone reported silent.
+    const playAlone = async (name, seconds) => {
+      const info = await page.evaluate((wanted) => {
+        const t = window.renderlyTimeline;
+        const clips = t.sequence.tracks.flatMap((track) => track.clips.map((c) => c.id));
+        if (clips.length > 0)
+          t["options"].store.dispatch({ type: "clip.delete", payload: { clips } });
+        const media = t["project"].media.find((m) => m.name === wanted);
+        t.addMedia(media, 0, null);
+        return { rate: media.audio?.sampleRate, channels: media.audio?.channels };
+      }, name);
+      const heardAlone = await page.evaluate(async (length) => {
+        const viewer = window.renderlyViewer;
+        await viewer.settled();
+        const { first, left } = await viewer.captureMix(0, length);
+        let peak = 0;
+        let energy = 0;
+        let moment = 0;
+        for (let i = 0; i < left.length; i++) {
+          const e = left[i] * left[i];
+          peak = Math.max(peak, Math.abs(left[i]));
+          energy += e;
+          if (i < 48_000 / 2) moment += e * i;
+        }
+        let firstHalf = 0;
+        for (let i = 0; i < 48_000 / 2; i++) firstHalf += left[i] * left[i];
+        return {
+          peak,
+          rms: Math.sqrt(energy / left.length),
+          firstBeep: (first + moment / firstHalf) / 48_000,
+        };
+      }, seconds);
+      return { ...info, ...heardAlone };
+    };
+    const alone = await playAlone("beeps-44k-mono.mp3", 2);
+    log(
+      `  the MP3 alone: peak ${alone.peak.toFixed(3)}, first beep at ${alone.firstBeep.toFixed(4)} s`,
+    );
+    check(
+      alone.peak > 0.3 && Math.abs(alone.firstBeep - 0.26) <= 0.003,
+      `the MP3 alone plays, its first beep in place: ${JSON.stringify(alone)}`,
+    );
+    const comparedAlone = await page.evaluate(
+      (from) => window.renderlyViewer.compareMix(from, 1.5),
+      0.1 * SECOND,
+    );
+    check(
+      comparedAlone.peak > 0.3 && comparedAlone.maxDifference <= 1e-6,
+      `the MP3 alone exports the samples it plays: ${JSON.stringify(comparedAlone)}`,
+    );
+    let extraNote = "";
+    if (extraAudio) {
+      const extraName = Object.keys(made).find((name) => name.startsWith("extra-"));
+      const extra = await playAlone(extraName, 8);
+      const db = (x) => (20 * Math.log10(Math.max(x, 1e-9))).toFixed(1);
+      extraNote = `; ${basename(extraAudio)} (${extra.rate} Hz × ${extra.channels}): peak ${db(extra.peak)} dBFS, RMS ${db(extra.rms)} dBFS over its first 8 s`;
+      log(`  extra file${extraNote}`);
+      check(extra.peak > 0.01, `the extra file is heard: ${JSON.stringify(extra)}`);
+    }
+    return `beeps within ${(worst * 1000).toFixed(2)} ms; preview and export differ by ${compared.maxDifference}; the MP3 alone plays; the TrueHD clip says "${problems[2]}"${extraNote}`;
   },
 
   async "colour: adjust, a LUT from a .cube file, an adjustment layer over what is below, presets"({

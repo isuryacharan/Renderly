@@ -38,6 +38,7 @@ import {
   OUTPUT_SAMPLE_RATE,
   planMix,
   type EffectItemData,
+  type AudioOpenResult,
   type MixPlan,
   type Preview,
   type PreviewOverride,
@@ -46,12 +47,31 @@ import {
 } from "@renderly/engine";
 import type { MediaStatus } from "../editor/media-status";
 import { MeterState } from "./meters";
+import { t } from "../i18n";
+import { codecName } from "@renderly/storage";
+
+/** Why a source's sound cannot play, in words; undefined when it plays or the file has none. */
+function soundReason(result: AudioOpenResult): string | undefined {
+  if (result.ok) return undefined;
+  switch (result.reason) {
+    case "no-audio-track":
+      return undefined;
+    case "unsupported-codec":
+      return t("bin.sound.codec", { codec: result.codec ? codecName(result.codec) : "its" });
+    case "unsupported-sample-rate":
+      return t("bin.sound.rate", { rate: String(result.sampleRate) });
+    case "unsupported-format":
+      return t("bin.sound.format");
+  }
+}
 
 /** Refreshes to wait for a play request to take effect before giving up (about 2 s at 60 Hz). */
 const START_TIMEOUT_REFRESHES = 120;
 
 export class EngineLink {
   private readonly sources = new Map<File, number>();
+  /** Why a source's sound cannot play, by source index (none: it plays, or has no sound). */
+  private readonly soundReasons = new Map<number, string>();
   private sourceCount = 0;
   private sentHash: string | null = null;
   private syncing = false;
@@ -167,6 +187,12 @@ export class EngineLink {
       this.onError(message);
     });
     preview.onError((message) => this.errors.push(message));
+    // A sound that fails while decoding: the clip says so (the rest of it is silent).
+    preview.audio.onSourceError((source, message) => {
+      if (this.closed) return;
+      this.soundReasons.set(source, t("bin.sound.failed", { message }));
+      this.showSoundProblems();
+    });
     preview.onStats((stats) => {
       this.stats = stats;
       effectLibrary.reportTimes(stats.effects);
@@ -449,9 +475,30 @@ export class EngineLink {
     this.lastUpdateMs = performance.now() - started;
     this.updates++;
     this.sentHash = hash;
+    // Why each new source's sound cannot play, if it cannot.
+    loaded.audio.forEach((result, i) => {
+      const file = added[i];
+      const index = file ? this.sources.get(file) : undefined;
+      if (index === undefined) return;
+      const reason = soundReason(result);
+      if (reason) this.soundReasons.set(index, reason);
+      else this.soundReasons.delete(index);
+    });
+    if (added.length > 0) this.showSoundProblems();
     // Layers may have moved: the matte view follows the selected clip, the hover preview its clip.
     this.sendMatte();
     this.sendOverride();
+  }
+
+  /** Marks each media item whose file the engine has with why its sound cannot play, or not. */
+  private showSoundProblems(): void {
+    for (const media of this.store.project.media) {
+      const state = this.status.get(media.id);
+      if (state?.status !== "online") continue;
+      const index = this.sources.get(state.file);
+      if (index === undefined) continue;
+      this.status.setSoundProblem(media.id, this.soundReasons.get(index));
+    }
   }
 
   private indexOf(file: File, add: boolean): number {
@@ -559,8 +606,9 @@ export class EngineLink {
   }
 
   play(): void {
-    // The renderer plays drawing layers; a timeline with nothing to draw does not start.
-    if (!this.graph?.layers.some((layer) => layer.clips.length > 0)) return;
+    // Nothing to play: nothing to draw and nothing to hear (sound alone plays on the audio clock).
+    const draws = this.graph?.layers.some((layer) => layer.clips.length > 0);
+    if (!draws && !this.mix?.lanes.some((lane) => lane.length > 0)) return;
     const { loop, playhead } = this.view.get();
     let from = playhead;
     if (loop) {

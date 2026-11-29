@@ -838,7 +838,9 @@ export function serveRenderer(scope: RendererScope): void {
   }
 
   function play(from: number, session: number): void {
-    if (timeline.runs.length === 0) return;
+    // Nothing to play: no pictures, and no sound past `from` (a timeline of sound alone plays on
+    // the audio clock with an empty picture).
+    if (timeline.runs.length === 0 && !(session > 0 && soundEnd > from)) return;
     endScrub();
     stopPlayback();
     playing = true;
@@ -886,7 +888,10 @@ export function serveRenderer(scope: RendererScope): void {
     for (const id of [...current, ...ahead]) ensureStream(id, t);
   }
 
-  /** True when every current run that has a stream is primed. */
+  /**
+   * True when every current run that has a stream is primed, or when nothing is to be shown at
+   * the playhead (a gap, or a timeline of sound alone), so the clock can start.
+   */
   function primed(): boolean {
     let any = false;
     for (const state of layers) {
@@ -897,7 +902,7 @@ export function serveRenderer(scope: RendererScope): void {
         stream.queue.length >= PREROLL_FRAMES || (stream.ended && stream.queue.length > 0);
       if (!ready) return false;
     }
-    return any;
+    return any || layers.every((state) => state.currentRun < 0);
   }
 
   function tick(now: number): void {

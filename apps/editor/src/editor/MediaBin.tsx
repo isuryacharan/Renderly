@@ -3,6 +3,7 @@
 // offline files with reconnect and relink; files this browser cannot decode, with the reason.
 
 import type { MediaItem, Project } from "@renderly/core";
+import { playableRate } from "@renderly/engine";
 import { createProber, type Prober } from "@renderly/media";
 import {
   codecName,
@@ -30,7 +31,12 @@ import {
 import { formatDuration } from "../format";
 import { t } from "../i18n";
 import { startMediaDrag } from "../timeline/drag";
-import { useMediaStates, type MediaState, type MediaStatus } from "./media-status";
+import {
+  useMediaStates,
+  useSoundProblems,
+  type MediaState,
+  type MediaStatus,
+} from "./media-status";
 
 const OFFLINE_WORDS: Record<OfflineReason, string> = {
   missing: t("bin.offline.missing"),
@@ -95,6 +101,7 @@ export function MediaBin({
     () => remembered("renderly:bin-copy", "link", ["link", "copy"] as const) === "copy",
   );
   const states = useMediaStates(status);
+  const sounds = useSoundProblems(status);
   const [thumbs, setThumbs] = useState<Map<string, string>>(new Map());
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [dropping, setDropping] = useState(false);
@@ -136,6 +143,18 @@ export function MediaBin({
           state = unsupported
             ? { status: "online", file: resolved.file, unsupported }
             : { status: "online", file: resolved.file };
+          // A picture whose sound cannot play still plays, silently: the clip says so.
+          const sound = probed.ok ? probed.audio : undefined;
+          status.setSoundProblem(
+            item.id,
+            !sound || unsupported
+              ? undefined
+              : !sound.decodable
+                ? t("bin.sound.codec", { codec: codecName(sound.codec) })
+                : !playableRate(sound.sampleRate)
+                  ? t("bin.sound.rate", { rate: String(sound.sampleRate) })
+                  : undefined,
+          );
         }
         status.set(item.id, state);
         if (!thumbs.has(item.id)) {
@@ -495,6 +514,12 @@ export function MediaBin({
                       <span className="r-badge r-badge--danger" title={state.unsupported}>
                         <Icon name="error" />
                         {t("bin.badge.cannotPlay")}
+                      </span>
+                    )}
+                    {state.status === "online" && sounds.has(item.id) && (
+                      <span className="r-badge r-badge--warning" title={sounds.get(item.id)}>
+                        <Icon name="warning" />
+                        {t("bin.sound.badge")}
                       </span>
                     )}
                   </span>
