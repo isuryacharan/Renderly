@@ -29,8 +29,11 @@ jobs:
       - run: pnpm test:storage --browser chrome
       - run: pnpm test:editor --browser chrome
       - run: pnpm test:media --browser chrome
-      - run: pnpm test:timeline --browser chrome
       - run: pnpm test:golden --browser chrome
-      - run: pnpm test:export --browser chrome
-      - run: pnpm test:app --browser chrome
+      - run: pnpm test:app --browser chrome --only accessibility
       - run: pnpm build
+      # CI keeps the checks that give the same answer on any machine. Playback, sync, redraw
+      # times and encoding (test:timeline, test:export, the rest of test:app) depend on the GPU,
+      # hardware video and core count, which this runner lacks: they run in `pnpm verify`
+      # before every push, on hardware and once more on a software GPU without hardware video
+      # (and nightly on the GPU runner once it exists). Owner's decision, 2026-11-29.
