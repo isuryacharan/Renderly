@@ -29,6 +29,7 @@ import {
 } from "@renderly/packs";
 import { projectPackShelf, type Dir } from "@renderly/storage";
 import type { EffectLibrary } from "./library";
+import { catalogue } from "./catalogue";
 import { transitionLibrary } from "./transitions";
 
 /** The app's own packs (`id@version`) the project's effects and transitions use. */
@@ -144,6 +145,7 @@ export class ProjectPacks {
 
   private track(job: Promise<void>): void {
     this.running.add(job);
+    catalogue.track(job);
     void job.finally(() => this.running.delete(job));
   }
 

@@ -16,6 +16,7 @@
 // not this link's override). The override follows the clip as edits move it between layers.
 
 import type { ProjectLuts } from "../colour/luts";
+import { catalogue } from "../effects/catalogue";
 import { effectLibrary } from "../effects/library";
 import { transitionLibrary } from "../effects/transitions";
 import {
@@ -388,6 +389,8 @@ export class EngineLink {
    * changed since the last one (tests, before they play or compare).
    */
   async settled(): Promise<void> {
+    // Packs the project just started using are fetched first (they load on demand).
+    await catalogue.idle();
     for (;;) {
       while (this.syncing || !this.loaded) {
         if (this.closed) return;

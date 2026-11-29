@@ -257,13 +257,9 @@ function Tile({
         }}
       >
         <span className="r-library__thumb">
-          {playing ? (
-            <video src={playing} autoPlay loop muted playsInline aria-hidden="true" />
-          ) : url ? (
-            <img src={url} alt="" loading="lazy" draggable={false} />
-          ) : (
-            <Icon name="effect" />
-          )}
+          {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : <Icon name="effect" />}
+          {/* Over the still, never in its place: a click that starts on the still must end on it. */}
+          {playing && <video src={playing} autoPlay loop muted playsInline aria-hidden="true" />}
         </span>
         <span className="r-library__name">{name}</span>
         {status?.error && (

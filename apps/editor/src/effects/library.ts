@@ -90,8 +90,9 @@ export class EffectLibrary {
   constructor(private readonly catalogue: Catalogue = appCatalogue) {
     this.ready = this.start();
     // A catalogue pack that arrives (hovered, used by the project): its effects install.
-    catalogue.onPack((files, pack) => {
-      void this.install(files, { keep: false, builtin: pack.builtin }).then(() => this.recompute());
+    catalogue.onPack(async (files, pack) => {
+      await this.install(files, { keep: false, builtin: pack.builtin });
+      this.recompute();
     });
   }
 
@@ -241,8 +242,9 @@ export class EffectLibrary {
    * null when it is, else the reasons it is not.
    */
   async loadPack(id: string, version: string): Promise<string[] | null> {
+    const loading = this.catalogue.load(id, version); // asked at once: `catalogue.idle` waits for it
     await this.ready;
-    const loaded = await this.catalogue.load(id, version);
+    const loaded = await loading;
     if (!loaded.ok) return loaded.reasons;
     await this.install(loaded.files, { keep: false, builtin: loaded.pack.builtin });
     this.recompute();

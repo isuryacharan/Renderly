@@ -35,13 +35,36 @@ export type PackLoad =
   | { ok: true; files: PackFiles; pack: CataloguePack; from: string }
   | { ok: false; reasons: string[] };
 
+/** The last index read, for when the server cannot be reached. */
+export interface KeptIndex {
+  read(url: string): Promise<unknown>;
+  write(url: string, json: unknown): Promise<void>;
+}
+
+const INDEX_CACHE = "renderly-pack-index";
+
+/** The index kept in Cache Storage (by URL), so the library works offline without a worker. */
+const cacheStorageIndex: KeptIndex = {
+  async read(url) {
+    if (typeof caches === "undefined") return null;
+    const kept = await (await caches.open(INDEX_CACHE)).match(url);
+    return kept ? kept.json() : null;
+  },
+  async write(url, json) {
+    if (typeof caches === "undefined") return;
+    await (await caches.open(INDEX_CACHE)).put(url, new Response(JSON.stringify(json)));
+  },
+};
+
 /** Where the catalogue lives, relative to the page. */
 const base = () => new URL("packs/", new URL(import.meta.env.BASE_URL, location.href));
 
 export class Catalogue {
   private index: PackCatalogue | null = null;
   private readonly loads = new Map<string, Promise<PackLoad>>();
-  private readonly listeners = new Set<(files: PackFiles, pack: CataloguePack) => void>();
+  private readonly listeners = new Set<
+    (files: PackFiles, pack: CataloguePack) => void | Promise<void>
+  >();
   /** This browser's pack cache, or null without a private file system (then: this session only). */
   cache: PackShelf | null = null;
   /** Why the index could not be read, when it could not. */
@@ -50,6 +73,7 @@ export class Catalogue {
 
   private readonly root: () => URL;
   private readonly fetch: typeof fetch;
+  private readonly kept: KeptIndex;
 
   constructor(
     options: {
@@ -58,10 +82,13 @@ export class Catalogue {
       /** The pack cache (tests); this browser's OPFS cache by default. */
       cache?: () => Promise<PackShelf>;
       fetch?: typeof fetch;
+      /** Where the last index read is kept (tests); Cache Storage by default. */
+      kept?: KeptIndex;
     } = {},
   ) {
     this.root = options.root ?? base;
     this.fetch = options.fetch ?? ((...args) => fetch(...args));
+    this.kept = options.kept ?? cacheStorageIndex;
     this.ready = this.start(options.cache ?? browserPackCache);
   }
 
@@ -71,14 +98,23 @@ export class Catalogue {
     } catch {
       this.cache = null;
     }
+    let url = "";
     try {
-      const response = await this.fetch(new URL("index.json", this.root()));
+      url = new URL("index.json", this.root()).href;
+      const response = await this.fetch(url);
       if (!response.ok) throw new Error(`the server answered ${response.status}`);
-      this.index = parseCatalogue(await response.json());
+      const json: unknown = await response.json();
+      this.index = parseCatalogue(json);
       if (!this.index) throw new Error("it is not a pack index");
+      await this.kept.write(url, json).catch(() => undefined);
     } catch (error) {
-      this.problem = `The pack index could not be read: ${error instanceof Error ? error.message : String(error)}`;
-      console.warn(this.problem);
+      // Offline (or the server is down): the index last read, so packs already used still load
+      // from the pack cache. Without one, nothing is offered.
+      this.index = parseCatalogue(await this.kept.read(url).catch(() => null));
+      if (!this.index) {
+        this.problem = `The pack index could not be read: ${error instanceof Error ? error.message : String(error)}`;
+        console.warn(this.problem);
+      }
     }
   }
 
@@ -126,14 +162,33 @@ export class Catalogue {
     const key = `${id}@${version}`;
     let running = this.loads.get(key);
     if (!running) {
-      running = this.fetchPack(id, version);
-      this.loads.set(key, running);
+      const job = this.fetchPack(id, version);
+      running = job;
+      this.loads.set(key, job);
+      this.track(job);
       // A failure is not remembered: asking again tries again (the network may be back).
-      void running.then((result) => {
+      void job.then((result) => {
         if (!result.ok) this.loads.delete(key);
       });
     }
     return running;
+  }
+
+  private readonly inFlight = new Set<Promise<unknown>>();
+
+  /** Counts `job` as pack work `idle` waits for (loads here, the project's pack resolution). */
+  track(job: Promise<unknown>): void {
+    this.inFlight.add(job);
+    void job.finally(() => this.inFlight.delete(job)).catch(() => undefined);
+  }
+
+  /**
+   * Resolves when no pack is being loaded or resolved (and every library has taken the ones that
+   * came): what the engine link waits for before it says it has everything (tests).
+   */
+  async idle(): Promise<void> {
+    await this.ready;
+    while (this.inFlight.size > 0) await Promise.allSettled([...this.inFlight]);
   }
 
   private async fetchPack(id: string, version: string): Promise<PackLoad> {
@@ -146,7 +201,8 @@ export class Catalogue {
     const found = await resolvePack(pin, shelves);
     if (!found.ok) return found;
     if (found.from !== "cache") await this.keep(pin, found.files);
-    for (const listener of this.listeners) listener(found.files, pack);
+    // The libraries install it before anyone waiting for the pack goes on.
+    await Promise.allSettled([...this.listeners].map((listener) => listener(found.files, pack)));
     return { ok: true, files: found.files, pack, from: found.from };
   }
 
@@ -158,8 +214,8 @@ export class Catalogue {
     );
   }
 
-  /** Hears of every pack as it loads. */
-  onPack(listener: (files: PackFiles, pack: CataloguePack) => void): () => void {
+  /** Hears of every pack as it loads (a load finishes once its listeners' promises do). */
+  onPack(listener: (files: PackFiles, pack: CataloguePack) => void | Promise<void>): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }

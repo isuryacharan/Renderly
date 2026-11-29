@@ -903,7 +903,7 @@ const scenarios = {
   }) {
     const page = await playbackProject(context, "Effects");
     const VHS = "example.retro-vhs/retro-vhs@1.0.0";
-    await until(page, (key) => window.renderlyEffects?.get(key) !== undefined, VHS);
+    await until(page, (key) => window.renderlyEffects?.info(key) !== undefined, VHS);
     const ids = await page.evaluate(() => ({
       bottom: window.renderlyTimeline.sequence.tracks[0].clips[0].id,
       upper: window.renderlyTimeline.sequence.tracks[1].clips[0].id,
@@ -1133,7 +1133,7 @@ const scenarios = {
     const page = await playbackProject(context, "Transitions");
     const FADE = "builtin.transitions/crossfade@1.0.0";
     const DIP = "builtin.transitions/dip@1.0.0";
-    await until(page, (key) => window.renderlyTransitions?.get(key) !== undefined, FADE);
+    await until(page, (key) => window.renderlyTransitions?.info(key) !== undefined, FADE);
     // Only the bottom track: A (p1) from 0 to 4 s, then B (p2) from 4 to 8 s.
     const ids = await page.evaluate(() => {
       const t = window.renderlyTimeline;
@@ -1471,7 +1471,11 @@ const scenarios = {
 
     // A click applies the item to the selected clip: one command, one undo step, recently used.
     await noir.click();
-    await until(page, () => window.renderlyTimeline["options"].store.project.revision > 0);
+    await until(
+      page,
+      (revision) => window.renderlyTimeline["options"].store.project.revision > revision,
+      before.revision,
+    );
     let now = await store();
     check(
       now.effects.length === 1 &&
@@ -4588,6 +4592,228 @@ const scenarios = {
       await third.close();
     }
     return `${detail}; missing passed through and restored; ${blocked.length} outside requests blocked`;
+  },
+
+  async "packs on demand: only the index at start, a pack once then from the cache, previews on hover, a tampered copy refused, offline after use"({
+    context,
+  }) {
+    // Every request for the catalogue (packs/index.json, archives, stills, previews), in order.
+    const asked = [];
+    context.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith("/packs/")) asked.push(path.slice("/packs/".length));
+    });
+    const EFFECTS = "builtin.effects@1.0.0.zip";
+    const TRANSITIONS = "builtin.transitions@1.0.0.zip";
+    const NOIR = "builtin.effects/noir@1.0.0";
+    const VIGNETTE = "builtin.effects/vignette@1.0.0";
+    const FADE = "builtin.transitions/crossfade@1.0.0";
+    const NOIR_PREVIEW = "previews/builtin.effects@1.0.0/noir.webm";
+    const count = (name) => asked.filter((p) => p === name).length;
+    const zips = () => asked.filter((p) => p.endsWith(".zip"));
+    const T = 0.5 * SECOND;
+    const digest = (page) =>
+      page.evaluate(async (t) => {
+        await window.renderlyViewer.settled();
+        const data = await window.renderlyViewer.preview.readFrame(t);
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+        return `${data.length}:${[...hash].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+      }, T);
+    /** The pack cache's copies, as `id/version` folders. */
+    const cached = (page) =>
+      page.evaluate(async () => {
+        const out = [];
+        const root = await (
+          await navigator.storage.getDirectory()
+        )
+          .getDirectoryHandle("pack-cache")
+          .catch(() => null);
+        if (!root) return out;
+        for await (const id of root.values())
+          for await (const version of id.values()) out.push(`${id.name}/${version.name}`);
+        return out.sort();
+      });
+
+    // 1. The editor opens with a project: the index, and no pack or preview.
+    const page = await playbackProject(context, "On demand");
+    await until(page, () => (window.renderlyEffects?.entries().length ?? 0) >= 15);
+    check(
+      count("index.json") >= 1 && asked.every((p) => p === "index.json"),
+      `at start only the index is fetched: ${asked.join(", ")}`,
+    );
+    const plain = await digest(page);
+    // The library lists every effect with its still; still no pack and no animated preview.
+    await page.getByRole("tab", { name: "Effects" }).click();
+    await until(page, () => document.querySelectorAll(".r-library__thumb img").length >= 4);
+    await until(page, () =>
+      [...document.querySelectorAll(".r-library__thumb img")].some((i) => i.naturalWidth > 0),
+    );
+    const stills = asked.filter((p) => p.endsWith(".webp")).length;
+    check(
+      zips().length === 0 && !asked.some((p) => p.endsWith(".webm")),
+      `opening the library fetches stills only: ${asked.join(", ")}`,
+    );
+
+    // 2. Applying an effect fetches its pack, once; a second effect of the same pack fetches
+    // nothing; the clip draws it.
+    const bottom = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+    );
+    await page.evaluate(
+      ({ id, t }) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: t }),
+      { id: bottom, t: T },
+    );
+    await page.selectOption("#inspector-effect-add", NOIR);
+    const noir = await digest(page);
+    check(noir !== plain, "Noir from the inspector changes the picture");
+    check(count(EFFECTS) === 1, `its pack was fetched once: ${zips().join(", ")}`);
+    await page.selectOption("#inspector-effect-add", VIGNETTE);
+    const both = await digest(page);
+    check(both !== noir, "Vignette on top changes it again");
+    check(zips().length === 1, `the second effect fetched nothing: ${zips().join(", ")}`);
+    check(
+      (await cached(page)).includes("builtin.effects/1.0.0"),
+      `the pack is kept in the pack cache: ${(await cached(page)).join(", ")}`,
+    );
+
+    // 3. Hovering a tile fetches its animated preview, once, and plays it over the still.
+    const tile = page.locator(`.r-library__item[data-key="${NOIR}"]`);
+    for (let i = 0; i < 2; i++) {
+      await tile.scrollIntoViewIfNeeded();
+      await tile.hover();
+      await until(
+        page,
+        (key) =>
+          (document.querySelector(`.r-library__item[data-key="${key}"] video`)?.readyState ?? 0) >=
+          2,
+        NOIR,
+      );
+      // Checked by eye: the preview plays over the still, in both themes.
+      const theme = i === 0 ? "dark" : "light";
+      await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+      await page.screenshot({ path: `test-results/library-preview-${theme}.png` });
+      await page.mouse.move(5, 5);
+      await until(
+        page,
+        (key) => document.querySelector(`.r-library__item[data-key="${key}"] video`) === null,
+        NOIR,
+      );
+    }
+    check(count(NOIR_PREVIEW) === 1, `hovered twice, the preview was fetched once`);
+    check(zips().length === 1, `hovering an item of a pack already here fetches no pack`);
+    check(
+      asked.filter((p) => p.endsWith(".webm")).length === 1,
+      `no other preview was fetched: ${asked.filter((p) => p.endsWith(".webm")).join(", ")}`,
+    );
+
+    // 4. A copy from the server that does not hash to the index is refused: the transition
+    // stays out (the cut draws without it), nothing is kept, and the reason says why.
+    const effectsArchive = await (await fetch(`${BASE}/packs/${EFFECTS}`)).arrayBuffer();
+    await context.route(`**/packs/${TRANSITIONS}`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/zip",
+        body: Buffer.from(effectsArchive),
+      }),
+    );
+    await page.evaluate((id) => {
+      document.activeElement?.blur(); // keys typed in the inspector's menu are the menu's
+      window.renderlyTimeline["options"].view.set({ selection: [id] });
+    }, bottom);
+    await page.keyboard.press("Shift+T");
+    await until(page, () =>
+      window.renderlyTimeline.sequence.tracks[0].clips[0].components.some(
+        (c) => c.type === "transitionOut",
+      ),
+    );
+    await page.evaluate(() => window.renderlyViewer.settled());
+    check(count(TRANSITIONS) >= 1, "the transition's pack was asked for");
+    check(
+      (await page.evaluate((key) => window.renderlyTransitions.get(key), FADE)) === undefined,
+      "the tampered copy was not used",
+    );
+    const reason = await page.evaluate(async () => {
+      const result = await window.renderlyCatalogue.load("builtin.transitions", "1.0.0");
+      return result.ok ? "loaded" : result.reasons.join("; ");
+    });
+    check(/does not match its content hash/.test(reason), `refused: ${reason}`);
+    check(
+      !(await cached(page)).some((c) => c.startsWith("builtin.transitions")),
+      "nothing was kept from the tampered copy",
+    );
+    // The real copy is used once the server sends it.
+    await context.unroute(`**/packs/${TRANSITIONS}`);
+    await page.evaluate((key) => window.renderlyTransitions.load(key), FADE);
+    await until(page, (key) => window.renderlyTransitions.get(key) !== undefined, FADE);
+    check((await cached(page)).includes("builtin.transitions/1.0.0"), "the real copy is kept");
+
+    // 5. A copy in the pack cache changed after it was kept is refused on the next load and
+    // fetched again; the picture is the same.
+    const changed = await page.evaluate(async () => {
+      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("pack-cache");
+      const version = await (
+        await root.getDirectoryHandle("builtin.effects")
+      ).getDirectoryHandle("1.0.0");
+      for await (const copy of version.values()) {
+        const dir = await (await copy.getDirectoryHandle("effects")).getDirectoryHandle("grades");
+        const file = await dir.getFileHandle("noir.frag");
+        const text = await (await file.getFile()).text();
+        const writable = await file.createWritable();
+        await writable.write(text.replace("void main", "// changed\nvoid main"));
+        await writable.close();
+        return `${copy.name}/effects/grades/noir.frag`;
+      }
+      return null;
+    });
+    check(changed !== null, "a file of the cached copy was changed");
+    const before = zips().length;
+    await page.reload();
+    await until(page, () => window.renderlyViewer?.updates > 0, null, { timeout: 20_000 });
+    check((await digest(page)) === both, "after a reload the clip draws the same");
+    check(
+      zips().length === before + 1 && zips().at(-1) === EFFECTS,
+      `the changed copy was refused and the pack fetched again: ${zips().slice(before).join(", ")}`,
+    );
+
+    // 6. The next reload takes everything from the cache: no pack is fetched.
+    const kept = zips().length;
+    await page.reload();
+    await until(page, () => window.renderlyViewer?.updates > 0, null, { timeout: 20_000 });
+    check((await digest(page)) === both, "the next reload draws the same");
+    check(
+      zips().length === kept,
+      `the next reload fetched no pack: ${zips().slice(kept).join(", ")}`,
+    );
+
+    // 7. Offline after use: every catalogue request fails. The library comes from the index kept
+    // in this browser, the project's packs from the pack cache, the hovered preview from its cache.
+    const failed = [];
+    // The catalogue only (module paths such as /packages/packs/src/ stay reachable).
+    const catalogueUrl = (url) => url.pathname.startsWith("/packs/");
+    await context.route(catalogueUrl, (route) => {
+      failed.push(new URL(route.request().url()).pathname);
+      return route.abort("internetdisconnected");
+    });
+    await page.reload();
+    await until(page, () => window.renderlyViewer?.updates > 0, null, { timeout: 20_000 });
+    check((await digest(page)) === both, "offline, the clip draws the same");
+    await until(page, () => (window.renderlyEffects?.entries().length ?? 0) >= 15);
+    await page.getByRole("tab", { name: "Effects" }).click();
+    const again = page.locator(`.r-library__item[data-key="${NOIR}"]`);
+    await again.scrollIntoViewIfNeeded();
+    await again.hover();
+    await until(
+      page,
+      (key) =>
+        (document.querySelector(`.r-library__item[data-key="${key}"] video`)?.readyState ?? 0) >= 2,
+      NOIR,
+    );
+    check(
+      !failed.some((p) => p.endsWith(".zip") || p.endsWith(".webm")),
+      `offline, no pack or preview was asked of the network: ${failed.join(", ")}`,
+    );
+    await context.unroute(catalogueUrl);
+    return `${stills} stills on opening the library; packs fetched: ${zips().join(", ")}; offline requests that failed: ${failed.length} (${[...new Set(failed.map((p) => p.split("/").pop()))].join(", ")})`;
   },
 };
 

@@ -49,7 +49,7 @@ export class TransitionLibrary {
 
   constructor(private readonly catalogue: Catalogue = appCatalogue) {
     this.ready = catalogue.ready.then(() => this.changed());
-    catalogue.onPack((files, pack) => void this.install(files, pack.builtin));
+    catalogue.onPack((files, pack) => this.install(files, pack.builtin));
   }
 
   /** Adds a pack's transitions (none when it has none, or does not validate). */

@@ -11,8 +11,10 @@ Transitions and Filters get their tab as soon as items of that kind are listed).
 - **Hint:** one line in `text-tertiary` that says what pointing, clicking and dragging do.
 - **Groups:** with All and no search, tiles are grouped by category under a `caption` heading in
   `text-secondary`; otherwise one list (recently used: newest first).
-- **Tile:** the effect's thumbnail (16:9 on `viewer`: the item rendered by the engine on the fixed
-  sample picture, never stretched, tinted or dimmed) and its name in `small`, one button that applies
+- **Tile:** the effect's thumbnail (16:9 on `viewer`: the item's still from the pack catalogue,
+  rendered on the preview footage, or for a pack added by hand the item rendered by the engine on
+  the fixed sample picture; never stretched, tinted or dimmed; pointing at or focusing the tile
+  plays its looping preview over the still, without sound) and its name in `small`, one button that applies
   the item to the selected clips. Its description is the tooltip. An item that cannot run shows
   **Cannot run** (`danger` icon and word).
 - **Tile buttons:** **Favourite** (star, pressed when it is one, `accent-text`) and **Add at the

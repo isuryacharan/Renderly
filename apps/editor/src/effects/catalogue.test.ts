@@ -13,7 +13,7 @@ import {
   type CatalogueBuild,
   type PackFiles,
 } from "@renderly/packs";
-import { Catalogue } from "./catalogue";
+import { Catalogue, type KeptIndex } from "./catalogue";
 import { EffectLibrary } from "./library";
 import { TransitionLibrary } from "./transitions";
 
@@ -70,9 +70,24 @@ async function server(options: { tamper?: boolean; offline?: () => boolean } = {
   return { fetcher, requests, index };
 }
 
-const catalogueWith = (fetcher: typeof fetch, cache = memoryShelf("cache")) => ({
+/** Where a browser keeps the last index read (Cache Storage in the app). */
+function memoryKept(): KeptIndex & { entries: Map<string, unknown> } {
+  const entries = new Map<string, unknown>();
+  return {
+    entries,
+    read: async (url) => entries.get(url) ?? null,
+    write: async (url, json) => void entries.set(url, json),
+  };
+}
+
+const catalogueWith = (
+  fetcher: typeof fetch,
+  cache = memoryShelf("cache"),
+  kept = memoryKept(),
+) => ({
   cache,
-  catalogue: new Catalogue({ root: () => ROOT, cache: async () => cache, fetch: fetcher }),
+  kept,
+  catalogue: new Catalogue({ root: () => ROOT, cache: async () => cache, fetch: fetcher, kept }),
 });
 
 describe("Catalogue", () => {
@@ -92,7 +107,7 @@ describe("Catalogue", () => {
     const { fetcher, requests, index } = await server();
     const { catalogue, cache } = catalogueWith(fetcher);
     const heard: string[] = [];
-    catalogue.onPack((_files, pack) => heard.push(pack.id));
+    catalogue.onPack((_files, pack) => void heard.push(pack.id));
     const [a, b] = await Promise.all([
       catalogue.load("example.retro-vhs", "1.0.0"),
       catalogue.load("example.retro-vhs", "1.0.0"),
@@ -113,19 +128,15 @@ describe("Catalogue", () => {
     const { fetcher, requests } = await server({ offline: () => offline });
     const first = catalogueWith(fetcher);
     expect((await first.catalogue.load("builtin.effects", "1.0.0")).ok).toBe(true);
-    // The next session: the index from the app's own cache (the service worker), packs from the
-    // pack cache; nothing else is fetched.
-    const index = (await build()).index;
-    const offlineFetch = (async (input: RequestInfo | URL) => {
-      requests.push(`offline ${String(input)}`);
-      if (String(input).endsWith("index.json")) return new Response(JSON.stringify(index));
-      throw new TypeError("Failed to fetch");
-    }) as typeof fetch;
+    // The next session, with the network off: the index last read, packs from the pack cache.
     offline = true;
-    const next = catalogueWith(offlineFetch, first.cache);
+    const next = catalogueWith(fetcher, first.cache, first.kept);
+    await next.catalogue.ready;
+    expect(next.catalogue.problem).toBeNull();
+    expect(next.catalogue.items()).toHaveLength(28);
     const loaded = await next.catalogue.load("builtin.effects", "1.0.0");
     expect(loaded.ok && loaded.from).toBe("cache");
-    expect(requests.filter((r) => r.startsWith("offline") && r.endsWith(".zip"))).toEqual([]);
+    expect(requests.filter((r) => r.endsWith(".zip"))).toEqual(["builtin.effects@1.0.0.zip"]);
     // A pack never fetched cannot load offline, and says why; asking again later tries again.
     const missing = await next.catalogue.load("example.retro-vhs", "1.0.0");
     expect(missing.ok).toBe(false);
@@ -153,7 +164,7 @@ describe("Catalogue", () => {
     const { fetcher } = await server({ tamper: true });
     const { catalogue, cache } = catalogueWith(fetcher);
     const heard: string[] = [];
-    catalogue.onPack((_files, pack) => heard.push(pack.id));
+    catalogue.onPack((_files, pack) => void heard.push(pack.id));
     const loaded = await catalogue.load("example.retro-vhs", "1.0.0");
     expect(loaded.ok).toBe(false);
     expect(!loaded.ok && loaded.reasons.join("; ")).toMatch(/does not match its content hash/);
