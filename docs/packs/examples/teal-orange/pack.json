@@ -1,0 +1,10 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "example.teal-orange",
+  "version": "1.0.0",
+  "name": "Teal and Orange",
+  "author": { "name": "Renderly contributors", "url": "https://github.com/isuryacharan/Renderly" },
+  "license": "CC0-1.0",
+  "items": [{ "type": "filter", "path": "filters/teal-orange/filter.json" }]
+}

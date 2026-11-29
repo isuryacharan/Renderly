@@ -1,0 +1,31 @@
+{
+  "id": "retro-vhs",
+  "name": "Retro VHS",
+  "description": "Colour bleeds sideways, the picture wobbles and lines of noise roll past.",
+  "category": "retro",
+  "tags": ["vhs", "tape", "noise"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    { "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 0.6 },
+    {
+      "key": "tracking",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0.3,
+      "label": "Tracking noise",
+      "labels": { "de": "Spurrauschen" }
+    },
+    { "key": "tint", "type": "color", "default": "#ffe8d6" }
+  ],
+  "uniforms": {
+    "u_bleed": "mix(1.0, 6.0, pow(intensity, 0.5))",
+    "u_wobble": "tracking * 0.006"
+  },
+  "targets": [{ "name": "blur", "scale": 0.5 }],
+  "passes": [
+    { "frag": "bleed.frag", "inputs": ["source"], "target": "blur" },
+    { "frag": "vhs.frag", "inputs": ["source", "blur"], "target": "out" }
+  ]
+}

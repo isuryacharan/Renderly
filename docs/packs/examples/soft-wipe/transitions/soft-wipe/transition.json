@@ -1,0 +1,16 @@
+{
+  "id": "soft-wipe",
+  "name": "Soft Wipe",
+  "description": "The incoming clip sweeps in behind a soft edge, at any angle.",
+  "category": "wipe",
+  "shader": "glsl300es",
+  "defaultDuration": 0.8,
+  "overlap": true,
+  "easing": "easeInOut",
+  "params": [
+    { "key": "angle", "type": "angle", "default": 0, "min": -180, "max": 180 },
+    { "key": "softness", "type": "range", "min": 0, "max": 1, "default": 0.25 }
+  ],
+  "uniforms": { "u_soft": "mix(0.002, 0.5, softness)" },
+  "passes": [{ "frag": "wipe.frag", "inputs": ["from", "to"], "target": "out" }]
+}
