@@ -72,7 +72,15 @@ export type ToWorker =
 export type FromWorker =
   | { type: "opened"; id: number; result: OpenResult }
   /** A frame for the play or seek with this id. The receiver must close it. */
-  | { type: "frame"; id: number; frame: VideoFrame; time: Flicks; duration: Flicks }
+  | {
+      type: "frame";
+      id: number;
+      frame: VideoFrame;
+      time: Flicks;
+      duration: Flicks;
+      /** Playback frames: ms from submission to the decoder to its output (S2.11's HUD). */
+      decodeMs?: number;
+    }
   /** A play or seek has finished, was stopped, or was replaced by a newer one. */
   | { type: "done"; id: number; frames: number }
   | { type: "stats"; id: number; stats: DecodeStats }

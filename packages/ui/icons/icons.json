@@ -179,6 +179,12 @@
 
     { "name": "keyboard", "tabler": "keyboard", "usage": "Keyboard shortcuts and the keymap" },
     { "name": "layout", "tabler": "layout-dashboard", "usage": "Panel layouts of the editor" },
-    { "name": "print", "tabler": "printer", "usage": "Print a page, such as the shortcuts list" }
+    { "name": "print", "tabler": "printer", "usage": "Print a page, such as the shortcuts list" },
+    {
+      "name": "performance",
+      "tabler": "gauge",
+      "usage": "Show or hide the performance overlay on the viewer"
+    },
+    { "name": "tour", "tabler": "help-circle", "usage": "Show the first-run tour again" }
   ]
 }

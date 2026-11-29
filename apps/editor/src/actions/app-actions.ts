@@ -1,0 +1,40 @@
+// Actions added by the app quality pass (S2.11): the performance HUD, preview quality and the
+// tour. Kept apart from editor-actions.ts; registered next to it by the editor frame. None has a
+// default key, so none can clash with the keymap.
+
+import type { Action, ActionContext } from "./registry";
+
+const hasPreview = (ctx: ActionContext) => !!ctx.preview;
+
+const quality = (id: string, label: string, value: "auto" | 1 | 0.5 | 0.25): Action => ({
+  id,
+  label,
+  group: "Viewer",
+  enabled: hasPreview,
+  pressed: (ctx) => ctx.preview?.quality === value,
+  run: (ctx) => ctx.preview?.setQuality(value),
+});
+
+export const APP_ACTIONS: readonly Action[] = [
+  {
+    id: "viewer.hud",
+    label: "Performance overlay",
+    group: "Viewer",
+    icon: "performance",
+    enabled: hasPreview,
+    pressed: (ctx) => ctx.preview?.hud ?? false,
+    run: (ctx) => ctx.preview?.setHud(!ctx.preview.hud),
+  },
+  quality("viewer.qualityAuto", "Preview quality: Auto", "auto"),
+  quality("viewer.qualityFull", "Preview quality: Full", 1),
+  quality("viewer.qualityHalf", "Preview quality: 1/2", 0.5),
+  quality("viewer.qualityQuarter", "Preview quality: 1/4", 0.25),
+  {
+    id: "help.tour",
+    label: "Show the tour",
+    group: "Help",
+    icon: "tour",
+    enabled: (ctx) => !!ctx.openTour,
+    run: (ctx) => ctx.openTour?.(),
+  },
+];

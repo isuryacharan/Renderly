@@ -5,6 +5,7 @@ import type { ProjectStore, ViewStore } from "@renderly/core";
 import { useToast } from "@renderly/ui/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useActions } from "../actions/react";
+import { t } from "../i18n";
 import type { ExportApi } from "../actions/registry";
 import { ExportDialog, type DialogSequence } from "./ExportDialog";
 import { selectionRange, type ExportOutcome, type Exports } from "./exports";
@@ -45,9 +46,9 @@ export function ExportCentre({
     () => (done: Promise<JobResult<ExportOutcome>>) =>
       void done.then((result) => {
         const say = latest.current.toast;
-        if (result.ok) say(`Exported ${result.value.file}`);
+        if (result.ok) say(t("export.toast.exported", { file: result.value.file }));
         else if (result.reason === "failed")
-          say(`Export failed: ${result.message}`, { kind: "danger" });
+          say(t("export.toast.failed", { reason: result.message }), { kind: "danger" });
       }),
     [],
   );
@@ -77,7 +78,7 @@ export function ExportCentre({
       exportFrame: () => {
         const picker = window as unknown as SavePicker;
         if (!picker.showSaveFilePicker) {
-          latest.current.toast("This browser cannot save files directly.", { kind: "danger" });
+          latest.current.toast(t("export.error.cannotSaveShort"), { kind: "danger" });
           return;
         }
         const choice = { ...lastChoice(), kind: "frame" as const };
@@ -95,7 +96,9 @@ export function ExportCentre({
             },
             (error: unknown) => {
               if (!(error instanceof DOMException && error.name === "AbortError"))
-                latest.current.toast(`Cannot save there: ${String(error)}`, { kind: "danger" });
+                latest.current.toast(t("export.error.saveThere", { reason: String(error) }), {
+                  kind: "danger",
+                });
             },
           );
       },

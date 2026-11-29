@@ -27,6 +27,7 @@ import { Icon, PropertyChoice, PropertyRow, PropertySection, useToast } from "@r
 import { colors, fonts, size } from "@renderly/ui/tokens";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useActions } from "../actions/react";
+import { t } from "../i18n";
 import { onThemeChange, resolvedTheme } from "../theme";
 
 /** The closest two points may be moved together in the editor, as a fraction of the source. */
@@ -111,10 +112,8 @@ export function SpeedSection({
   );
   if (timed.length === 0)
     return (
-      <PropertySection title="Speed" resetDisabled onReset={() => {}}>
-        <p className="inspector__note text-small">
-          A freeze frame holds one frame: it has no speed.
-        </p>
+      <PropertySection title={t("inspector.speed")} resetDisabled onReset={() => {}}>
+        <p className="inspector__note text-small">{t("inspector.speed.freeze")}</p>
       </PropertySection>
     );
 
@@ -146,27 +145,31 @@ export function SpeedSection({
   /** Clip time → source position (0..1) of the single selected clip, for the playhead mark. */
   const marker = (() => {
     if (!single) return null;
-    const t = playhead - single.start;
-    if (t < 0 || t > single.duration) return null;
+    const time = playhead - single.start;
+    if (time < 0 || time > single.duration) return null;
     const span = sourceSpan(single);
-    return span > 0 ? sourceOffset(clipTiming(single), t) / span : null;
+    return span > 0 ? sourceOffset(clipTiming(single), time) / span : null;
   })();
 
   return (
     <PropertySection
-      title="Speed"
+      title={t("inspector.speed")}
       resetDisabled={readOnly || isDefault}
       onReset={() => command.commit({ speed: 1, keepPitch: true })}
     >
-      <PropertyChoice label="Mode">
-        <div className="r-segmented r-segmented--sm" role="group" aria-label="Speed mode">
+      <PropertyChoice label={t("inspector.speed.mode")}>
+        <div
+          className="r-segmented r-segmented--sm"
+          role="group"
+          aria-label={t("inspector.speed.modeLabel")}
+        >
           <button
             type="button"
             aria-pressed={!curved}
             disabled={readOnly}
             onClick={() => curved && command.commit({ curve: null })}
           >
-            Constant
+            {t("inspector.speed.constant")}
           </button>
           <button
             type="button"
@@ -184,13 +187,13 @@ export function SpeedSection({
               });
             }}
           >
-            Curve
+            {t("inspector.speed.curve")}
           </button>
         </div>
       </PropertyChoice>
       {!curved && (
         <PropertyRow
-          label="Speed"
+          label={t("inspector.speed")}
           value={speed}
           min={MIN_SPEED}
           max={MAX_SPEED}
@@ -206,7 +209,7 @@ export function SpeedSection({
         />
       )}
       <PropertyRow
-        label="Duration"
+        label={t("inspector.speed.duration")}
         value={duration}
         min={0}
         max={single ? sourceSpan(single) / MIN_SPEED : 0}
@@ -223,7 +226,7 @@ export function SpeedSection({
       />
       {curved && (
         <>
-          <PropertyChoice label="Preset" id="inspector-speed-preset">
+          <PropertyChoice label={t("inspector.preset")} id="inspector-speed-preset">
             <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
               <select
                 id="inspector-speed-preset"
@@ -237,7 +240,9 @@ export function SpeedSection({
                   }
                 }}
               >
-                {!preset && <option value="">{curve ? "Custom" : "Mixed"}</option>}
+                {!preset && (
+                  <option value="">{curve ? t("inspector.custom") : t("inspector.mixed")}</option>
+                )}
                 {SPEED_PRESETS.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.label}
@@ -264,7 +269,7 @@ export function SpeedSection({
               {point && (
                 <>
                   <PropertyRow
-                    label="Point speed"
+                    label={t("inspector.speed.pointSpeed")}
                     value={point.v}
                     min={MIN_SPEED}
                     max={MAX_SPEED}
@@ -279,7 +284,7 @@ export function SpeedSection({
                     onCancel={command.cancel}
                   />
                   <PropertyRow
-                    label="Point at"
+                    label={t("inspector.speed.pointAt")}
                     value={point.x}
                     min={0}
                     max={1}
@@ -297,19 +302,23 @@ export function SpeedSection({
               )}
             </>
           ) : (
-            <p className="inspector__note text-small">The selected clips have different curves.</p>
+            <p className="inspector__note text-small">{t("inspector.speed.differentCurves")}</p>
           )}
         </>
       )}
-      <PropertyChoice label="Pitch">
-        <div className="r-segmented r-segmented--sm" role="group" aria-label="Pitch">
+      <PropertyChoice label={t("inspector.speed.pitch")}>
+        <div
+          className="r-segmented r-segmented--sm"
+          role="group"
+          aria-label={t("inspector.speed.pitch")}
+        >
           <button
             type="button"
             aria-pressed={keepPitch === true}
             disabled={readOnly}
             onClick={() => command.commit({ keepPitch: true })}
           >
-            Keep
+            {t("inspector.speed.keepPitch")}
           </button>
           <button
             type="button"
@@ -317,7 +326,7 @@ export function SpeedSection({
             disabled={readOnly}
             onClick={() => command.commit({ keepPitch: false })}
           >
-            Follow speed
+            {t("inspector.speed.followSpeed")}
           </button>
         </div>
       </PropertyChoice>
@@ -469,7 +478,16 @@ function SpeedCurve({
       ref={canvas}
       className="r-curve-editor"
       role="img"
-      aria-label={`Speed curve: ${shown.map((p) => `${Math.round(p.x * 100)}% at ${p.v.toFixed(2)}×`).join(", ")}. Drag a point, double-click to add or remove one.`}
+      aria-label={t("inspector.speed.curveLabel", {
+        points: shown
+          .map((p) =>
+            t("inspector.speed.curvePoint", {
+              percent: Math.round(p.x * 100),
+              speed: p.v.toFixed(2),
+            }),
+          )
+          .join(", "),
+      })}
       onPointerDown={(event) => {
         if (readOnly) return;
         const { px, py } = local(event);

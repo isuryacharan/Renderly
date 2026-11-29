@@ -21,8 +21,14 @@ export default tseslint.config(
       "scripts/timeline-e2e.mjs",
       "scripts/golden-e2e.mjs",
       "scripts/export-e2e.mjs",
+      "scripts/app-e2e.mjs",
     ],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
+  },
+  {
+    // The app's service worker (S2.11) runs in a service worker scope.
+    files: ["apps/editor/pwa/sw.js"],
+    languageOptions: { globals: globals.serviceworker },
   },
   {
     // Tests index into arrays they just filled; a failed assertion is the right error there.

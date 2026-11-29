@@ -5,6 +5,7 @@ import type { JobInfo, Jobs } from "@renderly/core";
 import { Icon, place, Tooltip } from "@renderly/ui/react";
 import { forwardRef, useImperativeHandle, useRef, useSyncExternalStore } from "react";
 import { ActionButton, ActionTextButton, useActions } from "../actions/react";
+import { t } from "../i18n";
 
 export interface JobsPopoverHandle {
   toggle(): void;
@@ -55,17 +56,25 @@ export const JobsButton = forwardRef<JobsPopoverHandle, { jobs: Jobs }>(function
             onClick={() => actions.run("jobs.show")}
           >
             <Icon name="jobs" />
-            {running > 0 && <span className="r-tabular">{running} running</span>}
+            {running > 0 && (
+              <span className="r-tabular">{t("export.jobs.running", { count: running })}</span>
+            )}
           </button>
         </Tooltip>
       </span>
-      <div ref={popover} popover="auto" className="r-popover" aria-label="Jobs" role="dialog">
+      <div
+        ref={popover}
+        popover="auto"
+        className="r-popover"
+        aria-label={t("export.jobs.title")}
+        role="dialog"
+      >
         <div className="r-jobs">
           <div className="r-jobs__header">
-            <h2 className="r-jobs__title text-body-strong">Jobs</h2>
+            <h2 className="r-jobs__title text-body-strong">{t("export.jobs.title")}</h2>
             <ActionTextButton id="jobs.clearFinished" />
           </div>
-          {list.length === 0 && <p className="r-jobs__empty">No exports yet.</p>}
+          {list.length === 0 && <p className="r-jobs__empty">{t("export.jobs.empty")}</p>}
           {list.map((job) => (
             <JobRow key={job.id} job={job} />
           ))}
@@ -75,7 +84,8 @@ export const JobsButton = forwardRef<JobsPopoverHandle, { jobs: Jobs }>(function
   );
 });
 
-const UNITS: Record<string, string> = {
+/** What each kind of job counts its progress in. */
+const UNITS: Record<string, "frames" | "seconds"> = {
   export: "frames",
   "export-gif": "frames",
   "export-audio": "seconds",
@@ -102,7 +112,7 @@ function JobRow({ job }: { job: JobInfo }) {
       <div
         className={`r-progress${job.state === "running" ? "" : " r-progress--idle"}`}
         role="progressbar"
-        aria-label={`${job.label} progress`}
+        aria-label={t("export.job.progressLabel", { name: job.label })}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
@@ -112,30 +122,36 @@ function JobRow({ job }: { job: JobInfo }) {
       <span className="r-job__detail r-status" role="status">
         {job.state === "running" &&
           (job.progress
-            ? `${job.progress.done} of ${job.progress.total} ${UNITS[job.kind] ?? ""} · ${percent}%`
-            : "Starting…")}
+            ? t(`export.job.progress.${UNITS[job.kind] ?? "other"}`, {
+                done: job.progress.done,
+                total: job.progress.total,
+                percent,
+              })
+            : t("export.job.starting"))}
         {job.state === "paused" && (
           <>
             <Icon name="pause" />
-            Paused at {percent}%
+            {t("export.job.paused", { percent })}
           </>
         )}
         {job.state === "done" && (
           <>
             <Icon name="check" />
-            Done{job.ms !== null ? ` in ${(job.ms / 1000).toFixed(1)} s` : ""}
+            {job.ms !== null
+              ? t("export.job.doneIn", { seconds: (job.ms / 1000).toFixed(1) })
+              : t("export.job.done")}
           </>
         )}
         {job.state === "cancelled" && (
           <>
             <Icon name="close" />
-            Cancelled. Nothing was kept.
+            {t("export.job.cancelled")}
           </>
         )}
         {result && !result.ok && result.reason === "failed" && (
           <span className="r-status--danger">
             <Icon name="error" />
-            Failed: {result.message}
+            {t("export.job.failed", { reason: result.message })}
           </span>
         )}
       </span>

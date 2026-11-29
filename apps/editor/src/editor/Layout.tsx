@@ -13,6 +13,7 @@ import { Viewer } from "../viewer/Viewer";
 import { LIMITS, type LayoutStore } from "./layouts";
 import { MediaBin } from "./MediaBin";
 import type { MediaStatus } from "./media-status";
+import { t } from "../i18n";
 
 export function Layout({
   session,
@@ -48,9 +49,9 @@ export function Layout({
         <section
           className="r-panel"
           style={{ width: sizes.library, ...shown(sizes.showLibrary) }}
-          aria-label="Library"
+          aria-label={t("editor.panel.library")}
         >
-          <h2 className="r-panel__header text-body-strong">Library</h2>
+          <h2 className="r-panel__header text-body-strong">{t("editor.panel.library")}</h2>
           <div className="r-panel__body">
             <MediaBin session={session} project={project} readOnly={readOnly} status={status} />
           </div>
@@ -58,7 +59,7 @@ export function Layout({
         {sizes.showLibrary && (
           <Splitter
             orientation="vertical"
-            label="Resize the library"
+            label={t("editor.resize.library")}
             value={sizes.library}
             min={LIMITS.library[0]}
             max={LIMITS.library[1]}
@@ -69,7 +70,7 @@ export function Layout({
         {sizes.showInspector && (
           <Splitter
             orientation="vertical"
-            label="Resize the inspector"
+            label={t("editor.resize.inspector")}
             value={sizes.inspector}
             min={LIMITS.inspector[0]}
             max={LIMITS.inspector[1]}
@@ -80,9 +81,9 @@ export function Layout({
         <section
           className="r-panel"
           style={{ width: sizes.inspector, ...shown(sizes.showInspector) }}
-          aria-label="Inspector"
+          aria-label={t("editor.panel.inspector")}
         >
-          <h2 className="r-panel__header text-body-strong">Inspector</h2>
+          <h2 className="r-panel__header text-body-strong">{t("editor.panel.inspector")}</h2>
           <div className="r-panel__body">
             <Inspector
               store={session.store}
@@ -96,7 +97,7 @@ export function Layout({
       </div>
       <Splitter
         orientation="horizontal"
-        label="Resize the timeline"
+        label={t("editor.resize.timeline")}
         value={sizes.timeline}
         min={LIMITS.timeline[0]}
         max={LIMITS.timeline[1]}

@@ -1,0 +1,24 @@
+// The English catalogue: every area's messages in one object. Keys are unique across areas (a
+// unit test checks each area keeps to its prefix).
+
+import { app } from "./app";
+import { bin } from "./bin";
+import { dialogs } from "./dialogs";
+import { editor } from "./editor";
+import { exports } from "./export";
+import { home } from "./home";
+import { inspector } from "./inspector";
+import { timeline } from "./timeline";
+
+export const areas = { app, home, editor, bin, inspector, export: exports, dialogs, timeline };
+
+export const en = {
+  ...app,
+  ...home,
+  ...editor,
+  ...bin,
+  ...inspector,
+  ...exports,
+  ...dialogs,
+  ...timeline,
+} as const;
