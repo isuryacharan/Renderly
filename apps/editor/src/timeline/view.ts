@@ -32,6 +32,7 @@ import {
 import { ICONS } from "@renderly/ui";
 import { colors, fonts, radius, spacing, textStyles, type ThemeId } from "@renderly/ui/tokens";
 import type { MediaStatus } from "../editor/media-status";
+import { t } from "../i18n";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { draggedEffect, draggedMedia } from "./drag";
 import { clipEffects, clipKeyTimes, moveKeysPayload, type EffectState } from "./marks";
@@ -1024,6 +1025,9 @@ export class TimelineView {
       return;
     }
     const hit = hitClip(this.rows, this.viewport, x, this.contentY(y));
+    // A clip whose sound cannot play says why in its tooltip.
+    const why = hit?.clip.media ? this.options.status.soundProblem(hit.clip.media) : undefined;
+    if ((this.canvas.title || undefined) !== why) this.canvas.title = why ?? "";
     const editable = hit && !hit.row.track.locked && !this.options.readOnly();
     if (editable && this.keyAt(hit.row, hit.clip, x, this.contentY(y))) {
       this.canvas.style.cursor = "ew-resize";
@@ -2164,6 +2168,9 @@ export class TimelineView {
         ctx.font = this.font("caption");
         ctx.fillText("Offline", textX + 15, y + 3);
         textX += 15 + this.measure("Offline", this.font("caption")) + spacing.space6;
+      } else if (media && (kind === "audio" || hasAudioStrip)) {
+        // Sound that cannot play (codec, rate, a decode failure): said on the clip, not silence.
+        textX = this.drawSoundProblem(media.id, textX, y);
       }
       const base = isAdjustment(clip)
         ? "Adjustment layer"
@@ -2245,6 +2252,27 @@ export class TimelineView {
       }
       ctx.restore();
     }
+  }
+
+  /** "No sound" with a warning icon when the item's sound cannot play; returns the next text x. */
+  private drawSoundProblem(media: string, x: number, y: number): number {
+    if (this.options.status.soundProblem(media) === undefined) return x;
+    const { ctx } = this;
+    const c = colors[this.theme];
+    const word = t("bin.sound.badge");
+    const font = this.font("caption");
+    const width = 3 + 12 + 3 + this.measure(word, font) + 4;
+    // A warning-coloured pill, so it reads on any clip colour in both themes; its text takes the
+    // colour that reads on that fill (dark on the dark theme's yellow, white on the light one's).
+    ctx.fillStyle = c.warning;
+    ctx.beginPath();
+    ctx.roundRect(x - 2, y + 2, width, 14, radius.radiusSm);
+    ctx.fill();
+    drawIcon(ctx, "warning", x + 1, y + 3, 12, c.onAccent);
+    ctx.fillStyle = c.onAccent;
+    ctx.font = font;
+    ctx.fillText(word, x + 16, y + 3);
+    return x - 2 + width + spacing.space6;
   }
 
   /** The keyframe diamond under (x, content y) on a clip, if any: its timeline time. */
