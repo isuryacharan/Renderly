@@ -62,7 +62,7 @@ describe("update this clip: parameters map by key", () => {
   });
 
   it("keeps keys only when the new type animates and every key fits", () => {
-    const keys = {
+    const keys: Record<string, { t: number; v: unknown; ease: string }[]> = {
       intensity: [
         { t: 0, v: 0, ease: "linear" },
         { t: 100, v: 1, ease: "linear" },
@@ -87,13 +87,13 @@ describe("update this clip: parameters map by key", () => {
       },
     ]);
     const mapped = mapEffectValues(next, { params: { size: 20 }, keys });
-    expect(mapped.keys).toEqual({ intensity: keys.intensity });
+    expect(mapped.keys).toEqual({ intensity: keys["intensity"] });
     // size: the stored value still fits, but one key (90) does not: the keys go, the value stays.
     expect(mapped.params).toEqual({ size: 20 });
     expect(mapped.reset.sort()).toEqual(["mode", "size"]);
     // The result is a copy: changing it does not change the clip's keys.
     mapped.keys["intensity"]?.splice(0, 1);
-    expect(keys.intensity).toHaveLength(2);
+    expect(keys["intensity"]).toHaveLength(2);
   });
 
   it("changes nothing when the declarations are the same", () => {
