@@ -1,0 +1,18 @@
+{
+  "name": "@renderly/packs",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Packs: the formats of effects, transitions and other items, and the parameter expression language. No DOM, no GPU.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "fast-check": "^4.11.0",
+    "typescript": "~6.0.3"
+  }
+}
