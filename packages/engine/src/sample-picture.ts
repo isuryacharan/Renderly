@@ -54,3 +54,21 @@ export function samplePicture(width: number, height: number): Image {
     }
   return { width, height, data };
 }
+
+/**
+ * The second sample picture, what transition thumbnails go into: the sample picture mirrored and
+ * at dusk (darker, cooler), so the two sides of a transition can be told apart. Pure.
+ */
+export function samplePictureTo(width: number, height: number): Image {
+  const day = samplePicture(width, height);
+  const data = new Float32Array(day.data.length);
+  const tint = [0.34, 0.42, 0.78];
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const from = (y * width + (width - 1 - x)) * 4;
+      const to = (y * width + x) * 4;
+      for (let c = 0; c < 3; c++) data[to + c] = (day.data[from + c] ?? 0) * (tint[c] ?? 1);
+      data[to + 3] = 1;
+    }
+  return { width, height, data };
+}

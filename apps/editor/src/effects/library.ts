@@ -30,6 +30,7 @@ import {
   type PackShelf,
 } from "@renderly/packs";
 import { browserPackCache } from "@renderly/storage";
+import { filterLibrary } from "../luts/filters";
 import { effectiveItems, newerItem } from "./effective";
 
 declare global {
@@ -132,6 +133,8 @@ export class EffectLibrary {
     files: PackFiles,
     { keep = true, builtin = false }: { keep?: boolean; builtin?: boolean } = {},
   ): Promise<string[]> {
+    // The LUTs tab lists the pack's filter items, if it has any.
+    await filterLibrary.install(files, { builtin });
     const loaded = await loadEffectPack(files, { builtin });
     if (!loaded.ok) return loaded.problems;
     const first = loaded.items[0];

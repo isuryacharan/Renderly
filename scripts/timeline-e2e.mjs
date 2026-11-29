@@ -32,6 +32,9 @@
 // step, replacing one there); off a cut it is refused with a message; clips with effects show a
 // mark (faint when all are off, hidden when narrow); keys of every property (mask, effect
 // parameters, transform) show as diamonds, and dragging one retimes every key at its time.
+// Library tabs (owner, 2026-11-30): Transitions and LUTs get their own tabs with categories,
+// search, favourites, recents and engine-rendered thumbnails; transitions go on cuts by click and
+// "+", LUTs on clips by click, "+" and a drop (a pack filter is written into the project once).
 // The media lab makes the test files (see media-e2e.mjs).
 //
 //   pnpm test:timeline                    installed Edge
@@ -1752,8 +1755,11 @@ const scenarios = {
 
     // The Effects tab lists the app's own effects, by category, with thumbnails as they show.
     await page.getByRole("tab", { name: "Effects" }).click();
-    const tiles = page.locator(".r-library__item");
-    await until(page, () => document.querySelectorAll(".r-library__item").length >= 16);
+    const tiles = page.locator("[data-library=effect] .r-library__item");
+    await until(
+      page,
+      () => document.querySelectorAll("[data-library=effect] .r-library__item").length >= 16,
+    );
     const count = await tiles.count();
     const headings = await page.locator(".r-library__heading").allTextContents();
     check(headings.length >= 5, `categories: ${headings.join(", ")}`);
@@ -1850,10 +1856,13 @@ const scenarios = {
     );
     const show = page.getByRole("combobox", { name: "Show" });
     await show.selectOption("favourites");
-    await until(page, () => document.querySelectorAll(".r-library__item").length === 1);
+    await until(
+      page,
+      () => document.querySelectorAll("[data-library=effect] .r-library__item").length === 1,
+    );
     await show.selectOption("recent");
     const recent = await page
-      .locator(".r-library__item")
+      .locator("[data-library=effect] .r-library__item")
       .evaluateAll((els) => els.map((e) => e.getAttribute("data-key")));
     check(
       JSON.stringify(recent) ===
@@ -1864,7 +1873,9 @@ const scenarios = {
     check(kept.favourites.includes("builtin.effects/lens-flare@1.0.0"), "favourites are kept");
     await show.selectOption("all");
     await page.getByRole("searchbox", { name: "Search effects" }).fill("vhs");
-    const found = await page.locator(".r-library__item .r-library__name").allTextContents();
+    const found = await page
+      .locator("[data-library=effect] .r-library__item .r-library__name")
+      .allTextContents();
     check(
       found.length === 2 && found.includes("VHS tape") && found.includes("Retro VHS"),
       `search "vhs": ${found.join(", ")}`,
@@ -1952,6 +1963,452 @@ const scenarios = {
     check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
     const thumbs = await page.locator(".r-library__thumb img").count();
     return `${count} items, ${hovers} hovers with 0 revisions, preview mean change ${shown.mean.toFixed(1)}, ${thumbs} thumbnails`;
+  },
+
+  async "library tabs: transitions get their own tab with categories, search, favourites, recents and thumbnails; click and + put one on a cut"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Transitions tab");
+    const tab = '[data-library="transition"]';
+    const ids = await page.evaluate(() => ({
+      bottom: window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+    }));
+    const store = () =>
+      page.evaluate(() => {
+        const s = window.renderlyTimeline["options"].store;
+        return {
+          undo: s.undoLabels,
+          transitions: s.project.sequences[0].tracks
+            .flatMap((t) => t.clips)
+            .flatMap((c) =>
+              c.components
+                .filter((x) => x.type === "transitionOut")
+                .map((x) => ({ clip: c.id, item: x.item })),
+            ),
+        };
+      });
+
+    // The tab sits beside Effects and lists every transition, by category, with thumbnails.
+    const tabs = await page.getByRole("tab").allTextContents();
+    check(tabs.indexOf("Transitions") === tabs.indexOf("Effects") + 1, `tabs: ${tabs.join(", ")}`);
+    await page.getByRole("tab", { name: "Transitions" }).click();
+    await until(
+      page,
+      (tab) => document.querySelectorAll(`${tab} .r-library__item`).length >= 13,
+      tab,
+    );
+    const count = await page.locator(`${tab} .r-library__item`).count();
+    const headings = await page.locator(`${tab} .r-library__heading`).allTextContents();
+    check(
+      headings[0] === "Basic" && headings.includes("Cinematic") && headings.includes("Wipes"),
+      `categories: ${headings.join(", ")}`,
+    );
+    await until(
+      page,
+      (tab) =>
+        [...document.querySelectorAll(`${tab} .r-library__thumb img`)].filter(
+          (img) => img.complete && img.naturalWidth > 0,
+        ).length >= 4,
+      tab,
+      { timeout: 30_000 },
+    );
+    // Each thumbnail is the transition half way: crossfade and wipe are different pictures.
+    const tile = (key) => page.locator(`${tab} .r-library__item[data-key="${key}"]`);
+    for (const key of ["builtin.transitions/crossfade@1.0.0", "builtin.transitions/wipe@1.0.0"]) {
+      await tile(key).scrollIntoViewIfNeeded();
+      await until(
+        page,
+        ({ tab, key }) =>
+          document.querySelector(`${tab} [data-key="${key}"] .r-library__thumb img`)?.complete ===
+          true,
+        { tab, key },
+        { timeout: 30_000 },
+      );
+    }
+    const thumbDifference = await page.evaluate((tab) => {
+      const read = (key) => {
+        const img = document.querySelector(`${tab} [data-key="${key}"] .r-library__thumb img`);
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const g = canvas.getContext("2d");
+        g.drawImage(img, 0, 0);
+        return g.getImageData(0, 0, canvas.width, canvas.height).data;
+      };
+      const a = read("builtin.transitions/crossfade@1.0.0");
+      const b = read("builtin.transitions/wipe@1.0.0");
+      let sum = 0;
+      for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+      return { mean: sum / a.length, width: a.length / 4 };
+    }, tab);
+    check(
+      thumbDifference.mean > 3,
+      `crossfade and wipe thumbnails differ (mean ${thumbDifference.mean.toFixed(1)})`,
+    );
+
+    // Click: on the cut after the selected clip, one undo step.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
+      ids.bottom,
+    );
+    const before = await store();
+    await tile("builtin.transitions/crossfade@1.0.0")
+      .getByRole("button", { name: "Apply Crossfade" })
+      .click();
+    await until(page, () =>
+      window.renderlyTimeline.sequence.tracks[0].clips[0].components.some(
+        (c) => c.type === "transitionOut",
+      ),
+    );
+    let now = await store();
+    check(
+      now.transitions.length === 1 &&
+        now.transitions[0].clip === ids.bottom &&
+        now.transitions[0].item === "crossfade",
+      `click puts Crossfade on the cut: ${JSON.stringify(now.transitions)}`,
+    );
+    check(now.undo.length === before.undo.length + 1, `one undo step (${now.undo[0]})`);
+
+    // "+": on the cut nearest the playhead (nothing selected), replacing the crossfade.
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ selection: [], playhead: t }),
+      3 * SECOND,
+    );
+    const wipe = tile("builtin.transitions/wipe@1.0.0");
+    await wipe.scrollIntoViewIfNeeded();
+    await wipe.hover();
+    await wipe.getByRole("button", { name: "Add Wipe at the playhead" }).click();
+    await until(page, () =>
+      window.renderlyTimeline.sequence.tracks[0].clips[0].components.some(
+        (c) => c.type === "transitionOut" && c.item === "wipe",
+      ),
+    );
+    now = await store();
+    check(
+      now.transitions.length === 1,
+      `+ replaces it with Wipe: ${JSON.stringify(now.transitions)}`,
+    );
+
+    // Favourites, recents and search, as on the Effects tab.
+    await wipe.getByRole("button", { name: "Favourite Wipe" }).click();
+    const show = page.locator(tab).getByRole("combobox", { name: "Show" });
+    await show.selectOption("favourites");
+    await until(
+      page,
+      (tab) => document.querySelectorAll(`${tab} .r-library__item`).length === 1,
+      tab,
+    );
+    await show.selectOption("recent");
+    const recent = await page
+      .locator(`${tab} .r-library__item`)
+      .evaluateAll((els) => els.map((e) => e.getAttribute("data-key")));
+    check(
+      JSON.stringify(recent) ===
+        JSON.stringify(["builtin.transitions/wipe@1.0.0", "builtin.transitions/crossfade@1.0.0"]),
+      `recently used, newest first: ${recent.join(", ")}`,
+    );
+    await show.selectOption("all");
+    const search = page.getByRole("searchbox", { name: "Search transitions" });
+    await search.fill("wipe");
+    const found = await page.locator(`${tab} .r-library__item .r-library__name`).allTextContents();
+    check(
+      found.length === 2 && found.includes("Wipe") && found.includes("Soft Wipe"),
+      `search "wipe": ${found.join(", ")}`,
+    );
+    await search.fill("");
+    // The Effects tab is not affected: it still lists effects only.
+    const effects = await page.evaluate(() =>
+      [...document.querySelectorAll('[data-library="effect"] .r-library__item')].every(
+        (e) =>
+          e.getAttribute("data-key").startsWith("builtin.effects/") ||
+          e.getAttribute("data-key").startsWith("example."),
+      ),
+    );
+    check(effects, "the Effects tab lists effects only");
+
+    await page.locator('section[aria-label="Library"]').screenshot({
+      path: "test-results/library-transitions-dark.png",
+    });
+    const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await until(page, (dark) => getComputedStyle(document.body).backgroundColor !== dark, darkBg);
+    await page.locator('section[aria-label="Library"]').screenshot({
+      path: "test-results/library-transitions-light.png",
+    });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    const engineErrors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
+    return `${count} transitions in ${headings.length} categories, thumbnails differ by ${thumbDifference.mean.toFixed(1)}`;
+  },
+
+  async "library tabs: LUTs get their own tab with thumbnails; apply by click, + and drop through commands, import a .cube"({
+    context,
+  }) {
+    const page = await playbackProject(context, "LUTs tab");
+    const tab = '[data-library="lut"]';
+    const TEAL = "filter:example.teal-orange/teal-orange@1.0.0";
+    const ids = await page.evaluate(() => ({
+      bottom: window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+      upper: window.renderlyTimeline.sequence.tracks[1].clips[0].id,
+    }));
+    const lutOn = (id) =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === id)
+            ?.components.find((c) => c.type === "lut") ?? null,
+        id,
+      );
+    const project = () =>
+      page.evaluate(() => ({
+        luts: window.renderlyTimeline["project"].luts,
+        undo: window.renderlyTimeline["options"].store.undoLabels,
+      }));
+    let frames = 0;
+    const frame = (t, exported = false) =>
+      page.evaluate(
+        async ({ t, name, exported }) => {
+          await window.renderlyViewer.settled();
+          window.lutFrames ??= {};
+          window.lutFrames[name] = exported
+            ? await window.renderlyExports.exportPixels(t)
+            : await window.renderlyViewer.preview.readFrame(t);
+          return name;
+        },
+        { t, name: `frame ${frames++}`, exported },
+      );
+    const difference = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const x = window.lutFrames[a];
+          const y = window.lutFrames[b];
+          if (x.length !== y.length) return { mean: Infinity, max: Infinity };
+          let sum = 0;
+          let max = 0;
+          for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            sum += d;
+            max = Math.max(max, d);
+          }
+          return { mean: sum / x.length, max };
+        },
+        { a, b },
+      );
+    const thumbPixels = (key) =>
+      page.evaluate(
+        ({ tab, key }) => {
+          const img = document.querySelector(`${tab} [data-key="${key}"] .r-library__thumb img`);
+          const canvas = document.createElement("canvas");
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          const g = canvas.getContext("2d");
+          g.drawImage(img, 0, 0);
+          window.lutThumbs ??= {};
+          window.lutThumbs[key] = g.getImageData(0, 0, canvas.width, canvas.height).data;
+          return key;
+        },
+        { tab, key },
+      );
+    const thumbReady = (key) =>
+      until(
+        page,
+        ({ tab, key }) => {
+          const img = document.querySelector(`${tab} [data-key="${key}"] .r-library__thumb img`);
+          return img?.complete === true && img.naturalWidth > 0;
+        },
+        { tab, key },
+        { timeout: 30_000 },
+      );
+
+    // The tab sits after Transitions and lists the installed pack filter, with its thumbnail.
+    const tabs = await page.getByRole("tab").allTextContents();
+    check(tabs.indexOf("LUTs") === tabs.indexOf("Transitions") + 1, `tabs: ${tabs.join(", ")}`);
+    await page.getByRole("tab", { name: "LUTs" }).click();
+    await until(page, ({ tab, key }) => document.querySelector(`${tab} [data-key="${key}"]`), {
+      tab,
+      key: TEAL,
+    });
+    await thumbReady(TEAL);
+
+    // Import an inverting .cube from the tab: the project gets it, listed with its thumbnail.
+    const cube = ['TITLE "Invert"', "LUT_3D_SIZE 2"];
+    for (let b = 0; b < 2; b++)
+      for (let g = 0; g < 2; g++)
+        for (let r = 0; r < 2; r++) cube.push(`${1 - r} ${1 - g} ${1 - b}`);
+    const chooser = page.waitForEvent("filechooser");
+    await page.locator(tab).getByRole("button", { name: "Import a LUT" }).click();
+    await (
+      await chooser
+    ).setFiles({
+      name: "invert.cube",
+      mimeType: "text/plain",
+      buffer: Buffer.from(cube.join("\n")),
+    });
+    await until(page, () => window.renderlyTimeline["project"].luts.length === 1);
+    const invert = (await project()).luts[0];
+    const INVERT = `lut:${invert.id}`;
+    check(
+      invert.name === "Invert",
+      `the imported LUT is in the project: ${JSON.stringify(invert)}`,
+    );
+    const heading = await page.locator(`${tab} .r-library__heading`).first().textContent();
+    check(heading === "In this project", `project LUTs come first, under "${heading}"`);
+    await thumbReady(INVERT);
+    // The thumbnails are the LUTs over the sample picture: an inverted one is far from teal and
+    // orange, and its pixels are the inverse of the plain picture's.
+    await thumbPixels(TEAL);
+    await thumbPixels(INVERT);
+    const thumbs = await page.evaluate(
+      ({ a, b }) => {
+        const x = window.lutThumbs[a];
+        const y = window.lutThumbs[b];
+        let sum = 0;
+        for (let i = 0; i < x.length; i++) if (i % 4 !== 3) sum += Math.abs(x[i] - y[i]);
+        return sum / ((x.length / 4) * 3);
+      },
+      { a: TEAL, b: INVERT },
+    );
+    check(thumbs > 40, `teal-orange and invert thumbnails differ (mean ${thumbs.toFixed(1)})`);
+
+    // Click: the filter goes on the selected clip at its own intensity, written into the project
+    // first; one undo step for both.
+    const T = 0.5 * SECOND;
+    await page.evaluate(
+      ({ id, t }) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: t }),
+      { id: ids.bottom, t: T },
+    );
+    const plain = await frame(T);
+    const undoBefore = (await project()).undo.length;
+    await page
+      .locator(`${tab} [data-key="${TEAL}"]`)
+      .getByRole("button", { name: "Apply Teal and Orange" })
+      .click();
+    await until(page, () => window.renderlyTimeline["project"].luts.length === 2);
+    const afterTeal = await project();
+    const teal = afterTeal.luts.find((l) => l.name === "Teal and Orange");
+    const onBottom = await lutOn(ids.bottom);
+    check(
+      teal && onBottom?.lut === teal.id && onBottom.intensity === 0.8,
+      `click applies Teal and Orange at 0.8: ${JSON.stringify(onBottom)}`,
+    );
+    check(
+      afterTeal.undo.length === undoBefore + 1,
+      `writing and applying it is one undo step (${afterTeal.undo[0]})`,
+    );
+    const graded = await frame(T);
+    const change = await difference(plain, graded);
+    check(
+      change.mean > 0.3 && change.max >= 8,
+      `the clip is graded (mean ${change.mean.toFixed(2)}, max ${change.max})`,
+    );
+    const exported = await difference(graded, await frame(T, true));
+    check(exported.max === 0, `export renders the same frame (max ${exported.max})`);
+
+    // "+": the imported LUT on the top clip under the playhead (nothing selected).
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ selection: [], playhead: t }),
+      2.5 * SECOND,
+    );
+    const invertTile = page.locator(`${tab} [data-key="${INVERT}"]`);
+    await invertTile.hover();
+    await invertTile.getByRole("button", { name: "Add Invert at the playhead" }).click();
+    await until(
+      page,
+      ({ id, lut }) =>
+        window.renderlyTimeline.sequence.tracks[1].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "lut" && c.lut === lut),
+      { id: ids.upper, lut: invert.id },
+    );
+    check(true, "+ applies Invert to the top clip under the playhead");
+
+    // A drop on a clip: Invert replaces Teal and Orange on the bottom clip.
+    const target = await box(page, ids.bottom);
+    await page.evaluate(
+      ({ tab, key, x, y }) => {
+        const item = document.querySelector(`${tab} [data-key="${key}"] .r-library__apply`);
+        const canvas = document.querySelector(".timeline__canvas");
+        const dataTransfer = new DataTransfer();
+        const at = { clientX: x, clientY: y };
+        const fire = (target, type, extra = {}) =>
+          target.dispatchEvent(
+            new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, ...extra }),
+          );
+        fire(item, "dragstart");
+        fire(canvas, "dragenter", at);
+        fire(canvas, "dragover", at);
+        fire(canvas, "drop", at);
+        fire(item, "dragend");
+      },
+      { tab, key: INVERT, x: target.x + target.width * 0.3, y: target.y + target.height / 2 },
+    );
+    await until(
+      page,
+      ({ id, lut }) =>
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "lut" && c.lut === lut),
+      { id: ids.bottom, lut: invert.id },
+    );
+    check(true, "dropping Invert on a clip applies it there");
+
+    // Teal and Orange again, on the top clip: the project's copy is reused, not added twice.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id] }),
+      ids.upper,
+    );
+    await page
+      .locator(`${tab} [data-key="${TEAL}"]`)
+      .getByRole("button", { name: "Apply Teal and Orange" })
+      .click();
+    await until(
+      page,
+      ({ id, lut }) =>
+        window.renderlyTimeline.sequence.tracks[1].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "lut" && c.lut === lut),
+      { id: ids.upper, lut: teal.id },
+    );
+    check((await project()).luts.length === 2, "a filter already in the project is reused");
+    const names = await page.locator(`${tab} .r-library__item .r-library__name`).allTextContents();
+    check(
+      names.filter((n) => n === "Teal and Orange").length === 1,
+      `the project's copy of a filter shows as the filter only: ${names.join(", ")}`,
+    );
+
+    // Search and recents.
+    await page.getByRole("searchbox", { name: "Search LUTs" }).fill("teal");
+    const found = await page.locator(`${tab} .r-library__item .r-library__name`).allTextContents();
+    check(
+      found.length === 1 && found[0] === "Teal and Orange",
+      `search "teal": ${found.join(", ")}`,
+    );
+    await page.getByRole("searchbox", { name: "Search LUTs" }).fill("");
+    const show = page.locator(tab).getByRole("combobox", { name: "Show" });
+    await show.selectOption("recent");
+    const recent = await page
+      .locator(`${tab} .r-library__item`)
+      .evaluateAll((els) => els.map((e) => e.getAttribute("data-key")));
+    check(
+      JSON.stringify(recent) === JSON.stringify([TEAL, INVERT]),
+      `recently used, newest first: ${recent.join(", ")}`,
+    );
+    await show.selectOption("all");
+
+    await page.locator('section[aria-label="Library"]').screenshot({
+      path: "test-results/library-luts-dark.png",
+    });
+    const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await until(page, (dark) => getComputedStyle(document.body).backgroundColor !== dark, darkBg);
+    await page.locator('section[aria-label="Library"]').screenshot({
+      path: "test-results/library-luts-light.png",
+    });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    const engineErrors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
+    return `grade mean ${change.mean.toFixed(1)}, export max ${exported.max}, thumbnails differ by ${thumbs.toFixed(1)}`;
   },
 
   async "effect controls: every parameter type, edited through its control, lands as a command and changes the picture"({

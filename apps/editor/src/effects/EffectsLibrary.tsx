@@ -1,16 +1,21 @@
-// The effects library (S3.4): every effect the app knows, by category, with search, favourites
-// and recently used. Each tile's thumbnail is the item rendered by the engine on the sample
-// picture, made when the tile first comes into view.
+// The library's item tabs (S3.4; Transitions and LUTs tabs from the owner's requests of
+// 2026-11-30): every item of one kind, by category, with search, favourites and recently used.
+// Each tile's thumbnail is the item rendered by the engine on the sample picture, made when the
+// tile first comes into view. One panel serves every kind; a `LibrarySource` says where its items,
+// thumbnails and actions come from.
 //
-// - Pointing at a tile (or focusing it) shows the effect on the selected clip, else on the clip
-//   the "+" would add it to, through the engine's preview override: no command, no undo step,
-//   nothing saved; leaving the tile puts the picture back.
-// - Clicking a tile applies it to the selected clips, "+" to the clip under the playhead (both are
-//   actions), and a tile can be dragged onto a clip or an effect track in the timeline.
+// - Effects: pointing at a tile (or focusing it) shows the effect on the selected clip, else on the
+//   clip the "+" would add it to, through the engine's preview override: no command, no undo
+//   step, nothing saved; leaving the tile puts the picture back. Click applies it to the selected
+//   clips, "+" to the clip under the playhead; a tile can be dragged onto a clip or effect track.
+// - Transitions: click puts it on the cuts after the selected clips, "+" on the cut nearest the
+//   playhead.
+// - LUTs (LutLibrary.tsx): click applies it to the selected clips, "+" to the clip under the
+//   playhead, and a tile can be dragged onto a clip.
 
 import type { ProjectStore, ViewStore } from "@renderly/core";
-import { Icon, IconButton } from "@renderly/ui/react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Icon, IconButton, type IconName } from "@renderly/ui/react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useActions } from "../actions/react";
 import { englishKeys, t, type MessageKey } from "../i18n";
 import { startEffectDrag } from "../timeline/drag";
@@ -23,9 +28,28 @@ import {
   thumbnailUrl,
   thumbnailsVersion,
 } from "./thumbnails";
+import { transitionLibrary } from "./transitions";
+import {
+  itemThumbnailUrl,
+  itemThumbnailsVersion,
+  requestTransitionThumbnail,
+  subscribeItemThumbnails,
+} from "./item-thumbnails";
 
 /** The order categories are listed in; any other category follows, by name. */
-const CATEGORY_ORDER = ["looks", "film", "glitch", "retro", "light", "cinematic", "motion"];
+const CATEGORY_ORDER = [
+  "project",
+  "basic",
+  "looks",
+  "film",
+  "glitch",
+  "retro",
+  "light",
+  "cinematic",
+  "wipe",
+  "slide",
+  "motion",
+];
 
 export function categoryLabel(category: string): string {
   const key = `library.category.${category}`;
@@ -52,6 +76,93 @@ export function matches(entry: LibraryEntry, query: string): boolean {
   );
 }
 
+/** Where one tab's items, thumbnails and actions come from. */
+export interface LibrarySource {
+  kind: "effect" | "transition" | "lut";
+  entries(): LibraryEntry[];
+  subscribe(listener: () => void): () => void;
+  /** Changes whenever the list (or anything a tile shows) changes. */
+  revision(): number;
+  thumbnailUrl(key: string): string | undefined;
+  requestThumbnail(key: string): void;
+  subscribeThumbnails(listener: () => void): () => void;
+  thumbnailsVersion(): number;
+  /** Why an item cannot be used, shown on its tile. */
+  problem?(key: string): string | undefined;
+  /** The action a click on a tile runs, and the one its "+" runs (both with `{ key }`). */
+  applyAction: string;
+  addAction: string;
+  /** The icon a tile shows until its thumbnail is made. */
+  icon: IconName;
+  /** Pointing at a tile previews it on a clip (effects only). */
+  hoverPreview: boolean;
+  /** Tiles can be dragged onto clips in the timeline. */
+  draggable: boolean;
+}
+
+export const effectSource: LibrarySource = {
+  kind: "effect",
+  entries: () => effectLibrary.entries().filter((e) => e.kind === "effect"),
+  subscribe: (l) => effectLibrary.subscribe(l),
+  revision: () => effectLibrary.revision,
+  thumbnailUrl,
+  requestThumbnail: (key) => void requestThumbnail(key),
+  subscribeThumbnails,
+  thumbnailsVersion,
+  problem: (key) => (effectLibrary.statusOf(key)?.error ? t("library.cannotRun") : undefined),
+  applyAction: "effects.apply",
+  addAction: "effects.addAtPlayhead",
+  icon: "effect",
+  hoverPreview: true,
+  draggable: true,
+};
+
+export const transitionSource: LibrarySource = {
+  kind: "transition",
+  entries: () => transitionLibrary.entries(),
+  subscribe: (l) => transitionLibrary.subscribe(l),
+  revision: () => transitionLibrary.revision,
+  thumbnailUrl: itemThumbnailUrl,
+  requestThumbnail: (key) => void requestTransitionThumbnail(key),
+  subscribeThumbnails: subscribeItemThumbnails,
+  thumbnailsVersion: itemThumbnailsVersion,
+  applyAction: "transitions.apply",
+  addAction: "transitions.addAtPlayhead",
+  icon: "crossfade",
+  hoverPreview: false,
+  draggable: false,
+};
+
+/** Words that differ by tab. */
+function words(kind: LibrarySource["kind"]) {
+  if (kind === "transition")
+    return {
+      search: t("library.search.transition"),
+      results: t("library.results.transition"),
+      favourites: t("library.empty.favourites.transition"),
+      recent: t("library.empty.recent.transition"),
+      hint: t("library.hint.transition"),
+      none: t("library.empty.transition"),
+    };
+  if (kind === "lut")
+    return {
+      search: t("library.search.lut"),
+      results: t("library.results.lut"),
+      favourites: t("library.empty.favourites.lut"),
+      recent: t("library.empty.recent.lut"),
+      hint: t("library.hint.lut"),
+      none: t("library.empty.lut"),
+    };
+  return {
+    search: t("library.search"),
+    results: t("library.results"),
+    favourites: t("library.empty.favourites"),
+    recent: t("library.empty.recent"),
+    hint: t("library.hint"),
+    none: null,
+  };
+}
+
 function useStore<T>(subscribe: (listener: () => void) => () => void, read: () => T): T {
   return useSyncExternalStore(subscribe, read);
 }
@@ -60,17 +171,20 @@ export function EffectsLibrary({
   store,
   view,
   readOnly,
-  kind,
+  source,
+  toolbar,
 }: {
   store: ProjectStore;
   view: ViewStore;
   readOnly: boolean;
-  /** The kind of item this tab lists ("effect"). */
-  kind: string;
+  /** The kind of item this tab lists, and where it comes from. */
+  source: LibrarySource;
+  /** More controls for the toolbar (the LUTs tab's import button). */
+  toolbar?: ReactNode;
 }) {
-  useStore(
-    (l) => effectLibrary.subscribe(l),
-    () => effectLibrary.revision,
+  const revision = useStore(
+    (l) => source.subscribe(l),
+    () => source.revision(),
   );
   useStore(
     (l) => libraryPrefs.subscribe(l),
@@ -78,7 +192,8 @@ export function EffectsLibrary({
   );
   const [query, setQuery] = useState("");
   const [show, setShow] = useState("all");
-  const entries = effectLibrary.entries().filter((e) => e.kind === kind);
+  const text = words(source.kind);
+  const entries = source.entries();
   const categories = [...new Set(entries.map((e) => e.category))].sort(
     (a, b) => rank(a) - rank(b) || a.localeCompare(b),
   );
@@ -108,19 +223,19 @@ export function EffectsLibrary({
       : query.trim()
         ? t("library.empty.search", { query: query.trim() })
         : show === "favourites"
-          ? t("library.empty.favourites")
+          ? text.favourites
           : show === "recent"
-            ? t("library.empty.recent")
-            : null;
+            ? text.recent
+            : text.none;
 
   return (
-    <div className="r-library">
+    <div className="r-library" data-library={source.kind}>
       <div className="r-library__toolbar">
         <label className="r-field r-field--sm r-library__search">
           <Icon name="search" />
           <input
             type="search"
-            aria-label={t("library.search")}
+            aria-label={text.search}
             placeholder={t("library.searchPlaceholder")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -144,7 +259,8 @@ export function EffectsLibrary({
           <Icon name="chevron-down" />
         </label>
       </div>
-      <p className="r-library__hint text-small">{t("library.hint")}</p>
+      {toolbar && <div className="r-library__toolbar">{toolbar}</div>}
+      <p className="r-library__hint text-small">{text.hint}</p>
       {empty && (
         <p className="r-library__empty text-small" role="status">
           {empty}
@@ -154,14 +270,22 @@ export function EffectsLibrary({
         <section
           key={group.category || "all"}
           className="r-library__group"
-          aria-label={group.category ? categoryLabel(group.category) : t("library.results")}
+          aria-label={group.category ? categoryLabel(group.category) : text.results}
         >
           {group.category && (
             <h3 className="r-library__heading text-caption">{categoryLabel(group.category)}</h3>
           )}
           <ul className="r-library__items">
             {group.items.map((entry) => (
-              <Tile key={entry.key} entry={entry} store={store} view={view} readOnly={readOnly} />
+              <Tile
+                key={entry.key}
+                entry={entry}
+                source={source}
+                revision={revision}
+                store={store}
+                view={view}
+                readOnly={readOnly}
+              />
             ))}
           </ul>
         </section>
@@ -172,11 +296,16 @@ export function EffectsLibrary({
 
 function Tile({
   entry,
+  source,
+  revision,
   store,
   view,
   readOnly,
 }: {
   entry: LibraryEntry;
+  source: LibrarySource;
+  /** The source's revision: a thumbnail that could not be made yet is asked for again. */
+  revision: number;
   store: ProjectStore;
   view: ViewStore;
   readOnly: boolean;
@@ -184,9 +313,9 @@ function Tile({
   const actions = useActions();
   const ref = useRef<HTMLLIElement>(null);
   const hovering = useRef(false);
-  useStore(subscribeThumbnails, thumbnailsVersion);
-  const url = thumbnailUrl(entry.key);
-  const status = effectLibrary.statusOf(entry.key);
+  useStore(source.subscribeThumbnails, source.thumbnailsVersion);
+  const url = source.thumbnailUrl(entry.key);
+  const problem = source.problem?.(entry.key);
 
   // The thumbnail is made when the tile first comes into view.
   useEffect(() => {
@@ -195,16 +324,16 @@ function Tile({
     const seen = new IntersectionObserver((records) => {
       if (records.some((r) => r.isIntersecting)) {
         seen.disconnect();
-        void requestThumbnail(entry.key);
+        source.requestThumbnail(entry.key);
       }
     });
     seen.observe(element);
     return () => seen.disconnect();
-  }, [entry.key, url]);
+  }, [entry.key, url, source, revision]);
 
   const preview = (on: boolean) => {
     const link = actions.ctx.link;
-    if (!link) return;
+    if (!source.hoverPreview || !link) return;
     if (!on) {
       if (hovering.current && link.previewing?.key === entry.key) link.previewEffect(null);
       hovering.current = false;
@@ -235,23 +364,24 @@ function Tile({
         aria-label={t("library.apply", { name })}
         title={entry.description}
         disabled={readOnly}
-        draggable={!readOnly}
+        draggable={!readOnly && source.draggable}
         onFocus={() => preview(true)}
         onBlur={() => preview(false)}
-        onClick={() => actions.run("effects.apply", { key: entry.key })}
+        onClick={() => actions.run(source.applyAction, { key: entry.key })}
         onDragStart={(event) => {
+          if (!source.draggable) return;
           preview(false);
           startEffectDrag(event.nativeEvent, entry.key);
         }}
       >
         <span className="r-library__thumb">
-          {url ? <img src={url} alt="" draggable={false} /> : <Icon name="effect" />}
+          {url ? <img src={url} alt="" draggable={false} /> : <Icon name={source.icon} />}
         </span>
         <span className="r-library__name">{name}</span>
-        {status?.error && (
+        {problem && (
           <span className="r-badge r-badge--danger">
             <Icon name="error" />
-            {t("library.cannotRun")}
+            {problem}
           </span>
         )}
       </button>
@@ -269,7 +399,7 @@ function Tile({
           label={t("library.addAtPlayhead", { name })}
           size="sm"
           disabled={readOnly}
-          onClick={() => actions.run("effects.addAtPlayhead", { key: entry.key })}
+          onClick={() => actions.run(source.addAction, { key: entry.key })}
         />
       </span>
     </li>

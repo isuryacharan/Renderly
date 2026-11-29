@@ -22,7 +22,7 @@ export type { ExportContainer, ExportQuality, ExportResult, ExportSettings } fro
 export { GifWriter, gifDelays, lzwEncode, quantise } from "./gif";
 export { cutsFromGraph } from "./project";
 export { renderGolden, renderGoldenFrames, StillRenderer, type GoldenOptions } from "./golden";
-export { samplePicture } from "./sample-picture";
+export { samplePicture, samplePictureTo } from "./sample-picture";
 export { createThumbnailer, type Thumbnailer } from "./thumbnails";
 export {
   buildProgram,

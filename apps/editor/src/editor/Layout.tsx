@@ -12,8 +12,8 @@ import { Timeline } from "../timeline/Timeline";
 import { Viewer } from "../viewer/Viewer";
 import { LIMITS, type LayoutStore } from "./layouts";
 import { MediaBin } from "./MediaBin";
-import { EffectsLibrary } from "../effects/EffectsLibrary";
-import { effectLibrary } from "../effects/library";
+import { EffectsLibrary, effectSource, transitionSource } from "../effects/EffectsLibrary";
+import { LutLibrary } from "../luts/LutLibrary";
 import type { MediaStatus } from "./media-status";
 import { t } from "../i18n";
 
@@ -44,15 +44,9 @@ export function Layout({
     layouts.set({ [key]: value });
   // Hidden panels stay mounted (display: none), so the bin and inspector keep their state.
   const shown = (on: boolean) => (on ? {} : { display: "none" });
-  // The library's tabs (S3.4): media, then one per kind of item the library holds, so a new kind
-  // (transitions, filters) gets its tab as soon as items of it are listed.
-  useSyncExternalStore(
-    (listener) => effectLibrary.subscribe(listener),
-    () => effectLibrary.revision,
-  );
-  const kinds = LIBRARY_KINDS.filter((kind) =>
-    effectLibrary.entries().some((e) => e.kind === kind),
-  );
+  // The library's tabs: media, effects (S3.4), transitions and LUTs (owner's requests of
+  // 2026-11-30). The LUTs tab always shows: it is where a `.cube` file is imported.
+  const kinds = LIBRARY_KINDS;
   const [tab, setTab] = useState("media");
   const current = tab === "media" || kinds.includes(tab) ? tab : "media";
 
@@ -93,7 +87,16 @@ export function Layout({
               aria-label={kindLabel(kind)}
               hidden={current !== kind}
             >
-              <EffectsLibrary store={session.store} view={view} readOnly={readOnly} kind={kind} />
+              {kind === "lut" ? (
+                <LutLibrary store={session.store} view={view} readOnly={readOnly} luts={luts} />
+              ) : (
+                <EffectsLibrary
+                  store={session.store}
+                  view={view}
+                  readOnly={readOnly}
+                  source={kind === "transition" ? transitionSource : effectSource}
+                />
+              )}
             </div>
           ))}
         </section>
@@ -159,14 +162,14 @@ export function Layout({
 }
 
 /** The kinds of library item that get a tab, in tab order. */
-const LIBRARY_KINDS = ["effect", "transition", "filter"];
+const LIBRARY_KINDS = ["effect", "transition", "lut"];
 
 function kindLabel(kind: string): string {
   return kind === "effect"
     ? t("library.tab.effect")
     : kind === "transition"
       ? t("library.tab.transition")
-      : kind === "filter"
-        ? t("library.tab.filter")
+      : kind === "lut"
+        ? t("library.tab.lut")
         : kind;
 }
