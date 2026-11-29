@@ -384,3 +384,28 @@ body {
   margin: 0 0 var(--space-4);
   color: var(--text-tertiary);
 }
+
+/* --- export dialog and jobs (S2.8) --- */
+
+.export__form {
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-8) var(--space-12);
+}
+.export__range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-8);
+}
+.export__summary {
+  color: var(--text);
+}
+.export__hint {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.export__note {
+  color: var(--warning);
+}
+.jobs-button {
+  display: contents;
+}

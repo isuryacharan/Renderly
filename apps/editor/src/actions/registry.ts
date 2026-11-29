@@ -5,8 +5,9 @@
 // engine link, the media bin). Shortcuts respect focus: nothing fires while typing in a field,
 // inside an open dialog or menu, or (for Space and Enter) on a focused button.
 
-import type { ProjectStore, ViewStore } from "@renderly/core";
+import type { Jobs, ProjectStore, ViewStore } from "@renderly/core";
 import type { IconName } from "@renderly/ui/react";
+import type { ExportKind, ExportRange } from "../export/options";
 import type { TimelineView } from "../timeline/view";
 import type { EngineLink } from "../viewer/link";
 
@@ -34,6 +35,20 @@ export interface ViewerApi {
   setOverlay(overlay: { safeArea?: boolean; thirds?: boolean }): void;
 }
 
+/** What exporting offers to actions (S2.8). */
+export interface ExportApi {
+  /**
+   * Opens the export dialog, on a kind of export and with a range of the timeline offered first
+   * (the in/out range, once the timeline has one).
+   */
+  open(options?: { kind?: ExportKind; range?: ExportRange }): void;
+  /** Asks where to save, then writes the frame at the playhead as a PNG. */
+  exportFrame(): void;
+  /** Shows or hides the jobs list. */
+  toggleJobs(): void;
+  jobs: Jobs;
+}
+
 export interface ActionContext {
   store: ProjectStore;
   view: ViewStore;
@@ -42,6 +57,8 @@ export interface ActionContext {
   link: EngineLink | null;
   bin: BinApi | null;
   viewer: ViewerApi | null;
+  /** Exporting and the jobs list; absent until the editor frame attaches it. */
+  exports?: ExportApi | null;
   /** Opens the keyboard shortcuts list. */
   showShortcuts: () => void;
   navigateHome: () => void;

@@ -139,6 +139,61 @@ export const EDITOR_ACTIONS: Action[] = [
     run: (ctx) => ctx.navigateHome(),
   },
   {
+    id: "export.open",
+    label: "Export…",
+    group: "Project",
+    icon: "export",
+    keys: ["Mod+E"],
+    enabled: (ctx) => (ctx.exports ?? null) !== null && hasClips(ctx),
+    run: (ctx) => ctx.exports?.open(),
+  },
+  {
+    id: "export.frame",
+    label: "Export the frame at the playhead as an image…",
+    group: "Project",
+    icon: "image",
+    keys: ["Mod+Shift+E"],
+    enabled: (ctx) => (ctx.exports ?? null) !== null && hasClips(ctx),
+    run: (ctx) => ctx.exports?.exportFrame(),
+  },
+  {
+    id: "jobs.show",
+    label: "Jobs",
+    group: "Project",
+    icon: "jobs",
+    enabled: (ctx) => (ctx.exports ?? null) !== null,
+    run: (ctx) => ctx.exports?.toggleJobs(),
+  },
+  {
+    id: "jobs.pause",
+    label: "Pause",
+    group: "Project",
+    icon: "pause",
+    run: (ctx, args) => ctx.exports?.jobs.pause(jobArg(args)),
+  },
+  {
+    id: "jobs.resume",
+    label: "Resume",
+    group: "Project",
+    icon: "play",
+    run: (ctx, args) => ctx.exports?.jobs.resume(jobArg(args)),
+  },
+  {
+    id: "jobs.cancel",
+    label: "Cancel",
+    group: "Project",
+    icon: "close",
+    run: (ctx, args) => ctx.exports?.jobs.cancel(jobArg(args)),
+  },
+  {
+    id: "jobs.clearFinished",
+    label: "Clear finished",
+    group: "Project",
+    icon: "delete",
+    enabled: (ctx) => (ctx.exports?.jobs.list().length ?? 0) > (ctx.exports?.jobs.active ?? 0),
+    run: (ctx) => ctx.exports?.jobs.clearFinished(),
+  },
+  {
     id: "help.shortcuts",
     label: "Keyboard shortcuts",
     group: "Help",
@@ -818,6 +873,11 @@ export const EDITOR_ACTIONS: Action[] = [
     },
   },
 ];
+
+/** The job a jobs action is for (its id, given by the jobs list). */
+function jobArg(args?: Record<string, unknown>): number {
+  return Number(args?.["job"] ?? -1);
+}
 
 /** The media item an action is for: given, or the focused bin item. */
 function mediaArg(ctx: ActionContext, args?: Record<string, unknown>): string | null {

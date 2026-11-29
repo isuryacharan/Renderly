@@ -6,10 +6,13 @@ import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/sto
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { EDITOR_ACTIONS } from "../actions/editor-actions";
-import { ActionButton, ActionsProvider, ShortcutsDialog } from "../actions/react";
+import { ActionButton, ActionsProvider, ActionTextButton, ShortcutsDialog } from "../actions/react";
 import { Actions } from "../actions/registry";
 import { openRoot, reconnectFolder, saveLastProject, type Place } from "../places";
 import { navigate } from "../route";
+import { ProjectLuts } from "../colour/luts";
+import { ExportCentre } from "../export/ExportCentre";
+import { Exports } from "../export/exports";
 import { Layout } from "./Layout";
 import { MediaStatus } from "./media-status";
 
@@ -127,6 +130,21 @@ function Frame({
     [session],
   );
   const status = useMemo(() => new MediaStatus(), [session]);
+  // The project's LUTs, read once per session: the viewer's engine, the inspector and export.
+  const luts = useMemo(() => new ProjectLuts(session.dir, session.store), [session]);
+  useEffect(() => () => luts.dispose(), [luts]);
+  // Exports run in the background from a snapshot; leaving the project cancels them.
+  const exports = useMemo(
+    () => new Exports(session.store, view, status, luts),
+    [session, view, status, luts],
+  );
+  useEffect(() => {
+    if (import.meta.env.DEV) window.renderlyExports = exports;
+    return () => {
+      exports.dispose();
+      if (window.renderlyExports === exports) delete window.renderlyExports;
+    };
+  }, [exports]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const actions = useMemo(() => {
     const created = new Actions({
@@ -185,6 +203,13 @@ function Frame({
           <ActionButton id="edit.redo" />
           <span className="r-toolbar__spacer" />
           <SaveStatus role={role} save={save} />
+          <ExportCentre
+            exports={exports}
+            store={session.store}
+            view={view}
+            projectName={project.name}
+          />
+          <ActionTextButton id="export.open">Export</ActionTextButton>
           <ActionButton id="help.shortcuts" />
         </header>
         {role === "follower" && (
@@ -232,6 +257,7 @@ function Frame({
           readOnly={role !== "writer"}
           view={view}
           status={status}
+          luts={luts}
         />
         <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       </div>
