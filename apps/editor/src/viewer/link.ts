@@ -28,9 +28,9 @@ import {
 } from "@renderly/core";
 import {
   cutsFromGraph,
-  effectDataKey,
   OUTPUT_SAMPLE_RATE,
   planMix,
+  type EffectItemData,
   type MixPlan,
   type Preview,
   type RenderStats,
@@ -118,16 +118,22 @@ export class EngineLink {
       push();
       this.cleanup.push(luts.subscribe(push));
     }
-    // Pack effects (S3.2): every item the library has goes to the renderer. One that cannot run
-    // is skipped there; its reason shows once here (not an engine error: the editor carries on).
-    const sentEffects = new Set<string>();
+    // Pack effects (S3.2): every item the project may run goes to the renderer (S3.5: the copy
+    // it pins; one missing everywhere is taken away, so its effects are passed through). One that
+    // cannot run is skipped there; its reason shows once here (not an engine error).
+    const sentEffects = new Map<string, EffectItemData>();
     const pushEffects = () => {
-      for (const item of effectLibrary.all()) {
-        const key = effectDataKey(item);
-        if (sentEffects.has(key)) continue;
-        sentEffects.add(key);
+      const runnable = effectLibrary.runnable();
+      for (const [key, item] of runnable) {
+        if (sentEffects.get(key) === item) continue;
+        sentEffects.set(key, item);
         preview.setEffectItem(key, item);
       }
+      for (const key of [...sentEffects.keys()])
+        if (!runnable.has(key)) {
+          sentEffects.delete(key);
+          preview.setEffectItem(key, null);
+        }
     };
     pushEffects();
     this.cleanup.push(effectLibrary.subscribe(pushEffects));

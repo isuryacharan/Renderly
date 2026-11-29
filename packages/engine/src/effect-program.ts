@@ -77,6 +77,8 @@ export interface ProgramPass {
 
 export interface EffectProgram {
   key: string;
+  /** The pack's content hash the program was built from (absent for the app's own items). */
+  hash?: string;
   name: string;
   slot: Slot;
   params: readonly Param[];
@@ -145,6 +147,7 @@ export function buildProgram(
       ok: true,
       program: {
         key: effectDataKey(data),
+        hash: data.hash,
         name: item.name,
         slot: item.slot,
         params: item.params,
@@ -157,6 +160,21 @@ export function buildProgram(
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/**
+ * The program an effect use may run (S3.5), or null: an item the renderer was never given (a
+ * pack missing from the project folder, the cache and the store) and a program built from another
+ * copy of the same version than the one the project pinned are both passed through: the clip is
+ * drawn as without the effect, and its stored values are left alone.
+ */
+export function usableProgram(
+  use: { hash?: string },
+  program: EffectProgram | null,
+): EffectProgram | null {
+  if (!program) return null;
+  if (use.hash && program.hash && use.hash !== program.hash) return null;
+  return program;
 }
 
 /** Where a slot sits in a clip's stack (spec §7.2): filter, adjust, grade, stylize. */

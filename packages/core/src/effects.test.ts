@@ -323,3 +323,69 @@ describe("effect component and commands", () => {
     expect(repeated.ok).toBe(false);
   });
 });
+
+describe("effect.update (S3.5): update this clip", () => {
+  const HASH2 = "sha256-BBBB";
+  const update = (extra: Record<string, unknown> = {}): Command => ({
+    type: "effect.update",
+    payload: { clip: CA, id: E1, version: "1.1.0", hash: HASH2, ...extra },
+  });
+
+  it("moves one clip to the new version, pins it, and is one undo step", () => {
+    const { store, ok, effects } = setup();
+    ok(add([CA, CB], E1, { params: { intensity: 0.4, tracking: 0.1 } }));
+    ok({
+      type: "keyframe.add",
+      payload: { clips: [CA], component: "effect", effect: E1, fields: ["intensity"], time: 0 },
+    });
+    const snapshot = () => JSON.stringify({ ...store.project, revision: 0 });
+    const before = snapshot();
+    const steps = store.undoLabels.length;
+    const keys = { intensity: [{ t: 0, v: 0.4, ease: "auto" }] };
+    ok(update({ params: { intensity: 0.4 }, keys }));
+    expect(store.undoLabels.length).toBe(steps + 1);
+    expect(effects(CA)[0]).toMatchObject({ version: "1.1.0", params: { intensity: 0.4 }, keys });
+    // The other clip keeps the old version: nothing changes unless asked.
+    expect(effects(CB)[0]).toMatchObject({ version: "1.0.0", params: { intensity: 0.4 } });
+    expect(store.project.packs.filter((p) => p.id === VHS.pack)).toEqual([
+      { id: VHS.pack, version: "1.0.0", hash: HASH },
+      { id: VHS.pack, version: "1.1.0", hash: HASH2 },
+    ]);
+    store.undo();
+    expect(snapshot()).toBe(before);
+  });
+
+  it("drops the old pin once no clip uses it, and no keys leaves none", () => {
+    const { store, ok, effects } = setup();
+    ok(add([CA], E1, { params: { intensity: 0.5 } }));
+    ok({
+      type: "keyframe.add",
+      payload: { clips: [CA], component: "effect", effect: E1, fields: ["intensity"], time: 0 },
+    });
+    ok(update());
+    expect(store.project.packs.filter((p) => p.id === VHS.pack)).toEqual([
+      { id: VHS.pack, version: "1.1.0", hash: HASH2 },
+    ]);
+    expect(effects(CA)[0]?.keys).toBeUndefined();
+    expect(effects(CA)[0]?.params).toEqual({});
+  });
+
+  it("refuses the same version, another copy of a pinned version and the app's own packs", () => {
+    const { ok, fails } = setup();
+    ok(add([CA], E1));
+    expect(fails(update({ version: "1.0.0", hash: HASH }))?.message).toMatch(/already uses/);
+    ok(add([CB], E2, { version: "1.1.0", hash: HASH2 }));
+    expect(fails(update({ hash: "sha256-CCCC" }))?.message).toMatch(/never changes/);
+    ok({
+      type: "effect.add",
+      payload: { clips: [CB], id: id("e3"), pack: "builtin.x", item: "x", version: "1.0.0" },
+    });
+    expect(
+      fails({
+        type: "effect.update",
+        payload: { clip: CB, id: id("e3"), version: "1.1.0", hash: HASH2 },
+      })?.message,
+    ).toMatch(/app's own/);
+    expect(fails(update({ id: id("e9") }))?.code).toBe("not-found");
+  });
+});

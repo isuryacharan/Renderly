@@ -14,6 +14,7 @@ import {
   resolvedParams,
   sourceHash,
   targetSize,
+  usableProgram,
   type EffectItemData,
 } from "./effect-program";
 import { runAnimates, toRuns, toTimeline, adjustmentDraws, toTransform } from "./timeline";
@@ -234,6 +235,24 @@ describe("effect programs", () => {
     const built = buildProgram({ ...data, shaders: {} });
     expect(built.ok).toBe(false);
     if (!built.ok) expect(built.message).toMatch(/no shader/);
+  });
+});
+
+describe("missing and other copies (S3.5)", () => {
+  it("passes through an item it was never given, and a copy other than the pinned one", async () => {
+    const data = await vhs();
+    const built = buildProgram(data);
+    if (!built.ok) throw new Error(built.message);
+    const program = built.program;
+    expect(program.hash).toBe(data.hash);
+    // The pinned copy runs.
+    expect(usableProgram({ hash: data.hash }, program)).toBe(program);
+    // Missing everywhere: the renderer has no program for it.
+    expect(usableProgram({ hash: data.hash }, null)).toBeNull();
+    // The same pack@version with other contents (installed here, never published): not run.
+    expect(usableProgram({ hash: "sha256-other" }, program)).toBeNull();
+    // The app's own items carry no hash and always run.
+    expect(usableProgram({ hash: "" }, BUILTIN_COLOR)).toBe(BUILTIN_COLOR);
   });
 });
 

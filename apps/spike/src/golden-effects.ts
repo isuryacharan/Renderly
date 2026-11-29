@@ -227,10 +227,14 @@ function twoPassReference(
   });
 }
 
-/** The reference's effects: two-pass has a CPU version; anything else (broken) draws nothing. */
+/**
+ * The reference's effects: two-pass has a CPU version; anything else (broken, missing, another
+ * copy than the one pinned) draws nothing.
+ */
 export function referenceEffect(packs: EffectPacks): ReferenceEffect {
   return (effect, picture, clipTime) =>
-    effectItemKey(effect) === effectItemKey(use(packs.twoPass))
+    effectItemKey(effect) === effectItemKey(use(packs.twoPass)) &&
+    effect.hash === packs.twoPass.hash
       ? twoPassReference(packs.twoPass, effect, picture, clipTime)
       : picture;
 }
@@ -310,6 +314,30 @@ export function effectCases(
     "effect: a shader that does not compile is skipped (the clip is drawn without it)": {
       layers: [
         { image: base, transform: toTransform({ scale: 0.8, effects: [use(packs.broken)] }) },
+      ],
+    },
+    // S3.5: an item missing from the project folder, the cache and the store is passed through,
+    // with its stored values; so is another copy of a pinned version (same number, other files).
+    "effect: a missing item is passed through (the clip is drawn without it)": {
+      layers: [
+        {
+          image: base,
+          transform: toTransform({
+            scale: 0.8,
+            effects: [{ ...twoPass({ amount: 1 }), pack: "test.missing" }],
+          }),
+        },
+      ],
+    },
+    "effect: another copy of the pinned version is not run": {
+      layers: [
+        {
+          image: base,
+          transform: toTransform({
+            scale: 0.8,
+            effects: [{ ...twoPass({ amount: 1 }), hash: "sha256-another-copy" }],
+          }),
+        },
       ],
     },
   };

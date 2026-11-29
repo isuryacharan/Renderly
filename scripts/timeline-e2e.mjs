@@ -21,6 +21,9 @@
 // S2.10: the command palette (find, run, a disabled action refused), the keymap editor (a clash
 // keeps Save off, a browser key is refused, a rebinding survives a reload, presets, Reset all),
 // the shortcuts list follows the keymap (and prints), layout presets and a saved layout.
+// S3.5: a project folder copied to a clean profile opens and renders the same frame offline; a newer
+// pack version installed changes no clip until "update this clip" (one undo step); a pack missing
+// everywhere is passed through with its values kept, and comes back once installed.
 // The media lab makes the test files (see media-e2e.mjs).
 //
 //   pnpm test:timeline                    installed Edge
@@ -3498,6 +3501,347 @@ const scenarios = {
       check(close.p95 < 2, `filmstrips: p95 ${f(close.p95)} ms < 2 ms`);
     }
     return `500 clips p95 ${f(all.p95)} ms (median ${f(all.median)}, max ${f(all.max)})`;
+  },
+
+  async "pack portability: a copied project folder renders the same offline; updates are explicit; a missing pack passes through"({
+    context,
+  }) {
+    const T = 0.5 * SECOND;
+    const ITEM = "test.portable/tint@1.0.0";
+    /** A test pack only this check knows: it is in no app file, so only the project can carry it. */
+    const portable = (version, params, body) => ({
+      "pack.json": JSON.stringify({
+        format: "renderly-pack",
+        formatVersion: 1,
+        id: "test.portable",
+        version,
+        name: "Portable",
+        author: { name: "Tests" },
+        license: "MIT",
+        items: [{ type: "effect", path: "fx/effect.json" }],
+      }),
+      "fx/effect.json": JSON.stringify({
+        id: "tint",
+        name: "Portable tint",
+        shader: "glsl300es",
+        params,
+        passes: [{ frag: "tint.frag", inputs: ["source"], target: "out" }],
+      }),
+      "fx/tint.frag": `void main() {\n  vec4 c = texture(u_source, v_uv);\n  ${body}\n}\n`,
+    });
+    // 1.0.0 inverts; 1.1.0 (a different shader, a wider range and a new parameter) swaps channels.
+    const V1 = portable(
+      "1.0.0",
+      [{ key: "intensity", type: "range", min: 0, max: 1, default: 0.5 }],
+      "o_color = vec4(mix(c.rgb, vec3(c.a) - c.rgb, p_intensity), c.a);",
+    );
+    const V11 = portable(
+      "1.1.0",
+      [
+        { key: "intensity", type: "range", min: 0, max: 2, default: 1 },
+        { key: "amount", type: "range", min: 0, max: 1, default: 0.25 },
+      ],
+      "o_color = vec4(mix(c.rgb, c.bgr, clamp(p_intensity, 0.0, 1.0)), c.a);",
+    );
+    /** The composite at `t` once the engine and the project's packs are settled: its SHA-256. */
+    const digest = (page, t = T) =>
+      page.evaluate(async (t) => {
+        await window.renderlyProjectPacks?.settled();
+        await window.renderlyViewer.settled();
+        const data = await window.renderlyViewer.preview.readFrame(t);
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+        return `${data.length}:${[...hash].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+      }, t);
+    const effectOf = (page) =>
+      page.evaluate(
+        () =>
+          window.renderlyTimeline.sequence.tracks[0].clips[0].components.find(
+            (c) => c.type === "effect",
+          ) ?? null,
+      );
+    /** Polls `fn` in Node every 100 ms until it is true (a condition, never a fixed wait). */
+    const eventually = async (fn, what, timeout = 15_000) => {
+      const deadline = Date.now() + timeout;
+      while (!(await fn())) {
+        if (Date.now() > deadline) throw new Failure(`timed out waiting for ${what}`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    };
+    /**
+     * A project folder's files (base64 by path), read from browser storage. While the editor is
+     * open its saves come and go, so this is polled until what it shows is complete.
+     */
+    const readFolder = (page, folder) =>
+      page.evaluate(async (folder) => {
+        const opfs = await navigator.storage.getDirectory();
+        const projects = await opfs.getDirectoryHandle("projects");
+        const out = {};
+        const walk = async (dir, prefix) => {
+          for await (const entry of dir.values()) {
+            if (entry.kind === "directory") await walk(entry, `${prefix}${entry.name}/`);
+            else {
+              // A file being replaced while the editor saves (its swap file) may vanish mid-walk.
+              const file = await entry.getFile().catch(() => null);
+              if (!file) continue;
+              const bytes = new Uint8Array(await file.arrayBuffer());
+              let text = "";
+              for (let i = 0; i < bytes.length; i += 0x8000)
+                text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+              out[prefix + entry.name] = btoa(text);
+            }
+          }
+        };
+        await walk(await projects.getDirectoryHandle(folder), "");
+        return out;
+      }, folder);
+    /** Writes a project folder into a profile; says whether that profile had a pack cache. */
+    const writeFolder = (page, folder, files) =>
+      page.evaluate(
+        async ({ folder, files }) => {
+          const opfs = await navigator.storage.getDirectory();
+          const projects = await opfs.getDirectoryHandle("projects", { create: true });
+          const root = await projects.getDirectoryHandle(folder, { create: true });
+          for (const [path, base64] of Object.entries(files)) {
+            const parts = path.split("/");
+            let dir = root;
+            for (const part of parts.slice(0, -1))
+              dir = await dir.getDirectoryHandle(part, { create: true });
+            const text = atob(base64);
+            const bytes = new Uint8Array(text.length);
+            for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+            const handle = await dir.getFileHandle(parts.at(-1), { create: true });
+            const writable = await handle.createWritable();
+            await writable.write(bytes);
+            await writable.close();
+          }
+          const cached = await opfs.getDirectoryHandle("pack-cache").then(
+            () => true,
+            () => false,
+          );
+          return cached ? "has a cache" : "no cache";
+        },
+        { folder, files },
+      );
+    /** Opens the project in the editor once the engine has its edit list and its packs. */
+    const open = async (ctx, folder) => {
+      const page = await openEditor(ctx, folder);
+      await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
+      await until(page, () => window.renderlyProjectPacks !== undefined);
+      await until(
+        page,
+        () => window.renderlyViewer.updates > 0 && window.renderlyViewer.duration > 0,
+        null,
+        { timeout: 20_000 },
+      );
+      await page.evaluate(() => window.renderlyProjectPacks.settled());
+      return page;
+    };
+    /** A fresh browser context: empty storage, and no network but the dev server's app files. */
+    const blocked = [];
+    const cleanProfile = async () => {
+      const fresh = await context.browser().newContext({ viewport: { width: 1600, height: 900 } });
+      await fresh.route("**/*", (route) => {
+        const url = route.request().url();
+        if (url.startsWith(BASE)) return route.continue();
+        blocked.push(url);
+        return route.abort();
+      });
+      return fresh;
+    };
+    const clipId = (page) =>
+      page.evaluate(() => window.renderlyTimeline.sequence.tracks[0].clips[0].id);
+    const selectClip = async (page) => {
+      const id = await clipId(page);
+      await page.evaluate(
+        (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
+        id,
+      );
+    };
+    const shots = async (page, name) => {
+      await page.locator('section[aria-label="Effects"]').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `test-results/${name}-dark.png` });
+      await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+      await until(page, () => document.documentElement.getAttribute("data-theme") === "light");
+      await page.waitForTimeout(300); // the theme's colour transitions, for the picture only
+      await page.screenshot({ path: `test-results/${name}-light.png` });
+      await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    };
+    const versionIs = (page, version) =>
+      until(
+        page,
+        (version) =>
+          window.renderlyTimeline.sequence.tracks[0].clips[0].components.find(
+            (c) => c.type === "effect",
+          )?.version === version,
+        version,
+      );
+    const undoSteps = (page) =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+
+    // --- 1. A project with copied media and the test pack's effect. ---
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      await mediaLab.makeClip("port.webm", 2, "port");
+      const folder = await mediaLab.createProject("Portable");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["port.webm"], true);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    let page = await openEditor(context, folder);
+    await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      t.fit();
+    });
+    await until(
+      page,
+      () => window.renderlyViewer.updates > 0 && window.renderlyViewer.duration > 0,
+      null,
+      { timeout: 20_000 },
+    );
+    const plain = await digest(page);
+    const problems = await page.evaluate((files) => window.renderlyEffects.add(files), V1);
+    check(problems.length === 0, `the test pack is valid: ${problems}`);
+    await selectClip(page);
+    await page.selectOption("#inspector-effect-add", ITEM);
+    await versionIs(page, "1.0.0");
+    const effect = await effectOf(page);
+    const clip = await clipId(page);
+    await page.evaluate(
+      ({ clip, id }) =>
+        window.renderlyTimeline["options"].store.dispatch({
+          type: "effect.set",
+          payload: { clips: [clip], id, param: "intensity", value: 0.7 },
+        }),
+      { clip, id: effect.id },
+    );
+    const original = await digest(page);
+    check(original !== plain, "the effect changes the picture");
+    // Copied into the project folder when first used, and saved.
+    await eventually(async () => {
+      // A folder replaced mid-walk (a copy being written) reads as not there yet.
+      const files = await readFolder(page, folder).catch(() => ({}));
+      const project = files["project.json"] ? atob(files["project.json"]) : "";
+      return (
+        files["packs/test.portable@1.0.0/fx/tint.frag"] !== undefined &&
+        /"intensity":\s*0\.7/.test(project)
+      );
+    }, "the pack in packs/ and the saved project");
+    await page.close();
+    const reader = await openLab(context);
+    const files = await readFolder(reader, folder);
+    await reader.close();
+    const packFiles = Object.keys(files).filter((p) => p.startsWith("packs/"));
+    check(
+      packFiles.length === 3 && packFiles.every((p) => p.startsWith("packs/test.portable@1.0.0/")),
+      `the folder holds the pack: ${packFiles.join(", ")}`,
+    );
+
+    // --- 2. The folder in a clean profile, offline: the same frame, byte for byte. ---
+    let detail;
+    const second = await cleanProfile();
+    try {
+      const writer = await openLab(second);
+      check((await writeFolder(writer, folder, files)) === "no cache", "the profile starts clean");
+      await writer.close();
+      page = await open(second, folder);
+      const state = await page.evaluate(() =>
+        window.renderlyProjectPacks.stateOf("test.portable", "1.0.0"),
+      );
+      check(
+        state?.state === "ok" && state.from === "project",
+        `found in the project folder: ${JSON.stringify(state)}`,
+      );
+      const copied = await digest(page);
+      check(
+        copied === original,
+        `the copied project renders the same frame (${copied} vs ${original})`,
+      );
+
+      // --- 3. A newer version installed changes nothing; "update this clip" does; undo. ---
+      const later = await page.evaluate((files) => window.renderlyEffects.add(files), V11);
+      check(later.length === 0, `1.1.0 is valid: ${later}`);
+      check((await digest(page)) === original, "installing 1.1.0 leaves the pinned clip as it was");
+      check((await effectOf(page)).version === "1.0.0", "the clip stays on 1.0.0");
+      await selectClip(page);
+      await until(page, () => document.querySelector(".inspector__effect-update") !== null);
+      await shots(page, "pack-update");
+      const steps = await undoSteps(page);
+      await page.getByRole("button", { name: "Update this clip" }).click();
+      await versionIs(page, "1.1.0");
+      const updated = await effectOf(page);
+      check(
+        updated.params.intensity === 0.7,
+        `intensity still fits and is kept: ${JSON.stringify(updated.params)}`,
+      );
+      const pins = await page.evaluate(() =>
+        window.renderlyTimeline["project"].packs.map((p) => p.version),
+      );
+      check(JSON.stringify(pins) === '["1.1.0"]', `1.1.0 pinned, 1.0.0 dropped: ${pins}`);
+      check((await digest(page)) !== original, "the updated clip uses the new shader");
+      check((await undoSteps(page)) === steps + 1, "the update is one undo step");
+      await page.evaluate(() => window.renderlyActions.run("edit.undo"));
+      await versionIs(page, "1.0.0");
+      check((await digest(page)) === original, "undo restores the original frame byte for byte");
+      await page.close();
+      detail = `copied folder identical offline (${packFiles.length} pack files), update and undo`;
+    } finally {
+      await second.close();
+    }
+
+    // --- 4. Without packs/ and with no cache: missing, passed through, values kept. ---
+    const third = await cleanProfile();
+    try {
+      const writer = await openLab(third);
+      const withoutPacks = Object.fromEntries(
+        Object.entries(files).filter(([path]) => !path.startsWith("packs/")),
+      );
+      await writeFolder(writer, folder, withoutPacks);
+      await writer.close();
+      page = await open(third, folder);
+      const state = await page.evaluate(() =>
+        window.renderlyProjectPacks.stateOf("test.portable", "1.0.0"),
+      );
+      check(state?.state === "missing", `missing: ${JSON.stringify(state)}`);
+      check(
+        (await digest(page)) === plain,
+        "the missing effect is passed through (the plain frame)",
+      );
+      check((await effectOf(page)).params.intensity === 0.7, "its stored value is kept");
+      await selectClip(page);
+      await until(page, () =>
+        [...document.querySelectorAll(".inspector__effect .r-badge--warning")].some((b) =>
+          /Missing/.test(b.textContent ?? ""),
+        ),
+      );
+      await shots(page, "pack-missing");
+      await page.getByRole("button", { name: "Download missing effects again" }).click();
+      await until(page, () =>
+        [...document.querySelectorAll(".r-toast")].some((t) =>
+          /store is not available yet/.test(t.textContent ?? ""),
+        ),
+      );
+      check((await effectOf(page)).params.intensity === 0.7, "still kept after trying again");
+      // Installing the pack brings it back: found in the cache, copied into the folder.
+      await page.evaluate((files) => window.renderlyEffects.add(files), V1);
+      await until(
+        page,
+        () => window.renderlyProjectPacks.stateOf("test.portable", "1.0.0")?.state === "ok",
+      );
+      check((await digest(page)) === original, "back from the cache, the frame is the original");
+      await eventually(async () => {
+        const files = await readFolder(page, folder).catch(() => ({}));
+        return files["packs/test.portable@1.0.0/fx/tint.frag"] !== undefined;
+      }, "the pack copied into the project folder again");
+      await page.close();
+    } finally {
+      await third.close();
+    }
+    return `${detail}; missing passed through and restored; ${blocked.length} outside requests blocked`;
   },
 };
 

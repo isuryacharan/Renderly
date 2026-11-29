@@ -52,7 +52,7 @@ import {
   colorIsOn,
   colorUniforms,
 } from "./builtin-color";
-import { bySlot, hostValues, type EffectItemData } from "./effect-program";
+import { bySlot, hostValues, usableProgram, type EffectItemData } from "./effect-program";
 import { EffectRuntime, type EffectStatus, type EffectStep } from "./effect-runtime";
 import { effectItemKey } from "@renderly/core";
 import type { Size } from "./layout";
@@ -496,7 +496,7 @@ export class Compositor {
     const t = draw.transform;
     const steps: (EffectStep & { slot: EffectStep["program"]["slot"] })[] = [];
     for (const use of t.effects ?? []) {
-      const program = this.effects.program(effectItemKey(use));
+      const program = usableProgram(use, this.effects.program(effectItemKey(use)));
       if (!program) continue;
       steps.push({
         program,
