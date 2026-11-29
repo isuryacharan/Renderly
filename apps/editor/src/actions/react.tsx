@@ -57,12 +57,20 @@ export function ActionButton({
 }
 
 /** A text button for an action (main actions keep their word, per the icon rule). */
-export function ActionTextButton({ id, children }: { id: string; children?: ReactNode }) {
+export function ActionTextButton({
+  id,
+  children,
+  args,
+}: {
+  id: string;
+  children?: ReactNode;
+  args?: Record<string, unknown>;
+}) {
   const actions = useActions();
   const action = actions.get(id);
   const shortcut = actions.shortcut(id);
   const button = (
-    <Button size="sm" disabled={!actions.isEnabled(id)} onClick={() => actions.run(id)}>
+    <Button size="sm" disabled={!actions.isEnabled(id)} onClick={() => actions.run(id, args)}>
       {action.icon && <Icon name={action.icon} />}
       {children ?? action.label}
     </Button>

@@ -15,6 +15,8 @@ import { Actions } from "../actions/registry";
 import { openRoot, reconnectFolder, saveLastProject, type Place } from "../places";
 import { navigate } from "../route";
 import { ProjectLuts } from "../colour/luts";
+import { effectLibrary } from "../effects/library";
+import { ProjectPacks } from "../effects/project-packs";
 import { ExportCentre } from "../export/ExportCentre";
 import { Exports } from "../export/exports";
 import { EditingDialogs } from "./EditingDialogs";
@@ -156,6 +158,20 @@ function Frame({
   // The project's LUTs, read once per session: the viewer's engine, the inspector and export.
   const luts = useMemo(() => new ProjectLuts(session.dir, session.store), [session]);
   useEffect(() => () => luts.dispose(), [luts]);
+  // The project's packs (S3.5): found in its folder, the cache or the store, and copied into the
+  // folder when first used; the inspector, the engine and export run the copies it pins.
+  const packs = useMemo(
+    () =>
+      new ProjectPacks(session.dir, session.store, effectLibrary, () => session.role === "writer"),
+    [session],
+  );
+  useEffect(() => {
+    if (import.meta.env.DEV) window.renderlyProjectPacks = packs;
+    return () => {
+      packs.dispose();
+      if (window.renderlyProjectPacks === packs) delete window.renderlyProjectPacks;
+    };
+  }, [packs]);
   // Exports run in the background from a snapshot; leaving the project cancels them.
   const exports = useMemo(
     () => new Exports(session.store, view, status, luts),
@@ -202,6 +218,12 @@ function Frame({
   }, [session, view]);
 
   useEffect(() => actions.attach({ readOnly: role !== "writer" }), [actions, role]);
+  // A tab that becomes the writer copies the packs it found elsewhere into the project folder.
+  useEffect(() => packs.sync(), [packs, role]);
+  useEffect(() => {
+    actions.attach({ packs });
+    return () => actions.attach({ packs: null });
+  }, [actions, packs]);
 
   // The key handler and every shortcut shown read the keymap in use; another tab saving one
   // reaches this one through the storage event.

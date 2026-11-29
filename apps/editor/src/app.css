@@ -830,6 +830,15 @@ body {
   gap: var(--space-4);
   min-height: var(--control-sm);
 }
+/* S3.5: a newer installed version of the effect's pack, and the button that moves this clip to it. */
+.inspector__effect-update {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.inspector__effect-update .inspector__note {
+  flex: 1;
+}
 .inspector__effect-name {
   overflow: hidden;
   color: var(--text);

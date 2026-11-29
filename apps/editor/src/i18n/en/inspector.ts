@@ -124,6 +124,11 @@ export const inspector = {
   "inspector.effects.slowHint":
     "This effect takes {ms} ms of each frame; playback may drop frames. Lower the preview quality or turn it off while editing.",
   "inspector.effects.missing": "Missing",
+  "inspector.effects.missingHint":
+    "{pack} {version} was not found: {reasons}. Its settings are kept; the clip draws without it until the pack is back.",
+  "inspector.effects.newer":
+    "Version {version} is installed. This clip keeps {current} until you update it.",
+  "inspector.effects.update": "Update this clip",
   "inspector.effects.earlier": "Move earlier",
   "inspector.effects.later": "Move later",
   "inspector.effects.turnOff": "Turn off",

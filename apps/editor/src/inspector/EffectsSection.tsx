@@ -28,7 +28,7 @@ import {
   type KeyframeState,
 } from "@renderly/ui/react";
 import { useRef, useSyncExternalStore } from "react";
-import { useActions } from "../actions/react";
+import { ActionButton, ActionTextButton, useActions } from "../actions/react";
 import { effectLibrary } from "../effects/library";
 import { t } from "../i18n";
 
@@ -149,6 +149,11 @@ function EffectBlock({
   const key = effectItemKey(effect);
   const item: EffectItemData | undefined = effectLibrary.get(key);
   const status = effectLibrary.statusOf(key);
+  // S3.5: why a pinned pack is missing, and a newer installed version this clip could move to.
+  const missing = actions.ctx.packs?.whyMissing(effect.pack, effect.version);
+  const newer = effect.pack.startsWith("builtin.")
+    ? undefined
+    : effectLibrary.newer(effect.pack, effect.item, effect.version);
   const name = item?.item.name ?? key;
   const local = playhead - clip.start;
   const report = (result: { ok: boolean; error?: { message: string } }) => {
@@ -282,6 +287,7 @@ function EffectBlock({
             {t("inspector.effects.missing")}
           </span>
         )}
+        {!item && missing && <ActionButton id="effects.redownload" />}
         <span className="r-toolbar__spacer" />
         <IconButton
           icon="chevron-up"
@@ -331,6 +337,25 @@ function EffectBlock({
         <p className="inspector__note text-small" role="status">
           {status.error}
         </p>
+      )}
+      {!item && missing && (
+        <p className="inspector__note text-small" role="status">
+          {t("inspector.effects.missingHint", {
+            pack: effect.pack,
+            version: effect.version,
+            reasons: missing.join("; "),
+          })}
+        </p>
+      )}
+      {newer && (
+        <div className="inspector__effect-update">
+          <p className="inspector__note text-small">
+            {t("inspector.effects.newer", { version: newer.version, current: effect.version })}
+          </p>
+          <ActionTextButton id="effects.updateClip" args={{ clip: clip.id, effect: effect.id }}>
+            {t("inspector.effects.update")}
+          </ActionTextButton>
+        </div>
       )}
       {item?.item.params.map((param) => (
         <ParamControl
