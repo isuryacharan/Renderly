@@ -23,7 +23,10 @@ export const EFFECT_DRAG_TYPE = "application/x-renderly-effect";
 
 let draggedEffectKey: string | null = null;
 
-/** Starts dragging library item `key` (`pack/item@version`). */
+/**
+ * Starts dragging library item `key` (`pack/item@version`): an effect or a transition alike. The
+ * timeline tells them apart by the key (a transition goes on a cut, an effect on a clip).
+ */
 export function startEffectDrag(event: DragEvent, key: string): void {
   event.dataTransfer?.setData(EFFECT_DRAG_TYPE, key);
   if (event.dataTransfer) event.dataTransfer.effectAllowed = "copy";

@@ -28,6 +28,10 @@
 // reaches export; apply by click, "+" and a drop on a clip or an effect track; favourites,
 // recents, search, thumbnails) and a generated control for every parameter type (each edit lands
 // as a command and changes the picture; colours keyframed).
+// Owner's requests of 2026-11-30: a library transition dropped near a cut goes on it (one undo
+// step, replacing one there); off a cut it is refused with a message; clips with effects show a
+// mark (faint when all are off, hidden when narrow); keys of every property (mask, effect
+// parameters, transform) show as diamonds, and dragging one retimes every key at its time.
 // The media lab makes the test files (see media-e2e.mjs).
 //
 //   pnpm test:timeline                    installed Edge
@@ -1358,6 +1362,340 @@ const scenarios = {
     const engineErrors = await page.evaluate(() => window.renderlyViewer.errors);
     check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
     return `ends max ${start.max}/${after.max}, middle mean ${mixed.mean.toFixed(1)}, export max ${parity.max}, dip on the cut ${black.toFixed(1)}`;
+  },
+  async "transition drop: on a cut adds or replaces in one step; off a cut is refused"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Transition drop");
+    const FADE = "builtin.transitions/crossfade@1.0.0";
+    const DIP = "builtin.transitions/dip@1.0.0";
+    await until(page, (key) => window.renderlyTransitions?.get(key) !== undefined, DIP);
+    // Only the bottom track: A (p1) from 0 to 4 s, then B (p2) from 4 to 8 s.
+    const ids = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const upper = t.sequence.tracks[1].clips[0].id;
+      t["options"].store.dispatch({ type: "clip.delete", payload: { clips: [upper] } });
+      const [a, b] = t.sequence.tracks[0].clips;
+      return { a: a.id, b: b.id };
+    });
+    const S = SECOND;
+    /**
+     * Drags library item `key` over the timeline to page point (x, y) as a person's drag does
+     * (dragenter, dragover; drop and dragend unless `hold`), and returns what the timeline said
+     * it would do there before the drop.
+     */
+    const dropAt = (key, x, y, hold = false) =>
+      page.evaluate(
+        ({ key, x, y, hold }) => {
+          const canvas = document.querySelector(".timeline__canvas");
+          const dataTransfer = new DataTransfer();
+          dataTransfer.setData("application/x-renderly-effect", key);
+          const at = { clientX: x, clientY: y };
+          const fire = (type) =>
+            canvas.dispatchEvent(
+              new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, ...at }),
+            );
+          fire("dragenter");
+          const taken = !fire("dragover"); // a cancelled dragover takes the drop
+          const preview = window.renderlyTimeline.dropPreview;
+          if (!hold) {
+            fire("drop");
+            canvas.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer }));
+          }
+          return { taken, preview };
+        },
+        { key, x, y, hold },
+      );
+    const store = () =>
+      page.evaluate(() => {
+        const s = window.renderlyTimeline["options"].store;
+        return {
+          undo: s.undoLabels,
+          revision: s.project.revision,
+          track: s.project.sequences[0].tracks[0],
+        };
+      });
+    const transitionOf = (s, id) =>
+      s.track.clips.find((c) => c.id === id)?.components.find((c) => c.type === "transitionOut");
+    const clipA = await box(page, ids.a);
+    const y = clipA.y + clipA.height / 2;
+    const cutX = await pageX(page, 4 * S);
+
+    // Near the cut (10 px off it), the crossfade: the cut is highlighted, then one undo step.
+    const before = await store();
+    const over = await dropAt(FADE, cutX + 10, y, true);
+    check(
+      over.taken &&
+        over.preview?.kind === "cut" &&
+        over.preview.clip === ids.a &&
+        !over.preview.replace,
+      `over the cut it shows where it goes: ${JSON.stringify(over)}`,
+    );
+    await page.evaluate(() => window.renderlyTimeline.redraw());
+    await page.screenshot({ path: "test-results/transition-drop-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await until(page, () => document.documentElement.dataset.theme === "light");
+    await page.evaluate(() => window.renderlyTimeline.redraw());
+    await page.screenshot({ path: "test-results/transition-drop-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await page.evaluate(() =>
+      document.querySelector(".timeline__canvas").dispatchEvent(new DragEvent("dragleave")),
+    );
+    await dropAt(FADE, cutX + 10, y);
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.some((c) => c.type === "transitionOut");
+      },
+      ids.a,
+    );
+    const added = await store();
+    const fade = transitionOf(added, ids.a);
+    check(
+      fade.item === "crossfade" && fade.overlap && fade.duration === S,
+      `dropped crossfade stored: ${JSON.stringify(fade)}`,
+    );
+    check(
+      added.undo.length === before.undo.length + 1,
+      `the drop is one undo step (${added.undo[0]})`,
+    );
+    const selected = await page.evaluate(
+      () => window.renderlyTimeline["options"].view.get().selection,
+    );
+    check(
+      selected.length === 1 && selected[0] === ids.a,
+      "the clip with the transition is selected",
+    );
+
+    // The dip on the same cut replaces the crossfade, in one step.
+    const again = await dropAt(DIP, cutX - 6, y, true);
+    check(
+      again.preview?.kind === "cut" && again.preview.replace,
+      `it says it replaces: ${JSON.stringify(again.preview)}`,
+    );
+    await page.evaluate(() =>
+      document.querySelector(".timeline__canvas").dispatchEvent(new DragEvent("dragleave")),
+    );
+    await dropAt(DIP, cutX - 6, y);
+    await until(
+      page,
+      (id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip?.components.find((c) => c.type === "transitionOut")?.item === "dip";
+      },
+      ids.a,
+    );
+    const replaced = await store();
+    check(
+      replaced.undo.length === added.undo.length + 1 &&
+        replaced.track.clips.filter((c) => c.components.some((x) => x.type === "transitionOut"))
+          .length === 1,
+      `replaced in one step, one transition on the track (${replaced.undo[0]})`,
+    );
+
+    // Off a cut (the middle of A, and an empty stretch past B): refused, nothing changes.
+    const middle = await pageX(page, 2 * S);
+    const off = await dropAt(FADE, middle, y);
+    check(
+      off.taken && off.preview?.kind === "refused",
+      `off a cut it says why: ${JSON.stringify(off.preview)}`,
+    );
+    await until(page, () => document.body.textContent.includes("Drop on a cut between two clips"));
+    const past = await pageX(page, 7.9 * S);
+    const end = await dropAt(FADE, past, y);
+    check(
+      end.preview?.kind === "refused",
+      `at B's free end it is refused: ${JSON.stringify(end.preview)}`,
+    );
+    const after = await store();
+    check(
+      after.revision === replaced.revision &&
+        JSON.stringify(after.track) === JSON.stringify(replaced.track) &&
+        after.undo.length === replaced.undo.length,
+      "a refused drop changes nothing",
+    );
+
+    // Undo brings the crossfade back; undo again leaves the cut bare.
+    await page.evaluate(() => window.renderlyActions.run("edit.undo"));
+    check(
+      transitionOf(await store(), ids.a)?.item === "crossfade",
+      "undo brings the crossfade back",
+    );
+    await page.evaluate(() => window.renderlyActions.run("edit.undo"));
+    check(transitionOf(await store(), ids.a) === undefined, "undo again takes it off");
+    return `crossfade added, dip replaced it, two refusals: "${off.preview.message}"`;
+  },
+  async "timeline marks: an effect mark on clips with effects; keys of every property, dragged to retime"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Marks");
+    const S = SECOND;
+    const ids = await page.evaluate(() => {
+      const [a, b] = window.renderlyTimeline.sequence.tracks[0].clips;
+      return { a: a.id, b: b.id };
+    });
+    const FX = "e000000000000001";
+    const run = (command) =>
+      page.evaluate((command) => {
+        const result = window.renderlyTimeline["options"].store.dispatch(command);
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+      }, command);
+    const marks = (id) =>
+      page.evaluate((id) => {
+        const t = window.renderlyTimeline;
+        t.redraw();
+        return t.clipMarks(id);
+      }, id);
+    /** The mark's pixels as drawn on the timeline canvas, as one string. */
+    const markPixels = (id) =>
+      page.evaluate((id) => {
+        const t = window.renderlyTimeline;
+        t.redraw();
+        const m = t["effectMarks"].get(id);
+        if (!m) return null;
+        const dpr = t["dpr"];
+        const data = t.canvas
+          .getContext("2d")
+          .getImageData(
+            Math.round(m.x * dpr),
+            Math.round(m.y * dpr),
+            m.size * dpr,
+            m.size * dpr,
+          ).data;
+        return Array.from(data).join(",");
+      }, id);
+
+    // Vignette on A: the mark shows on A, not on B.
+    const plain = await page.evaluate((id) => {
+      const t = window.renderlyTimeline;
+      t.redraw();
+      return t.clipMarks(id);
+    }, ids.a);
+    check(
+      plain.effects === null && plain.effectMark === null,
+      `no mark without effects: ${JSON.stringify(plain)}`,
+    );
+    await run({
+      type: "effect.add",
+      payload: {
+        clips: [ids.a],
+        id: FX,
+        pack: "builtin.effects",
+        item: "vignette",
+        version: "1.0.0",
+        params: { amount: 0.45 },
+      },
+    });
+    const on = await marks(ids.a);
+    check(
+      on.effects === "on" && on.effectMark !== null,
+      `A shows the effect mark: ${JSON.stringify(on)}`,
+    );
+    check((await marks(ids.b)).effectMark === null, "B has no mark");
+    const onPixels = await markPixels(ids.a);
+    // Turned off: still marked, but faint.
+    await run({ type: "effect.set", payload: { clips: [ids.a], id: FX, enabled: false } });
+    const off = await marks(ids.a);
+    check(
+      off.effects === "off" && off.effectMark !== null,
+      `off, the mark stays: ${JSON.stringify(off)}`,
+    );
+    check((await markPixels(ids.a)) !== onPixels, "the mark of effects turned off looks different");
+    await run({ type: "effect.set", payload: { clips: [ids.a], id: FX, enabled: true } });
+    // Zoomed out until A is narrow, the mark goes.
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t["options"].view.set({ zoom: t["options"].view.get().zoom * 40 });
+    });
+    check((await marks(ids.a)).effectMark === null, "a narrow clip has no mark");
+    await page.evaluate(() => window.renderlyTimeline.fit());
+
+    // Keys on the mask, an effect parameter and the transform: one diamond per time.
+    const key = (component, fields, time, effect) =>
+      run({
+        type: "keyframe.add",
+        payload: { clips: [ids.a], component, fields, time, ...(effect ? { effect } : {}) },
+      });
+    await key("mask", ["feather"], 1 * S);
+    await key("effect", ["amount"], 1.5 * S, FX);
+    await key("mask", ["feather"], 2 * S);
+    await key("transform", ["opacity"], 2 * S);
+    const keyed = await marks(ids.a);
+    check(
+      JSON.stringify(keyed.keys) === JSON.stringify([1 * S, 1.5 * S, 2 * S]),
+      `three diamonds (mask, effect, mask and transform): ${keyed.keys.map((t) => t / S)}`,
+    );
+    await page.evaluate(() => window.renderlyTimeline.redraw());
+    await page.screenshot({ path: "test-results/timeline-marks-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await until(page, () => document.documentElement.dataset.theme === "light");
+    await page.evaluate(() => window.renderlyTimeline.redraw());
+    await page.screenshot({ path: "test-results/timeline-marks-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+
+    const clip = await box(page, ids.a);
+    const diamondY = clip.y + 18 + (clip.height - 18) / 2; // the middle under the name row
+    const undoCount = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const component = (type, effect) =>
+      page.evaluate(
+        ({ id, type, effect }) =>
+          window.renderlyTimeline.sequence.tracks[0].clips
+            .find((c) => c.id === id)
+            .components.find((c) => c.type === type && (effect === undefined || c.id === effect)),
+        { id: ids.a, type, effect },
+      );
+
+    // The effect parameter's diamond at 1.5 s, dragged to about 0.5 s: one undo step.
+    let steps = await undoCount();
+    const x15 = await pageX(page, 1.5 * S);
+    const x05 = await pageX(page, 0.5 * S);
+    await drag(page, x15, diamondY, x05, diamondY);
+    await until(
+      page,
+      ({ id, fx }) =>
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          .components.find((c) => c.id === fx)?.keys?.amount?.[0]?.t !==
+        1.5 * 705_600_000,
+      { id: ids.a, fx: FX },
+    );
+    const moved = (await component("effect", FX)).keys.amount.map((k) => k.t);
+    const frame = S / 30;
+    check(
+      moved.length === 1 && Math.abs(moved[0] - 0.5 * S) <= frame * 2 && moved[0] % frame === 0,
+      `the effect key moved to ${(moved[0] / S).toFixed(3)} s, on a frame`,
+    );
+    check((await undoCount()) === steps + 1, "the drag is one undo step");
+
+    // The diamond at 2 s holds the mask's and the transform's keys: both move together.
+    steps = await undoCount();
+    const x2 = await pageX(page, 2 * S);
+    const x3 = await pageX(page, 3.2 * S);
+    await drag(page, x2, diamondY, x3, diamondY);
+    await until(
+      page,
+      (id) =>
+        !window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          .components.find((c) => c.type === "mask")
+          .keys.feather.some((k) => k.t === 2 * 705_600_000),
+      ids.a,
+    );
+    const mask = (await component("mask")).keys.feather.map((k) => k.t);
+    const opacity = (await component("transform")).keys.opacity.map((k) => k.t);
+    check(
+      mask[0] === S && mask[1] === opacity[0] && Math.abs(opacity[0] - 3.2 * S) <= frame * 3,
+      `mask ${mask.map((t) => (t / S).toFixed(3))} and opacity ${opacity.map((t) => (t / S).toFixed(3))} moved together`,
+    );
+    check((await undoCount()) === steps + 1, "both in one undo step");
+    const final = await marks(ids.a);
+    check(
+      final.keys.length === 3,
+      `still three diamonds: ${final.keys.map((t) => (t / S).toFixed(3))}`,
+    );
+    return `mark on and faint; keys at ${final.keys.map((t) => (t / S).toFixed(2)).join(", ")} s`;
   },
   async "effects library: hover preview makes no revision, apply by click, + and drop, favourites, recents, search, thumbnails"({
     context,
@@ -4236,6 +4574,59 @@ const scenarios = {
     log(
       `  ${close.visible} clips with filmstrips (${close.thumbs} tiles cached, ${close.pending} pending): median ${f(close.median)} ms, p95 ${f(close.p95)} ms, max ${f(close.max)} ms (slowest ${close.slowest})`,
     );
+    // Every clip with an effect and two keys (its mark and diamonds), zoomed so that a hundred or so
+    // clips are wide enough for both; the same view without them first, to compare.
+    const unmarked = better(await measure(SECOND / 80), await measure(SECOND / 80));
+    await page.evaluate(async () => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const all = t.sequence.tracks.flatMap((track) => track.clips);
+      const ok = (r) => {
+        if (!r.ok) throw new Error(JSON.stringify(r.error));
+      };
+      store.transaction("Marks", () => {
+        ok(
+          store.dispatch({
+            type: "effect.add",
+            payload: {
+              clips: all.map((c) => c.id),
+              id: "e000000000000001",
+              pack: "builtin.effects",
+              item: "vignette",
+              version: "1.0.0",
+              params: { amount: 0.45 },
+            },
+          }),
+        );
+        for (const c of all)
+          for (const [component, field, at] of [
+            ["mask", "feather", 0.25],
+            ["effect", "amount", 0.75],
+          ])
+            ok(
+              store.dispatch({
+                type: "keyframe.add",
+                payload: {
+                  clips: [c.id],
+                  component,
+                  fields: [field],
+                  time: c.start + Math.round((c.duration * at) / 23_520_000) * 23_520_000,
+                  ...(component === "effect" ? { effect: "e000000000000001" } : {}),
+                },
+              }),
+            );
+        return true;
+      });
+    });
+    const marked = better(await measure(SECOND / 80), await measure(SECOND / 80));
+    const drawnMarks = await page.evaluate(() => window.renderlyTimeline["effectMarks"].size);
+    log(
+      `  ${unmarked.visible} clips without marks: median ${f(unmarked.median)} ms, p95 ${f(unmarked.p95)} ms, max ${f(unmarked.max)} ms`,
+    );
+    log(
+      `  ${marked.visible} clips with effect marks and keys (${drawnMarks} marks drawn): median ${f(marked.median)} ms, p95 ${f(marked.p95)} ms, max ${f(marked.max)} ms (slowest ${marked.slowest})`,
+    );
+    check(drawnMarks > 50, `effect marks drawn on ${drawnMarks} clips`);
     check(all.visible === 500, `all 500 clips on screen: ${all.visible}`);
     // The gate is the 95th percentile: single frames can be slow when the browser does other work.
     // The slow-machine pass loads the editor on purpose (to open races), so its drawing times
@@ -4245,6 +4636,7 @@ const scenarios = {
     } else {
       check(all.p95 < 2, `500 clips: p95 ${f(all.p95)} ms < 2 ms`);
       check(close.p95 < 2, `filmstrips: p95 ${f(close.p95)} ms < 2 ms`);
+      check(marked.p95 < 2, `effect marks and keys: p95 ${f(marked.p95)} ms < 2 ms`);
     }
     return `500 clips p95 ${f(all.p95)} ms (median ${f(all.median)}, max ${f(all.max)})`;
   },

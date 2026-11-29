@@ -8,6 +8,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   clipsInBox,
+  cutAt,
   edgeScroll,
   firstVisible,
   hitClip,
@@ -212,5 +213,39 @@ describe("wheel", () => {
     expect(edgeScroll(990, 0, 1000)).toBeGreaterThan(edgeScroll(975, 0, 1000));
     expect(edgeScroll(5, 0, 1000)).toBeLessThan(0);
     expect(edgeScroll(5000, 0, 1000)).toBe(32);
+  });
+});
+
+describe("cutAt", () => {
+  const view: View = { t: 0, zoom: S / 100, y: 0 }; // 100 px a second
+  const a = clip(0, S);
+  const b = clip(S, S);
+  const gapAfter = clip(3 * S, S); // a gap before it: no cut at 3 s
+  const adjustment = { ...clip(4 * S, S), media: undefined };
+  const v = track("video", [a, b, gapAfter, adjustment]);
+  const audio = track("audio", [clip(0, S), clip(S, S)]);
+  const rows = layoutRows(sequence([v, audio]));
+  const mid = (rows[0]?.height ?? 0) / 2;
+
+  it("finds the cut nearest the pointer within reach", () => {
+    expect(cutAt(rows, view, 100, mid)).toMatchObject({ from: a, to: b, at: S });
+    expect(cutAt(rows, view, 120, mid)?.at).toBe(S);
+    expect(cutAt(rows, view, 80, mid)?.from).toBe(a);
+    expect(cutAt(rows, view, 100 + 25, mid)).toBeUndefined();
+    expect(cutAt(rows, view, 100 + 40, mid, 50)?.at).toBe(S);
+  });
+
+  it("ignores gaps, clips without media and tracks other than video", () => {
+    expect(cutAt(rows, view, 300, mid)).toBeUndefined(); // b ends at 2 s, next starts at 3 s
+    expect(cutAt(rows, view, 400, mid)).toBeUndefined(); // into a clip with no media
+    const audioY = (rows[1]?.y ?? 0) + 10;
+    expect(cutAt(rows, view, 100, audioY)).toBeUndefined();
+    expect(cutAt(rows, view, 100, 10_000)).toBeUndefined();
+  });
+
+  it("works scrolled and zoomed", () => {
+    const far: View = { t: 0.5 * S, zoom: S / 1000, y: 0 }; // 1000 px a second from 0.5 s
+    expect(cutAt(rows, far, 500, mid)?.at).toBe(S);
+    expect(cutAt(rows, far, 530, mid)).toBeUndefined();
   });
 });
