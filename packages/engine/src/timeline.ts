@@ -90,7 +90,9 @@ export function runTransformAt(run: Run, t: Flicks): Transform {
 
 const sameTransform = (a: Transform, b: Transform) =>
   (Object.keys(IDENTITY) as (keyof Transform)[]).every((key) =>
-    key === "grade" ? JSON.stringify(a.grade) === JSON.stringify(b.grade) : a[key] === b[key],
+    typeof a[key] === "object"
+      ? JSON.stringify(a[key]) === JSON.stringify(b[key])
+      : a[key] === b[key],
   );
 
 /**

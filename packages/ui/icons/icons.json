@@ -103,6 +103,16 @@
       "usage": "Show the title and action safe areas"
     },
     { "name": "thirds", "tabler": "grid-3x3", "usage": "Show a rule-of-thirds grid" },
+    {
+      "name": "matte",
+      "tabler": "mask",
+      "usage": "Show the selected clip's matte (its transparency) as grey"
+    },
+    {
+      "name": "eyedropper",
+      "tabler": "color-picker",
+      "usage": "Pick a colour from the viewer, such as a chroma key's"
+    },
     { "name": "zoom-in", "tabler": "zoom-in", "usage": "Zoom the timeline in" },
     { "name": "zoom-out", "tabler": "zoom-out", "usage": "Zoom the timeline out" },
     {

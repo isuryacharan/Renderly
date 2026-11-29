@@ -133,6 +133,10 @@ export const ICONS = {
   "safe-area": [["path",{"d":"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M4 8v-2a2 2 0 0 1 2 -2h2"}],["path",{"d":"M4 16v2a2 2 0 0 0 2 2h2"}],["path",{"d":"M16 4h2a2 2 0 0 1 2 2v2"}],["path",{"d":"M16 20h2a2 2 0 0 0 2 -2v-2"}]],
   /** Show a rule-of-thirds grid. Tabler: grid-3x3. */
   "thirds": [["path",{"d":"M3 8h18"}],["path",{"d":"M3 16h18"}],["path",{"d":"M8 3v18"}],["path",{"d":"M16 3v18"}]],
+  /** Show the selected clip's matte (its transparency) as grey. Tabler: mask. */
+  "matte": [["path",{"d":"M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"}],["path",{"d":"M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12"}]],
+  /** Pick a colour from the viewer, such as a chroma key's. Tabler: color-picker. */
+  "eyedropper": [["path",{"d":"M11 7l6 6"}],["path",{"d":"M4 16l11.7 -11.7a1 1 0 0 1 1.4 0l2.6 2.6a1 1 0 0 1 0 1.4l-11.7 11.7h-4v-4"}]],
   /** Zoom the timeline in. Tabler: zoom-in. */
   "zoom-in": [["path",{"d":"M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"}],["path",{"d":"M7 10l6 0"}],["path",{"d":"M10 7l0 6"}],["path",{"d":"M21 21l-6 -6"}]],
   /** Zoom the timeline out. Tabler: zoom-out. */

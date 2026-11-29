@@ -143,6 +143,13 @@ export type ToRenderer =
     }
   /** A colour lookup table clips refer to by `id`, or null to forget it (S2.6). */
   | { type: "lut"; id: string; lut: LutData | null }
+  /** The matte view (S2.7): shows `layer`'s alpha as grey instead of the picture; null ends it. */
+  | { type: "matte"; layer: number | null }
+  /**
+   * The eyedropper (S2.7): replies with the colour of `layer`'s own picture (before its key, grade
+   * and mask) at the point (x, y) of the frame, 0..1 from the top left, as shown at the playhead.
+   */
+  | { type: "pick"; id: number; layer: number; x: number; y: number }
   /** How the picture sits in the canvas, and the colour around it (0xRRGGBB). */
   | { type: "view"; view: ViewerView; background: number }
   /** `session` is the audio session to follow, or 0 to run on the display refresh. */
@@ -168,6 +175,8 @@ export type FromRenderer =
   | { type: "paused"; id: number; time: Flicks }
   | { type: "frame-pixels"; id: number; pixels: Uint8Array; width: number; height: number }
   | { type: "scrubbed"; id: number; time: Flicks }
+  /** 8-bit straight RGBA, or null where the layer shows nothing. */
+  | { type: "picked"; id: number; color: [number, number, number, number] | null }
   | { type: "stats"; stats: RenderStats }
   /** `id` is set when the error belongs to a request (open, seek); that request fails. */
   | { type: "error"; id?: number; message: string };

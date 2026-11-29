@@ -233,3 +233,69 @@ registerComponent("speed", {
     })
     .optional(),
 });
+
+/** Shapes of a mask (version 7); "none" is no mask. */
+export const MASK_SHAPES = ["none", "rectangle", "ellipse", "linear", "mirror"] as const;
+export type MaskShape = (typeof MASK_SHAPES)[number];
+
+/**
+ * A mask on a picture clip (version 7): cuts a shape out of the clip after its colour and before
+ * it is blended (it multiplies the clip's alpha). Defined in the clip's fitted picture, like the
+ * crop, so it moves, scales and turns with the clip. Every number is keyframable.
+ * - `shape`: `rectangle` and `ellipse` keep what is inside; `linear` keeps the side of a line
+ *   below it (turned by `rotation`); `mirror` keeps a band along a line, `size[1]` tall.
+ * - `position`: the shape's centre (the line's point), as a fraction of the picture from its
+ *   centre (x right, y down).
+ * - `size`: width and height as a fraction of the picture.
+ * - `rotation`: degrees clockwise.
+ * - `feather`: the width of a smooth edge, as a fraction of the picture's shorter side.
+ * - `expand`: grows (+) or shrinks (-) the shape by this share of the picture's shorter side.
+ * - `radius`: a rectangle's corner radius, as a share of its shorter half side.
+ * - `invert`: keeps the outside instead.
+ */
+registerComponent("mask", {
+  shape: z.enum(MASK_SHAPES).default("none"),
+  position: z.tuple([z.number(), z.number()]).default([0, 0]),
+  size: z.tuple([z.number().min(0), z.number().min(0)]).default([0.5, 0.5]),
+  rotation: z.number().default(0),
+  feather: z.number().min(0).max(1).default(0),
+  expand: z.number().min(-1).max(1).default(0),
+  radius: z.number().min(0).max(1).default(0),
+  invert: z.boolean().default(false),
+});
+
+/** The mask's keyframable fields. */
+export const MASK_ANIMATABLE = [
+  "position",
+  "size",
+  "rotation",
+  "feather",
+  "expand",
+  "radius",
+] as const;
+
+/**
+ * A chroma key on a picture clip (version 7): makes the clip transparent where its source picture
+ * is near `color`. It reads the source picture as decoded, before the clip's LUT and `adjust`
+ * (the grade then works on what is left). Off until `enabled`.
+ * - `color`: the key colour, `#rrggbb` (picked from the viewer).
+ * - `tolerance`: how far from the key colour still goes fully transparent (0 to 1).
+ * - `softness`: how wide the edge from transparent to opaque is past the tolerance.
+ * - `spill`: how much of the key colour's tint is taken out of what is kept (0 to 1).
+ * - `smoothing`: averages the matte over neighbouring pixels (0 to 1), softening jagged edges.
+ * The engine's key.ts says exactly how. All numbers are keyframable.
+ */
+registerComponent("chromaKey", {
+  enabled: z.boolean().default(false),
+  color: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/, "must be a colour like #1a2b3c")
+    .default("#00b140"),
+  tolerance: z.number().min(0).max(1).default(0.25),
+  softness: z.number().min(0).max(1).default(0.1),
+  spill: z.number().min(0).max(1).default(0.5),
+  smoothing: z.number().min(0).max(1).default(0),
+});
+
+/** The chroma key's keyframable fields. */
+export const KEY_ANIMATABLE = ["tolerance", "softness", "spill", "smoothing"] as const;

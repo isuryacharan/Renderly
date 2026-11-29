@@ -35,6 +35,7 @@ import { AudioSection } from "./AudioSection";
 import { CanvasSection } from "./CanvasSection";
 import { SpeedSection } from "./SpeedSection";
 import { ColourSection } from "./ColourSection";
+import { ChromaKeySection, MaskSection } from "./MaskSection";
 import type { ProjectLuts } from "../colour/luts";
 
 export type Fields = Record<string, unknown> & { keys?: Record<string, Key[]> };
@@ -142,6 +143,10 @@ export function Inspector({
       {adjustments.length > 0 && pictures.length === 0 && (
         <AdjustmentLayerSection store={store} clips={adjustments} readOnly={readOnly} />
       )}
+      {/* In the order the picture goes through them: key, colour, mask. */}
+      {pictures.length > 0 && (
+        <ChromaKeySection store={store} clips={pictures} readOnly={readOnly} />
+      )}
       {clips.length > 0 && (
         <ColourSection
           store={store}
@@ -152,6 +157,7 @@ export function Inspector({
           luts={luts}
         />
       )}
+      {pictures.length > 0 && <MaskSection store={store} clips={pictures} readOnly={readOnly} />}
       {timed.length > 0 && <SpeedSection store={store} clips={timed} readOnly={readOnly} />}
       {sounding.length > 0 && (
         <AudioSection store={store} project={project} clips={sounding} readOnly={readOnly} />

@@ -151,12 +151,21 @@ export function upgrade5to6(document: Record<string, unknown>): Record<string, u
   return next;
 }
 
+/**
+ * 6 → 7: nothing stored changes. The `mask` and `chromaKey` components are new; clips without
+ * them look as before.
+ */
+export function upgrade6to7(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
   3: upgrade3to4,
   4: upgrade4to5,
   5: upgrade5to6,
+  6: upgrade6to7,
 };
 
 export function migrate(raw: unknown): MigrateResult {

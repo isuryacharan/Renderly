@@ -375,6 +375,18 @@ body {
   box-shadow: inset 0 0 0 1px var(--border);
 }
 
+/* Inspector: the chroma key's colour field with the eyedropper beside it. */
+.inspector__key-colour {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.inspector__key-colour > .r-field {
+  flex: 1;
+  min-width: 0;
+}
+
 /* Inspector: a titled group of rows inside a section (the Adjust section's Light, Colour, Effects). */
 .inspector__group + .inspector__group {
   margin-top: var(--space-8);

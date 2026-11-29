@@ -1,6 +1,5 @@
 // Golden-frame cases (`pnpm test:golden`): each renders test pictures through the compositor on
-// this machine's GPU and compares them with the CPU reference. New cases go in CASES; later
-// slices add masks.
+// this machine's GPU and compares them with the CPU reference. New cases go in CASES.
 
 import "@renderly/ui/fonts.css";
 import "@renderly/ui/styles.css";
@@ -12,6 +11,8 @@ import {
   NO_GRADE_VALUES,
   type AdjustField,
   type BackgroundSettings,
+  type KeyValues,
+  type MaskValues,
 } from "@renderly/core";
 import {
   compare,
@@ -148,6 +149,205 @@ const animated = runTransformAt(
   },
   1.3 * S,
 );
+
+/** A mask with every field given (the rest at their defaults). */
+const mask = (shape: MaskValues["shape"], fields: Partial<MaskValues> = {}): MaskValues => ({
+  shape,
+  x: 0,
+  y: 0,
+  width: 0.5,
+  height: 0.5,
+  rotation: 0,
+  feather: 0,
+  expand: 0,
+  radius: 0,
+  invert: false,
+  ...fields,
+});
+
+/** The test pattern in negative, so a masked layer stands out from the base under it. */
+const negative: Image = {
+  ...base,
+  data: base.data.map((v, i) => (i % 4 === 3 ? v : 1 - v)),
+};
+
+/** The negative pattern, turned and smaller, over the base, with `m` on it. */
+const maskCase = (m: MaskValues): Case => ({
+  layers: [
+    { image: base, transform: toTransform({}) },
+    {
+      image: negative,
+      transform: toTransform({ x: 0.04, scaleX: 0.85, scaleY: 0.8, rotation: -8, mask: m }),
+    },
+  ],
+});
+
+/**
+ * A synthetic green screen: an uneven green background (lit more on the left, darker at the
+ * bottom), and a subject with soft edges: an orange disc with a blue band across it, green spill
+ * creeping into its rim, and a thin dark stroke (hair) through the background.
+ */
+const greenScreen: Image = (() => {
+  const data = new Float32Array(WIDTH * HEIGHT * 4);
+  for (let y = 0; y < HEIGHT; y++)
+    for (let x = 0; x < WIDTH; x++) {
+      const u = (x + 0.5) / WIDTH;
+      const v = (y + 0.5) / HEIGHT;
+      const background = [0.12 + 0.06 * (1 - u), 0.72 - 0.12 * v, 0.22 + 0.05 * u];
+      const d = Math.hypot((u - 0.55) * (WIDTH / HEIGHT), v - 0.5);
+      const s = Math.min(1, Math.max(0, (0.32 - d) / 0.05));
+      const band = Math.min(1, Math.max(0, (0.06 - Math.abs(v - 0.45)) / 0.03));
+      const subject = [0.88 - 0.55 * band, 0.5 + 0.15 * v - 0.2 * band, 0.32 + 0.5 * band];
+      // Green spill on the rim of the subject.
+      subject[1] = (subject[1] ?? 0) + 0.18 * (1 - s) * s * 4;
+      const hair = Math.min(1, Math.max(0, (0.012 - Math.abs(u - 0.2 - 0.1 * v)) / 0.008));
+      const o = (y * WIDTH + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        const keyed = (background[c] ?? 0) * (1 - s) + (subject[c] ?? 0) * s;
+        data[o + c] = keyed * (1 - hair) + 0.1 * hair;
+      }
+      data[o + 3] = 1;
+    }
+  return { width: WIDTH, height: HEIGHT, data };
+})();
+
+/** A grey card behind a two-tone subject: a key with no chroma, so luma decides. */
+const greyScreen: Image = (() => {
+  const data = new Float32Array(WIDTH * HEIGHT * 4);
+  for (let y = 0; y < HEIGHT; y++)
+    for (let x = 0; x < WIDTH; x++) {
+      const u = (x + 0.5) / WIDTH;
+      const v = (y + 0.5) / HEIGHT;
+      const s = Math.min(1, Math.max(0, (0.18 - Math.abs(u - 0.5)) / 0.04));
+      const subject = v < 0.5 ? [0.92, 0.9, 0.88] : [0.12, 0.1, 0.14];
+      const o = (y * WIDTH + x) * 4;
+      for (let c = 0; c < 3; c++) data[o + c] = 0.5 * (1 - s) + (subject[c] ?? 0) * s;
+      data[o + 3] = 1;
+    }
+  return { width: WIDTH, height: HEIGHT, data };
+})();
+
+const key = (fields: Partial<KeyValues> = {}): KeyValues => ({
+  color: "#18aa3a",
+  tolerance: 0.2,
+  softness: 0.15,
+  spill: 0.6,
+  smoothing: 0,
+  ...fields,
+});
+
+const maskCases: Record<string, Case> = {
+  "mask: rectangle with rounded corners": maskCase(
+    mask("rectangle", { width: 0.6, height: 0.5, radius: 0.4 }),
+  ),
+  "mask: rectangle, moved, turned and feathered": maskCase(
+    mask("rectangle", { x: 0.1, y: -0.05, width: 0.5, height: 0.35, rotation: 25, feather: 0.12 }),
+  ),
+  "mask: ellipse": maskCase(mask("ellipse", { width: 0.7, height: 0.45, x: -0.05 })),
+  "mask: ellipse, inverted, feathered and expanded": maskCase(
+    mask("ellipse", { width: 0.4, height: 0.5, feather: 0.2, expand: 0.05, invert: true }),
+  ),
+  "mask: linear, turned 30° and feathered": maskCase(
+    mask("linear", { y: 0.1, rotation: 30, feather: 0.25 }),
+  ),
+  "mask: mirror band, turned and shrunk": maskCase(
+    mask("mirror", { height: 0.4, rotation: -20, feather: 0.05, expand: -0.03 }),
+  ),
+  "mask: mirror band inverted": maskCase(mask("mirror", { height: 0.3, invert: true })),
+  "mask: ellipse within a letterboxed picture, graded": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      {
+        image: letterboxed(0.6),
+        box: [1, 0.6],
+        transform: toTransform({
+          scale: 0.8,
+          rotation: 12,
+          grade: { ...NO_GRADE_VALUES, saturation: -0.6, contrast: 0.4 },
+          mask: mask("ellipse", { width: 0.9, height: 0.9, feather: 0.1 }),
+        }),
+      },
+    ],
+  },
+  "mask: keyframed position and size, 1.3 s into the clip": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      {
+        image: negative,
+        transform: runTransformAt(
+          {
+            source: 0,
+            in: 0,
+            out: 3 * S,
+            start: 0,
+            end: 3 * S,
+            layer: 1,
+            transform: toTransform({ mask: mask("rectangle", { radius: 0.3, feather: 0.05 }) }),
+            keys: {
+              maskPosition: [
+                { t: 0, v: [-0.3, -0.2], ease: "bezier" },
+                { t: 3 * S, v: [0.3, 0.2], ease: "auto" },
+              ],
+              maskSize: [
+                { t: 0, v: [0.2, 0.2], ease: "linear" },
+                { t: 3 * S, v: [0.6, 0.4], ease: "linear" },
+              ],
+              maskRotation: [
+                { t: 0, v: 0, ease: "linear" },
+                { t: 3 * S, v: 60, ease: "linear" },
+              ],
+            },
+          },
+          1.3 * S,
+        ),
+      },
+    ],
+  },
+};
+
+const keyCases: Record<string, Case> = {
+  "chroma key: green screen over a base layer": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      { image: greenScreen, transform: toTransform({ key: key() }) },
+    ],
+  },
+  "chroma key: smoothed matte, no spill suppression, turned": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      {
+        image: greenScreen,
+        transform: toTransform({
+          scale: 0.85,
+          rotation: 7,
+          key: key({ smoothing: 0.6, spill: 0, softness: 0.25 }),
+        }),
+      },
+    ],
+  },
+  "chroma key: keyed, graded and masked, in that order": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      {
+        image: greenScreen,
+        transform: toTransform({
+          key: key({ spill: 1 }),
+          grade: { ...NO_GRADE_VALUES, exposure: 0.3, saturation: 0.4 },
+          mask: mask("rectangle", { width: 0.7, height: 0.8, feather: 0.08 }),
+        }),
+      },
+    ],
+  },
+  "chroma key: a grey key falls back to luma": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      {
+        image: greyScreen,
+        transform: toTransform({ key: key({ color: "#808080", tolerance: 0.1, spill: 1 }) }),
+      },
+    ],
+  },
+};
 
 const CASES: Record<string, Case> = {
   "transform: identity": { layers: [{ image: base, transform: toTransform({}) }] },
@@ -289,6 +489,8 @@ const CASES: Record<string, Case> = {
     ],
     background: { kind: "blur", color: "#000000", blur: 0.6 },
   },
+  ...maskCases,
+  ...keyCases,
 };
 
 /** 8-bit RGBA, rows top first, as a PNG data URL (for failure reports). */
