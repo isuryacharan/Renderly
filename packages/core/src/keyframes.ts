@@ -101,13 +101,37 @@ export function spanCurve(keys: readonly Key[], i: number): Curve {
       : right.ease === "bezier"
         ? ([-T / 3, 0] as [number, number])
         : null);
+  const x1 = out[0] / T;
+  const x2 = arrive ? 1 + arrive[0] / T : LINEAR.x2;
+  // Handles are kept within the span so time never runs backwards. A part of a split curve can
+  // have a handle past its span and still run forward (splitting where the whole curve's time
+  // stands still makes one): such a curve is used as it is, so the split keeps the motion.
   const clamp = (x: number) => Math.min(1, Math.max(0, x));
+  const forward = timeRunsForward(x1, x2);
   return {
-    x1: clamp(out[0] / T),
+    x1: forward ? x1 : clamp(x1),
     y1: out[1],
-    x2: arrive ? clamp(1 + arrive[0] / T) : LINEAR.x2,
+    x2: forward ? x2 : clamp(x2),
     y2: arrive ? 1 + arrive[1] : LINEAR.y2,
   };
+}
+
+/** True when the time cubic (0, x1, x2, 1) never decreases on 0..1. */
+function timeRunsForward(x1: number, x2: number): boolean {
+  if (x1 >= 0 && x1 <= 1 && x2 >= 0 && x2 <= 1) return true;
+  // x'(u)/3 = a u² + b u + c with a = 3x1 - 3x2 + 1, b = 2x2 - 4x1, c = x1.
+  const a = 3 * x1 - 3 * x2 + 1;
+  const b = 2 * x2 - 4 * x1;
+  const c = x1;
+  const at = (u: number) => (a * u + b) * u + c;
+  // A dip of rounding size (handles a hair past the span) is still forward.
+  const tolerance = -1e-6;
+  if (at(0) < tolerance || at(1) < tolerance) return false;
+  if (a > 0) {
+    const u = -b / (2 * a);
+    if (u > 0 && u < 1 && at(u) < tolerance) return false;
+  }
+  return true;
 }
 
 const cubic = (a: number, b: number, c: number, d: number, u: number) => {
