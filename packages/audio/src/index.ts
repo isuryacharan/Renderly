@@ -7,3 +7,20 @@ export type { AudioCut } from "./cut-frames";
 // For measurement pages and tests: the decode service and ring, usable on any thread.
 export { serveAudioDecoder, OUTPUT_SAMPLE_RATE } from "./audio-decoder";
 export { AudioRing } from "./ring";
+export { serveAudioDecoder as serveLaneDecoder } from "./audio-decoder";
+export type { LaneFill } from "./audio-decoder";
+export {
+  BLOCK,
+  dbToGain,
+  fadeShape,
+  Mixer,
+  panGains,
+  planMix,
+  sameSources,
+  type LaneCut,
+  type MixLevels,
+  type MixPlan,
+  type MixVoice,
+} from "./mix";
+export { LANE_CHANNELS, LaneMix, laneRings, padTo, planFromCuts } from "./lane-mix";
+export { toFrames } from "./cut-frames";

@@ -30,9 +30,10 @@ import {
 } from "@renderly/ui/react";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useActions } from "../actions/react";
+import { AudioSection } from "./AudioSection";
 import { CanvasSection } from "./CanvasSection";
 
-type Fields = Record<string, unknown> & { keys?: Record<string, Key[]> };
+export type Fields = Record<string, unknown> & { keys?: Record<string, Key[]> };
 
 interface Transform {
   keys?: Partial<Record<Animatable, Key[]>>;
@@ -103,19 +104,47 @@ export function Inspector({
   const sequence =
     project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
   const clips = pictureClips(sequence, selection);
-  if (!sequence || clips.length === 0)
+  const sounding = soundClips(project, sequence, selection);
+  if (!sequence || (clips.length === 0 && sounding.length === 0))
     return (
       <ProjectProperties store={store} project={project} sequence={sequence} readOnly={readOnly} />
     );
+  const all = new Set([...clips, ...sounding]);
+  const first = [...all][0];
   return (
     <div className="inspector">
       <p className="inspector__subject text-small">
-        {clips.length === 1 ? clipName(project, clips[0]) : `${clips.length} clips`}
+        {all.size === 1 ? clipName(project, first) : `${all.size} clips`}
       </p>
-      <TransformSection store={store} sequence={sequence} clips={clips} readOnly={readOnly} />
-      <BlendSection store={store} clips={clips} readOnly={readOnly} />
-      <CropSection store={store} clips={clips} readOnly={readOnly} />
+      {clips.length > 0 && (
+        <>
+          <TransformSection store={store} sequence={sequence} clips={clips} readOnly={readOnly} />
+          <BlendSection store={store} clips={clips} readOnly={readOnly} />
+          <CropSection store={store} clips={clips} readOnly={readOnly} />
+        </>
+      )}
+      {sounding.length > 0 && (
+        <AudioSection store={store} project={project} clips={sounding} readOnly={readOnly} />
+      )}
     </div>
+  );
+}
+
+/** Selected clips with sound: audio clips, and video clips over media with audio. */
+function soundClips(
+  project: Project,
+  sequence: Sequence | undefined,
+  selection: readonly string[],
+): Clip[] {
+  const wanted = new Set(selection);
+  const withSound = new Set(project.media.filter((m) => m.audio).map((m) => m.id));
+  return (
+    sequence?.tracks
+      .filter((track) => track.kind === "audio" || track.kind === "video")
+      .flatMap((track) => track.clips)
+      .filter(
+        (clip) => wanted.has(clip.id) && clip.media !== undefined && withSound.has(clip.media),
+      ) ?? []
   );
 }
 
@@ -141,7 +170,7 @@ function clipName(project: Project, clip: Clip | undefined): string {
  * Editing one component on the selected clips: values at the playhead, handlers for property
  * rows (a drag is one gesture), the keyframe controls, and one-step changes.
  */
-function useComponentEditor<T extends Fields>(
+export function useComponentEditor<T extends Fields>(
   store: ProjectStore,
   clips: Clip[],
   component: string,

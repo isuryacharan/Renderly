@@ -1,6 +1,7 @@
 // Main-thread side of export: an export worker with its own pool of decode workers, so an export
 // never competes with the preview's decoders.
 
+import type { MixPlan } from "@renderly/audio";
 import { startDecodeWorker, type MediaInput } from "@renderly/media";
 import type { ExportResult, ExportSettings, FromExporter, ToExporter } from "./exporter";
 import type { Cut } from "./timeline";
@@ -29,8 +30,17 @@ export interface Exporter {
     sources: MediaInput[];
     cuts: Cut[];
     settings: ExportSettings;
+    /** The sound; left out, layer 0's unmuted cuts at full volume. */
+    mix?: MixPlan;
     onProgress?: (progress: ExportProgress) => void;
   }): ExportJob;
+  /** Null test: `frames` samples mixed by the export path from timeline time `from`. */
+  renderAudio(
+    sources: MediaInput[],
+    mix: MixPlan,
+    from: number,
+    frames: number,
+  ): Promise<{ left: Float32Array; right: Float32Array }>;
   /** Parity test: one frame composited by the export path, as 8-bit RGBA (rows bottom first). */
   renderFrame(
     sources: MediaInput[],
@@ -61,7 +71,7 @@ export function createExporter(): Exporter {
   };
 
   return {
-    start({ file, sources, cuts, settings, onProgress }) {
+    start({ file, sources, cuts, settings, mix, onProgress }) {
       const id = nextId++;
       const done = new Promise<ExportResult>((resolve) => {
         handlers.set(id, (message) => {
@@ -78,7 +88,7 @@ export function createExporter(): Exporter {
           }
         });
       });
-      send({ type: "start", id, file, sources, cuts, settings });
+      send({ type: "start", id, file, sources, cuts, settings, ...(mix ? { mix } : {}) });
       return { done, cancel: () => send({ type: "cancel", id }) };
     },
     renderFrame(sources, cuts, settings, time) {
@@ -90,6 +100,17 @@ export function createExporter(): Exporter {
           else if (message.type === "error") reject(new Error(message.message));
         });
         send({ type: "render-frame", id, sources, cuts, settings, time });
+      });
+    },
+    renderAudio(sources, mix, from, frames) {
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        handlers.set(id, (message) => {
+          handlers.delete(id);
+          if (message.type === "audio") resolve({ left: message.left, right: message.right });
+          else if (message.type === "error") reject(new Error(message.message));
+        });
+        send({ type: "render-audio", id, sources, mix, from, frames });
       });
     },
     dispose() {

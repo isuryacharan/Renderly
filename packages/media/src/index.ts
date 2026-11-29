@@ -12,4 +12,6 @@ export * from "./time";
 export { fingerprintHead, probe } from "./probe";
 export type { ProbedAudio, ProbedVideo, ProbeOptions, ProbeResult } from "./probe";
 export { createProber } from "./prober";
-export type { Prober } from "./prober";
+export type { PeaksJob, Prober } from "./prober";
+export { computePeaks, PEAKS_PER_SECOND } from "./peaks";
+export type { PeaksChunk, PeaksResult } from "./peaks";

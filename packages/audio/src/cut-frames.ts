@@ -4,7 +4,13 @@
 // the sample count of a cut is end - start on that grid. Rounding each cut's length separately
 // instead would drift by up to half a sample per cut.
 
-import { FLICKS_PER_SECOND, type Flicks } from "@renderly/media";
+import type { Flicks } from "@renderly/media";
+
+/**
+ * Flicks per second, as in @renderly/media; written here because the AudioWorklet's bundle
+ * reaches this file and must not load the media package (its decoders).
+ */
+const FLICKS_PER_SECOND = 705_600_000;
 
 /** A cut as the audio side sees it: source time [in, out) at timeline time `start`. */
 export interface AudioCut {

@@ -17,7 +17,8 @@ import {
 import { basename, join } from "node:path";
 import type { Plugin } from "vite";
 
-const VIDEO = /\.(mp4|mov|m4v|mkv|webm)$/i;
+/** Test media the server hands out: video files, and sound-only M4A (S2.4). */
+const VIDEO = /\.(mp4|mov|m4v|m4a|mkv|webm)$/i;
 
 export function testMedia(dir: string): Plugin {
   return {

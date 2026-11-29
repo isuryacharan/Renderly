@@ -9,7 +9,7 @@ import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 3;
+export const CURRENT_VERSION = 4;
 
 export const Id = z.string().regex(ID_PATTERN, "must be a 16-character id");
 export const Flicks = z.int().min(0);
@@ -69,6 +69,8 @@ export const Media = z.strictObject({
       sampleRate: MediaSampleRate,
       channels: z.int().min(1).max(32),
       codec: z.string().min(1),
+      /** Audio streams in the file (version 4); a clip's `audio` component picks one. */
+      streams: z.int().min(1).default(1),
     })
     .optional(),
 });
@@ -102,6 +104,8 @@ function trackSchema() {
     locked: z.boolean().default(false),
     hidden: z.boolean().default(false),
     muted: z.boolean().default(false),
+    /** When any track of the sequence is soloed, only soloed tracks sound (version 4). */
+    solo: z.boolean().default(false),
     /** Clips on a magnetic track stay contiguous (S1.3). */
     magnetic: z.boolean().default(false),
     clips: z.array(clipSchema()).default([]),

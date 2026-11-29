@@ -8,7 +8,9 @@
 // playing). `peek` shows another time without moving the playhead (the edge frame while trimming).
 
 import {
+  audioGraphHash,
   cutPoints,
+  evaluateAudio,
   evaluateSequence,
   flicksPerFrame,
   graphHash,
@@ -16,8 +18,17 @@ import {
   type SequenceGraph,
   type ViewStore,
 } from "@renderly/core";
-import { cutsFromGraph, type Preview, type RenderStats, type ViewerView } from "@renderly/engine";
+import {
+  cutsFromGraph,
+  OUTPUT_SAMPLE_RATE,
+  planMix,
+  type MixPlan,
+  type Preview,
+  type RenderStats,
+  type ViewerView,
+} from "@renderly/engine";
 import type { MediaStatus } from "../editor/media-status";
+import { MeterState } from "./meters";
 
 /** Refreshes to wait for a play request to take effect before giving up (about 2 s at 60 Hz). */
 const START_TIMEOUT_REFRESHES = 120;
@@ -29,6 +40,13 @@ export class EngineLink {
   private syncing = false;
   private again = false;
   private graph: SequenceGraph | null = null;
+  /** The mix last sent to the engine (the null test renders it again through export). */
+  private mix: MixPlan | null = null;
+  /** Ids of the tracks that sound, in the mix's order: which meter is which. */
+  private soundTracks: string[] = [];
+  private lastMeterAt = 0;
+  /** What the level meters show, read from the mix once per display frame. */
+  readonly meters = new MeterState();
   /** The playhead as the engine last reported it, so its echo in the view store is ignored. */
   private engineTime: number | null = null;
   private seekChain: Promise<unknown> = Promise.resolve();
@@ -97,9 +115,15 @@ export class EngineLink {
         () => this.sync(),
       ),
     );
-    const loop = () => {
+    const loop = (now: number) => {
       this.frameId = requestAnimationFrame(loop);
       this.follow();
+      this.meters.update(
+        this.preview.audio.levels,
+        this.soundTracks,
+        Math.min(0.1, (now - (this.lastMeterAt || now)) / 1000),
+      );
+      this.lastMeterAt = now;
     };
     this.frameId = requestAnimationFrame(loop);
   }
@@ -153,6 +177,21 @@ export class EngineLink {
     }
   }
 
+  /**
+   * Resolves once the engine has everything the project says: no update in flight and nothing
+   * changed since the last one (tests, before they play or compare).
+   */
+  async settled(): Promise<void> {
+    for (;;) {
+      while (this.syncing || !this.loaded) {
+        if (this.closed) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await this.sync();
+      if (!this.syncing && !this.again) return;
+    }
+  }
+
   private async syncOnce(): Promise<void> {
     const sequence = this.sequence();
     if (!sequence) return;
@@ -164,21 +203,32 @@ export class EngineLink {
       available: (media) => fileOf(media) !== null,
     });
     this.graph = graph;
+    const sound = evaluateAudio(this.store.project, sequence.id, {
+      available: (media) => fileOf(media) !== null,
+    });
     // Hash the files too: a relinked item is a different file under the same media id.
-    const files = graph.layers.flatMap((l) => l.clips.map((c) => fileOf(c.media)));
-    const hash = `${graphHash(graph)}:${files.map((f) => (f ? this.indexOf(f, false) : -1)).join(",")}`;
+    const files = [
+      ...graph.layers.flatMap((l) => l.clips.map((c) => fileOf(c.media))),
+      ...sound.voices.map((v) => fileOf(v.media)),
+    ];
+    const hash = `${graphHash(graph)}:${audioGraphHash(sound)}:${files.map((f) => (f ? this.indexOf(f, false) : -1)).join(",")}`;
     if (hash === this.sentHash) return;
     const added: File[] = [];
-    const cuts = cutsFromGraph(graph, (media) => {
+    const source = (media: string) => {
       const file = fileOf(media);
       if (!file) return null;
-      let source = this.indexOf(file, false);
-      if (source < 0) {
-        source = this.indexOf(file, true);
+      let index = this.indexOf(file, false);
+      if (index < 0) {
+        index = this.indexOf(file, true);
         added.push(file);
       }
-      return source;
-    });
+      return index;
+    };
+    const cuts = cutsFromGraph(graph, source);
+    // The mix plays the sequence's sound, every track of it (S2.4), over the same sources.
+    const mix = planMix(sound, source, OUTPUT_SAMPLE_RATE);
+    this.mix = mix;
+    this.soundTracks = sound.tracks.map((t) => t.id);
     const started = performance.now();
     const before = this.preview.readPlayhead();
     const loaded = await this.preview.update(
@@ -186,6 +236,8 @@ export class EngineLink {
       cuts,
       { width: graph.width, height: graph.height },
       graph.background,
+      mix,
+      sound.duration,
     );
     // Applied before the refresh after `before`: the next frame on screen has the edit (1).
     if (before.playing && this.preview.readPlayhead().playing && loaded.refresh !== undefined)
@@ -227,6 +279,55 @@ export class EngineLink {
           to = Math.max(to, clip.start + clip.duration);
         }
     return from < to ? { from, to } : { from: 0, to: this.duration };
+  }
+
+  /**
+   * Test hook (the null test): plays `seconds` from `from`, recording the mix the AudioWorklet
+   * computed, then mixes the same range through the export path and compares them sample by
+   * sample. Development builds only.
+   */
+  async compareMix(
+    from: number,
+    seconds: number,
+  ): Promise<{ frames: number; lanes: number; maxDifference: number; peak: number }> {
+    if (!import.meta.env.DEV) throw new Error("compareMix is a development hook");
+    await this.settled();
+    const mix = this.mix;
+    if (!mix) throw new Error("Nothing to mix yet");
+    await this.pause();
+    this.view.set({ playhead: from });
+    const read = this.preview.audio.captureNext(seconds);
+    this.play();
+    let preview = read();
+    for (let i = 0; i < 400 && !preview; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      preview = read();
+    }
+    await this.pause();
+    if (!preview) throw new Error("The preview did not record the mix");
+    const { createExporter } = await import("@renderly/engine");
+    const exporter = createExporter();
+    try {
+      const files = [...this.sources.entries()].sort((a, b) => a[1] - b[1]).map(([file]) => file);
+      const first = Math.round((from * OUTPUT_SAMPLE_RATE) / 705_600_000);
+      const offset = preview.first - first;
+      const frames = preview.left.length;
+      const exported = await exporter.renderAudio(files, mix, from, offset + frames);
+      let maxDifference = 0;
+      let peak = 0;
+      for (let i = 0; i < frames; i++) {
+        for (const [a, b] of [
+          [preview.left[i], exported.left[offset + i]],
+          [preview.right[i], exported.right[offset + i]],
+        ] as const) {
+          maxDifference = Math.max(maxDifference, Math.abs((a ?? 0) - (b ?? 0)));
+          peak = Math.max(peak, Math.abs(a ?? 0));
+        }
+      }
+      return { frames, lanes: mix.lanes.length, maxDifference, peak };
+    } finally {
+      exporter.dispose();
+    }
   }
 
   play(): void {

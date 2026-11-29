@@ -6,6 +6,7 @@
 // the clip start.
 
 import { z } from "zod";
+import { ID_PATTERN } from "./ids";
 
 export const Ease = z.enum(["linear", "auto", "bezier", "hold"]);
 
@@ -117,6 +118,46 @@ export type BlendMode = (typeof BLEND_MODES)[number];
 /** How a picture clip combines with what is under it (version 3). */
 registerComponent("blend", {
   mode: z.enum(BLEND_MODES).default("normal"),
+});
+
+/** Channel mappings for a clip's sound (version 4). */
+export const CHANNEL_MAPS = ["stereo", "left", "right", "mono", "swap"] as const;
+export type ChannelMap = (typeof CHANNEL_MAPS)[number];
+
+/**
+ * A clip's sound (version 4): video and audio clips alike.
+ * - `enabled`: false silences it (a video clip whose sound was detached to an audio clip).
+ * - `gain`: decibels, -60 (silent) to +24, keyframable (volume keyframes).
+ * - `pan`: -1 (left) to 1 (right), keyframable; equal power, so the centre is unchanged.
+ * - `channels`: stereo as is, left or right only on both sides, mono (the two averaged), or swap.
+ * - `stream`: which audio stream of a file with several.
+ */
+registerComponent("audio", {
+  enabled: z.boolean().default(true),
+  gain: z.number().min(-60).max(24).default(0),
+  pan: z.number().min(-1).max(1).default(0),
+  channels: z.enum(CHANNEL_MAPS).default("stereo"),
+  stream: z.int().min(0).default(0),
+});
+
+/** Shapes of a fade, from silent (0) to full (1). */
+export const FADE_CURVES = ["linear", "equalPower", "slow", "fast", "sCurve"] as const;
+export type FadeCurve = (typeof FADE_CURVES)[number];
+
+/** A clip's fade in from its start and fade out to its end, in flicks, each with a shape (version 4). */
+registerComponent("audioFade", {
+  in: z.int().min(0).default(0),
+  out: z.int().min(0).default(0),
+  inCurve: z.enum(FADE_CURVES).default("linear"),
+  outCurve: z.enum(FADE_CURVES).default("linear"),
+});
+
+/**
+ * Clips that move, trim, split and delete together (version 4): a video clip and its detached
+ * sound. Every clip with the same `group` is linked.
+ */
+registerComponent("link", {
+  group: z.string().regex(ID_PATTERN, "must be a 16-character id"),
 });
 
 /**

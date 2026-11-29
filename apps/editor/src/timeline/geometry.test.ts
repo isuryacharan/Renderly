@@ -48,6 +48,7 @@ function track(kind: Track["kind"], clips: Clip[] = []): Track {
     locked: false,
     hidden: false,
     muted: false,
+    solo: false,
     magnetic: false,
     clips,
   };

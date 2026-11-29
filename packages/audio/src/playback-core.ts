@@ -1,12 +1,14 @@
 // What the AudioWorklet does each render quantum, as a plain class so it can be tested without
-// an audio device: read the ring, apply gain ramps, publish the clock.
+// an audio device: mix the lanes (lane-mix.ts), apply gain ramps, publish the clock and the
+// levels the meters show.
 //
 // Every start and stop is a short gain ramp, so pausing, resuming and seeking never cut the
 // waveform mid-cycle (an audible click). A new session that arrives while one is playing waits
 // for the old one to fade out.
 
 import { ClockBuffer, PlaybackState } from "./clock";
-import type { AudioRing } from "./ring";
+import type { LaneMix } from "./lane-mix";
+import type { MixPlan } from "./mix";
 
 export const RAMP_SECONDS = 0.005;
 /** Audio buffered before a session may start, so the first quanta never underrun. */
@@ -14,7 +16,23 @@ export const PREFILL_SECONDS = 0.1;
 
 interface Session {
   id: number;
-  ring: AudioRing;
+  mix: LaneMix;
+}
+
+/**
+ * Levels for the meters, shared with the main thread: [master left, master right, track 0, ...],
+ * peak magnitudes since the main thread last zeroed them.
+ */
+export const METER_SLOTS = 2 + 64;
+
+/**
+ * Test hook: the mix as it was computed (before the start and stop ramps), from a session's first
+ * sample. Header [samples written, timeline sample of the first], then left and right planes.
+ */
+export interface MixCapture {
+  header: Int32Array;
+  left: Float32Array;
+  right: Float32Array;
 }
 
 export class PlaybackCore {
@@ -32,25 +50,41 @@ export class PlaybackCore {
   /** Quanta left during which output changes count as a transition, not steady play. */
   private transitionQuanta = 0;
 
+  private capture: MixCapture | null = null;
+
   constructor(
     private readonly clock: ClockBuffer,
     private readonly sampleRate: number,
     channels = 2,
+    /** Where the meters read levels (METER_SLOTS floats), if anyone shows them. */
+    private readonly meters: Float32Array | null = null,
   ) {
     this.step = 1 / Math.max(1, Math.round(RAMP_SECONDS * sampleRate));
     this.prefill = Math.round(PREFILL_SECONDS * sampleRate);
     this.lastSample = new Array<number>(channels).fill(0);
   }
 
-  /** Starts a session. It plays once the clock's go flag names it and the ring is prefilled. */
-  start(id: number, ring: AudioRing): void {
-    const next = { id, ring };
+  /** Starts a session. It plays once the clock's go flag names it and the lanes are prefilled. */
+  start(id: number, mix: LaneMix): void {
+    const next = { id, mix };
     if (this.state === PlaybackState.Playing || this.state === PlaybackState.Stopping) {
       this.pending = next;
       this.fadeOut();
     } else {
       this.activate(next);
     }
+  }
+
+  /** New volumes, pans and fades for a session that is playing; the decoded audio is the same. */
+  update(id: number, plan: MixPlan): void {
+    for (const session of [this.session, this.pending])
+      if (session?.id === id) session.mix.mixer.update(plan);
+  }
+
+  /** Records the mix of the next session from its first sample (tests). */
+  captureNext(capture: MixCapture): void {
+    Atomics.store(capture.header, 0, 0);
+    this.capture = capture;
   }
 
   /** Fades out and goes idle. */
@@ -68,7 +102,7 @@ export class PlaybackCore {
       session &&
       this.state === PlaybackState.Priming &&
       this.clock.goFor() === session.id &&
-      session.ring.readable >= this.prefill
+      (session.mix.available() >= this.prefill || session.mix.done)
     ) {
       this.state = PlaybackState.Playing;
       this.target = 1;
@@ -79,11 +113,14 @@ export class PlaybackCore {
       session &&
       (this.state === PlaybackState.Playing || this.state === PlaybackState.Stopping)
     ) {
-      const read = session.ring.read(output, 0, frames);
+      const first = session.mix.position;
+      const read = session.mix.mix(output, frames);
       for (const channel of output) channel.fill(0, read);
-      if (read < frames && this.state === PlaybackState.Playing && !session.ring.complete) {
+      if (read < frames && this.state === PlaybackState.Playing && !session.mix.done) {
         this.clock.countUnderrun();
       }
+      this.record(output, first, read);
+      this.publishLevels(session.mix);
       this.consumed += read;
       if (read > 0) this.consumedEnd = currentFrame + read;
       this.applyGain(output, frames);
@@ -102,6 +139,31 @@ export class PlaybackCore {
       this.clock.publish(this.consumedEnd ?? currentFrame + frames, this.consumed, this.sampleRate);
     }
     this.clock.setState(this.state);
+  }
+
+  private record(output: Float32Array[], first: number, frames: number): void {
+    const capture = this.capture;
+    if (!capture || frames === 0) return;
+    const done = Atomics.load(capture.header, 0);
+    if (done === 0) Atomics.store(capture.header, 1, first);
+    const n = Math.min(frames, capture.left.length - done);
+    capture.left.set((output[0] as Float32Array).subarray(0, n), done);
+    capture.right.set((output[1] ?? (output[0] as Float32Array)).subarray(0, n), done);
+    Atomics.store(capture.header, 0, done + n);
+    if (done + n >= capture.left.length) this.capture = null;
+  }
+
+  private publishLevels(mix: LaneMix): void {
+    const meters = this.meters;
+    const levels = mix.mixer.levels;
+    if (meters) {
+      meters[0] = Math.max(meters[0] ?? 0, levels.master[0]);
+      meters[1] = Math.max(meters[1] ?? 0, levels.master[1]);
+      const tracks = Math.min(levels.tracks.length, meters.length - 2);
+      for (let i = 0; i < tracks; i++)
+        meters[2 + i] = Math.max(meters[2 + i] ?? 0, levels.tracks[i] ?? 0);
+    }
+    mix.mixer.resetLevels();
   }
 
   private activate(session: Session): void {

@@ -33,6 +33,8 @@ export interface ProbedAudio {
   channels: number;
   codec: string;
   decodable: boolean;
+  /** Audio streams in the file; the rest describes the first. */
+  streams: number;
 }
 
 export type ProbeResult =
@@ -82,7 +84,9 @@ export async function probe(file: Blob, options: ProbeOptions = {}): Promise<Pro
     const first = await input.getFirstTimestamp();
     const end = await input.computeDuration();
     const video = videoTrack ? await describeVideo(videoTrack) : undefined;
-    const audio = audioTrack ? await describeAudio(audioTrack) : undefined;
+    const audio = audioTrack
+      ? { ...(await describeAudio(audioTrack)), streams: (await input.getAudioTracks()).length }
+      : undefined;
     const thumbnail =
       videoTrack && video?.decodable && options.thumbnail !== false
         ? await makeThumbnail(videoTrack, first, end).catch(() => undefined)
@@ -130,7 +134,7 @@ async function describeVideo(track: InputVideoTrack): Promise<ProbedVideo> {
   };
 }
 
-async function describeAudio(track: InputAudioTrack): Promise<ProbedAudio> {
+async function describeAudio(track: InputAudioTrack): Promise<Omit<ProbedAudio, "streams">> {
   return {
     sampleRate: track.sampleRate,
     channels: track.numberOfChannels,

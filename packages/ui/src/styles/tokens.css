@@ -29,6 +29,8 @@
   --danger: #ff6b61;
   --warning: #e8d44d;
   --success: #45c4c0;
+  --meter: #3fb37f;
+  --meter-hot: #d9b84a;
   --clip-video: #2d4f8a;
   --clip-audio: #2b6b5c;
   --clip-text: #8a5a2b;
@@ -65,6 +67,8 @@
   --danger: #c62a21;
   --warning: #6e6000;
   --success: #0b7a75;
+  --meter: #1d7d55;
+  --meter-hot: #8a6d00;
   --scrim: rgba(20, 20, 22, 0.3);
   --shadow-popover: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.14);
   --shadow-dialog: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 24px 64px rgba(0, 0, 0, 0.2);
@@ -97,6 +101,8 @@
     --danger: #c62a21;
     --warning: #6e6000;
     --success: #0b7a75;
+    --meter: #1d7d55;
+    --meter-hot: #8a6d00;
     --scrim: rgba(20, 20, 22, 0.3);
     --shadow-popover: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.14);
     --shadow-dialog: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 24px 64px rgba(0, 0, 0, 0.2);

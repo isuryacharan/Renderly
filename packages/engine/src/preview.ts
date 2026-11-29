@@ -4,7 +4,16 @@
 // message once a second, and lets the audio output refresh its timing mapping.
 
 import type { BackgroundSettings } from "@renderly/core";
-import { createAudioOutput, type AudioOpenResult, type AudioOutput } from "@renderly/audio";
+import {
+  createAudioOutput,
+  OUTPUT_SAMPLE_RATE,
+  padTo,
+  planFromCuts,
+  sameSources,
+  type AudioOpenResult,
+  type AudioOutput,
+  type MixPlan,
+} from "@renderly/audio";
 import { startDecodeWorker, type Flicks, type MediaInput, type OpenResult } from "@renderly/media";
 import type { PreviewScale, Size, ViewerView } from "./layout";
 import type { FromRenderer, LoadResult, RenderStats, ToRenderer } from "./protocol";
@@ -34,15 +43,20 @@ export interface Preview {
   load(sources: MediaInput[], cuts: Cut[], size?: Size): Promise<LoadedTimeline>;
   /**
    * Changes the edit list in place, while playing too: `added` files are appended to the loaded
-   * ones and `cuts` refer to all of them. Decoders and unchanged runs carry over. When the sound
-   * (layer 0) changed during playback, playback restarts at the playhead so picture and sound
-   * stay in sync.
+   * ones and `cuts` refer to all of them. Decoders and unchanged runs carry over.
+   *
+   * `mix` is the sound (planned over the same sources); left out, it is layer 0's cuts at full
+   * volume. During playback, new volumes, pans and fades go straight to the mix; a change to what
+   * is decoded restarts the sound at the playhead so picture and sound stay in sync.
    */
   update(
     added: MediaInput[],
     cuts: Cut[],
     size: Size,
     background?: BackgroundSettings,
+    mix?: MixPlan,
+    /** The sequence's length, when its sound runs past its last picture. */
+    end?: Flicks,
   ): Promise<LoadedTimeline>;
   /** Fitted (zoom null) or zoomed and panned; `background` (0xRRGGBB) fills around the picture. */
   setView(view: ViewerView, background: number): void;
@@ -185,14 +199,19 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
       return sources.map(() => ({ ok: false, reason: "unsupported-format" }));
     });
 
-  /** Sound comes from layer 0's unmuted cuts until the audio engine mixes layers (M2). */
+  /** Without a mix from the caller, the sound is layer 0's unmuted cuts at full volume. */
   const soundCuts = (list: readonly Cut[]) =>
     list.filter((cut) => (cut.layer ?? 0) === 0 && !cut.muted);
+  /** The mix the caller gave, or null to use the cuts. */
+  let mixGiven: MixPlan | null = null;
+  const currentMix = () => mixGiven ?? planFromCuts(soundCuts(cuts), OUTPUT_SAMPLE_RATE);
 
   function setTimeline(list: Cut[], end: number): void {
     cuts = list;
     duration = end;
-    hasAudio = soundCuts(list).some((cut) => sound[cut.source]?.ok === true);
+    hasAudio = currentMix().lanes.some((lane) =>
+      lane.some((cut) => sound[cut.source]?.ok === true),
+    );
   }
 
   async function loadTimeline(
@@ -219,14 +238,9 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
 
   function startSound(from: Flicks): void {
     session++;
-    if (hasAudio) {
-      // The sound runs to the end of the timeline, silent past the last sounding cut, so the clock
-      // it drives keeps going while upper layers still play.
-      const list = soundCuts(cuts);
-      const end = list.reduce((t, cut) => Math.max(t, cut.start + cut.out - cut.in), 0);
-      const pad = duration > end ? [{ source: -1, in: 0, out: duration - end, start: end }] : [];
-      audio.play(session, from, [...list, ...pad]);
-    }
+    // The sound runs to the end of the timeline, silent past the last sounding clip, so the clock
+    // it drives keeps going while pictures still play.
+    if (hasAudio) audio.play(session, from, padTo(currentMix(), duration));
     send({ type: "play", from, session: hasAudio ? session : 0 });
   }
 
@@ -235,8 +249,8 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
     async load(sources, list, size) {
       return loadTimeline(sources, list, size);
     },
-    async update(added, list, size, background) {
-      const before = JSON.stringify(soundCuts(cuts));
+    async update(added, list, size, background, mix, end) {
+      const before = currentMix();
       const wasPlaying = playheadView[1] === 1;
       if (added.length > 0) {
         inputs = [...inputs, ...added];
@@ -250,10 +264,19 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
         cuts: list,
         size,
         ...(background ? { canvasBackground: background } : {}),
+        ...(end !== undefined ? { end } : {}),
       }));
+      mixGiven = mix ?? null;
       setTimeline(reply.result.cuts, reply.result.duration);
-      const soundChanged = added.length > 0 || JSON.stringify(soundCuts(cuts)) !== before;
-      if (wasPlaying && soundChanged && playheadView[1] === 1) startSound(playheadView[0] ?? 0);
+      const after = currentMix();
+      const playing = wasPlaying && playheadView[1] === 1;
+      if (
+        playing &&
+        (added.length > 0 || !sameSources(padTo(before, duration), padTo(after, duration)))
+      )
+        startSound(playheadView[0] ?? 0);
+      else if (playing && JSON.stringify(before) !== JSON.stringify(after))
+        audio.update(session, padTo(after, duration));
       return { ...reply.result, audio: sound.slice(inputs.length - added.length) };
     },
     setView: (view, background) => send({ type: "view", view, background }),

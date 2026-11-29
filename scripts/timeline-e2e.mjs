@@ -10,6 +10,9 @@
 // by dragging their diamond on the timeline, and played back without engine errors.
 // S2.3: blend mode, crop and fit from the inspector; a 9:16 canvas keeps the picture centred and
 // the clips unchanged; a blurred background fills the bars; freeze frame, mirror and rotate.
+// S2.4: the null test (the AudioWorklet's mix equals export's, sample for sample) and twelve
+// clips playing together without a drop-out, a volume change reaching the mix while playing;
+// waveforms (and the cache on reopening), detach, volume from the inspector, solo and meters.
 // S1.8: the viewer plays what the timeline says (transport, frame step, cuts, loop), edits during
 // playback reach the engine within a frame and never break it, and trimming shows the edge frame.
 // The media lab makes the test files (see media-e2e.mjs).
@@ -255,7 +258,7 @@ const focusedName = (page) =>
   });
 
 /** Presses Tab until the focused control's name starts with `name`, as a keyboard user would. */
-async function tabTo(page, name, limit = 80) {
+async function tabTo(page, name, limit = 120) {
   for (let i = 0; i < limit; i++) {
     await page.keyboard.press("Tab");
     if ((await focusedName(page)).startsWith(name)) return;
@@ -311,6 +314,265 @@ async function playbackProject(context, name) {
 }
 
 const scenarios = {
+  async "audio: waveforms (cached for reopening), detach, volume, solo and meters"({ context }) {
+    const page = await playbackProject(context, "Sound");
+    const waveforms = () =>
+      page.evaluate(() => {
+        const w = window.renderlyTimeline["options"].waveforms;
+        const media = window.renderlyTimeline["project"].media;
+        const peaks = media.map((m) => w.get(m));
+        return {
+          settled: w.settled,
+          cacheHits: w.cacheHits,
+          computed: w.computed,
+          complete: peaks.map((p) => p?.complete ?? false),
+          loudest: peaks.map((p) => (p ? Math.max(...p.levels[0]) : -1)),
+        };
+      });
+    await until(page, () => window.renderlyTimeline["options"].waveforms.settled, null, {
+      timeout: 20_000,
+    });
+    const first = await waveforms();
+    check(first.complete.every(Boolean), `every waveform is complete: ${JSON.stringify(first)}`);
+    // The test files hold a 440 Hz tone at 0.2: peaks of about 51 of 255.
+    check(
+      first.loudest.every((p) => p >= 45 && p <= 58),
+      `the waveform has the tone's level: ${first.loudest}`,
+    );
+
+    // Detach the first clip's sound from the toolbar: a new audio track with a linked clip.
+    const bottom = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+    );
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id] }),
+      bottom,
+    );
+    await page.click('button[aria-label^="Detach audio"]');
+    await until(page, () =>
+      window.renderlyTimeline.sequence.tracks.some((t) => t.kind === "audio" && t.clips.length > 0),
+    );
+    const detached = await page.evaluate(() => {
+      const track = window.renderlyTimeline.sequence.tracks.find((t) => t.kind === "audio");
+      return { track: track.id, clip: track.clips[0].id };
+    });
+
+    // Its volume from the inspector, then solo its track from the header.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
+      detached.clip,
+    );
+    const volume = page.locator('section[aria-label="Audio"] input[aria-label="Volume value"]');
+    await volume.fill("-12");
+    await volume.press("Enter");
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === id)
+          ?.components.find((c) => c.type === "audio")?.gain === -12,
+      detached.clip,
+    );
+    await page.click('button[aria-label^="Solo A"]');
+    await until(
+      page,
+      (id) => window.renderlyTimeline.sequence.tracks.find((t) => t.id === id)?.solo,
+      detached.track,
+    );
+    await page.screenshot({ path: "test-results/audio-inspector-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: "test-results/audio-inspector-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+
+    // Meters while playing: the soloed track moves at about -26 dB (0.2 at -12 dB); the master
+    // with it; the others stay silent. The engine has the solo before playing starts.
+    await page.evaluate(() => window.renderlyViewer.settled());
+    await page.evaluate(() => window.renderlyViewer.meters.update(new Float32Array(66), [], 10));
+    await page.evaluate(() => window.renderlyViewer.play());
+    await until(
+      page,
+      (limit) => window.renderlyTimeline["options"].view.get().playhead > limit,
+      1.5 * SECOND,
+      { timeout: 15_000 },
+    );
+    const meters = await page.evaluate((solo) => {
+      const m = window.renderlyViewer.meters;
+      const others = window.renderlyTimeline.sequence.tracks
+        .filter((t) => t.id !== solo)
+        .map((t) => m.track(t.id).db);
+      return { master: m.master.map((l) => l.db), solo: m.track(solo).db, others };
+    }, detached.track);
+    await page.screenshot({ path: "test-results/audio-meters.png" });
+    await page.evaluate(() => window.renderlyViewer.pause());
+    check(
+      meters.solo > -32 && meters.solo < -20,
+      `the soloed track's meter is at its level: ${JSON.stringify(meters)}`,
+    );
+    check(meters.master[0] > -32, `the master meter moves: ${JSON.stringify(meters)}`);
+    check(
+      meters.others.every((db) => db <= -59),
+      `tracks not soloed are silent: ${JSON.stringify(meters)}`,
+    );
+
+    // Reopening reads the waveforms from the project's cache.
+    await page.reload();
+    await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+      timeout: 20_000,
+    });
+    const reopened = Date.now();
+    await until(
+      page,
+      () => {
+        const t = window.renderlyTimeline;
+        const w = t["options"].waveforms;
+        t["project"].media.forEach((m) => w.get(m));
+        return w.settled && w.cacheHits === t["project"].media.length;
+      },
+      null,
+      { timeout: 10_000 },
+    );
+    const after = await waveforms();
+    check(after.computed === 0, `nothing computed again on reopening: ${JSON.stringify(after)}`);
+    return `waveforms at ${first.loudest.join(", ")} of 255; reopened from the cache in ${Date.now() - reopened} ms; meters solo ${meters.solo.toFixed(1)} dB`;
+  },
+
+  async "audio: preview and export mix the same samples; twelve clips play without a drop-out"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Mix");
+    const dispatch = (command) =>
+      page.evaluate((c) => {
+        const result = window.renderlyTimeline["options"].store.dispatch(c);
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+      }, command);
+    const ids = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      return {
+        sequence: t.sequence.id,
+        media: t["project"].media.map((m) => m.id),
+        upper: t.sequence.tracks[1].clips[0].id,
+      };
+    });
+    const id = (n) => `a${String(n).padStart(2, "0")}`.padEnd(16, "0");
+
+    // An audio clip with keyed volume, pan, a fade in, and a crossfade with the upper clip;
+    // the upper clip's sound mapped to mono and panned.
+    await dispatch({
+      type: "track.add",
+      payload: { sequence: ids.sequence, id: id(0), kind: "audio" },
+    });
+    await dispatch({
+      type: "clip.add",
+      payload: {
+        track: id(0),
+        clips: [
+          { id: id(1), media: ids.media[1], start: 0.5 * SECOND, duration: 2 * SECOND, in: SECOND },
+        ],
+      },
+    });
+    const set = (clip, component, field, value, time) =>
+      dispatch({
+        type: "component.setMany",
+        payload: {
+          clips: [clip],
+          component,
+          field,
+          value,
+          ...(time === undefined ? {} : { time }),
+        },
+      });
+    await set(id(1), "audio", "gain", -3);
+    await dispatch({
+      type: "keyframe.add",
+      payload: { clips: [id(1)], component: "audio", fields: ["gain", "pan"], time: 0.5 * SECOND },
+    });
+    await set(id(1), "audio", "gain", -18, 2.4 * SECOND);
+    await set(id(1), "audio", "pan", -0.8, 2.4 * SECOND);
+    await set(id(1), "audioFade", "in", 0.4 * SECOND);
+    await set(id(1), "audioFade", "inCurve", "sCurve");
+    await set(ids.upper, "audio", "channels", "mono");
+    await set(ids.upper, "audio", "pan", 0.6);
+    await dispatch({ type: "audio.crossfade", payload: { clips: [id(1), ids.upper] } });
+
+    // The null test: the AudioWorklet's mix of 2 s from 0.7 s against the export path's.
+    await until(page, () => window.renderlyViewer.updates > 0);
+    const compared = await Promise.race([
+      page.evaluate((from) => window.renderlyViewer.compareMix(from, 2), 0.7 * SECOND),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("compareMix took over 30 s")), 30_000),
+      ),
+    ]);
+    check(compared.lanes >= 3, `three clips sound at once: ${compared.lanes} lanes`);
+    check(compared.peak > 0.05, `the mix is not silent: peak ${compared.peak}`);
+    check(
+      compared.maxDifference <= 1e-6,
+      `preview and export mix the same samples: largest difference ${compared.maxDifference}`,
+    );
+
+    // Twelve clips at once, on twelve audio tracks, from both files.
+    for (let n = 0; n < 12; n++) {
+      await dispatch({
+        type: "track.add",
+        payload: { sequence: ids.sequence, id: id(10 + n), kind: "audio" },
+      });
+      await dispatch({
+        type: "clip.add",
+        payload: {
+          track: id(10 + n),
+          clips: [
+            {
+              id: id(30 + n),
+              media: ids.media[n % 2],
+              start: Math.round((n % 3) * 0.1 * SECOND),
+              duration: 3.5 * SECOND,
+              in: Math.round((n % 4) * 0.1 * SECOND),
+            },
+          ],
+        },
+      });
+      await set(id(30 + n), "audio", "gain", -20);
+    }
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await page.evaluate(() => window.renderlyViewer.pause());
+    await page.evaluate(() => window.renderlyTimeline["options"].view.set({ playhead: 0 }));
+    await page.evaluate(() => window.renderlyViewer.settled());
+    await page.evaluate(() => window.renderlyViewer.preview.audio.resetDiagnostics());
+    await page.evaluate(() => window.renderlyViewer.play());
+    await until(
+      page,
+      (limit) => window.renderlyTimeline["options"].view.get().playhead > limit,
+      3.6 * SECOND,
+      { timeout: 15_000 },
+    );
+    // A volume change while playing reaches the mix without restarting the sound.
+    await set(id(30), "audio", "gain", -30);
+    await page.waitForTimeout(300);
+    const played = await page.evaluate(() => ({
+      diagnostics: window.renderlyViewer.preview.audio.diagnostics(),
+      // What the meters show (they read and zero the mix's peaks every display frame).
+      levels: [
+        ...window.renderlyViewer.meters.master.map((l) => l.db),
+        window.renderlyViewer.meters.track(window.renderlyTimeline.sequence.tracks.at(-1).id).db,
+      ],
+      fill: window.renderlyViewer.preview.audio.lastFill(),
+      errors: window.renderlyViewer.errors,
+    }));
+    await page.evaluate(() => window.renderlyViewer.pause());
+    check(
+      played.diagnostics.underruns === 0,
+      `no drop-outs: ${JSON.stringify(played.diagnostics)}`,
+    );
+    check(
+      played.levels[0] > -40 && played.levels[2] > -60,
+      `the meters show levels (dB): ${played.levels.map((db) => db.toFixed(1))}`,
+    );
+    check(played.fill?.error === null, `the decoder had no error: ${JSON.stringify(played.fill)}`);
+    check(played.errors.length === 0, `no engine errors: ${played.errors}`);
+    return `null test: ${compared.frames} samples on ${compared.lanes} lanes, largest difference ${compared.maxDifference}; 12 clips, 0 underruns`;
+  },
+
   async "compositing: blend, crop and fit, a 9:16 canvas stays centred, blur fill, freeze, mirror, rotate"({
     context,
   }) {

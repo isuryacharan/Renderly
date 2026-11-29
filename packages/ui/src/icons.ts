@@ -119,6 +119,16 @@ export const ICONS = {
   "rotate": [["path",{"d":"M4.05 11a8 8 0 1 1 .5 4m-.5 5v-5h5"}]],
   /** Freeze frame: hold one frame as a still. Tabler: snowflake. */
   "freeze": [["path",{"d":"M10 4l2 1l2 -1"}],["path",{"d":"M12 2v6.5l3 1.72"}],["path",{"d":"M17.928 6.268l.134 2.232l1.866 1.232"}],["path",{"d":"M20.66 7l-5.629 3.25l.01 3.458"}],["path",{"d":"M19.928 14.268l-1.866 1.232l-.134 2.232"}],["path",{"d":"M20.66 17l-5.629 -3.25l-2.99 1.738"}],["path",{"d":"M14 20l-2 -1l-2 1"}],["path",{"d":"M12 22v-6.5l-3 -1.72"}],["path",{"d":"M6.072 17.732l-.134 -2.232l-1.866 -1.232"}],["path",{"d":"M3.34 17l5.629 -3.25l-.01 -3.458"}],["path",{"d":"M4.072 9.732l1.866 -1.232l.134 -2.232"}],["path",{"d":"M3.34 7l5.629 3.25l2.99 -1.738"}]],
+  /** Solo a track: hear only soloed tracks. Tabler: headphones. */
+  "solo": [["path",{"d":"M4 15a2 2 0 0 1 2 -2h1a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2h-1a2 2 0 0 1 -2 -2l0 -3"}],["path",{"d":"M15 15a2 2 0 0 1 2 -2h1a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2h-1a2 2 0 0 1 -2 -2l0 -3"}],["path",{"d":"M4 15v-3a8 8 0 0 1 16 0v3"}]],
+  /** Detach a video clip's sound to an audio track. Tabler: arrows-split-2. */
+  "detach-audio": [["path",{"d":"M21 17h-5.397a5 5 0 0 1 -4.096 -2.133l-.514 -.734a5 5 0 0 0 -4.096 -2.133h-3.897"}],["path",{"d":"M21 7h-5.395a5 5 0 0 0 -4.098 2.135l-.51 .73a5 5 0 0 1 -4.097 2.135h-3.9"}],["path",{"d":"M18 10l3 -3l-3 -3"}],["path",{"d":"M18 20l3 -3l-3 -3"}]],
+  /** Link clips so they move and trim together. Tabler: link. */
+  "link-clips": [["path",{"d":"M9 15l6 -6"}],["path",{"d":"M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464"}],["path",{"d":"M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463"}]],
+  /** Unlink clips so each edits on its own. Tabler: unlink. */
+  "unlink-clips": [["path",{"d":"M17 22v-2"}],["path",{"d":"M9 15l6 -6"}],["path",{"d":"M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464"}],["path",{"d":"M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463"}],["path",{"d":"M20 17h2"}],["path",{"d":"M2 7h2"}],["path",{"d":"M7 2v2"}]],
+  /** Crossfade two overlapping clips. Tabler: arrows-cross. */
+  "crossfade": [["path",{"d":"M16 4h4v4"}],["path",{"d":"M15 9l5 -5"}],["path",{"d":"M4 20l5 -5"}],["path",{"d":"M16 20h4v-4"}],["path",{"d":"M4 4l16 16"}]],
   /** Show the title and action safe areas. Tabler: focus-centered. */
   "safe-area": [["path",{"d":"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M4 8v-2a2 2 0 0 1 2 -2h2"}],["path",{"d":"M4 16v2a2 2 0 0 0 2 2h2"}],["path",{"d":"M16 4h2a2 2 0 0 1 2 2v2"}],["path",{"d":"M16 20h2a2 2 0 0 0 2 -2v-2"}]],
   /** Show a rule-of-thirds grid. Tabler: grid-3x3. */

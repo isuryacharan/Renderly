@@ -9,6 +9,8 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import type { MediaStatus } from "../editor/media-status";
 import { layoutRows, RULER_HEIGHT } from "./geometry";
 import { TimelineView } from "./view";
+import { Waveforms } from "./waveforms";
+import { LevelMeter } from "../viewer/LevelMeter";
 
 declare global {
   interface Window {
@@ -49,11 +51,23 @@ export function Timeline({
   const toast = useToast();
   const actions = useActions();
   const latest = useRef({ readOnly, toast });
+  const [meterLink] = useState(() => () => actions.ctx.link);
   latest.current = { readOnly, toast };
 
   useEffect(() => {
     if (!host.current) return;
+    let draw = () => {};
+    const waveforms = new Waveforms(
+      session.dir,
+      () => !latest.current.readOnly,
+      (media) => {
+        const state = status.get(media);
+        return state?.status === "online" && !state.unsupported ? state.file : null;
+      },
+      () => draw(),
+    );
     const created = new TimelineView(host.current, {
+      waveforms,
       store: session.store,
       view,
       status,
@@ -64,12 +78,14 @@ export function Timeline({
         actions.changed();
       },
     });
+    draw = () => created.invalidate();
     setTimeline(created);
     actions.attach({ timeline: created });
     if (import.meta.env.DEV) window.renderlyTimeline = created;
     return () => {
       actions.attach({ timeline: null });
       created.destroy();
+      waveforms.close();
       if (window.renderlyTimeline === created) delete window.renderlyTimeline;
     };
   }, [session, view, status, actions]);
@@ -85,7 +101,10 @@ export function Timeline({
     labels.set(track.id, `${KIND_LETTER[track.kind]}${n}`);
   }
 
-  const setFlags = (track: Track, flags: Partial<Pick<Track, "locked" | "hidden" | "muted">>) => {
+  const setFlags = (
+    track: Track,
+    flags: Partial<Pick<Track, "locked" | "hidden" | "muted" | "solo">>,
+  ) => {
     const result = session.store.dispatch({
       type: "track.set",
       payload: { tracks: [track.id], ...flags },
@@ -105,6 +124,9 @@ export function Timeline({
         <ActionButton id="clip.freeze" />
         <ActionButton id="clip.mirror" />
         <ActionButton id="clip.rotate" />
+        <ActionButton id="clip.detachAudio" />
+        <ActionButton id="clip.link" />
+        <ActionButton id="audio.crossfade" />
         <ActionButton id="timeline.delete" />
         <ActionButton id="timeline.snapping" />
         <span className="r-toolbar__spacer" />
@@ -140,6 +162,14 @@ export function Timeline({
                       <Icon name={KIND_ICON[track.kind]} />
                       {name}
                     </span>
+                    {(track.kind === "audio" || track.kind === "video") && (
+                      <LevelMeter
+                        link={meterLink}
+                        levels={(state) => [state.track(track.id)]}
+                        className="timeline__meter"
+                        label={`${name} level`}
+                      />
+                    )}
                     <span className="timeline__head-buttons">
                       <IconButtonPressed
                         icon={track.locked ? "locked" : "unlocked"}
@@ -164,6 +194,15 @@ export function Timeline({
                           pressed={track.muted}
                           disabled={readOnly}
                           onClick={() => setFlags(track, { muted: !track.muted })}
+                        />
+                      )}
+                      {(track.kind === "audio" || track.kind === "video") && (
+                        <IconButtonPressed
+                          icon="solo"
+                          label={track.solo ? `Stop soloing ${name}` : `Solo ${name}`}
+                          pressed={track.solo}
+                          disabled={readOnly}
+                          onClick={() => setFlags(track, { solo: !track.solo })}
                         />
                       )}
                     </span>

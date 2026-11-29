@@ -7,7 +7,9 @@ import { AudioRing, OUTPUT_SAMPLE_RATE, serveAudioDecoder } from "@renderly/audi
 import {
   createExporter,
   createPreview,
+  planMix,
   type Cut,
+  type MixPlan,
   type ExportProgress,
   type ExportSettings,
   type Exporter,
@@ -15,11 +17,13 @@ import {
   type RenderStats,
 } from "@renderly/engine";
 import {
+  createProber,
   FLICKS_PER_SECOND,
   flicksToSeconds,
   type Endpoint,
   type MediaInput,
 } from "@renderly/media";
+import { readPeaks, savePeaks } from "@renderly/storage";
 import { beepOnsets } from "./beeps";
 import { routeThroughProject, type ProjectCheck } from "./project-load";
 import { layerList, shortClipList, stressList } from "./stress";
@@ -157,21 +161,19 @@ async function decodedBeeps(
   const reply = await loaded;
   if (!reply.results?.some((result) => result.ok)) throw new Error("No usable audio");
   const frames = Math.round(seconds * OUTPUT_SAMPLE_RATE);
-  const ring = AudioRing.create(1, frames + 1);
+  // One lane (stereo), as the mix's decode service fills it.
+  const ring = AudioRing.create(2, frames + 1);
   const list = cuts ?? [{ source: 0, in: 0, out: 24 * 3600 * FLICKS_PER_SECOND, start: 0 }];
   port.postMessage({
     type: "fill",
     session: 1,
-    ring: ring.buffer,
-    channels: 1,
-    capacity: frames + 1,
     from,
-    cuts: list,
+    lanes: [{ ring: ring.buffer, capacity: frames + 1, cuts: list }],
   });
   while (ring.readable < frames) await new Promise((r) => setTimeout(r, 20));
   port.postMessage({ type: "stop" });
   const samples = new Float32Array(frames);
-  ring.read([samples], 0, frames);
+  ring.read([samples, new Float32Array(frames)], 0, frames);
   port.close();
   return beepOnsets(samples, OUTPUT_SAMPLE_RATE);
 }
@@ -189,6 +191,7 @@ async function exportTest(
   settings: ExportSettings,
   name: string,
   cancelAfterMs?: number,
+  mix?: MixPlan,
 ) {
   const root = await navigator.storage.getDirectory();
   const file = await root.getFileHandle(name, { create: true });
@@ -199,6 +202,7 @@ async function exportTest(
     sources,
     cuts,
     settings,
+    ...(mix ? { mix } : {}),
     onProgress: (p) => {
       const memory = (performance as { memory?: { usedJSHeapSize: number } }).memory;
       const mainHeapMB = memory ? Math.round(memory.usedJSHeapSize / 104857.6) / 10 : null;
@@ -309,6 +313,10 @@ const results = {
   shortClipList,
   layerList,
   exportTest,
+  planMix,
+  createProber,
+  readPeaks,
+  savePeaks,
   parityTest,
   scrubTest,
   FLICKS_PER_SECOND,
