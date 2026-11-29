@@ -3555,7 +3555,10 @@ const scenarios = {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     };
-    /** A project folder's files (base64 by path), read from browser storage. */
+    /**
+     * A project folder's files (base64 by path), read from browser storage. While the editor is
+     * open its saves come and go, so this is polled until what it shows is complete.
+     */
     const readFolder = (page, folder) =>
       page.evaluate(async (folder) => {
         const opfs = await navigator.storage.getDirectory();
@@ -3565,7 +3568,10 @@ const scenarios = {
           for await (const entry of dir.values()) {
             if (entry.kind === "directory") await walk(entry, `${prefix}${entry.name}/`);
             else {
-              const bytes = new Uint8Array(await (await entry.getFile()).arrayBuffer());
+              // A file being replaced while the editor saves (its swap file) may vanish mid-walk.
+              const file = await entry.getFile().catch(() => null);
+              if (!file) continue;
+              const bytes = new Uint8Array(await file.arrayBuffer());
               let text = "";
               for (let i = 0; i < bytes.length; i += 0x8000)
                 text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -3705,7 +3711,8 @@ const scenarios = {
     check(original !== plain, "the effect changes the picture");
     // Copied into the project folder when first used, and saved.
     await eventually(async () => {
-      const files = await readFolder(page, folder);
+      // A folder replaced mid-walk (a copy being written) reads as not there yet.
+      const files = await readFolder(page, folder).catch(() => ({}));
       const project = files["project.json"] ? atob(files["project.json"]) : "";
       return (
         files["packs/test.portable@1.0.0/fx/tint.frag"] !== undefined &&
@@ -3814,12 +3821,10 @@ const scenarios = {
         () => window.renderlyProjectPacks.stateOf("test.portable", "1.0.0")?.state === "ok",
       );
       check((await digest(page)) === original, "back from the cache, the frame is the original");
-      await page.evaluate(() => window.renderlyProjectPacks.settled());
-      const restored = await readFolder(page, folder);
-      check(
-        restored["packs/test.portable@1.0.0/fx/tint.frag"] !== undefined,
-        "copied into the project folder again",
-      );
+      await eventually(async () => {
+        const files = await readFolder(page, folder).catch(() => ({}));
+        return files["packs/test.portable@1.0.0/fx/tint.frag"] !== undefined;
+      }, "the pack copied into the project folder again");
       await page.close();
     } finally {
       await third.close();
