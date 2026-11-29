@@ -16,3 +16,6 @@ docs/schema/
 docs/packs/schema/
 # Canonical project fixtures: their exact bytes are tested
 packages/core/fixtures/
+
+# Agent worktrees are checkouts of their own
+.claude/
