@@ -12,6 +12,8 @@ export {
   KEY_ANIMATABLE,
   MASK_ANIMATABLE,
   MASK_SHAPES,
+  TRANSITION_EASINGS,
+  TransitionEasing,
   componentDefaults,
   componentSchema,
   EffectParamValue,
@@ -168,6 +170,22 @@ export { ImportMedia, RemoveMedia } from "./media-commands";
 export { AddLut, RemoveLuts } from "./colour-commands";
 export { AddEffect, MoveEffect, RemoveEffect, SetEffect } from "./effect-commands";
 export {
+  AddTransition,
+  ApplyTransitionToAll,
+  RemoveTransition,
+  SetTransition,
+} from "./transition-commands";
+export {
+  easeProgress,
+  trackTransitions,
+  transitionClock,
+  transitionOf,
+  transitionRoom,
+  type TransitionComponent,
+  type TransitionUse,
+  type TransitionWindow,
+} from "./transitions";
+export {
   cutPoints,
   effectItemKey,
   evaluateSequence,
@@ -185,6 +203,7 @@ export {
   type GradeValues,
   type GraphClip,
   type GraphLayer,
+  type GraphTransition,
   type KeyValues,
   type LayerTransform,
   type MaskValues,

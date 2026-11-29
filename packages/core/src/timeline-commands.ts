@@ -220,6 +220,10 @@ function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DCli
   const link = (right.components as Record<string, unknown>[]).find((c) => c["type"] === "link");
   if (link) link["group"] = deriveId(`${String(link["group"])}@${t}`);
   clip.duration = offset;
+  // A transition belongs to the clip's end (S3.3), which is now the right half's.
+  const left = clip.components as Record<string, unknown>[];
+  const transition = left.findIndex((c) => c["type"] === "transitionOut");
+  if (transition >= 0) left.splice(transition, 1);
   track.clips.splice(track.clips.indexOf(clip) + 1, 0, right);
   return right as DClip;
 }

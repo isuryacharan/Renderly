@@ -19,8 +19,15 @@ import {
   type MaskShape,
 } from "./components";
 import { valueAt, type Key } from "./keyframes";
-import { clipTiming, sequenceDuration, sourceSpan } from "./timeline";
+import { clipEnd, clipTiming, sequenceDuration, sourceSpan } from "./timeline";
 import { sourceOffset, type ClipTiming } from "./timemap";
+import { flicksPerFrame } from "./time";
+import {
+  trackTransitions,
+  transitionClock,
+  type TransitionUse,
+  type TransitionWindow,
+} from "./transitions";
 import type { BackgroundSettings, Clip, Project, Sequence } from "./schema";
 import type { Rate } from "./time";
 
@@ -201,6 +208,23 @@ export interface GraphClip {
   transform: LayerTransform;
   /** Keyframes of the transform's fields, when it is animated. */
   keys?: TransformKeys;
+  /**
+   * Where the clip's own time starts, when this piece of it plays elsewhere (a transition reads
+   * a clip before its start or past its end): its keys and effects count clip time from here.
+   */
+  origin?: number;
+}
+
+/**
+ * A transition on a layer (S3.3, transitions.ts): during [start, end) the layer shows the
+ * transition from the outgoing clip into the incoming one. `pieces` are what the transition reads
+ * that the layer itself does not show: the incoming clip before the cut, from its head handle (or
+ * its first frame held), and for an at-cut transition the outgoing clip after the cut, past its
+ * end (or its last frame held). The engine plays them on a layer of their own.
+ */
+export interface GraphTransition extends TransitionWindow {
+  use: TransitionUse;
+  pieces: GraphClip[];
 }
 
 /** A transform at clip time `t`: each keyed field from its keys, the rest as set. */
@@ -307,6 +331,8 @@ export interface GraphLayer {
   muted: boolean;
   /** Sorted by start, never overlapping. */
   clips: GraphClip[];
+  /** Transitions on this layer's cuts, in order (video layers only). */
+  transitions?: GraphTransition[];
 }
 
 export interface SequenceGraph {
@@ -400,6 +426,85 @@ function effectsOf(clip: Clip, project: Project, rate: Rate): EffectUse[] {
     });
   }
   return effects;
+}
+
+/**
+ * A piece a transition reads beyond what the layer shows (see GraphTransition): `clip` played over
+ * [from, to) of the timeline, which lies before its start or after its end. Read from its source
+ * when it plays at speed 1 and the source has the frames; otherwise its edge frame is held.
+ */
+function piece(
+  project: Project,
+  sequence: Sequence,
+  clip: Clip,
+  own: GraphClip,
+  from: number,
+  to: number,
+): GraphClip {
+  const before = to <= clip.start;
+  const length = to - from;
+  const media = project.media.find((m) => m.id === clip.media);
+  const plain = own.timing === undefined && !own.freeze && clip.speed === 1;
+  const sourceIn = before ? clip.in - (clip.start - from) : own.out + (from - clipEnd(clip));
+  const fits = plain && sourceIn >= 0 && sourceIn + length <= (media?.duration ?? 0);
+  // The edge frame: the clip's first, or the one showing on its last frame of the timeline.
+  const edge = before ? clip.in : sourceTimeOf(own, clipEnd(clip) - flicksPerFrame(sequence.fps));
+  return {
+    clip: clip.id,
+    media: own.media,
+    in: fits ? sourceIn : edge,
+    out: fits ? sourceIn + length : edge + length,
+    start: from,
+    duration: length,
+    ...(fits ? {} : { freeze: true as const }),
+    transform: own.transform,
+    ...(own.keys ? { keys: own.keys } : {}),
+    origin: clip.start,
+  };
+}
+
+/** A track's transitions as graph transitions, between clips that are both on the layer. */
+function transitionsOf(
+  project: Project,
+  sequence: Sequence,
+  track: Sequence["tracks"][number],
+  clips: readonly GraphClip[],
+): GraphTransition[] {
+  const out: GraphTransition[] = [];
+  for (const window of trackTransitions(sequence, track)) {
+    const a = track.clips.find((c) => c.id === window.from) as Clip;
+    const b = track.clips.find((c) => c.id === window.to) as Clip;
+    const ownA = clips.find((c) => c.clip === a.id);
+    const ownB = clips.find((c) => c.clip === b.id);
+    if (!ownA || !ownB) continue;
+    const t = window.transition;
+    const ref = project.packs.find((p) => p.id === t.pack && p.version === t.version);
+    const pieces: GraphClip[] = [];
+    if (window.start < window.at)
+      pieces.push(piece(project, sequence, b, ownB, window.start, window.at));
+    if (window.at < window.end)
+      pieces.push(piece(project, sequence, a, ownA, window.at, window.end));
+    out.push({
+      from: window.from,
+      to: window.to,
+      start: window.start,
+      at: window.at,
+      end: window.end,
+      use: {
+        pack: t.pack,
+        item: t.item,
+        version: t.version,
+        hash: ref?.hash ?? "",
+        params: { ...t.params },
+        easing: t.easing,
+        overlap: t.overlap,
+        seed: parseInt(stableHash([a.id, "transitionOut"]).slice(0, 8), 16) >>> 0,
+        rate: [sequence.fps[0], sequence.fps[1]],
+      },
+      pieces,
+    });
+  }
+  return out;
 }
 
 function transformOf(clip: Clip, effects: EffectUse[] = []): LayerTransform {
@@ -568,11 +673,14 @@ export function evaluateSequence(
         ...(keys ? { keys } : {}),
       });
     }
+    const transitions =
+      track.kind === "video" ? transitionsOf(project, sequence as Sequence, track, clips) : [];
     layers.push({
       track: track.id,
       kind: track.kind === "effect" ? "adjustment" : "video",
       muted: track.muted,
       clips,
+      ...(transitions.length > 0 ? { transitions } : {}),
     });
   }
   return {
@@ -597,6 +705,19 @@ export interface FrameLayer {
   transform: LayerTransform;
   /** Time since the clip started, in flicks: what its effects animate with. */
   clipTime: number;
+  /**
+   * In a transition's window (S3.3): the transition, its frame and eased progress, and the other
+   * clip it reads (the incoming one before the cut, the outgoing one after it).
+   */
+  transition?: {
+    item: string;
+    params: Record<string, EffectParamValue>;
+    progress: number;
+    frame: number;
+    from: string;
+    to: string;
+    other: { clip: string; media: string; sourceTime: number; transform: LayerTransform };
+  };
 }
 
 export interface FrameGraph {
@@ -637,6 +758,26 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
   graph.layers.forEach((layer, index) => {
     const clip = clipAtTime(layer.clips, t);
     if (!clip) return;
+    const window = layer.transitions?.find((w) => w.start <= t && t < w.end);
+    const other = window && clipAtTime(window.pieces, t);
+    let transition: FrameLayer["transition"];
+    if (window && other) {
+      const clock = transitionClock(window, window.use, t);
+      transition = {
+        item: effectItemKey(window.use),
+        params: window.use.params,
+        progress: clock.progress,
+        frame: clock.frame,
+        from: window.from,
+        to: window.to,
+        other: {
+          clip: other.clip,
+          media: other.media,
+          sourceTime: sourceTimeOf(other, t),
+          transform: transformAt(other.transform, other.keys, t - (other.origin ?? other.start)),
+        },
+      };
+    }
     layers.push({
       layer: index,
       track: layer.track,
@@ -645,9 +786,14 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
       sourceTime: sourceTimeOf(clip, t),
       transform: transformAt(clip.transform, clip.keys, t - clip.start),
       clipTime: t - clip.start,
+      ...(transition ? { transition } : {}),
     });
   });
-  const sources = [...new Set(layers.map((l) => l.media).filter((m) => m !== ""))];
+  const sources = [
+    ...new Set(
+      layers.flatMap((l) => [l.media, l.transition?.other.media ?? ""]).filter((m) => m !== ""),
+    ),
+  ];
   const hash = stableHash([
     graph.width,
     graph.height,
@@ -659,6 +805,17 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
       l.sourceTime,
       l.transform,
       l.transform.effects.length > 0 ? l.clipTime : null,
+      l.transition
+        ? [
+            l.transition.item,
+            l.transition.params,
+            l.transition.frame,
+            l.transition.progress,
+            l.transition.other.media,
+            l.transition.other.sourceTime,
+            l.transition.other.transform,
+          ]
+        : null,
     ]),
   ]);
   return { t, width: graph.width, height: graph.height, layers, sources, hash };
@@ -685,6 +842,13 @@ export function graphHash(graph: SequenceGraph): string {
         c.timing ?? null,
         c.transform,
         c.keys ?? null,
+      ]),
+      (l.transitions ?? []).map((w) => [
+        w.start,
+        w.at,
+        w.end,
+        w.use,
+        w.pieces.map((p) => [p.media, p.in, p.out, p.start, p.freeze ?? false, p.origin ?? null]),
       ]),
     ]),
   ]);
