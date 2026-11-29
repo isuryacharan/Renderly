@@ -609,7 +609,19 @@ export function serveExporter(endpoint: Endpoint): void {
       if (output) await output.start();
       if (gifWriter) await writable.write(gifWriter.start() as Uint8Array<ArrayBuffer>);
       for (let k = 0; k < total; k++) {
-        while (paused.has(id) && !isCancelled()) await new Promise((r) => setTimeout(r, 50));
+        if (paused.has(id) && !isCancelled()) {
+          // Held: say at once how far it got (progress is otherwise sent every 500 ms), so a
+          // paused job shows its exact count.
+          post({
+            type: "progress",
+            id,
+            frames: k,
+            total,
+            heapMB: heapMB(),
+            gpuMB: Math.round(job.budget.used / 1048576),
+          });
+          while (paused.has(id) && !isCancelled()) await new Promise((r) => setTimeout(r, 50));
+        }
         if (isCancelled()) break;
         if (pictures) {
           await job.render(from + k * frameFlicks);

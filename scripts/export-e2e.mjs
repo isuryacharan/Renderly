@@ -444,14 +444,15 @@ const scenarios = {
     await until(page, (id) => window.renderlyExports.jobs.get(id)?.state === "running", second);
     await row.getByRole("button", { name: "Pause" }).click();
     await until(page, (id) => window.renderlyExports.jobs.get(id)?.state === "paused", second);
-    // Frames already in the encoder when the pause lands still finish (more of them on a slow
-    // machine): wait until the count stops moving, then paused means paused: nothing more.
+    // The worker sees the pause between frames (a 4K frame in software takes a while) and then
+    // reports its count at once; progress otherwise comes every 500 ms. So the count has settled
+    // once it stays put for longer than that; then paused means paused: nothing more.
     let held = -1;
-    for (let tries = 0; tries < 50; tries++) {
+    for (let tries = 0; tries < 30; tries++) {
       const now = (await jobOf(page, second)).progress?.done ?? 0;
       if (now === held) break;
       held = now;
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(1000);
     }
     await page.waitForTimeout(1500);
     const after = (await jobOf(page, second)).progress?.done ?? 0;
