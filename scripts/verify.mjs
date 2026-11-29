@@ -74,6 +74,7 @@ for (let i = 1; i <= repeat; i++) {
     { name: `media${pass}`, command: `pnpm test:media --browser ${browser}` },
     { name: `timeline${pass}`, command: `pnpm test:timeline --browser ${browser}` },
     { name: `golden${pass}`, command: `pnpm test:golden --browser ${browser}` },
+    { name: `export${pass}`, command: `pnpm test:export --browser ${browser}` },
   );
   if (slowSeek > 0)
     steps.push({

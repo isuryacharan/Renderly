@@ -37,6 +37,8 @@
     { "name": "restore", "tabler": "restore", "usage": "Restore from the recycle bin or a backup" },
     { "name": "import", "tabler": "file-import", "usage": "Import media" },
     { "name": "export", "tabler": "file-export", "usage": "Export video" },
+    { "name": "jobs", "tabler": "progress", "usage": "The jobs list: exports and other long work" },
+    { "name": "image", "tabler": "photo", "usage": "A still image; export the current frame" },
     { "name": "saved", "tabler": "device-floppy", "usage": "Save status" },
     { "name": "refresh", "tabler": "refresh", "usage": "Reload from disk, retry" },
 

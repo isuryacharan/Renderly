@@ -1,0 +1,212 @@
+// Export jobs for one project session. Each export takes a snapshot of the project when it starts
+// (snapshot.ts) and runs in its own export worker with its own decoders, so editing and playback
+// go on meanwhile and cannot change what is written. Every export is a job (core `jobs.ts`): the
+// jobs panel shows its progress and pauses or cancels it.
+
+import {
+  flicksPerFrame,
+  Jobs,
+  type JobResult,
+  type ProjectStore,
+  type ViewStore,
+} from "@renderly/core";
+import { createExporter, type ExportSettings } from "@renderly/engine";
+import type { ProjectLuts } from "../colour/luts";
+import type { MediaStatus } from "../editor/media-status";
+import { blamedEncoders, rememberEncoders } from "./memory";
+import { toSettings, type ExportChoice, type ExportRange } from "./options";
+import { snapshotForExport, type ExportSnapshot } from "./snapshot";
+
+export interface ExportOutcome {
+  file: string;
+  /** Frames written (0 for sound only). */
+  frames: number;
+  seconds: number;
+}
+
+declare global {
+  interface Window {
+    /** Dev builds only: the session's exports, for the end-to-end checks. */
+    renderlyExports?: Exports;
+  }
+}
+
+export class Exports {
+  readonly jobs = new Jobs();
+  /** The settings each job was started with (tests read them). */
+  readonly started = new Map<number, ExportSettings>();
+
+  constructor(
+    private readonly store: ProjectStore,
+    private readonly view: ViewStore,
+    private readonly status: MediaStatus,
+    private readonly luts: ProjectLuts,
+  ) {}
+
+  private sequenceId(): string | null {
+    const project = this.store.project;
+    const id = this.view.get().sequence;
+    return (project.sequences.find((s) => s.id === id) ?? project.sequences[0])?.id ?? null;
+  }
+
+  /** The project as it is now, evaluated for export. */
+  snapshot(): ExportSnapshot | null {
+    const id = this.sequenceId();
+    if (!id) return null;
+    const fileOf = (media: string) => {
+      const state = this.status.get(media);
+      return state?.status === "online" && !state.unsupported ? state.file : null;
+    };
+    return snapshotForExport(this.store.project, id, fileOf, this.luts.all());
+  }
+
+  /** Starts a video, sound or GIF export of `range` (null: all of it) into `file`. */
+  start(
+    choice: ExportChoice,
+    range: ExportRange | null,
+    file: FileSystemFileHandle,
+  ): { id: number; done: Promise<JobResult<ExportOutcome>> } {
+    // Evaluated here, once: later edits make new projects and never reach this snapshot.
+    const snap = this.snapshot();
+    const kind =
+      choice.kind === "gif" ? "export-gif" : choice.kind === "audio" ? "export-audio" : "export";
+    const encoders =
+      choice.kind === "video"
+        ? [`video:${choice.videoCodec}`, `audio:${choice.audioCodec}`]
+        : choice.kind === "audio" && choice.audioFormat !== "wav"
+          ? [`audio:${choice.audioFormat === "ogg" ? "opus" : "aac"}`]
+          : [];
+    const job = this.jobs.start<ExportOutcome>(kind, file.name, (report) => {
+      if (!snap) throw new Error("There is no sequence to export");
+      const settings = toSettings(choice, snap, range);
+      const exporter = createExporter();
+      const running = exporter.start({
+        file,
+        sources: snap.files,
+        cuts: snap.cuts,
+        mix: snap.mix,
+        settings,
+        onProgress: (p) => report({ done: p.frames, total: p.total }),
+      });
+      return {
+        done: running.done
+          .then((result): JobResult<ExportOutcome> => {
+            if (result.ok) {
+              rememberEncoders(encoders, "worked");
+              return {
+                ok: true,
+                value: { file: file.name, frames: result.frames, seconds: result.seconds },
+              };
+            }
+            // Only an encoder the failure names is remembered as failing (not a full disk).
+            if (result.reason === "failed")
+              rememberEncoders(blamedEncoders(encoders, result.message), "failed");
+            return result;
+          })
+          .finally(() => exporter.dispose()),
+        cancel: () => running.cancel(),
+        pause: () => running.pause(),
+        resume: () => running.resume(),
+      };
+    });
+    if (snap) this.started.set(job.id, toSettings(choice, snap, range));
+    return job;
+  }
+
+  /** Writes the frame at the playhead, composited by the export path, as a PNG into `file`. */
+  startFrame(file: FileSystemFileHandle): { id: number; done: Promise<JobResult<ExportOutcome>> } {
+    const snap = this.snapshot();
+    const id = this.sequenceId();
+    const sequence = this.store.project.sequences.find((s) => s.id === id);
+    const playhead = this.view.get().playhead;
+    return this.jobs.start<ExportOutcome>("export-frame", file.name, (report) => {
+      if (!snap || !sequence) throw new Error("There is no sequence to export");
+      // The frame on screen: the playhead on the sequence's grid, inside the sequence.
+      const frame = flicksPerFrame(sequence.fps);
+      const last = Math.max(0, Math.ceil(snap.duration / frame) - 1) * frame;
+      const time = Math.min(last, Math.floor(playhead / frame) * frame);
+      const settings: ExportSettings = {
+        width: snap.width,
+        height: snap.height,
+        fps: Math.round(snap.fps[0] / snap.fps[1]),
+        frameRate: snap.fps,
+        videoBitrate: 0,
+        audioBitrate: 0,
+        background: snap.background,
+        luts: snap.luts,
+      };
+      let cancelled = false;
+      const exporter = createExporter();
+      report({ done: 0, total: 1 });
+      const done = (async (): Promise<JobResult<ExportOutcome>> => {
+        try {
+          const pixels = await exporter.renderFrame(snap.files, snap.cuts, settings, time);
+          if (cancelled) throw new Cancelled();
+          const png = await encodePng(pixels, settings.width, settings.height);
+          if (cancelled) throw new Cancelled();
+          const writable = await file.createWritable();
+          await writable.write(png);
+          await writable.close();
+          report({ done: 1, total: 1 });
+          return { ok: true, value: { file: file.name, frames: 1, seconds: 0 } };
+        } catch (error) {
+          await removeFile(file);
+          if (error instanceof Cancelled) return { ok: false, reason: "cancelled" };
+          return {
+            ok: false,
+            reason: "failed",
+            message: error instanceof Error ? error.message : String(error),
+          };
+        } finally {
+          exporter.dispose();
+        }
+      })();
+      return { done, cancel: () => (cancelled = true) };
+    });
+  }
+
+  dispose(): void {
+    this.jobs.cancelAll();
+  }
+}
+
+class Cancelled extends Error {}
+
+/** RGBA rows bottom first (as GL reads them) to a PNG. */
+async function encodePng(pixels: Uint8Array, width: number, height: number): Promise<Blob> {
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("No 2D canvas to encode the image");
+  const image = context.createImageData(width, height);
+  const row = width * 4;
+  for (let y = 0; y < height; y++)
+    image.data.set(pixels.subarray((height - 1 - y) * row, (height - y) * row), y * row);
+  context.putImageData(image, 0, 0);
+  return canvas.convertToBlob({ type: "image/png" });
+}
+
+/** A file the save picker made but nothing was written to. */
+async function removeFile(file: FileSystemFileHandle): Promise<void> {
+  try {
+    await (file as FileSystemFileHandle & { remove?: () => Promise<void> }).remove?.();
+  } catch {
+    // nothing more to do
+  }
+}
+
+/** The span of the selected clips in the sequence, if any are selected. */
+export function selectionRange(store: ProjectStore, view: ViewStore): ExportRange | null {
+  const project = store.project;
+  const id = view.get().sequence;
+  const sequence = project.sequences.find((s) => s.id === id) ?? project.sequences[0];
+  const selected = new Set(view.get().selection);
+  let from = Infinity;
+  let to = -Infinity;
+  for (const track of sequence?.tracks ?? [])
+    for (const clip of track.clips)
+      if (selected.has(clip.id)) {
+        from = Math.min(from, clip.start);
+        to = Math.max(to, clip.start + clip.duration);
+      }
+  return from < to ? { from, to } : null;
+}

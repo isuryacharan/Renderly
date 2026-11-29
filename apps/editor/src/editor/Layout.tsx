@@ -4,8 +4,8 @@
 import type { Project, ViewStore } from "@renderly/core";
 import type { ProjectSession } from "@renderly/storage";
 import { Splitter } from "@renderly/ui/react";
-import { useEffect, useMemo, useState } from "react";
-import { ProjectLuts } from "../colour/luts";
+import { useEffect, useState } from "react";
+import type { ProjectLuts } from "../colour/luts";
 import { Inspector } from "../inspector/Inspector";
 import { Timeline } from "../timeline/Timeline";
 import { Viewer } from "../viewer/Viewer";
@@ -42,17 +42,17 @@ export function Layout({
   readOnly,
   view,
   status,
+  luts,
 }: {
   session: ProjectSession;
   project: Project;
   readOnly: boolean;
   view: ViewStore;
   status: MediaStatus;
+  /** The project's LUTs, read once per session: the viewer, the inspector and export share them. */
+  luts: ProjectLuts;
 }) {
   const [sizes, setSizes] = useState(loadSizes);
-  // The project's LUTs, read once per session: the viewer's engine and the inspector share them.
-  const luts = useMemo(() => new ProjectLuts(session.dir, session.store), [session]);
-  useEffect(() => () => luts.dispose(), [luts]);
   useEffect(() => {
     try {
       localStorage.setItem(KEY, JSON.stringify(sizes));

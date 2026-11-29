@@ -22,6 +22,9 @@ export interface ExportJob {
   readonly done: Promise<ExportResult>;
   /** Stops the export and removes the partial file. `done` resolves with "cancelled". */
   cancel(): void;
+  /** Holds the export after the frame it is on; `resume` lets it go on. */
+  pause(): void;
+  resume(): void;
 }
 
 export interface Exporter {
@@ -89,7 +92,12 @@ export function createExporter(): Exporter {
         });
       });
       send({ type: "start", id, file, sources, cuts, settings, ...(mix ? { mix } : {}) });
-      return { done, cancel: () => send({ type: "cancel", id }) };
+      return {
+        done,
+        cancel: () => send({ type: "cancel", id }),
+        pause: () => send({ type: "pause", id, paused: true }),
+        resume: () => send({ type: "pause", id, paused: false }),
+      };
     },
     renderFrame(sources, cuts, settings, time) {
       const id = nextId++;

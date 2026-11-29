@@ -1,0 +1,84 @@
+// What an export works from: the project evaluated once, at the moment the export starts. The
+// edit list, the mix plan, the files, the background and the LUTs are plain data made here and
+// copied into the export worker, so editing afterwards (the project store makes a new project
+// for every edit and never changes an old one) cannot reach a running export.
+
+import {
+  evaluateAudio,
+  evaluateSequence,
+  type BackgroundSettings,
+  type Project,
+  type Rate,
+} from "@renderly/core";
+import {
+  cutsFromGraph,
+  OUTPUT_SAMPLE_RATE,
+  planMix,
+  type Cut,
+  type LutData,
+  type MixPlan,
+} from "@renderly/engine";
+
+export interface ExportSnapshot {
+  /** The engine's source list: `cuts` and `mix` index into it. */
+  files: File[];
+  cuts: Cut[];
+  mix: MixPlan;
+  width: number;
+  height: number;
+  fps: Rate;
+  background: BackgroundSettings;
+  luts: Record<string, LutData>;
+  /** The sequence's length, pictures and sound. */
+  duration: number;
+  /** Clips left out because their file cannot be read now. */
+  missing: number;
+}
+
+/**
+ * Evaluates `sequenceId` of `project` for export. `fileOf` gives a media item's file when it can
+ * be read now, else null; `luts` gives the parsed LUTs read so far.
+ */
+export function snapshotForExport(
+  project: Project,
+  sequenceId: string,
+  fileOf: (media: string) => File | null,
+  luts: ReadonlyMap<string, LutData>,
+): ExportSnapshot {
+  const available = (media: string) => fileOf(media) !== null;
+  const graph = evaluateSequence(project, sequenceId, { available });
+  const sound = evaluateAudio(project, sequenceId, { available });
+  const files: File[] = [];
+  const index = new Map<File, number>();
+  const source = (media: string) => {
+    const file = fileOf(media);
+    if (!file) return null;
+    let i = index.get(file);
+    if (i === undefined) {
+      i = files.length;
+      files.push(file);
+      index.set(file, i);
+    }
+    return i;
+  };
+  const cuts = cutsFromGraph(graph, source);
+  const mix = planMix(sound, source, OUTPUT_SAMPLE_RATE);
+  // Only the LUTs the clips can name, copied by the worker message.
+  const named: Record<string, LutData> = {};
+  for (const lut of project.luts) {
+    const data = luts.get(lut.id);
+    if (data) named[lut.id] = data;
+  }
+  return {
+    files,
+    cuts,
+    mix,
+    width: graph.width,
+    height: graph.height,
+    fps: graph.fps,
+    background: graph.background,
+    luts: named,
+    duration: Math.max(graph.duration, sound.duration),
+    missing: graph.skipped.filter((s) => s.reason === "unavailable").length,
+  };
+}
