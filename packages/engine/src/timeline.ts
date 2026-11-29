@@ -60,6 +60,11 @@ export interface Cut {
   freeze?: boolean;
   /** At a speed other than 1: `out - in` is `timing.span`, shown in `timing.duration`. */
   timing?: ClipTiming;
+  /**
+   * An adjustment layer's clip (S2.6): no source (`source` is ignored, `out - in` is its length);
+   * it grades everything below its layer with its transform's grade, mixed by its opacity.
+   */
+  adjustment?: boolean;
 }
 
 export interface Run {
@@ -84,7 +89,9 @@ export function runTransformAt(run: Run, t: Flicks): Transform {
 }
 
 const sameTransform = (a: Transform, b: Transform) =>
-  (Object.keys(IDENTITY) as (keyof Transform)[]).every((key) => a[key] === b[key]);
+  (Object.keys(IDENTITY) as (keyof Transform)[]).every((key) =>
+    key === "grade" ? JSON.stringify(a.grade) === JSON.stringify(b.grade) : a[key] === b[key],
+  );
 
 /**
  * Sorts one layer's cuts by start and merges continuous ones into runs. Rejects overlaps and
@@ -199,14 +206,53 @@ export interface Timeline {
   runs: Run[];
   /** Run ids per layer, each sorted by start, bottom layer first. */
   layers: { layer: number; ids: number[] }[];
+  /** Adjustment layers: nothing to decode, drawn as passes over what is below. */
+  adjustments: { layer: number; runs: Run[] }[];
   duration: Flicks;
+}
+
+/** Grain changes 120 times a second of timeline: a pure function of the time. */
+export const grainSeed = (t: Flicks) => Math.floor(t / 5_880_000);
+
+/** The adjustment layers' runs at `t`, as draws for the compositor. */
+export function adjustmentDraws(
+  timeline: Timeline,
+  t: Flicks,
+): { layer: number; transform: Transform; adjustment: true; seed: number }[] {
+  const draws = [];
+  for (const { layer, runs } of timeline.adjustments) {
+    const run = runs[runAt(runs, t)];
+    if (run)
+      draws.push({
+        layer,
+        transform: runTransformAt(run, t),
+        adjustment: true as const,
+        seed: grainSeed(t),
+      });
+  }
+  return draws;
+}
+
+/** True when the adjustment layers look different at `a` and `b` (other runs, keys, or grain). */
+export function adjustmentsChange(timeline: Timeline, a: Flicks, b: Flicks): boolean {
+  for (const { runs } of timeline.adjustments) {
+    const ra = runAt(runs, a);
+    const rb = runAt(runs, b);
+    if (ra !== rb) return true;
+    const run = runs[ra];
+    if (run && (run.keys || (run.transform.grade.grain > 0 && grainSeed(a) !== grainSeed(b))))
+      return true;
+  }
+  return false;
 }
 
 export function toTimeline(cuts: readonly Cut[]): Timeline {
   const byLayer = new Map<number, Cut[]>();
+  const adjusting = new Map<number, Cut[]>();
   for (const cut of cuts) {
     const layer = cut.layer ?? 0;
-    byLayer.set(layer, [...(byLayer.get(layer) ?? []), cut]);
+    const into = cut.adjustment ? adjusting : byLayer;
+    into.set(layer, [...(into.get(layer) ?? []), cut]);
   }
   const runs: Run[] = [];
   const layers: Timeline["layers"] = [];
@@ -218,8 +264,14 @@ export function toTimeline(cuts: readonly Cut[]): Timeline {
     }
     layers.push({ layer, ids });
   }
-  const duration = runs.reduce((end, run) => Math.max(end, run.end), 0);
-  return { runs, layers, duration };
+  const adjustments = [...adjusting.keys()]
+    .sort((a, b) => a - b)
+    .map((layer) => ({ layer, runs: toRuns(adjusting.get(layer) ?? []) }));
+  const duration = [...runs, ...adjustments.flatMap((a) => a.runs)].reduce(
+    (end, run) => Math.max(end, run.end),
+    0,
+  );
+  return { runs, layers, adjustments, duration };
 }
 
 function layerRuns(timeline: Timeline, ids: number[]): Run[] {

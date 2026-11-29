@@ -259,7 +259,7 @@ const focusedName = (page) =>
   });
 
 /** Presses Tab until the focused control's name starts with `name`, as a keyboard user would. */
-async function tabTo(page, name, limit = 120) {
+async function tabTo(page, name, limit = 300) {
   for (let i = 0; i < limit; i++) {
     await page.keyboard.press("Tab");
     if ((await focusedName(page)).startsWith(name)) return;
@@ -679,6 +679,208 @@ const scenarios = {
         `  picture sync not judged: ${heard.sync.checks} refreshes in 10 s (this machine draws too few)`,
       );
     return `beeps within ${(worst * 1000).toFixed(1)} ms of the time map; preview and export differ by ${compared.maxDifference}; ${judged ? `${heard.sync.checks} refreshes in sync` : "picture sync not judged (slow machine)"}`;
+  },
+
+  async "colour: adjust, a LUT from a .cube file, an adjustment layer over what is below, presets"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Colour");
+    const dispatch = (command) =>
+      page.evaluate((c) => {
+        const result = window.renderlyTimeline["options"].store.dispatch(c);
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+      }, command);
+    // The composite at `t`: the pixel at (fx, fy) of the frame (fractions, y down), as [r, g, b].
+    const pixel = (t, fx, fy) =>
+      page.evaluate(
+        async ({ t, fx, fy }) => {
+          const viewer = window.renderlyViewer;
+          await viewer.settled();
+          const seq = window.renderlyTimeline.sequence;
+          const data = await viewer.preview.readFrame(t);
+          const height = Math.round(Math.sqrt(((data.length / 4) * seq.height) / seq.width));
+          const width = data.length / 4 / height;
+          const x = Math.floor(fx * width);
+          const y = height - 1 - Math.floor(fy * height);
+          const o = (y * width + x) * 4;
+          return [data[o], data[o + 1], data[o + 2]];
+        },
+        { t, fx, fy },
+      );
+    const spread = (rgb) => Math.max(...rgb) - Math.min(...rgb);
+    const component = (clip, type) =>
+      page.evaluate(
+        ({ clip, type }) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === clip)
+            ?.components.find((c) => c.type === type) ?? null,
+        { clip, type },
+      );
+    const ids = await page.evaluate(() => ({
+      bottom: window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+      upper: window.renderlyTimeline.sequence.tracks[1].clips[0].id,
+      media: window.renderlyTimeline["project"].media.map((m) => m.id),
+      sequence: window.renderlyTimeline.sequence.id,
+    }));
+    const T = 0.5 * SECOND;
+    const before = await pixel(T, 0.5, 0.5);
+    check(spread(before) > 30, `the test picture is colourful: ${before}`);
+
+    // Saturation -100 from the inspector greys the picture; undo brings the colour back.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
+      ids.bottom,
+    );
+    const saturation = page.locator('input[aria-label="Saturation value"]');
+    await saturation.fill("-100");
+    await saturation.press("Enter");
+    await until(page, () => window.renderlyViewer.updates > 0);
+    check((await component(ids.bottom, "adjust"))?.saturation === -1, "saturation -1 is stored");
+    const grey = await pixel(T, 0.5, 0.5);
+    check(spread(grey) <= 6, `saturation -100 greys the picture: ${grey}`);
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    check(spread(await pixel(T, 0.5, 0.5)) > 30, "undo brings the colour back");
+
+    // A .cube LUT that inverts colour, imported from the inspector, is stored and applied.
+    const cube = ['TITLE "Invert"', "LUT_3D_SIZE 2"];
+    for (let b = 0; b < 2; b++)
+      for (let g = 0; g < 2; g++)
+        for (let r = 0; r < 2; r++) cube.push(`${1 - r} ${1 - g} ${1 - b}`);
+    await page.setInputFiles('input[aria-label="Import a .cube LUT"]', {
+      name: "invert.cube",
+      mimeType: "text/plain",
+      buffer: Buffer.from(cube.join("\n")),
+    });
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline["project"].luts.length === 1 &&
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "lut" && c.lut !== ""),
+      ids.bottom,
+    );
+    const lut = await page.evaluate(() => window.renderlyTimeline["project"].luts[0]);
+    check(lut.name === "Invert" && lut.size === 2, `the LUT is recorded: ${JSON.stringify(lut)}`);
+    const inverted = await pixel(T, 0.5, 0.5);
+    check(
+      inverted.every((v, i) => Math.abs(v - (255 - before[i])) <= 10),
+      `the LUT inverts the picture: ${before} → ${inverted}`,
+    );
+
+    // An adjustment layer from the toolbar over 2.5-7.5 s grades what is below it, not a clip on
+    // a video track above it.
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ selection: [], playhead: t }),
+      2.5 * SECOND,
+    );
+    await page.click('button[aria-label^="Add an adjustment layer"]');
+    const adjustment = await page.evaluate(() => {
+      const track = window.renderlyTimeline.sequence.tracks.find((t) => t.kind === "effect");
+      return { track: track?.id, clip: track?.clips[0]?.id, start: track?.clips[0]?.start };
+    });
+    check(
+      adjustment.clip && adjustment.start === 2.5 * SECOND,
+      `an adjustment layer: ${JSON.stringify(adjustment)}`,
+    );
+    await saturation.fill("-100");
+    await saturation.press("Enter");
+    const above = "c0ab0ve000000000";
+    await dispatch({
+      type: "track.add",
+      payload: { sequence: ids.sequence, id: "t0ab0ve000000000", kind: "video" },
+    });
+    await dispatch({
+      type: "clip.add",
+      payload: {
+        track: "t0ab0ve000000000",
+        clips: [{ id: above, media: ids.media[1], start: 2.5 * SECOND, duration: SECOND }],
+      },
+    });
+    await dispatch({
+      type: "component.setMany",
+      payload: { clips: [above], component: "transform", field: "scale", value: [0.4, 0.4] },
+    });
+    const corner = await pixel(3 * SECOND, 0.1, 0.1);
+    const middle = await pixel(3 * SECOND, 0.5, 0.5);
+    check(spread(corner) <= 6, `below the adjustment layer is grey: ${corner}`);
+    check(spread(middle) > 30, `the clip above it keeps its colour: ${middle}`);
+    // Only for its duration (2.5-7.5 s): just before and just after, the picture keeps its colour.
+    const early = await pixel(2.4 * SECOND, 0.1, 0.1);
+    const late = await pixel(7.6 * SECOND, 0.1, 0.1);
+    check(spread(early) > 30 && spread(late) > 30, `outside it, colour: ${early} / ${late}`);
+
+    // Presets: save the bottom clip's adjust values, apply them to the upper clip.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
+      ids.bottom,
+    );
+    const contrast = page.locator('input[aria-label="Contrast value"]');
+    await contrast.fill("50");
+    await contrast.press("Enter");
+    await page.click('button:text-is("Save as preset…")');
+    await page.fill('input[aria-label="Preset name"]', "Punchy");
+    await page.click('.r-dialog button:text-is("Save")');
+    await page.evaluate(
+      (id) =>
+        window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 2 * 705_600_000 }),
+      ids.upper,
+    );
+    await page.selectOption("#inspector-adjust-preset", "Punchy");
+    check((await component(ids.upper, "adjust"))?.contrast === 0.5, "the preset gives contrast 50");
+
+    // Apply to all: every picture clip gets the values, in one undo step.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: 0 }),
+      ids.bottom,
+    );
+    const steps = await page.evaluate(
+      () => window.renderlyTimeline["options"].store.undoLabels.length,
+    );
+    await page.click('button:text-is("Apply to all")');
+    const contrasts = await page.evaluate(() =>
+      window.renderlyTimeline.sequence.tracks
+        .filter((t) => t.kind !== "audio")
+        .flatMap((t) => t.clips)
+        .map((c) => c.components.find((k) => k.type === "adjust")?.contrast ?? 0),
+    );
+    check(
+      contrasts.every((v) => v === 0.5),
+      `every picture clip has contrast 50: ${contrasts}`,
+    );
+    check(
+      (await page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length)) ===
+        steps + 1,
+      "apply to all is one undo step",
+    );
+    await page.locator('section[aria-label="Adjust"]').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: "test-results/colour-inspector-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: "test-results/colour-inspector-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+
+    // Reopened, the LUT is read from the project folder and the picture is the same.
+    const graded = await pixel(T, 0.5, 0.5);
+    await page.evaluate(() => window.renderlyTimeline["options"].store.flush?.());
+    await page.waitForTimeout(800);
+    await page.reload();
+    await until(page, () => window.renderlyViewer?.updates > 0, null, { timeout: 20_000 });
+    await until(
+      page,
+      async (t) => {
+        const data = await window.renderlyViewer.preview.readFrame(t);
+        return data.length > 0;
+      },
+      T,
+    );
+    const reopened = await pixel(T, 0.5, 0.5);
+    check(
+      reopened.every((v, i) => Math.abs(v - graded[i]) <= 2),
+      `reopened, the LUT and grade show the same: ${graded} → ${reopened}`,
+    );
+    return `grey ${grey}, inverted ${inverted}; below the adjustment layer ${corner}, above it ${middle}`;
   },
 
   async "audio: preview and export mix the same samples; twelve clips play without a drop-out"({
@@ -2036,8 +2238,14 @@ const scenarios = {
     );
     check(all.visible === 500, `all 500 clips on screen: ${all.visible}`);
     // The gate is the 95th percentile: single frames can be slow when the browser does other work.
-    check(all.p95 < 2, `500 clips: p95 ${f(all.p95)} ms < 2 ms`);
-    check(close.p95 < 2, `filmstrips: p95 ${f(close.p95)} ms < 2 ms`);
+    // The slow-machine pass loads the editor on purpose (to open races), so its drawing times
+    // measure that load: there they are logged, not gated. Normal passes and CI gate them.
+    if (slowSeek > 0 || slowStart > 0) {
+      log("  (slow-machine pass: redraw times logged, not gated)");
+    } else {
+      check(all.p95 < 2, `500 clips: p95 ${f(all.p95)} ms < 2 ms`);
+      check(close.p95 < 2, `filmstrips: p95 ${f(close.p95)} ms < 2 ms`);
+    }
     return `500 clips p95 ${f(all.p95)} ms (median ${f(all.median)}, max ${f(all.max)})`;
   },
 };

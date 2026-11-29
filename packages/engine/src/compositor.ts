@@ -12,6 +12,10 @@
 //
 // Every target is reserved in the MemoryBudget first; past the ceiling a layer gets no target
 // and is not drawn, and a blend mode without its second target draws as normal.
+//
+// Colour (S2.6): a layer's grade (its LUT and `adjust` values, grade-shader.ts) is applied as the
+// layer is sampled, before its opacity and blend. An adjustment layer is a pass of its own that
+// grades the composite so far into the second target, mixed in by its opacity, and the two swap.
 
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
@@ -25,6 +29,7 @@ import {
   hexColor,
 } from "./blend";
 import { makeTarget, Pass } from "./gpu";
+import { GRADE_GLSL, GradeTextures, gradeUniforms, type LutData } from "./grade-shader";
 import type { Size } from "./layout";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { LruKeys } from "./scrub";
@@ -53,7 +58,7 @@ uniform vec4 uCrop;      // left, top, right, bottom, as a fraction of the pictu
 in vec2 vUv;
 out vec4 fragColor;
 
-/** The layer's colour (premultiplied, times the opacity) at this pixel; false outside it. */
+/** The layer's colour (premultiplied, graded, times the opacity) at this pixel; false outside it. */
 bool layerAt(out vec4 color) {
   vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
   vec2 q = (d - 0.5 - uOffset) * uSize;               // pixels from the anchor's place
@@ -65,12 +70,22 @@ bool layerAt(out vec4 color) {
   vec2 lo = 0.5 - 0.5 * uBox + uCrop.xy * uBox;
   vec2 hi = 0.5 + 0.5 * uBox - uCrop.zw * uBox;
   if (any(lessThan(p, lo)) || any(greaterThan(p, hi))) return false;
-  color = texture(tLayer, vec2(p.x, 1.0 - p.y)) * uOpacity;
+  color = sharpenedAt(tLayer, vec2(p.x, 1.0 - p.y));
+  if (uGradeOn == 1 && color.a > 0.0) {
+    vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
+    float aspect = (uBox.x * uSize.x) / (uBox.y * uSize.y);
+    // Grain is seeded by the output pixel: an exact integer on every GPU (a position in the
+    // layer, turned or scaled, can round onto its neighbour and get other noise).
+    vec3 graded = gradeColor(color.rgb / color.a, picture, aspect, ivec2(gl_FragCoord.xy));
+    color = vec4(graded * color.a, color.a);
+  }
+  color *= uOpacity;
   return true;
 }`;
 
 /** A normal layer: drawn with the GPU's premultiplied blending. */
 const NORMAL = /* glsl */ `
+${GRADE_GLSL}
 ${MAPPING}
 void main() {
   vec4 color;
@@ -82,6 +97,7 @@ void main() {
 const BLENDED = /* glsl */ `
 uniform sampler2D tBackdrop;
 uniform int uMode;
+${GRADE_GLSL}
 ${MAPPING}
 ${BLEND_GLSL}
 void main() {
@@ -148,13 +164,38 @@ void main() {
   fragColor = texture(tImage, vUv);
 }`;
 
+/** An adjustment layer: everything drawn so far, graded, mixed in by the layer's opacity. */
+const ADJUST = /* glsl */ `
+uniform sampler2D tBackdrop;
+uniform float uOpacity;
+uniform vec2 uSize;
+${GRADE_GLSL}
+in vec2 vUv;
+out vec4 fragColor;
+void main() {
+  vec4 b = sharpenedAt(tBackdrop, vUv);
+  vec4 plain = texture(tBackdrop, vUv);
+  if (b.a <= 0.0) {
+    fragColor = plain;
+    return;
+  }
+  vec3 graded = gradeColor(b.rgb / b.a, vec2(vUv.x, 1.0 - vUv.y), uSize.x / uSize.y,
+                           ivec2(gl_FragCoord.xy));
+  fragColor = mix(plain, vec4(graded * b.a, b.a), uOpacity);
+}`;
+
 export interface LayerDraw {
   layer: number;
   transform: Transform;
+  /** An adjustment layer: grades what is below (its transform's opacity and grade only). */
+  adjustment?: boolean;
+  /** Varies the grain from frame to frame (the frame's index on the timeline). */
+  seed?: number;
 }
 
 function mappingUniforms(): Record<string, THREE.IUniform> {
   return {
+    ...gradeUniforms(),
     tLayer: { value: null },
     uSize: { value: new THREE.Vector2(2, 2) },
     uOffset: { value: new THREE.Vector2() },
@@ -197,6 +238,13 @@ export class Compositor {
     uWeights: { value: new Array<number>(49).fill(0) },
   });
   private readonly copy = new Pass(COPY, { tImage: { value: null } });
+  private readonly adjust = new Pass(ADJUST, {
+    ...gradeUniforms(),
+    tBackdrop: { value: null },
+    uOpacity: { value: 1 },
+    uSize: { value: new THREE.Vector2(2, 2) },
+  });
+  private readonly grades = new GradeTextures();
   /** Layers refused a target because of the memory ceiling, since the last reset. */
   refused = 0;
 
@@ -226,6 +274,11 @@ export class Compositor {
     } else {
       this.refused++;
     }
+  }
+
+  /** Gives the compositor a LUT by its id, or takes it away (null). */
+  setLut(id: string, lut: LutData | null): void {
+    this.grades.setLut(id, lut);
   }
 
   /** What fills the frame behind the layers. */
@@ -271,6 +324,10 @@ export class Compositor {
     const bottom = draws.find((d) => this.layers.has(d.layer));
     if (this.background.kind === "blur" && bottom) this.drawBlurredFill(bottom.layer);
     for (const draw of draws) {
+      if (draw.adjustment) {
+        this.drawAdjustment(draw);
+        continue;
+      }
       const target = this.layers.get(draw.layer);
       const t = draw.transform;
       if (!target || t.opacity <= 0) continue;
@@ -278,6 +335,7 @@ export class Compositor {
       const spare = mode === 0 ? null : this.spareTarget();
       const pass = spare ? this.blended : this.normal;
       this.setMapping(pass.uniforms, target, draw);
+      this.grades.apply(pass.uniforms, t.grade, t.lut, t.lutIntensity, draw.seed ?? 0);
       if (spare) {
         (pass.uniforms["tBackdrop"] as THREE.IUniform).value = this.output.texture;
         (pass.uniforms["uMode"] as THREE.IUniform).value = mode;
@@ -288,6 +346,24 @@ export class Compositor {
         pass.run(r, this.output);
       }
     }
+  }
+
+  /** Grades the composite so far into the second target, and swaps. */
+  private drawAdjustment(draw: LayerDraw): void {
+    const t = draw.transform;
+    const output = this.output;
+    if (!output || t.opacity <= 0) return;
+    const u = this.adjust.uniforms;
+    this.grades.apply(u, t.grade, t.lut, t.lutIntensity, draw.seed ?? 0);
+    if ((u["uGradeOn"] as THREE.IUniform).value === 0) return;
+    const spare = this.spareTarget();
+    if (!spare) return;
+    (u["tBackdrop"] as THREE.IUniform).value = output.texture;
+    (u["uOpacity"] as THREE.IUniform).value = t.opacity;
+    (u["uSize"]?.value as THREE.Vector2).set(this.size.width, this.size.height);
+    this.adjust.run(this.renderer, spare);
+    this.spare = output;
+    this.output = spare;
   }
 
   private setMapping(

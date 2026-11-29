@@ -11,6 +11,7 @@
 // there are not enough decoders for every current run, the layers left over show keyframe-only
 // updates from a reserved decoder instead of stalling the others.
 
+import type { LutData } from "./grade-shader";
 import { ClockBuffer, heardSessionTime, PlaybackState } from "@renderly/audio";
 import {
   DecodeClient,
@@ -37,6 +38,9 @@ import { LatestWins, SETTLE_MS } from "./scrub";
 import {
   runIdAt,
   runTransformAt,
+  adjustmentDraws,
+  adjustmentsChange,
+  grainSeed,
   sourceTime,
   timelineDuration,
   timelineTime,
@@ -185,7 +189,7 @@ export function serveRenderer(scope: RendererScope): void {
   let slots: Slot[] = [];
   let reserved: Slot | null = null;
   let sources: { input: MediaInput; info: SourceInfo | null }[] = [];
-  let timeline: Timeline = { runs: [], layers: [], duration: 0 };
+  let timeline: Timeline = { runs: [], layers: [], adjustments: [], duration: 0 };
   let sequence: Size = { width: 2, height: 2 };
   let canvasSize: Size = { width: 1, height: 1 };
   let scale: PreviewScale = 1;
@@ -209,6 +213,10 @@ export function serveRenderer(scope: RendererScope): void {
   let playFrom = 0;
   let clockStart: number | null = null;
   let playhead = 0;
+  /** Colour lookup tables by id, kept to hand them to a new compositor. */
+  const luts = new Map<string, LutData>();
+  /** The playhead of the last composite: adjustment layers recomposite when they change. */
+  let composedAt = 0;
   let dirty = false;
   let keyframeBusy = false;
   let exactChain: Promise<unknown> = Promise.resolve();
@@ -298,6 +306,10 @@ export function serveRenderer(scope: RendererScope): void {
       scrubCompositor: new Compositor(renderer, budget, "scrub "),
       fastUploader: new FrameUploader(renderer, false),
     };
+    for (const [id, lut] of luts) {
+      gpu.compositor.setLut(id, lut);
+      gpu.scrubCompositor.setLut(id, lut);
+    }
     setCanvasBackground(canvasBackground);
     resize(size);
     const pool = ports.map((port) => ({
@@ -498,9 +510,13 @@ export function serveRenderer(scope: RendererScope): void {
     const draws = timeline.layers.flatMap(({ layer }, i) => {
       const state = layers[i];
       if (!state || state.currentRun < 0 || !state.shown) return [];
-      return [{ layer, transform: runTransformAt(runOf(state.currentRun), playhead) }];
+      const run = runOf(state.currentRun);
+      return [{ layer, transform: runTransformAt(run, playhead), seed: grainSeed(playhead) }];
     });
-    gpu.compositor.composite(draws);
+    gpu.compositor.composite(
+      [...draws, ...adjustmentDraws(timeline, playhead)].sort((a, b) => a.layer - b.layer),
+    );
+    composedAt = playhead;
     display = null;
     dirty = true;
   }
@@ -662,7 +678,9 @@ export function serveRenderer(scope: RendererScope): void {
           ? []
           : [{ layer: l, transform: runTransformAt(runOf(current), scrubTarget) }];
       });
-      gpu.scrubCompositor.composite(draws);
+      gpu.scrubCompositor.composite(
+        [...draws, ...adjustmentDraws(timeline, scrubTarget)].sort((a, b) => a.layer - b.layer),
+      );
       display = gpu.scrubCompositor.texture;
       dirty = true;
       return true;
@@ -930,9 +948,12 @@ export function serveRenderer(scope: RendererScope): void {
         if (!stream.ended || stream.queue.length > 0) state.late++;
       }
     }
-    // An animated layer changes every refresh, even on the same frame.
-    const animated = layers.some((state) => runOf(state.currentRun)?.keys !== undefined);
-    if (changed || animated) composite();
+    // An animated layer changes every refresh, even on the same frame, and so does grain.
+    const animated = layers.some((state) => {
+      const run = runOf(state.currentRun);
+      return run !== undefined && (run.keys !== undefined || run.transform.grade.grain > 0);
+    });
+    if (changed || animated || adjustmentsChange(timeline, composedAt, playhead)) composite();
     if (audioSession) checkSync();
   }
 
@@ -1107,7 +1128,7 @@ export function serveRenderer(scope: RendererScope): void {
     if (!reserved) throw new Error("Renderer is not initialised");
     stopPlayback();
     endScrub();
-    timeline = { runs: [], layers: [], duration: 0 };
+    timeline = { runs: [], layers: [], adjustments: [], duration: 0 };
     layers = [];
     sources = inputs.map((input) => ({ input, info: null }));
     // Open each source once to learn its size and duration, spreading them over the decoders.
@@ -1165,7 +1186,8 @@ export function serveRenderer(scope: RendererScope): void {
     });
     exactChain = opening.catch(() => null);
     await opening;
-    const usable = cuts.filter((cut) => sources[cut.source]?.info);
+    // Adjustment layers read no source: they always stay.
+    const usable = cuts.filter((cut) => cut.adjustment || sources[cut.source]?.info);
     const next = toTimeline(usable);
     const key = (run: Run) =>
       [
@@ -1258,6 +1280,14 @@ export function serveRenderer(scope: RendererScope): void {
       case "resize":
         resize(message.size);
         return;
+      case "lut":
+        if (message.lut) luts.set(message.id, message.lut);
+        else luts.delete(message.id);
+        gpu?.compositor.setLut(message.id, message.lut);
+        gpu?.scrubCompositor.setLut(message.id, message.lut);
+        // A new LUT changes the picture on screen; while playing, the next refresh shows it.
+        if (!playing) composite();
+        return;
       case "load":
         soundEnd = 0;
         post({
@@ -1335,7 +1365,7 @@ export function serveRenderer(scope: RendererScope): void {
     handle(message).catch((error: unknown) => {
       const text = error instanceof Error ? error.message : String(error);
       post(
-        "id" in message
+        "id" in message && typeof message.id === "number"
           ? { type: "error", id: message.id, message: text }
           : { type: "error", message: text },
       );

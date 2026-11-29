@@ -81,6 +81,12 @@ for (let i = 1; i <= repeat; i++) {
       command: `pnpm test:timeline --browser ${browser} --slow-seek ${slowSeek} --slow-start ${slowStart}`,
     });
 }
+// CI renders the goldens on a software GPU (SwiftShader), which rounds differently: once more
+// that way (S2.6's grain passed here on the GPU and failed in CI).
+steps.push({
+  name: "golden, software GPU",
+  command: `pnpm test:golden --browser ${browser} --software`,
+});
 steps.push({ name: "build", command: "pnpm build" });
 
 const start = from ? steps.findIndex((step) => step.name.includes(from)) : 0;

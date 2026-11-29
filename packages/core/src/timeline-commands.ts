@@ -22,6 +22,7 @@ import { shiftKeys as shiftKeyList, valueAt, type Key } from "./keyframes";
 import {
   clipEnd,
   clipTiming,
+  isAdjustment,
   sourceAt,
   sourceDuration,
   sourceSpan,
@@ -412,8 +413,8 @@ const NewClip = z
     enabled: z.boolean().default(true),
     components: z.array(z.record(z.string(), z.unknown())).default([]),
   })
-  .refine((c) => (c.media === undefined) !== (c.sequence === undefined), {
-    message: "must have exactly one of `media` or `sequence`",
+  .refine((c) => c.media === undefined || c.sequence === undefined, {
+    message: "cannot have both `media` and `sequence`",
   });
 
 export const AddClips = defineCommand({
@@ -446,6 +447,14 @@ export const AddClips = defineCommand({
             `cannot go on a ${track.kind} track`,
             `${where}.media`,
           );
+      } else if (input.sequence === undefined) {
+        // An adjustment layer: no source, on an effect track.
+        if (track.kind !== "effect")
+          throw new CommandError(
+            "rejected",
+            "an adjustment layer goes on an effect track",
+            `${where}`,
+          );
       } else {
         if (track.kind !== "video")
           throw new CommandError(
@@ -469,7 +478,10 @@ export const AddClips = defineCommand({
         enabled: input.enabled,
         components: input.components,
       };
-      if (clip.in + sourceSpan(clip) > sourceDuration(project as Project, clip))
+      if (
+        !isAdjustment(clip) &&
+        clip.in + sourceSpan(clip) > sourceDuration(project as Project, clip)
+      )
         throw new CommandError("rejected", "reads past the end of its source", `${where}.duration`);
       return clip;
     });
@@ -563,7 +575,7 @@ export const TrimClips = defineCommand({
         // Earliest: where the source begins, the previous clip's end, or 0.
         // A freeze frame (speed 0) reads no more source as it grows: only neighbours stop it.
         let earliest =
-          clip.speed === 0
+          clip.speed === 0 || isAdjustment(clip)
             ? -Infinity
             : clip.start - snap(-clipOffset(clipTiming(clip), -clip.in), frame, "floor");
         if (!track.magnetic) earliest = Math.max(earliest, previous ? clipEnd(previous) : 0);
@@ -572,7 +584,7 @@ export const TrimClips = defineCommand({
       } else {
         const room = sourceDuration(project as Project, clip) - clip.in;
         let latest =
-          clip.speed === 0
+          clip.speed === 0 || isAdjustment(clip)
             ? Infinity
             : clip.start + snap(clipOffset(clipTiming(clip), room), frame, "floor");
         if (next) latest = Math.min(latest, next.start);

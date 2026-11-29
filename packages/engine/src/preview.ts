@@ -3,6 +3,7 @@
 // audio clock to the renderer. After that the main thread only forwards commands, receives a stats
 // message once a second, and lets the audio output refresh its timing mapping.
 
+import type { LutData } from "./grade-shader";
 import type { BackgroundSettings } from "@renderly/core";
 import {
   createAudioOutput,
@@ -60,6 +61,8 @@ export interface Preview {
   ): Promise<LoadedTimeline>;
   /** Fitted (zoom null) or zoomed and panned; `background` (0xRRGGBB) fills around the picture. */
   setView(view: ViewerView, background: number): void;
+  /** Gives the renderer a colour lookup table clips name by `id`, or takes it away (null). */
+  setLut(id: string, lut: LutData | null): void;
   /** The playhead and whether it is playing, as of the renderer's last refresh. Cheap. */
   readPlayhead(): { time: Flicks; playing: boolean; refreshes: number };
   play(from: Flicks): void;
@@ -280,6 +283,7 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
       return { ...reply.result, audio: sound.slice(inputs.length - added.length) };
     },
     setView: (view, background) => send({ type: "view", view, background }),
+    setLut: (id, lut) => send({ type: "lut", id, lut }),
     readPlayhead: () => ({
       time: playheadView[0] ?? 0,
       playing: playheadView[1] === 1,

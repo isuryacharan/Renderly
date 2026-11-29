@@ -139,6 +139,7 @@ export function Timeline({
           <div className="timeline__corner" style={{ height: RULER_HEIGHT }}>
             <ActionButton id="timeline.addVideoTrack" />
             <ActionButton id="timeline.addAudioTrack" />
+            <ActionButton id="timeline.addAdjustmentLayer" />
           </div>
           <div
             className="timeline__heads-scroll"

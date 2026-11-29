@@ -6,6 +6,7 @@
 //
 // Jobs follow the shared job protocol: progress, cancel, typed result.
 
+import type { LutData } from "./grade-shader";
 import {
   cutEnd,
   LaneMix,
@@ -54,6 +55,8 @@ import {
   type Run,
   type Timeline,
   runTransformAt,
+  adjustmentDraws,
+  grainSeed,
 } from "./timeline";
 
 export interface ExportSettings {
@@ -67,6 +70,8 @@ export interface ExportSettings {
   background?: BackgroundSettings;
   /** Sound only: no video track (the pictures are not rendered). */
   audioOnly?: boolean;
+  /** Colour lookup tables the clips name, by id (S2.6). */
+  luts?: Record<string, LutData>;
 }
 
 export type ExportResult =
@@ -204,6 +209,7 @@ export function serveExporter(endpoint: Endpoint): void {
       this.compositor = new Compositor(this.renderer, this.budget);
       this.compositor.resize({ width: settings.width, height: settings.height });
       this.compositor.setBackground(settings.background ?? BLACK_BACKGROUND);
+      for (const [id, lut] of Object.entries(settings.luts ?? {})) this.compositor.setLut(id, lut);
       this.presenter = new Presenter(this.renderer);
     }
 
@@ -363,9 +369,12 @@ export function serveExporter(endpoint: Endpoint): void {
         const shown = this.shown[i];
         const id = runIdAt(this.timeline, i, t);
         if (!shown || id < 0) return [];
-        return [{ layer, transform: runTransformAt(this.timeline.runs[id] as Run, t) }];
+        const transform = runTransformAt(this.timeline.runs[id] as Run, t);
+        return [{ layer, transform, seed: grainSeed(t) }];
       });
-      this.compositor.composite(draws);
+      this.compositor.composite(
+        [...draws, ...adjustmentDraws(this.timeline, t)].sort((a, b) => a.layer - b.layer),
+      );
       const texture = this.compositor.texture;
       const { width, height } = this.settings;
       if (texture)

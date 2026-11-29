@@ -677,6 +677,47 @@ export const EDITOR_ACTIONS: Action[] = [
     run: (ctx) => ctx.timeline?.addTrack("video"),
   },
   {
+    id: "timeline.addAdjustmentLayer",
+    label: "Add an adjustment layer: grades everything below it",
+    group: "Timeline",
+    icon: "effect",
+    enabled: writable,
+    run: (ctx) => {
+      const sequence = sequenceOf(ctx);
+      if (!sequence) return;
+      const frame = flicksPerFrame(sequence.fps);
+      // Over the selected clips, else five seconds from the playhead.
+      const picked = selectedClips(ctx).map(({ clip }) => clip);
+      const start = picked.length
+        ? Math.min(...picked.map((c) => c.start))
+        : Math.round(ctx.view.get().playhead / frame) * frame;
+      const end = picked.length
+        ? Math.max(...picked.map((c) => c.start + c.duration))
+        : start + 5 * FLICKS_PER_SECOND;
+      const duration = Math.max(frame, Math.round((end - start) / frame) * frame);
+      // The top effect track if it is free there, else a new one above everything.
+      const top = [...sequence.tracks].reverse().find((t) => t.kind === "effect" && !t.locked);
+      const free =
+        top && top.clips.every((c) => c.start + c.duration <= start || c.start >= start + duration)
+          ? top
+          : undefined;
+      const track = free?.id ?? createId();
+      const id = createId();
+      const ok = ctx.store.transaction("Add adjustment layer", () => {
+        if (!free)
+          ctx.store.dispatch({
+            type: "track.add",
+            payload: { sequence: sequence.id, id: track, kind: "effect" },
+          });
+        return ctx.store.dispatch({
+          type: "clip.add",
+          payload: { track, clips: [{ id, start, duration }] },
+        }).ok;
+      });
+      if (ok) ctx.view.set({ selection: [id] });
+    },
+  },
+  {
     id: "timeline.addAudioTrack",
     label: "Add an audio track",
     group: "Timeline",

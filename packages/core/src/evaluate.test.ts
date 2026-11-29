@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { cutPoints, evaluateSequence, frameAt, graphHash, stableHash } from "./evaluate";
+import {
+  cutPoints,
+  evaluateSequence,
+  frameAt,
+  graphHash,
+  NO_GRADE_VALUES,
+  stableHash,
+} from "./evaluate";
 import { projectSchema, type Clip, type Project, type Track } from "./schema";
 
 const id = (prefix: string) => prefix.padEnd(16, "0");
@@ -51,7 +58,7 @@ const media = (mediaId: string) => ({
 function fixture(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 5,
+    version: 6,
     id: id("pj"),
     name: "Evaluate",
     revision: 0,
@@ -119,6 +126,9 @@ describe("evaluateSequence", () => {
       cropRight: 0.2,
       cropBottom: 0,
       blend: "multiply",
+      grade: NO_GRADE_VALUES,
+      lut: "",
+      lutIntensity: 1,
     });
     expect(graph.duration).toBe(s(8)); // the audio track is the longest
     expect(graph.background).toEqual({ kind: "color", color: "#000000", blur: 0.5 });

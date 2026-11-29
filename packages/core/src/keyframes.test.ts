@@ -193,6 +193,21 @@ describe("editing keeps the motion", () => {
     );
   });
 
+  it("a split where the curve's time stands still keeps the motion (CI, seed -2134965927)", () => {
+    // Handles spanning the whole interval: the time curve stands still half way, and the part
+    // after a split has a handle past its span. Clamping it changed the motion by up to 50%.
+    const keys: Key[] = [
+      { t: 0, v: [0, 0], ease: "linear" },
+      { t: 35_280_000, v: [0, 0.000232], ease: "bezier", out: [188_159_999.32203355, 0] },
+      { t: 223_440_000, v: [0, 0], ease: "linear", in: [-188_160_000, -0] },
+      { t: 305_760_000, v: [0, 0], ease: "linear" },
+    ];
+    const by = (7 * S) / 60;
+    const after = shiftKeys(keys, by);
+    for (const at of samples(keys, by).filter((x) => x >= by))
+      expect(near(valueAt(after, at - by), valueAt(keys, at), 1e-9)).toBe(true);
+  });
+
   it("does not change the keys it was given", () => {
     const keys: Key[] = [
       { t: 0, v: 0, ease: "auto" },

@@ -3,6 +3,9 @@
 export * from "./time";
 export { createId, deriveId, ID_LENGTH, ID_PATTERN, type RandomBytes } from "./ids";
 export {
+  ADJUST_FIELDS,
+  ADJUST_POSITIVE,
+  ADJUST_SIGNED,
   BLEND_MODES,
   CHANNEL_MAPS,
   FADE_CURVES,
@@ -13,6 +16,7 @@ export {
   Keyframe,
   Keys,
   registerComponent,
+  type AdjustField,
   type BlendMode,
   type ChannelMap,
   type FadeCurve,
@@ -21,7 +25,9 @@ export {
   Background,
   CURRENT_VERSION,
   formatPath,
+  Lut,
   Marker,
+  type ProjectLut,
   Media,
   PackRef,
   projectSchema,
@@ -79,6 +85,7 @@ export {
   snapTargets,
   snapTo,
   clipTiming,
+  isAdjustment,
   sourceAt,
   sourceDuration,
   sourceSpan,
@@ -132,17 +139,20 @@ export { SetSequence } from "./sequence-commands";
 export { newProject, type NewProjectOptions } from "./new-project";
 export { AddKeyframes, EaseKeyframe, MoveKeyframe, RemoveKeyframes } from "./keyframe-commands";
 export { ImportMedia, RemoveMedia } from "./media-commands";
+export { AddLut, RemoveLuts } from "./colour-commands";
 export {
   cutPoints,
   evaluateSequence,
   frameAt,
   graphHash,
   IDENTITY_TRANSFORM,
+  NO_GRADE_VALUES,
   stableHash,
   transformAt,
   type EvaluateOptions,
   type FrameGraph,
   type FrameLayer,
+  type GradeValues,
   type GraphClip,
   type GraphLayer,
   type LayerTransform,

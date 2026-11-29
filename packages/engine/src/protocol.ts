@@ -1,5 +1,6 @@
 // Messages between the main thread and the render worker. Times are integer flicks.
 
+import type { LutData } from "./grade-shader";
 import type { BackgroundSettings } from "@renderly/core";
 import type { Flicks, MediaInput, OpenResult } from "@renderly/media";
 import type { PreviewScale, Size, ViewerView } from "./layout";
@@ -140,6 +141,8 @@ export type ToRenderer =
       /** The sequence's length when sound runs past the last picture; playback stops there. */
       end?: Flicks;
     }
+  /** A colour lookup table clips refer to by `id`, or null to forget it (S2.6). */
+  | { type: "lut"; id: string; lut: LutData | null }
   /** How the picture sits in the canvas, and the colour around it (0xRRGGBB). */
   | { type: "view"; view: ViewerView; background: number }
   /** `session` is the audio session to follow, or 0 to run on the display refresh. */
