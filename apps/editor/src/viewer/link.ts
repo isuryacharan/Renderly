@@ -12,6 +12,7 @@
 
 import type { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
+import { transitionLibrary } from "../effects/transitions";
 import {
   audioGraphHash,
   cutPoints,
@@ -131,6 +132,17 @@ export class EngineLink {
     };
     pushEffects();
     this.cleanup.push(effectLibrary.subscribe(pushEffects));
+    // Transitions (S3.3) run on the same runtime, through the same channel.
+    const pushTransitions = () => {
+      for (const item of transitionLibrary.all()) {
+        const key = effectDataKey(item);
+        if (sentEffects.has(key)) continue;
+        sentEffects.add(key);
+        preview.setEffectItem(key, item);
+      }
+    };
+    pushTransitions();
+    this.cleanup.push(transitionLibrary.subscribe(pushTransitions));
     preview.onEffectError((key, message) => {
       effectLibrary.reportError(key, message);
       this.onError(message);

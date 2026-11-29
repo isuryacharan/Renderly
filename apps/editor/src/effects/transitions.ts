@@ -106,8 +106,17 @@ export class TransitionLibrary {
   }
 }
 
+declare global {
+  interface Window {
+    /** Dev builds only: the transition library, for the end-to-end checks. */
+    renderlyTransitions?: TransitionLibrary;
+  }
+}
+
 /** The app's one transition library. */
 export const transitionLibrary = new TransitionLibrary();
+if (import.meta.env.DEV && typeof window !== "undefined")
+  window.renderlyTransitions = transitionLibrary;
 
 /** The crossfade: what "Add transition" puts on a cut. */
 export const DEFAULT_TRANSITION = "builtin.transitions/crossfade@1.0.0";

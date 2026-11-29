@@ -7,6 +7,7 @@ import "./transition-commands";
 import type { Command } from "./commands";
 import { evaluateAudio } from "./evaluate-audio";
 import { evaluateSequence, frameAt, graphHash } from "./evaluate";
+import type { TransitionEasing } from "./components";
 import { projectSchema, type Project } from "./schema";
 import { ProjectStore } from "./store";
 import { checkTimeline } from "./timeline";
@@ -116,7 +117,7 @@ describe("easing and the clock", () => {
       "easeOut",
       "easeInOut",
       [0.1, 0.9, 0.2, 1],
-    ] as const) {
+    ] satisfies TransitionEasing[]) {
       expect(easeProgress(easing, 0)).toBe(0);
       expect(easeProgress(easing, 1)).toBe(1);
     }
@@ -267,7 +268,7 @@ describe("transition commands", () => {
     expect(transitionOf(clip(CB) as never)?.item).toBe("soft-wipe");
     expect(transitionOf(clip(CC) as never)).toBeUndefined();
     expect(transitionOf(clip(CD) as never)).toBeUndefined();
-    expect(store.undoLabels.at(-1)).toBe("Apply soft-wipe to all cuts");
+    expect(store.undoLabels[0]).toBe("Apply soft-wipe to all cuts");
     store.undo();
     // Revision lives outside undo.
     expect(JSON.stringify({ ...store.project, revision: 0 })).toBe(

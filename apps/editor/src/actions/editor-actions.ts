@@ -16,6 +16,7 @@ import {
 } from "@renderly/core";
 import { EDITING_ACTIONS } from "./editing-actions";
 import { LAYOUT_ACTIONS } from "./layout-actions";
+import { TRANSITION_ACTIONS } from "./transition-actions";
 import type { Action, ActionContext } from "./registry";
 
 const writable = (ctx: ActionContext) => !ctx.readOnly;
@@ -912,6 +913,7 @@ export const EDITOR_ACTIONS: Action[] = [
 
   ...EDITING_ACTIONS,
   ...LAYOUT_ACTIONS,
+  ...TRANSITION_ACTIONS,
 ];
 
 /** The job a jobs action is for (its id, given by the jobs list). */

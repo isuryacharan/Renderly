@@ -338,7 +338,13 @@ export function frameDraws(
       continue;
     }
     const [from, to] = t < pair.at ? [draw, piece] : [piece, draw];
-    const { pieces: _, ...plain } = pair;
+    const plain: CutPair = {
+      layer: pair.layer,
+      start: pair.start,
+      at: pair.at,
+      end: pair.end,
+      use: pair.use,
+    };
     out.push({ ...draw, transition: { from, to, pair: plain, t } });
   }
   return out;
