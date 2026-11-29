@@ -190,6 +190,15 @@ export function upgrade7to8(document: Record<string, unknown>): Record<string, u
   };
 }
 
+/**
+ * 8 → 9 (S3.2, the pack runtime): nothing stored changes. The `effect` component is new, and the
+ * project's `packs` list (always there, always empty until now) starts to hold the packs effects
+ * use.
+ */
+export function upgrade8to9(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -198,6 +207,7 @@ const UPGRADES: Record<number, Upgrade> = {
   5: upgrade5to6,
   6: upgrade6to7,
   7: upgrade7to8,
+  8: upgrade8to9,
 };
 
 export function migrate(raw: unknown): MigrateResult {

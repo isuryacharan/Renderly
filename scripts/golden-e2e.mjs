@@ -106,6 +106,8 @@ async function main() {
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(`${BASE}/golden.html`);
     await page.waitForFunction(() => window.pageReadyAt !== undefined, null, { timeout: 60_000 });
+    const loadError = await page.evaluate(() => window.goldenError);
+    if (loadError) throw new Error(`the golden page did not load: ${loadError}`);
     log(
       "gpu:",
       await page.evaluate(() => {
@@ -134,6 +136,25 @@ async function main() {
         log(`  wrote the pictures to test-results/golden/${file}.*.png`);
       }
     }
+    // The pack runtime (S3.2): determinism of every built-in item and both test packs, and a
+    // shader that does not compile reported once against the author's file and line.
+    for (const result of await page.evaluate(() => window.golden.determinism())) {
+      const pass = result.identical && result.changesPicture;
+      log(
+        `${pass ? "PASS" : "FAIL"} determinism: ${result.name} — frame 12 cold ${result.identical ? "equals" : "differs from"} frame 12 after 0-11; ${result.animates ? "animates" : "still"}; ${result.changesPicture ? "changes the picture" : "changes nothing"}`,
+      );
+      if (!pass) failed++;
+    }
+    const errors = await page.evaluate(() => window.golden.effectErrors());
+    const { broken } = await page.evaluate(() => window.golden.keys());
+    const message = errors[broken] ?? "";
+    const reported =
+      /effects\/broken\/broken\.frag line 3: .*notDeclaredAnywhere/.test(message) &&
+      Object.keys(errors).length === 1;
+    log(
+      `${reported ? "PASS" : "FAIL"} a pack shader error is reported against its file and line — ${message || JSON.stringify(errors)}`,
+    );
+    if (!reported) failed++;
     if (pageErrors.length) {
       failed++;
       log(`FAIL uncaught page errors: ${pageErrors.join("; ")}`);

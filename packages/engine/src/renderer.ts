@@ -35,12 +35,14 @@ import { Presenter } from "./present";
 import type { FromRenderer, LayerStats, LoadResult, RenderStats, ToRenderer } from "./protocol";
 import { RefreshMeter } from "./refresh-meter";
 import { LatestWins, SETTLE_MS } from "./scrub";
+import type { EffectItemData } from "./effect-program";
 import {
+  runAnimates,
+  runDraw,
   runIdAt,
   runTransformAt,
   adjustmentDraws,
   adjustmentsChange,
-  grainSeed,
   sourceTime,
   timelineDuration,
   timelineTime,
@@ -215,6 +217,15 @@ export function serveRenderer(scope: RendererScope): void {
   let playhead = 0;
   /** Colour lookup tables by id, kept to hand them to a new compositor. */
   const luts = new Map<string, LutData>();
+  /** Pack effects by `pack/item@version` (S3.2), kept likewise. */
+  const effectItems = new Map<string, EffectItemData>();
+  /** An effect that cannot run is reported once (both compositors would report it). */
+  const effectErrors = new Set<string>();
+  const reportEffect = (key: string, message: string) => {
+    if (effectErrors.has(key)) return;
+    effectErrors.add(key);
+    post({ type: "effect-error", key, message });
+  };
   /** The layer whose matte the viewer shows instead of the picture (S2.7), or null. */
   let matte: number | null = null;
   /** The playhead of the last composite: adjustment layers recomposite when they change. */
@@ -307,14 +318,18 @@ export function serveRenderer(scope: RendererScope): void {
       renderer,
       uploader: new FrameUploader(renderer),
       presenter: new Presenter(renderer),
-      compositor: new Compositor(renderer, budget),
+      compositor: new Compositor(renderer, budget, "", reportEffect),
       cache: new FrameCache(renderer, budget),
-      scrubCompositor: new Compositor(renderer, budget, "scrub "),
+      scrubCompositor: new Compositor(renderer, budget, "scrub ", reportEffect),
       fastUploader: new FrameUploader(renderer, false),
     };
     for (const [id, lut] of luts) {
       gpu.compositor.setLut(id, lut);
       gpu.scrubCompositor.setLut(id, lut);
+    }
+    for (const [key, item] of effectItems) {
+      gpu.compositor.setEffectItem(key, item);
+      gpu.scrubCompositor.setEffectItem(key, item);
     }
     gpu.compositor.setMatte(matte);
     gpu.scrubCompositor.setMatte(matte);
@@ -522,8 +537,7 @@ export function serveRenderer(scope: RendererScope): void {
     const draws = timeline.layers.flatMap(({ layer }, i) => {
       const state = layers[i];
       if (!state || state.currentRun < 0 || !state.shown) return [];
-      const run = runOf(state.currentRun);
-      return [{ layer, transform: runTransformAt(run, playhead), seed: grainSeed(playhead) }];
+      return [runDraw(layer, runOf(state.currentRun), playhead)];
     });
     gpu.compositor.composite(
       [...draws, ...adjustmentDraws(timeline, playhead)].sort((a, b) => a.layer - b.layer),
@@ -686,9 +700,7 @@ export function serveRenderer(scope: RendererScope): void {
       );
       const draws = timeline.layers.flatMap(({ layer: l }, i) => {
         const current = runIdAt(timeline, i, scrubTarget);
-        return current < 0
-          ? []
-          : [{ layer: l, transform: runTransformAt(runOf(current), scrubTarget) }];
+        return current < 0 ? [] : [runDraw(l, runOf(current), scrubTarget)];
       });
       gpu.scrubCompositor.composite(
         [...draws, ...adjustmentDraws(timeline, scrubTarget)].sort((a, b) => a.layer - b.layer),
@@ -963,7 +975,7 @@ export function serveRenderer(scope: RendererScope): void {
     // An animated layer changes every refresh, even on the same frame, and so does grain.
     const animated = layers.some((state) => {
       const run = runOf(state.currentRun);
-      return run !== undefined && (run.keys !== undefined || run.transform.grade.grain > 0);
+      return run !== undefined && runAnimates(run);
     });
     if (changed || animated || adjustmentsChange(timeline, composedAt, playhead)) composite();
     if (audioSession) checkSync();
@@ -1117,6 +1129,7 @@ export function serveRenderer(scope: RendererScope): void {
         ceilingMB: mb(budget.ceiling),
         refused: gpu?.compositor.refused ?? 0,
       },
+      effects: gpu?.compositor.effectStatus() ?? [],
     };
     post({ type: "stats", stats });
     for (const state of layers) state.presentedSinceReport = 0;
@@ -1301,6 +1314,15 @@ export function serveRenderer(scope: RendererScope): void {
         gpu?.compositor.setLut(message.id, message.lut);
         gpu?.scrubCompositor.setLut(message.id, message.lut);
         // A new LUT changes the picture on screen; while playing, the next refresh shows it.
+        if (!playing) composite();
+        return;
+      case "effect-item":
+        if (message.item) effectItems.set(message.key, message.item);
+        else effectItems.delete(message.key);
+        effectErrors.delete(message.key);
+        gpu?.compositor.setEffectItem(message.key, message.item);
+        gpu?.scrubCompositor.setEffectItem(message.key, message.item);
+        gpu?.cache.clear();
         if (!playing) composite();
         return;
       case "matte":

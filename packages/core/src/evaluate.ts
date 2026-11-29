@@ -15,6 +15,7 @@ import {
   ADJUST_POSITIVE,
   type AdjustField,
   type BlendMode,
+  type EffectParamValue,
   type MaskShape,
 } from "./components";
 import { valueAt, type Key } from "./keyframes";
@@ -59,7 +60,39 @@ export interface LayerTransform {
   key: KeyValues | null;
   /** The `mask` component when it has a shape: applied after the grade, before the blend. */
   mask: MaskValues | null;
+  /**
+   * The clip's enabled pack effects (version 9), in the clip's order. The engine runs them in
+   * slot order, keeping this order within a slot.
+   */
+  effects: EffectUse[];
 }
+
+/** One pack effect on a clip, as the engine runs it. */
+export interface EffectUse {
+  /** The effect component's id on its clip. */
+  id: string;
+  pack: string;
+  item: string;
+  version: string;
+  /** The pack's content hash from the project's `packs` ("" for the app's own packs). */
+  hash: string;
+  /** Stored values by parameter key (the item's default for any left out). */
+  params: Record<string, EffectParamValue>;
+  /** Keyframes of numeric parameters, in clip time; evaluated away by `transformAt`. */
+  keys?: Record<string, Key[]>;
+  /** Fixed for this use of the item: from the clip's and the effect's ids (`u_seed`). */
+  seed: number;
+  /** The sequence's frame rate: effects count frames (`u_frame`) and step time by it. */
+  rate: Rate;
+}
+
+/** `pack/item@version`: how an effect names its item. */
+export const effectItemKey = (e: { pack: string; item: string; version: string }) =>
+  `${e.pack}/${e.item}@${e.version}`;
+
+/** True when a transform's effects have keyframes to evaluate. */
+export const hasEffectKeys = (transform: LayerTransform) =>
+  transform.effects.some((e) => e.keys !== undefined);
 
 /** A chroma key (the `chromaKey` component's fields; components.ts says what each does). */
 export interface KeyValues {
@@ -115,6 +148,7 @@ export const IDENTITY_TRANSFORM: LayerTransform = {
   lutIntensity: 1,
   key: null,
   mask: null,
+  effects: [],
 };
 
 /** Animated fields: keyframes per field, in clip time (the crop's edges as cropLeft and so on). */
@@ -175,7 +209,7 @@ export function transformAt(
   keys: TransformKeys | undefined,
   t: number,
 ): LayerTransform {
-  if (!keys) return transform;
+  if (!keys) return hasEffectKeys(transform) ? effectsAt(transform, t) : transform;
   const at = (field: keyof TransformKeys): number | number[] | undefined => {
     const list = keys[field];
     return list && list.length > 0 ? valueAt(list, t) : undefined;
@@ -244,6 +278,22 @@ export function transformAt(
         : transform.lutIntensity,
     key,
     mask,
+    effects: hasEffectKeys(transform) ? effectsAt(transform, t).effects : transform.effects,
+  };
+}
+
+/** The transform with its effects' keyed parameters at clip time `t` (and their keys gone). */
+function effectsAt(transform: LayerTransform, t: number): LayerTransform {
+  return {
+    ...transform,
+    effects: transform.effects.map((effect) => {
+      if (!effect.keys) return effect;
+      const { keys, ...rest } = effect;
+      const params = { ...effect.params };
+      for (const [field, list] of Object.entries(keys))
+        if (list.length > 0) params[field] = valueAt(list, t) as EffectParamValue;
+      return { ...rest, params };
+    }),
   };
 }
 
@@ -317,7 +367,42 @@ function componentOf<T>(clip: Clip, type: string): T | undefined {
   return (clip.components as { type: string }[]).find((x) => x.type === type) as T | undefined;
 }
 
-function transformOf(clip: Clip): LayerTransform {
+interface EffectComponent {
+  type: "effect";
+  id: string;
+  pack: string;
+  item: string;
+  version: string;
+  enabled?: boolean;
+  params?: Record<string, EffectParamValue>;
+  keys?: Record<string, Key[]>;
+}
+
+/** A clip's enabled effects, with what the engine needs to run them. */
+function effectsOf(clip: Clip, project: Project, rate: Rate): EffectUse[] {
+  const effects: EffectUse[] = [];
+  for (const c of clip.components as { type: string }[]) {
+    if (c.type !== "effect") continue;
+    const e = c as EffectComponent;
+    if (e.enabled === false) continue;
+    const ref = project.packs.find((p) => p.id === e.pack && p.version === e.version);
+    const keys = e.keys && Object.keys(e.keys).length > 0 ? e.keys : undefined;
+    effects.push({
+      id: e.id,
+      pack: e.pack,
+      item: e.item,
+      version: e.version,
+      hash: ref?.hash ?? "",
+      params: { ...e.params },
+      ...(keys ? { keys } : {}),
+      seed: parseInt(stableHash([clip.id, e.id]).slice(0, 8), 16) >>> 0,
+      rate: [rate[0], rate[1]],
+    });
+  }
+  return effects;
+}
+
+function transformOf(clip: Clip, effects: EffectUse[] = []): LayerTransform {
   const c = componentOf<TransformComponent>(clip, "transform");
   const crop = componentOf<CropComponent>(clip, "crop");
   const blend = componentOf<{ mode?: BlendMode }>(clip, "blend")?.mode ?? "normal";
@@ -369,6 +454,7 @@ function transformOf(clip: Clip): LayerTransform {
             invert: mask.invert ?? false,
           }
         : null,
+    effects,
   };
 }
 
@@ -453,7 +539,7 @@ export function evaluateSequence(
           start: clip.start,
           duration: clip.duration,
           adjustment: true,
-          transform: transformOf(clip),
+          transform: transformOf(clip, effectsOf(clip, project, sequence.fps)),
           ...(keys ? { keys } : {}),
         });
         continue;
@@ -477,7 +563,7 @@ export function evaluateSequence(
         start: clip.start,
         duration: clip.duration,
         ...(timed ? { timing } : {}),
-        transform: transformOf(clip),
+        transform: transformOf(clip, effectsOf(clip, project, sequence.fps)),
         ...(clip.speed === 0 ? { freeze: true as const } : {}),
         ...(keys ? { keys } : {}),
       });
@@ -509,6 +595,8 @@ export interface FrameLayer {
   media: string;
   sourceTime: number;
   transform: LayerTransform;
+  /** Time since the clip started, in flicks: what its effects animate with. */
+  clipTime: number;
 }
 
 export interface FrameGraph {
@@ -556,6 +644,7 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
       media: clip.media,
       sourceTime: sourceTimeOf(clip, t),
       transform: transformAt(clip.transform, clip.keys, t - clip.start),
+      clipTime: t - clip.start,
     });
   });
   const sources = [...new Set(layers.map((l) => l.media).filter((m) => m !== ""))];
@@ -563,7 +652,14 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
     graph.width,
     graph.height,
     graph.background,
-    layers.map((l) => [l.layer, l.media, l.sourceTime, l.transform]),
+    // Effects animate with the clip's time, so a clip with effects looks different at each time.
+    layers.map((l) => [
+      l.layer,
+      l.media,
+      l.sourceTime,
+      l.transform,
+      l.transform.effects.length > 0 ? l.clipTime : null,
+    ]),
   ]);
   return { t, width: graph.width, height: graph.height, layers, sources, hash };
 }

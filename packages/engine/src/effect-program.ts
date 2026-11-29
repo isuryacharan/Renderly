@@ -1,0 +1,422 @@
+// The declarative pack runtime (S3.2), its pure half: from a validated effect item to a program
+// the GPU runtime (effect-runtime.ts) runs, and from a clip's stored parameter values and timeline
+// time to every uniform value. No GPU here, so all of it is unit-tested.
+//
+// What the host gives every pass (docs/packs/format.md, "Host inputs"): the picture (`u_source`),
+// the time since the clip started in seconds (`u_time`) and in frames of the sequence (`u_frame`),
+// the output size, a seed fixed for this use of the item and a random value for this frame. Time
+// steps by whole frames of the sequence: the effect at any moment is the one of the frame it falls
+// in, so preview (which refreshes between frames) shows exactly what export renders, and frame N
+// is the same however it was reached (the determinism rule, AGENTS rule 4).
+
+import { flicksPerFrame, FLICKS_PER_SECOND, type EffectUse, type Rate } from "@renderly/core";
+import {
+  bakeCurve,
+  bakeGradient,
+  colorToRgba,
+  EXPRESSION_TYPES,
+  evaluateExpression,
+  expressionHostVariables,
+  expressionValue,
+  fileMapSource,
+  fragmentSource,
+  hostDeclarations,
+  loadPackFromFiles,
+  packContentHash,
+  parseExpression,
+  paramDefault,
+  paramValueSchema,
+  PASS_OUTPUT,
+  PASS_VARYING,
+  pointToUv,
+  PRELUDE,
+  random01,
+  SLOTS,
+  type EffectItem,
+  type Expr,
+  type LoadedPack,
+  type Param,
+  type ParamValue,
+  type Slot,
+  type Target,
+} from "@renderly/packs";
+
+/**
+ * A pack effect as the engine is given it: plain data, so it crosses to the render and export
+ * workers. It comes from a pack the validator accepted (`LoadedItem` of type "effect").
+ */
+export interface EffectItemData {
+  pack: string;
+  version: string;
+  /** The pack's content hash (what the project pins). */
+  hash: string;
+  /** The item file, as the validator parsed it (defaults filled in). */
+  item: EffectItem;
+  /** Each pass's shader file, from the pack root, in pass order. */
+  passFiles: readonly string[];
+  /** Shader sources by path from the pack root. */
+  shaders: Readonly<Record<string, string>>;
+}
+
+/** `pack/item@version`, as an effect use names its item (core `effectItemKey`). */
+export const effectDataKey = (data: EffectItemData) =>
+  `${data.pack}/${data.item.id}@${data.version}`;
+
+export interface ProgramPass {
+  /** The author's file (from the pack root), for messages. */
+  file: string;
+  /** The whole fragment shader: host declarations, the prelude, then the author's file. */
+  source: string;
+  /** The line of `source` the author's file starts on (1-based). */
+  authorStartLine: number;
+  inputs: readonly string[];
+  target: string;
+  /** This pass's shaped uniforms. */
+  uniforms: Readonly<Record<string, Expr>>;
+}
+
+export interface EffectProgram {
+  key: string;
+  name: string;
+  slot: Slot;
+  params: readonly Param[];
+  targets: readonly Target[];
+  passes: readonly ProgramPass[];
+  /** The item's shaped uniforms. */
+  uniforms: Readonly<Record<string, Expr>>;
+  /** Bloom over the result, 0 to 1 (0: none), or an expression for it. */
+  bloom: number | Expr;
+  /** The app's own items only: their passes read uniforms the host works out (builtin-color.ts). */
+  builtin?: true;
+}
+
+/** A shaped expression's variables: the parameters expressions can read, and the host values. */
+function variablesOf(item: EffectItem): string[] {
+  return [
+    ...item.params.filter((p) => EXPRESSION_TYPES.includes(p.type)).map((p) => p.key),
+    ...expressionHostVariables("effect"),
+  ];
+}
+
+function parseAll(
+  uniforms: Readonly<Record<string, string>> | undefined,
+  variables: readonly string[],
+  where: string,
+): Record<string, Expr> {
+  const out: Record<string, Expr> = {};
+  for (const [name, source] of Object.entries(uniforms ?? {})) {
+    const parsed = parseExpression(source, variables);
+    if (!parsed.ok) throw new Error(`${where} ${name}: ${parsed.error.message}`);
+    out[name] = parsed.expr;
+  }
+  return out;
+}
+
+/** Builds the program for an effect item, or says why it cannot (a pack the validator refused). */
+export function buildProgram(
+  data: EffectItemData,
+): { ok: true; program: EffectProgram } | { ok: false; message: string } {
+  const item = data.item;
+  try {
+    const variables = variablesOf(item);
+    const passes = item.passes.map((pass, index) => {
+      const file = data.passFiles[index];
+      const author = file === undefined ? undefined : data.shaders[file];
+      if (file === undefined || author === undefined)
+        throw new Error(`pass ${index + 1} has no shader`);
+      const { source, authorStartLine } = fragmentSource("effect", item, index, author);
+      return {
+        file,
+        source,
+        authorStartLine,
+        inputs: pass.inputs,
+        target: pass.target,
+        uniforms: parseAll(pass.uniforms, variables, `pass ${index + 1} uniform`),
+      };
+    });
+    let bloom: number | Expr = 0;
+    if (typeof item.bloom === "number") bloom = item.bloom;
+    else if (typeof item.bloom === "string") {
+      const parsed = parseExpression(item.bloom, variables);
+      if (!parsed.ok) throw new Error(`bloom: ${parsed.error.message}`);
+      bloom = parsed.expr;
+    }
+    return {
+      ok: true,
+      program: {
+        key: effectDataKey(data),
+        name: item.name,
+        slot: item.slot,
+        params: item.params,
+        targets: item.targets,
+        passes,
+        uniforms: parseAll(item.uniforms, variables, "uniform"),
+        bloom,
+      },
+    };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Where a slot sits in a clip's stack (spec §7.2): filter, adjust, grade, stylize. */
+export const slotRank = (slot: Slot) => SLOTS.indexOf(slot);
+
+/** Sorts by slot; within a slot the given order (the user's) is kept. */
+export function bySlot<T extends { slot: Slot }>(items: readonly T[]): T[] {
+  return items
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => slotRank(a.item.slot) - slotRank(b.item.slot) || a.index - b.index)
+    .map(({ item }) => item);
+}
+
+/** The frame of the sequence a clip time falls in, and that frame's time in seconds. */
+export function effectClock(clipTime: number, rate: Rate): { frame: number; time: number } {
+  const perFrame = flicksPerFrame(rate);
+  const frame = Math.max(0, Math.floor(clipTime / perFrame));
+  return { frame, time: (frame * perFrame) / FLICKS_PER_SECOND };
+}
+
+/** A parameter's value: the stored one when it fits the declaration, else the default. */
+export function paramValue(param: Param, stored: unknown): ParamValue {
+  if (stored === undefined) return paramDefault(param);
+  const parsed = paramValueSchema(param).safeParse(stored);
+  return parsed.success ? parsed.data : paramDefault(param);
+}
+
+/** A uniform's value as the runtime binds it. */
+export type UniformValue =
+  | { kind: "float"; value: number }
+  | { kind: "int"; value: number }
+  | { kind: "uint"; value: number }
+  | { kind: "bool"; value: boolean }
+  | { kind: "vec2"; value: [number, number] }
+  | { kind: "vec4"; value: [number, number, number, number] }
+  /** A 256-texel texture: red only for a curve, RGBA for a gradient; `key` names its contents. */
+  | { kind: "curve" | "gradient"; data: Float32Array; key: string }
+  | { kind: "image"; ref: string };
+
+export interface HostValues {
+  frame: number;
+  time: number;
+  width: number;
+  height: number;
+  seed: number;
+}
+
+/** The host values a use of an effect has at a clip time, at an output size. */
+export function hostValues(use: EffectUse, clipTime: number, width: number, height: number) {
+  const { frame, time } = effectClock(clipTime, use.rate);
+  return { frame, time, width, height, seed: use.seed >>> 0 };
+}
+
+/** What a parameter's uniform `p_<key>` holds for a stored value (format.md, "Types"). */
+export function paramUniformValue(param: Param, value: ParamValue): UniformValue {
+  switch (param.type) {
+    case "range":
+      return { kind: "float", value: value as number };
+    case "angle":
+      return { kind: "float", value: ((value as number) * Math.PI) / 180 };
+    case "toggle":
+      return { kind: "bool", value: value as boolean };
+    case "select":
+      return { kind: "int", value: expressionValue(param, value) ?? 0 };
+    case "color":
+      return { kind: "vec4", value: colorToRgba(value as string) };
+    case "point":
+      return { kind: "vec2", value: pointToUv(value as [number, number]) };
+    case "curve":
+      return {
+        kind: "curve",
+        data: bakeCurve(value as [number, number][], param.interpolation ?? "smooth"),
+        key: JSON.stringify([param.interpolation ?? "smooth", value]),
+      };
+    case "gradient":
+      return {
+        kind: "gradient",
+        data: bakeGradient(value as { at: number; color: string }[]),
+        key: JSON.stringify(value),
+      };
+    case "image":
+      return { kind: "image", ref: value as string };
+  }
+}
+
+/** The numbers the item's expressions read: parameters, then time, frame, width and height. */
+export function expressionVariables(
+  program: EffectProgram,
+  values: Readonly<Record<string, ParamValue>>,
+  host: HostValues,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const param of program.params) {
+    const number = expressionValue(param, values[param.key] ?? paramDefault(param));
+    if (number !== undefined) out[param.key] = number;
+  }
+  out["time"] = host.time;
+  out["frame"] = host.frame;
+  out["width"] = host.width;
+  out["height"] = host.height;
+  return out;
+}
+
+/** The stored values of a use, each checked against its parameter (the default if it does not fit). */
+export function resolvedParams(
+  program: EffectProgram,
+  stored: Readonly<Record<string, unknown>>,
+): Record<string, ParamValue> {
+  return Object.fromEntries(program.params.map((p) => [p.key, paramValue(p, stored[p.key])]));
+}
+
+/**
+ * Every uniform of one pass except the pictures: host values, parameters and shaped uniforms (the
+ * item's and the pass's). `targetSize` is the size of what the pass writes.
+ */
+export function passUniforms(
+  program: EffectProgram,
+  passIndex: number,
+  values: Readonly<Record<string, ParamValue>>,
+  host: HostValues,
+  targetSize: [number, number],
+): Record<string, UniformValue> {
+  const out: Record<string, UniformValue> = {
+    u_time: { kind: "float", value: host.time },
+    u_frame: { kind: "int", value: host.frame },
+    u_resolution: { kind: "vec2", value: [host.width, host.height] },
+    u_seed: { kind: "uint", value: host.seed >>> 0 },
+    u_random: { kind: "float", value: random01(host.seed >>> 0, host.frame >>> 0) },
+    u_targetSize: { kind: "vec2", value: targetSize },
+  };
+  for (const param of program.params)
+    out[`p_${param.key}`] = paramUniformValue(param, values[param.key] ?? paramDefault(param));
+  const variables = expressionVariables(program, values, host);
+  const pass = program.passes[passIndex];
+  for (const [name, expr] of Object.entries({ ...program.uniforms, ...pass?.uniforms }))
+    out[name] = { kind: "float", value: evaluateExpression(expr, variables) };
+  return out;
+}
+
+/** The bloom amount (0 to 1) of a use. */
+export function bloomAmount(
+  program: EffectProgram,
+  values: Readonly<Record<string, ParamValue>>,
+  host: HostValues,
+): number {
+  const raw =
+    typeof program.bloom === "number"
+      ? program.bloom
+      : evaluateExpression(program.bloom, expressionVariables(program, values, host));
+  return Math.min(1, Math.max(0, raw));
+}
+
+/**
+ * The size of a render target at `scale` of the output (format.md: 1/16 to 1), at least a pixel.
+ */
+export function targetSize(width: number, height: number, scale = 1): [number, number] {
+  return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))];
+}
+
+/**
+ * A compiler's log turned into messages about the author's file: "file line N: reason". Lines
+ * before the author's file (the host's declarations and the prelude) are named as such, which
+ * would be a bug in the host, not the pack.
+ */
+export function compileMessages(log: string, pass: ProgramPass): string[] {
+  const messages: string[] = [];
+  for (const raw of log.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = /^(?:ERROR|WARNING):\s*\d+:(\d+):\s*(.*)$/.exec(line);
+    if (!m) {
+      if (!/^\s*$/.test(line) && !/compilation terminated|errors? compiling/i.test(line))
+        messages.push(`${pass.file}: ${line.replace(/^ERROR:\s*/, "")}`);
+      continue;
+    }
+    const at = Number(m[1]);
+    const reason = (m[2] ?? "").trim();
+    const author = at - pass.authorStartLine + 1;
+    messages.push(
+      author >= 1
+        ? `${pass.file} line ${author}: ${reason}`
+        : `${pass.file} (host declarations, line ${at}): ${reason}`,
+    );
+  }
+  return messages.length > 0 ? messages : [`${pass.file}: ${log.trim() || "does not compile"}`];
+}
+
+/**
+ * The header of a pass for the app's own items: the same version line, varying, output, host
+ * inputs and prelude a pack pass gets, then the item's own declarations.
+ */
+export function builtinPassSource(
+  declarations: string,
+  body: string,
+): {
+  source: string;
+  authorStartLine: number;
+} {
+  const header = [
+    "#version 300 es",
+    "precision highp float;",
+    "precision highp int;",
+    "precision highp sampler2D;",
+    `in vec2 ${PASS_VARYING};`,
+    `layout(location = 0) out vec4 ${PASS_OUTPUT};`,
+    hostDeclarations("effect"),
+    PRELUDE.trimEnd(),
+    declarations,
+    "",
+  ].join("\n");
+  return { source: header + body, authorStartLine: header.split("\n").length };
+}
+
+/** A short hash of a shader's text (FNV-1a, 32 bits twice): the compile cache's key. */
+export function sourceHash(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x050c5d1f;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h1 >>> 15);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}:${text.length}`;
+}
+
+/** The effect items of a pack the validator accepted, as the engine is given them. */
+export function effectItemsOf(pack: LoadedPack, hash: string): EffectItemData[] {
+  return pack.items.flatMap((item) =>
+    item.type === "effect"
+      ? [
+          {
+            pack: pack.manifest.id,
+            version: pack.manifest.version,
+            hash,
+            item: item.def,
+            passFiles: item.compiled.passFiles,
+            shaders: item.compiled.shaders,
+          },
+        ]
+      : [],
+  );
+}
+
+/**
+ * Loads a pack from its files (validated, hashed) and returns its effect items, or the problems
+ * as "file path: reason" lines.
+ */
+export async function loadEffectPack(
+  files: Readonly<Record<string, Uint8Array | string>>,
+): Promise<{ ok: true; items: EffectItemData[] } | { ok: false; problems: string[] }> {
+  const result = await loadPackFromFiles(files);
+  if (!result.ok)
+    return {
+      ok: false,
+      problems: result.issues
+        .filter((i) => i.severity === "error")
+        .map((i) => `${i.file}${i.line ? ` line ${i.line}` : ""} ${i.path}: ${i.message}`),
+    };
+  return {
+    ok: true,
+    items: effectItemsOf(result.pack, await packContentHash(fileMapSource(files))),
+  };
+}

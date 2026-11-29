@@ -299,3 +299,48 @@ registerComponent("chromaKey", {
 
 /** The chroma key's keyframable fields. */
 export const KEY_ANIMATABLE = ["tolerance", "softness", "spill", "smoothing"] as const;
+
+/** What an effect parameter stores (version 9): what its control shows (packs' params.ts). */
+export const EffectParamValue = z.union([
+  z.number(),
+  z.boolean(),
+  /** select values, colours ("#rrggbb"), image references */
+  z.string(),
+  /** a point: fractions of the frame from its top-left corner */
+  z.tuple([z.number(), z.number()]),
+  /** a curve's points */
+  z
+    .array(z.tuple([z.number(), z.number()]))
+    .min(2)
+    .max(32),
+  /** a gradient's stops */
+  z
+    .array(z.strictObject({ at: z.number(), color: z.string() }))
+    .min(2)
+    .max(32),
+]);
+export type EffectParamValue = z.infer<typeof EffectParamValue>;
+
+/**
+ * A pack effect on a clip or an adjustment layer (version 9, spec §7). A clip may have several;
+ * they run in the order of their item's slot (filter, adjust, grade, stylize), and effects in the
+ * same slot keep the order they have here (the user's order).
+ * - `id`: names the effect on its clip (commands use it); unique within the clip.
+ * - `pack`, `item`, `version`: the item, as `pack/item@version`. Every pack a project's effects
+ *   use is in the project's `packs` list with its content hash (AGENTS rule 7), except the app's
+ *   own `builtin.` packs.
+ * - `enabled`: false skips it.
+ * - `params`: stored values by parameter key; a key left out is at the item's default. Numbers
+ *   and points can be keyframed: their keys sit under `keys`, by parameter key.
+ */
+registerComponent("effect", {
+  id: z.string().regex(ID_PATTERN, "must be a 16-character id"),
+  pack: z.string().min(1).max(64),
+  item: z.string().min(1).max(64),
+  version: z.string().regex(/^\d+\.\d+\.\d+$/, "must be MAJOR.MINOR.PATCH"),
+  enabled: z.boolean().default(true),
+  params: z.record(z.string(), EffectParamValue).default({}),
+});
+
+/** Component types a clip may hold more than one of. */
+export const REPEATABLE_COMPONENTS: readonly string[] = ["effect"];

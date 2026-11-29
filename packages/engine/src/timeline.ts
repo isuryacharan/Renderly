@@ -11,6 +11,7 @@
 import {
   IDENTITY_TRANSFORM,
   clipOffset,
+  hasEffectKeys,
   sourceOffset,
   transformAt,
   type ClipTiming,
@@ -85,8 +86,14 @@ export interface Run {
 
 /** A run's transform at timeline time `t`: animated fields evaluated, the rest as set. */
 export function runTransformAt(run: Run, t: Flicks): Transform {
-  return run.keys ? transformAt(run.transform, run.keys, t - run.start) : run.transform;
+  return run.keys || hasEffectKeys(run.transform)
+    ? transformAt(run.transform, run.keys, t - run.start)
+    : run.transform;
 }
+
+/** True when a run's picture changes with time on the same source frame: keys, grain, effects. */
+export const runAnimates = (run: Run) =>
+  run.keys !== undefined || run.transform.grade.grain > 0 || run.transform.effects.length > 0;
 
 const sameTransform = (a: Transform, b: Transform) =>
   (Object.keys(IDENTITY) as (keyof Transform)[]).every((key) =>
@@ -113,6 +120,8 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       last &&
       !last.keys &&
       !cut.keys &&
+      // Effects count time from their clip's start: each clip with effects is a run of its own.
+      transform.effects.length === 0 &&
       !last.freeze &&
       !cut.freeze &&
       !last.timing &&
@@ -220,7 +229,7 @@ export const grainSeed = (t: Flicks) => Math.floor(t / 5_880_000);
 export function adjustmentDraws(
   timeline: Timeline,
   t: Flicks,
-): { layer: number; transform: Transform; adjustment: true; seed: number }[] {
+): { layer: number; transform: Transform; adjustment: true; seed: number; clipTime: number }[] {
   const draws = [];
   for (const { layer, runs } of timeline.adjustments) {
     const run = runs[runAt(runs, t)];
@@ -230,9 +239,15 @@ export function adjustmentDraws(
         transform: runTransformAt(run, t),
         adjustment: true as const,
         seed: grainSeed(t),
+        clipTime: t - run.start,
       });
   }
   return draws;
+}
+
+/** A drawing layer's run at `t`, as a draw for the compositor. */
+export function runDraw(layer: number, run: Run, t: Flicks) {
+  return { layer, transform: runTransformAt(run, t), seed: grainSeed(t), clipTime: t - run.start };
 }
 
 /** True when the adjustment layers look different at `a` and `b` (other runs, keys, or grain). */
@@ -242,7 +257,12 @@ export function adjustmentsChange(timeline: Timeline, a: Flicks, b: Flicks): boo
     const rb = runAt(runs, b);
     if (ra !== rb) return true;
     const run = runs[ra];
-    if (run && (run.keys || (run.transform.grade.grain > 0 && grainSeed(a) !== grainSeed(b))))
+    if (
+      run &&
+      (run.keys ||
+        run.transform.effects.length > 0 ||
+        (run.transform.grade.grain > 0 && grainSeed(a) !== grainSeed(b)))
+    )
       return true;
   }
   return false;

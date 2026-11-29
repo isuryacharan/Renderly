@@ -151,7 +151,11 @@ export const PasteAttributes = defineCommand({
     components: z
       .array(z.looseObject({ type: z.string().min(1) }))
       .min(1)
-      .refine((c) => new Set(c.map((x) => x.type)).size === c.length, "lists a component twice")
+      .refine((c) => {
+        // Effects may repeat (a clip can have several); other components may not.
+        const types = c.map((x) => x.type).filter((type) => type !== "effect");
+        return new Set(types).size === types.length;
+      }, "lists a component twice")
       .refine((c) => c.every((x) => x.type !== "link"), "cannot paste a link"),
     /** The source's speed (average), used when a `speed` component is pasted. */
     speed: z.number().min(0).optional(),
@@ -162,8 +166,16 @@ export const PasteAttributes = defineCommand({
     for (const id of clips) {
       const { clip } = unlockedClip(project, id);
       const list = clip.components as Record<string, unknown>[];
+      // Pasted effects replace the clip's effects, all of them, in the copied order.
+      if (components.some((c) => c.type === "effect"))
+        for (let i = list.length - 1; i >= 0; i--)
+          if (list[i]?.["type"] === "effect") list.splice(i, 1);
       for (const component of components) {
         if (component.type === "speed") continue;
+        if (component.type === "effect") {
+          list.push(JSON.parse(JSON.stringify(component)) as Record<string, unknown>);
+          continue;
+        }
         const copy = JSON.parse(JSON.stringify(component)) as Record<string, unknown>;
         const at = list.findIndex((c) => c["type"] === component.type);
         if (at >= 0) list[at] = copy;
@@ -310,7 +322,9 @@ function join(
   const leftList = left.components as Record<string, unknown>[];
   const rightList = right.components as Record<string, unknown>[];
   for (const component of leftList) {
-    const other = rightList.find((c) => c["type"] === component["type"]);
+    const other = rightList.find(
+      (c) => c["type"] === component["type"] && c["id"] === component["id"],
+    );
     const keys = (component["keys"] ?? {}) as Record<string, Key[]>;
     const otherKeys = (other?.["keys"] ?? {}) as Record<string, Key[]>;
     const fields = new Set([...Object.keys(keys), ...Object.keys(otherKeys)]);

@@ -1,5 +1,6 @@
 // @renderly/packs: the pack format (spec §7). No DOM, no GPU: runs in workers and in tests.
 
+export * from "./hash";
 export * from "./host";
 export * from "./licences";
 export * from "./load";

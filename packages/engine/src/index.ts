@@ -12,7 +12,22 @@ export type { ExportJob, Exporter, ExportProgress } from "./export";
 export type { ExportContainer, ExportQuality, ExportResult, ExportSettings } from "./exporter";
 export { GifWriter, gifDelays, lzwEncode, quantise } from "./gif";
 export { cutsFromGraph } from "./project";
-export { renderGolden } from "./golden";
+export { renderGolden, renderGoldenFrames, type GoldenOptions } from "./golden";
+export {
+  buildProgram,
+  bySlot,
+  effectClock,
+  effectDataKey,
+  effectItemsOf,
+  hostValues,
+  loadEffectPack,
+  paramValue,
+  passUniforms,
+  type EffectItemData,
+  type EffectProgram,
+} from "./effect-program";
+export { EFFECT_BUDGET_MS, type EffectStatus } from "./effect-runtime";
+export { BUILTIN_COLOR, BUILTIN_COLOR_KEY } from "./builtin-color";
 export { NO_GRADE, planGrade, toneCurve, balanceMatrix, type Grade, type GradePlan } from "./grade";
 export type { LutData } from "./grade-shader";
 export { parseCube, MAX_CUBE_SIZE, type CubeResult } from "./cube";
@@ -20,10 +35,13 @@ export {
   blendReference,
   compare,
   layerCoordinate,
+  layerPosition,
   referenceComposite,
+  sampleBilinear,
   testPattern,
   type Difference,
   type Image,
+  type ReferenceEffect,
   type ReferenceLayer,
 } from "./reference";
 export { blurPlan, hexColor } from "./blend";

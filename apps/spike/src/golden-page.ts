@@ -18,13 +18,22 @@ import {
   compare,
   referenceComposite,
   renderGolden,
+  renderGoldenFrames,
   runTransformAt,
   testPattern,
   toTransform,
   type Image,
   type LutData,
+  type ReferenceEffect,
   type ReferenceLayer,
 } from "@renderly/engine";
+import {
+  determinismCases,
+  effectCases,
+  loadPacks,
+  referenceEffect,
+  type EffectPacks,
+} from "./golden-effects";
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -504,6 +513,16 @@ function png(rgba: Uint8ClampedArray): string {
   return canvas.toDataURL("image/png");
 }
 
+/** Pack effects (S3.2), loaded before the page says it is ready. */
+let packs: EffectPacks | null = null;
+let effect: ReferenceEffect | undefined;
+/** Effects the compositor reported it cannot run, by key: the readable message. */
+const effectErrors: Record<string, string> = {};
+const gpuOptions = () => ({
+  effects: packs?.items ?? [],
+  onEffectError: (key: string, message: string) => (effectErrors[key] = message),
+});
+
 function run(name: string, tolerance: number, images = false) {
   const test = CASES[name];
   if (!test) throw new Error(`No case ${name}`);
@@ -513,8 +532,9 @@ function run(name: string, tolerance: number, images = false) {
     HEIGHT,
     test.layers,
     test.background,
+    gpuOptions(),
   );
-  const reference = referenceComposite(WIDTH, HEIGHT, test.layers, test.background);
+  const reference = referenceComposite(WIDTH, HEIGHT, test.layers, test.background, effect);
   const difference = compare(gpu, reference, tolerance);
   const result: Record<string, unknown> = { name, ...difference };
   if (images) {
@@ -541,7 +561,66 @@ function run(name: string, tolerance: number, images = false) {
   return result;
 }
 
-Object.assign(window, {
-  golden: { cases: () => Object.keys(CASES), run },
-  pageReadyAt: performance.now(),
-});
+const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) =>
+  a !== undefined && b !== undefined && a.length === b.length && a.every((v, i) => v === b[i]);
+
+/**
+ * The determinism check (AGENTS rule 4) for every built-in item and both packs: frame N rendered
+ * cold equals frame N after rendering frames 0 to N in turn, byte for byte. Also says whether the
+ * frames differ from each other (the item animates) and from the clip without effects.
+ */
+function determinism(frames = 12) {
+  if (!packs) throw new Error("packs are not loaded");
+  const results = [];
+  for (const [name, at] of Object.entries(determinismCases(packs, base, overlay))) {
+    const canvas = () => document.createElement("canvas");
+    const cold = renderGolden(canvas(), WIDTH, HEIGHT, at(frames), undefined, gpuOptions());
+    const played = renderGoldenFrames(
+      canvas(),
+      WIDTH,
+      HEIGHT,
+      Array.from({ length: frames + 1 }, (_, n) => at(n)),
+      undefined,
+      gpuOptions(),
+    );
+    const plain = renderGolden(
+      canvas(),
+      WIDTH,
+      HEIGHT,
+      // Without its effects and its colour (builtin.color).
+      at(frames).map((l) => ({
+        ...l,
+        transform: { ...l.transform, effects: [], grade: NO_GRADE_VALUES, lut: "" },
+      })),
+    );
+    results.push({
+      name,
+      identical: same(cold, played[frames]),
+      animates: !same(played[0], played[frames]),
+      changesPicture: !same(cold, plain),
+    });
+  }
+  return results;
+}
+
+void loadPacks().then(
+  (loaded) => {
+    packs = loaded;
+    effect = referenceEffect(loaded);
+    Object.assign(CASES, effectCases(loaded, base, overlay, negative));
+    Object.assign(window, {
+      golden: {
+        cases: () => Object.keys(CASES),
+        run,
+        determinism,
+        effectErrors: () => ({ ...effectErrors }),
+        keys: () => ({ broken: `${loaded.broken.pack}/${loaded.broken.item.id}@1.0.0` }),
+      },
+      pageReadyAt: performance.now(),
+    });
+  },
+  (error: unknown) => {
+    document.getElementById("results")?.append(String(error));
+    Object.assign(window, { goldenError: String(error), pageReadyAt: performance.now() });
+  },
+);

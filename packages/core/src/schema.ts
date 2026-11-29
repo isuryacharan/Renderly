@@ -9,7 +9,7 @@ import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 8;
+export const CURRENT_VERSION = 9;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -54,6 +54,10 @@ const MediaSampleRate = z
     message: `must be one of ${MEDIA_SAMPLE_RATES.join(", ")}`,
   });
 
+/**
+ * A pack the project's effects use (version 9 puts it to use): `id@version` pinned with the
+ * pack's content hash, so a project keeps the exact pack it was made with (AGENTS rule 7).
+ */
 export const PackRef = z.strictObject({
   id: z.string().min(1),
   version: z.string().regex(/^\d+\.\d+\.\d+$/, "must be a semantic version"),
@@ -227,6 +231,16 @@ function buildProjectSchema() {
       };
       const mediaIds = new Set(project.media.map((m) => m.id));
       const lutIds = new Set(project.luts.map((l) => l.id));
+      const packKeys = new Set<string>();
+      project.packs.forEach((pack, i) => {
+        if (packKeys.has(packKey(pack)))
+          ctx.addIssue({
+            code: "custom",
+            path: ["packs", i],
+            message: `lists ${pack.id}@${pack.version} twice`,
+          });
+        packKeys.add(packKey(pack));
+      });
       project.luts.forEach((l, i) => claim(l.id, ["luts", i]));
       const sequenceIds = new Set(project.sequences.map((s) => s.id));
       project.media.forEach((m, i) => claim(m.id, ["media", i]));
@@ -262,6 +276,7 @@ function buildProjectSchema() {
                   : "is on an effect track: only adjustment layers go there",
               });
             }
+            const effectIds = new Set<string>();
             clip.components.forEach((component, k) => {
               const lut = (component as { type: string; lut?: string }).lut;
               if ((component as { type: string }).type === "lut" && lut && !lutIds.has(lut))
@@ -270,6 +285,22 @@ function buildProjectSchema() {
                   path: [...path, "components", k, "lut"],
                   message: "refers to no LUT of the project",
                 });
+              if ((component as { type: string }).type === "effect") {
+                const effect = component as { id: string; pack: string; version: string };
+                if (effectIds.has(effect.id))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "id"],
+                    message: "names another effect of the clip",
+                  });
+                effectIds.add(effect.id);
+                if (!effect.pack.startsWith("builtin.") && !packKeys.has(packKey(effect)))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "pack"],
+                    message: `refers to ${effect.pack}@${effect.version}, which is not in the project's packs`,
+                  });
+              }
             });
             if (clip.sequence === sequence.id) {
               ctx.addIssue({
@@ -283,6 +314,10 @@ function buildProjectSchema() {
       });
     });
 }
+
+/** `id@version` of a pack reference or an effect's pack. */
+export const packKey = (ref: { id?: string; pack?: string; version: string }) =>
+  `${ref.pack ?? ref.id ?? ""}@${ref.version}`;
 
 let cached: { version: number; schema: ReturnType<typeof buildProjectSchema> } | null = null;
 
@@ -301,6 +336,7 @@ export type Clip = Track["clips"][number];
 export type MediaItem = z.infer<typeof Media>;
 export type BackgroundSettings = z.infer<typeof Background>;
 export type ProjectLut = z.infer<typeof Lut>;
+export type ProjectPack = z.infer<typeof PackRef>;
 export type SequenceMarker = z.infer<typeof Marker>;
 export type SequenceRange = z.infer<typeof Range>;
 

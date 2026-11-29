@@ -12,6 +12,7 @@
 // Jobs follow the shared job protocol (core `jobs.ts`): progress, pause, cancel, typed result.
 
 import type { LutData } from "./grade-shader";
+import type { EffectItemData } from "./effect-program";
 import {
   cutEnd,
   LaneMix,
@@ -73,9 +74,8 @@ import {
   type Cut,
   type Run,
   type Timeline,
-  runTransformAt,
+  runDraw,
   adjustmentDraws,
-  grainSeed,
 } from "./timeline";
 
 /** Where the export goes: a video container, a sound-only one, or an animated GIF. */
@@ -109,6 +109,8 @@ export interface ExportSettings {
   audioOnly?: boolean;
   /** Colour lookup tables the clips name, by id (S2.6). */
   luts?: Record<string, LutData>;
+  /** Pack effects the clips name, by pack/item@version (S3.2). */
+  effects?: Record<string, EffectItemData>;
 }
 
 export type ExportResult =
@@ -289,6 +291,8 @@ export function serveExporter(endpoint: Endpoint): void {
       this.compositor.resize({ width: settings.width, height: settings.height });
       this.compositor.setBackground(settings.background ?? BLACK_BACKGROUND);
       for (const [id, lut] of Object.entries(settings.luts ?? {})) this.compositor.setLut(id, lut);
+      for (const [key, item] of Object.entries(settings.effects ?? {}))
+        this.compositor.setEffectItem(key, item);
       this.presenter = new Presenter(this.renderer);
     }
 
@@ -448,8 +452,7 @@ export function serveExporter(endpoint: Endpoint): void {
         const shown = this.shown[i];
         const id = runIdAt(this.timeline, i, t);
         if (!shown || id < 0) return [];
-        const transform = runTransformAt(this.timeline.runs[id] as Run, t);
-        return [{ layer, transform, seed: grainSeed(t) }];
+        return [runDraw(layer, this.timeline.runs[id] as Run, t)];
       });
       this.compositor.composite(
         [...draws, ...adjustmentDraws(this.timeline, t)].sort((a, b) => a.layer - b.layer),

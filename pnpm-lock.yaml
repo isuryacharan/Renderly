@@ -47,6 +47,9 @@ importers:
       '@renderly/media':
         specifier: workspace:*
         version: link:../../packages/media
+      '@renderly/packs':
+        specifier: workspace:*
+        version: link:../../packages/packs
       '@renderly/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -93,6 +96,9 @@ importers:
       '@renderly/media':
         specifier: workspace:*
         version: link:../../packages/media
+      '@renderly/packs':
+        specifier: workspace:*
+        version: link:../../packages/packs
       '@renderly/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -156,6 +162,9 @@ importers:
       '@renderly/media':
         specifier: workspace:*
         version: link:../media
+      '@renderly/packs':
+        specifier: workspace:*
+        version: link:../packs
       mediabunny:
         specifier: ^1.66.4
         version: 1.66.4

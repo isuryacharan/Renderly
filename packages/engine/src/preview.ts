@@ -4,6 +4,7 @@
 // message once a second, and lets the audio output refresh its timing mapping.
 
 import type { LutData } from "./grade-shader";
+import type { EffectItemData } from "./effect-program";
 import type { BackgroundSettings } from "@renderly/core";
 import {
   createAudioOutput,
@@ -65,6 +66,10 @@ export interface Preview {
   setLut(id: string, lut: LutData | null): void;
   /** Shows `layer`'s matte (its alpha as grey) instead of the picture; null shows the picture. */
   setMatte(layer: number | null): void;
+  /** Gives the renderer a pack effect clips name by `key` (pack/item@version), or takes it away. */
+  setEffectItem(key: string, item: EffectItemData | null): void;
+  /** A pack effect cannot run (its shader does not compile; it is skipped): once per effect. */
+  onEffectError(listener: (key: string, message: string) => void): void;
   /**
    * The colour of `layer`'s own picture (before its key, grade and mask) at the point (x, y) of
    * the frame, 0..1 from the top left, as shown now: 8-bit straight RGBA, or null.
@@ -137,6 +142,7 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
   const pending = new Map<number, { resolve: (m: Reply) => void; reject: (e: Error) => void }>();
   const statsListeners: ((stats: RenderStats) => void)[] = [];
   const errorListeners: ((message: string) => void)[] = [];
+  const effectErrorListeners: ((key: string, message: string) => void)[] = [];
   const reportError = (message: string) => {
     for (const listener of errorListeners) listener(message);
   };
@@ -146,6 +152,9 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
     switch (message.type) {
       case "stats":
         for (const listener of statsListeners) listener(message.stats);
+        return;
+      case "effect-error":
+        for (const listener of effectErrorListeners) listener(message.key, message.message);
         return;
       case "error":
         if (message.id !== undefined && pending.has(message.id)) {
@@ -293,6 +302,8 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
     setView: (view, background) => send({ type: "view", view, background }),
     setLut: (id, lut) => send({ type: "lut", id, lut }),
     setMatte: (layer) => send({ type: "matte", layer }),
+    setEffectItem: (key, item) => send({ type: "effect-item", key, item }),
+    onEffectError: (listener) => void effectErrorListeners.push(listener),
     async pickSource(layer, x, y) {
       const reply = await request<Extract<Reply, { type: "picked" }>>((id) => ({
         type: "pick",

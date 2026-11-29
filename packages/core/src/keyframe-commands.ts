@@ -5,7 +5,7 @@
 import type { Draft } from "immer";
 import { z } from "zod";
 import { CommandError, defineCommand } from "./commands";
-import { componentDefaults, componentTypes } from "./components";
+import { componentDefaults, componentTypes, REPEATABLE_COMPONENTS } from "./components";
 import { applyEase, insertKey, type Key, type KeyValue } from "./keyframes";
 import { Flicks, Id, type Clip, type Project } from "./schema";
 
@@ -29,6 +29,8 @@ function findClip(project: Draft<Project>, id: string): DClip {
 export function componentOn(clip: DClip, type: string): Component {
   if (!componentTypes().includes(type))
     throw new CommandError("not-found", `No component type ${type}`, "component");
+  if (REPEATABLE_COMPONENTS.includes(type))
+    throw new CommandError("rejected", `Name the ${type} by its id`, "effect");
   const components = clip.components as Component[];
   let found = components.find((c) => c["type"] === type);
   if (!found) {
@@ -38,9 +40,64 @@ export function componentOn(clip: DClip, type: string): Component {
   return found;
 }
 
+/**
+ * Where a keyframe command reads and writes a field: a component's own fields, or, for an effect
+ * (named by its id), the effect's parameters. The keys sit on the component either way.
+ */
+export interface FieldTarget {
+  component: Component;
+  has(field: string): boolean;
+  get(field: string): unknown;
+  set(field: string, value: unknown): void;
+}
+
+/** The effect component `id` on a clip. */
+export function effectOn(clip: DClip | Clip, id: string): Component {
+  const found = (clip.components as Component[]).find(
+    (c) => c["type"] === "effect" && c["id"] === id,
+  );
+  if (!found) throw new CommandError("not-found", `The clip has no effect ${id}`, "effect");
+  return found;
+}
+
+/** The fields keyframes act on: an effect's parameters, or a component (added when `add`). */
+function fieldTarget(
+  clip: DClip,
+  type: string,
+  effect: string | undefined,
+  add: boolean,
+): FieldTarget | null {
+  if (effect !== undefined) {
+    if (type !== "effect")
+      throw new CommandError("rejected", "Only effects are named by an id", "effect");
+    const component = effectOn(clip, effect);
+    const params = (component["params"] ??= {}) as Record<string, unknown>;
+    return {
+      component,
+      has: (field) => field in params,
+      get: (field) => params[field],
+      set: (field, value) => {
+        params[field] = value;
+      },
+    };
+  }
+  const component = add
+    ? componentOn(clip, type)
+    : (clip.components as Component[]).find((c) => c["type"] === type);
+  if (!component) return null;
+  return {
+    component,
+    has: (field) => field in component,
+    get: (field) => component[field],
+    set: (field, value) => {
+      component[field] = value;
+    },
+  };
+}
+
 /** Only numbers and lists of numbers can be animated. */
-function animatable(component: Component, field: string): KeyValue {
-  const value = component[field];
+function animatable(component: Component, field: string, read?: unknown): KeyValue {
+  const value = read === undefined ? component[field] : read;
   const numeric =
     typeof value === "number" ||
     (Array.isArray(value) && value.every((v) => typeof v === "number"));
@@ -56,12 +113,15 @@ function clipTime(clip: DClip, t: number): number {
   return local;
 }
 
-/** Puts a key at clip time `t` (keeping the motion), and returns it. */
-export function keyAt(component: Component, field: string, t: number): Key {
+/**
+ * Puts a key at clip time `t` (keeping the motion), and returns it. `value` is the field's value
+ * when it does not sit on the component itself (an effect's parameter).
+ */
+export function keyAt(component: Component, field: string, t: number, value?: unknown): Key {
   const keys = (component.keys ??= {});
   const list = keys[field];
   if (!list || list.length === 0) {
-    const key: Key = { t, v: animatable(component, field), ease: "auto" };
+    const key: Key = { t, v: animatable(component, field, value), ease: "auto" };
     keys[field] = [key];
     return key;
   }
@@ -77,34 +137,44 @@ export const AddKeyframes = defineCommand({
   payload: z.strictObject({
     clips: z.array(Id).min(1),
     component: z.string().min(1),
+    /** An effect's id, with `component` "effect": `fields` are its parameters. */
+    effect: Id.optional(),
     /** Fields keyed together (a section's group key passes all of them). */
     fields: z.array(z.string().min(1)).min(1),
     /** Timeline time. */
     time: Flicks,
   }),
   label: ({ fields }) => (fields.length === 1 ? `Add ${fields[0]} keyframe` : "Add keyframes"),
-  apply: (project, { clips, component, fields, time }) => {
+  apply: (project, { clips, component, effect, fields, time }) => {
     for (const id of clips) {
       const clip = findClip(project, id);
-      const target = componentOn(clip, component);
+      const target = fieldTarget(clip, component, effect, true) as FieldTarget;
       const t = clipTime(clip, time);
       for (const field of fields) {
-        if (!(field in target))
+        if (!target.has(field))
           throw new CommandError(
             "rejected",
-            `The ${component} component has no field ${field}`,
+            effect
+              ? `The effect has no stored value for ${field}; set it first`
+              : `The ${component} component has no field ${field}`,
             "fields",
           );
-        keyAt(target, field, t);
+        keyAt(target.component, field, t, target.get(field));
       }
     }
   },
 });
 
 /** The keys of a field, which must exist. */
-function keysOf(project: Draft<Project>, clipId: string, component: string, field: string) {
+function keysOf(
+  project: Draft<Project>,
+  clipId: string,
+  component: string,
+  field: string,
+  effect?: string,
+) {
   const clip = findClip(project, clipId);
-  const target = (clip.components as Component[]).find((c) => c["type"] === component);
+  const target = fieldTarget(clip, component, effect, false)?.component;
   const list = target?.keys?.[field];
   if (!target || !list || list.length === 0)
     throw new CommandError("not-found", `${field} has no keyframes`, "field");
@@ -116,19 +186,21 @@ export const RemoveKeyframes = defineCommand({
   payload: z.strictObject({
     clips: z.array(Id).min(1),
     component: z.string().min(1),
+    effect: Id.optional(),
     fields: z.array(z.string().min(1)).min(1),
     time: Flicks,
   }),
   label: ({ fields }) =>
     fields.length === 1 ? `Remove ${fields[0]} keyframe` : "Remove keyframes",
-  apply: (project, { clips, component, fields, time }) => {
+  apply: (project, { clips, component, effect, fields, time }) => {
     let removed = 0;
     for (const id of clips)
       for (const field of fields) {
         const clip = findClip(project, id);
-        const target = (clip.components as Component[]).find((c) => c["type"] === component);
+        const access = fieldTarget(clip, component, effect, false);
+        const target = access?.component;
         const list = target?.keys?.[field];
-        if (!target || !list) continue;
+        if (!access || !target || !list) continue;
         const t = time - clip.start;
         const at = list.findIndex((k) => k.t === t);
         if (at < 0) continue;
@@ -136,7 +208,7 @@ export const RemoveKeyframes = defineCommand({
         removed++;
         // The last key goes: the property keeps its value, so nothing jumps.
         if (list.length === 0 && key) {
-          target[field] = key.v;
+          access.set(field, key.v);
           delete target.keys?.[field];
           if (target.keys && Object.keys(target.keys).length === 0) delete target.keys;
         }
@@ -150,15 +222,16 @@ export const MoveKeyframe = defineCommand({
   payload: z.strictObject({
     clip: Id,
     component: z.string().min(1),
+    effect: Id.optional(),
     fields: z.array(z.string().min(1)).min(1),
     /** Timeline times. */
     from: Flicks,
     to: Flicks,
   }),
   label: () => "Move keyframe",
-  apply: (project, { clip: clipId, component, fields, from, to }) => {
+  apply: (project, { clip: clipId, component, effect, fields, from, to }) => {
     for (const field of fields) {
-      const { clip, list } = keysOf(project, clipId, component, field);
+      const { clip, list } = keysOf(project, clipId, component, field, effect);
       const source = from - clip.start;
       const target = clipTime(clip, to);
       const key = list.find((k) => k.t === source);
@@ -176,17 +249,18 @@ export const EaseKeyframe = defineCommand({
   payload: z.strictObject({
     clips: z.array(Id).min(1),
     component: z.string().min(1),
+    effect: Id.optional(),
     fields: z.array(z.string().min(1)).min(1),
     time: Flicks,
     preset: z.enum(["linear", "ease-in", "ease-out", "ease-in-out", "auto", "hold"]),
   }),
   label: ({ clips }) => `Change ${plural(clips.length, "keyframe")}' easing`,
-  apply: (project, { clips, component, fields, time, preset }) => {
+  apply: (project, { clips, component, effect, fields, time, preset }) => {
     let changed = 0;
     for (const id of clips)
       for (const field of fields) {
         const clip = findClip(project, id);
-        const target = (clip.components as Component[]).find((c) => c["type"] === component);
+        const target = fieldTarget(clip, component, effect, false)?.component;
         const list = target?.keys?.[field];
         if (!target?.keys || !list) continue;
         const at = list.findIndex((k) => k.t === time - clip.start);
