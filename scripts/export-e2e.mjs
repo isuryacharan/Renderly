@@ -659,6 +659,15 @@ async function main() {
     for (const [name, run] of Object.entries(scenarios)) {
       if (only && !name.includes(only)) continue;
       const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+      // Chrome on Linux (CI) has no AAC encoder: --software hides this machine's too.
+      if (software)
+        await context.addInitScript(() => {
+          const original = AudioEncoder.isConfigSupported.bind(AudioEncoder);
+          AudioEncoder.isConfigSupported = (config) =>
+            config.codec.startsWith("mp4a")
+              ? Promise.resolve({ supported: false, config })
+              : original(config);
+        });
       await context.addInitScript(stubSavePicker);
       const reset = await openLab(context);
       await reset.evaluate(() => mediaLab.reset());

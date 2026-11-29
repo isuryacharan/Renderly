@@ -2086,10 +2086,17 @@ const scenarios = {
     await keys("Home");
     await until(page, () => window.renderlyTimeline["options"].view.get().playhead === 0);
     await keys("Space");
-    await until(page, () => window.renderlyViewer.preview.readPlayhead().playing, null, {
-      timeout: 10_000,
-    });
-    await page.waitForTimeout(800);
+    // Playing starts its clock only once the decoders are primed (up to a second on a slow
+    // machine): wait until the picture has moved ten frames, not for a fixed time.
+    await until(
+      page,
+      (frame) => {
+        const p = window.renderlyViewer.preview.readPlayhead();
+        return p.playing && p.time >= 10 * frame;
+      },
+      FRAME,
+      { timeout: 10_000 },
+    );
     await keys("k");
     // Pausing ends when the engine reports the frame on screen, snapped to the frame grid.
     await until(
@@ -3146,8 +3153,13 @@ const scenarios = {
 
     // Play from 0 for a second; the playhead moves and the engine reports playing.
     await page.getByRole("button", { name: "Play", exact: true }).click();
-    await until(page, () => window.renderlyViewer.preview.readPlayhead().playing);
-    await page.waitForTimeout(1000);
+    // The clock starts once the decoders are primed: wait for the playhead to pass 0.4 s.
+    await until(
+      page,
+      (min) => window.renderlyTimeline["options"].view.get().playhead > min,
+      0.4 * SECOND,
+      { timeout: 10_000 },
+    );
     let v = await view();
     check(v.playing && v.playhead > t(0.3), `playing, playhead ${v.playhead / SECOND} s`);
     // Pause rests on a frame start.
