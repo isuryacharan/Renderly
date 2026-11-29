@@ -7,3 +7,6 @@ Third-party material bundled with Renderly:
 
 - Icon shapes in packages/ui/src/icons.ts come from Tabler Icons (https://tabler.io/icons),
   Copyright (c) 2020-2026 Paweł Kuna, under the MIT License (packages/ui/icons/LICENSE-tabler.txt).
+- The preview footage of the app's own packs, and the previews made from it, in packs/previews/,
+  come from Pixabay under the Pixabay Content License, not Apache-2.0; sources and authors are in
+  packs/previews/CREDITS.md.

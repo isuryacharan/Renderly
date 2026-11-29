@@ -68,7 +68,12 @@ export function pwa(): Plugin {
           "index.html",
           "manifest.webmanifest",
           "icon.svg",
-          ...Object.keys(bundle).filter((name) => !name.endsWith(".map")),
+          // Pack archives and previews are fetched when used, not at install (packs/plugin.ts):
+          // only the catalogue's index is part of the app.
+          ...Object.keys(bundle).filter(
+            (name) =>
+              !name.endsWith(".map") && (!name.startsWith("packs/") || name === "packs/index.json"),
+          ),
         ]),
       ].sort();
       const hash = createHash("sha256");

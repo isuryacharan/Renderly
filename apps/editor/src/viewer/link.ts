@@ -145,6 +145,8 @@ export class EngineLink {
           sentEffects.delete(key);
           preview.setEffectItem(key, null);
         }
+      // A hovered item whose pack just arrived (packs load on demand): show it now.
+      if (this.hover) this.sendOverride();
     };
     pushEffects();
     this.cleanup.push(effectLibrary.subscribe(pushEffects));

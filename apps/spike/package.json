@@ -23,6 +23,7 @@
     "@renderly/media": "workspace:*",
     "@renderly/packs": "workspace:*",
     "@renderly/storage": "workspace:*",
-    "@renderly/ui": "workspace:*"
+    "@renderly/ui": "workspace:*",
+    "mediabunny": "^1.66.4"
   }
 }

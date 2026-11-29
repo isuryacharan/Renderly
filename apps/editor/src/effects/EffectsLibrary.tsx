@@ -1,6 +1,7 @@
 // The effects library (S3.4): every effect the app knows, by category, with search, favourites
-// and recently used. Each tile's thumbnail is the item rendered by the engine on the sample
-// picture, made when the tile first comes into view.
+// and recently used. Each tile's thumbnail is the catalogue's still of the item (or, for a pack
+// added by hand, the item rendered by the engine on the sample picture), loaded when the tile
+// first comes into view; pointing at a tile plays its animated preview, fetched then (once).
 //
 // - Pointing at a tile (or focusing it) shows the effect on the selected clip, else on the clip
 //   the "+" would add it to, through the engine's preview override: no command, no undo step,
@@ -17,6 +18,7 @@ import { startEffectDrag } from "../timeline/drag";
 import { previewTarget } from "./apply";
 import { effectLibrary, type LibraryEntry } from "./library";
 import { libraryPrefs } from "./prefs";
+import { previewsVersion, previewUrl, requestPreview, subscribePreviews } from "./previews";
 import {
   requestThumbnail,
   subscribeThumbnails,
@@ -184,8 +186,12 @@ function Tile({
   const actions = useActions();
   const ref = useRef<HTMLLIElement>(null);
   const hovering = useRef(false);
+  // Pointed at or focused: the tile plays its animated preview, fetched now (once).
+  const [shown, setShown] = useState(false);
   useStore(subscribeThumbnails, thumbnailsVersion);
+  useStore(subscribePreviews, previewsVersion);
   const url = thumbnailUrl(entry.key);
+  const playing = shown && entry.preview ? previewUrl(entry.preview) : undefined;
   const status = effectLibrary.statusOf(entry.key);
 
   // The thumbnail is made when the tile first comes into view.
@@ -203,6 +209,12 @@ function Tile({
   }, [entry.key, url]);
 
   const preview = (on: boolean) => {
+    setShown(on);
+    if (on) {
+      if (entry.preview) void requestPreview(entry.preview);
+      // The live preview on the clip needs the item's pack (fetched once, then cached).
+      void effectLibrary.load(entry.key);
+    }
     const link = actions.ctx.link;
     if (!link) return;
     if (!on) {
@@ -245,7 +257,13 @@ function Tile({
         }}
       >
         <span className="r-library__thumb">
-          {url ? <img src={url} alt="" draggable={false} /> : <Icon name="effect" />}
+          {playing ? (
+            <video src={playing} autoPlay loop muted playsInline aria-hidden="true" />
+          ) : url ? (
+            <img src={url} alt="" loading="lazy" draggable={false} />
+          ) : (
+            <Icon name="effect" />
+          )}
         </span>
         <span className="r-library__name">{name}</span>
         {status?.error && (
