@@ -90,6 +90,12 @@ steps.push({
   name: "golden, software GPU",
   command: `pnpm test:golden --browser ${browser} --software`,
 });
+// CI's runner has no hardware video: its software codecs shift colours and run slower (the M2
+// export checks passed here and failed there). Export once more that way.
+steps.push({
+  name: "export, software video",
+  command: `pnpm test:export --browser ${browser} --software`,
+});
 steps.push({ name: "build", command: "pnpm build" });
 
 const start = from ? steps.findIndex((step) => step.name.includes(from)) : 0;
