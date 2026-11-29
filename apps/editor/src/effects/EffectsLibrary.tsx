@@ -9,7 +9,7 @@
 //   step, nothing saved; leaving the tile puts the picture back. Click applies it to the selected
 //   clips, "+" to the clip under the playhead; a tile can be dragged onto a clip or effect track.
 // - Transitions: click puts it on the cuts after the selected clips, "+" on the cut nearest the
-//   playhead.
+//   playhead, and a tile can be dragged onto a cut in the timeline.
 // - LUTs (LutLibrary.tsx): click applies it to the selected clips, "+" to the clip under the
 //   playhead, and a tile can be dragged onto a clip.
 
@@ -130,7 +130,7 @@ export const transitionSource: LibrarySource = {
   addAction: "transitions.addAtPlayhead",
   icon: "crossfade",
   hoverPreview: false,
-  draggable: false,
+  draggable: true,
 };
 
 /** Words that differ by tab. */
