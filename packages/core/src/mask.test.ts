@@ -18,7 +18,7 @@ const CLIP = id("ca");
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 10,
+    version: 11,
     id: id("pj"),
     name: "Masks",
     revision: 0,
@@ -124,6 +124,13 @@ describe("mask and chromaKey components", () => {
       spill: 0.5,
       smoothing: 0,
     });
+  });
+
+  it("evaluate a circle (version 11) with its size as stored", () => {
+    const { ok, set, shown } = setup();
+    ok(set("mask", "shape", "circle"));
+    ok(set("mask", "size", [0.4, 0.4]));
+    expect(shown().mask).toMatchObject({ shape: "circle", width: 0.4, height: 0.4 });
   });
 
   it("refuse values outside their ranges and colours that are not #rrggbb", () => {

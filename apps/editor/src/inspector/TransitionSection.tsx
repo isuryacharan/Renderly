@@ -19,7 +19,7 @@ import {
 } from "@renderly/core";
 import { paramValue } from "@renderly/engine";
 import { parameterLabel, type Param } from "@renderly/packs";
-import { Icon, PropertyChoice, PropertyRow, PropertySection, useToast } from "@renderly/ui/react";
+import { PropertyChoice, PropertyRow, PropertySection, Select, useToast } from "@renderly/ui/react";
 import { useRef, useSyncExternalStore } from "react";
 import { ActionTextButton, useActions } from "../actions/react";
 import { transitionFields } from "../actions/transition-actions";
@@ -51,21 +51,14 @@ function Choice({
 }) {
   return (
     <PropertyChoice label={label} id={id}>
-      <div className={`r-field r-field--sm${disabled ? " r-field--disabled" : ""}`}>
-        <select
-          id={id}
-          value={value}
-          disabled={disabled}
-          onChange={(e) => onChange(e.target.value)}
-        >
-          {options.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <Icon name="chevron-down" />
-      </div>
+      <Select
+        id={id}
+        size="sm"
+        value={value}
+        disabled={disabled}
+        options={options}
+        onChange={onChange}
+      />
     </PropertyChoice>
   );
 }

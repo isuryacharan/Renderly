@@ -10,7 +10,7 @@ import {
   type Sequence,
 } from "@renderly/core";
 import {
-  Icon,
+  Select,
   NumericField,
   PropertyChoice,
   PropertyRow,
@@ -83,25 +83,18 @@ export function CanvasSection({
   return (
     <PropertySection title={t("inspector.canvas")}>
       <PropertyChoice label={t("inspector.canvas.ratio")} id="canvas-ratio">
-        <div className={`r-field r-field--sm${disabled}`}>
-          <select
-            id="canvas-ratio"
-            value={ratio}
-            disabled={readOnly}
-            onChange={(event) => {
-              const preset = RATIOS[Number(event.target.value)];
-              if (preset) set(sizeForRatio(sequence, preset.ratio));
-            }}
-          >
-            {ratio < 0 && <option value={-1}>{t("inspector.custom")}</option>}
-            {RATIOS.map(({ label }, i) => (
-              <option key={label} value={i}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <Icon name="chevron-down" />
-        </div>
+        <Select
+          id="canvas-ratio"
+          size="sm"
+          value={ratio}
+          placeholder={t("inspector.custom")}
+          disabled={readOnly}
+          options={RATIOS.map(({ label }, i) => ({ value: i, label }))}
+          onChange={(i) => {
+            const preset = RATIOS[i];
+            if (preset) set(sizeForRatio(sequence, preset.ratio));
+          }}
+        />
       </PropertyChoice>
       <PropertyChoice label={t("inspector.canvas.size")}>
         <div className="inspector__size">
@@ -131,24 +124,17 @@ export function CanvasSection({
         </div>
       </PropertyChoice>
       <PropertyChoice label={t("inspector.canvas.frameRate")} id="canvas-rate">
-        <div className={`r-field r-field--sm${disabled}`}>
-          <select
-            id="canvas-rate"
-            value={rateIndex}
-            disabled={readOnly}
-            onChange={(event) => {
-              const rate = SUPPORTED_RATES[Number(event.target.value)];
-              if (rate) set({ fps: [rate[0], rate[1]] });
-            }}
-          >
-            {SUPPORTED_RATES.map((rate, i) => (
-              <option key={rateLabel(rate)} value={i}>
-                {rateLabel(rate)}
-              </option>
-            ))}
-          </select>
-          <Icon name="chevron-down" />
-        </div>
+        <Select
+          id="canvas-rate"
+          size="sm"
+          value={rateIndex}
+          disabled={readOnly}
+          options={SUPPORTED_RATES.map((rate, i) => ({ value: i, label: rateLabel(rate) }))}
+          onChange={(i) => {
+            const rate = SUPPORTED_RATES[i];
+            if (rate) set({ fps: [rate[0], rate[1]] });
+          }}
+        />
       </PropertyChoice>
       <PropertyChoice label={t("inspector.canvas.background")}>
         <div

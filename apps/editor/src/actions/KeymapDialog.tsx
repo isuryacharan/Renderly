@@ -2,7 +2,7 @@
 // are a draft until Save; a key that runs two actions in the same place is shown on both and Save
 // stays off until one of them changes, so a clash never reaches the stored keymap.
 
-import { Button, Dialog, Icon, IconButton, useToast } from "@renderly/ui/react";
+import { Button, Dialog, Icon, IconButton, Select, useToast } from "@renderly/ui/react";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { wordsScore } from "./fuzzy";
 import {
@@ -124,18 +124,17 @@ export function KeymapDialog({
       }
     >
       <div className="keymap__top">
-        <label className="keymap__preset">
-          <span className="text-small">Keymap</span>
-          <span className="r-field">
-            <select value={preset} onChange={(event) => choosePreset(event.target.value)}>
-              {KEYMAP_PRESETS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </span>
-        </label>
+        <div className="keymap__preset">
+          <label className="text-small" htmlFor="keymap-preset">
+            Keymap
+          </label>
+          <Select
+            id="keymap-preset"
+            value={preset}
+            options={KEYMAP_PRESETS.map((p) => ({ value: p.id, label: p.name }))}
+            onChange={choosePreset}
+          />
+        </div>
         <label className="r-field keymap__filter">
           <Icon name="search" />
           <input

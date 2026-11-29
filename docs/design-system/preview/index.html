@@ -249,10 +249,7 @@
         <div class="r-field"><input id="f-name" type="text" value="Holiday edit" spellcheck="false"></div>
 
         <label for="f-res">Resolution</label>
-        <div class="r-field">
-          <select id="f-res"><option>1920 × 1080</option><option>3840 × 2160</option><option>1080 × 1920</option></select>
-          <svg class="r-icon" viewBox="0 0 16 16"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg>
-        </div>
+        <button id="f-res" type="button" class="r-field r-select" role="combobox" aria-haspopup="listbox" aria-expanded="false"><span class="r-select__value">1920 × 1080</span><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6l6 -6"/></svg></button>
 
         <label for="f-fps">Frame rate</label>
         <div class="r-field r-field--number"><input id="f-fps" type="text" inputmode="decimal" value="29.97"><span class="r-field__unit">fps</span></div>
@@ -325,8 +322,41 @@
         </div>
       </div>
       <div class="g-row">
-        <div class="r-tabs" role="tablist" style="flex:1">
-          <button role="tab" aria-selected="true">Basic</button><button role="tab" aria-selected="false">Audio</button><button role="tab" aria-selected="false">Speed</button><button role="tab" aria-selected="false">Animation</button><button role="tab" aria-selected="false">Adjust</button>
+        <div class="r-tabs" role="tablist" aria-label="Library contents" style="flex:1">
+          <button role="tab" aria-selected="true">Media</button><button role="tab" aria-selected="false" tabindex="-1">Effects</button><button role="tab" aria-selected="false" tabindex="-1">Transitions</button>
+        </div>
+      </div>
+      <div class="g-row">
+        <div style="width:320px">
+          <div class="r-tabs r-tabs--sm" role="tablist" aria-label="Inspector sections">
+            <button role="tab" aria-selected="true">Video</button><button role="tab" aria-selected="false" tabindex="-1">Colour</button><button role="tab" aria-selected="false" tabindex="-1">Effects</button><button role="tab" aria-selected="false" tabindex="-1">Transition</button><button role="tab" aria-selected="false" tabindex="-1">Audio</button><button role="tab" aria-selected="false" tabindex="-1">Speed</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="g-section">
+    <h2 class="text-heading">Select</h2>
+    <div class="g-stage">
+      <div class="g-row" style="align-items:flex-start;gap:var(--space-32)">
+        <div class="r-form" style="width:280px">
+          <label for="s-blend">Mode</label>
+          <button id="s-blend" type="button" class="r-field r-field--sm r-select" role="combobox" aria-haspopup="listbox" aria-expanded="true" aria-controls="s-blend-list"><span class="r-select__value">Overlay</span><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6l6 -6"/></svg></button>
+          <label for="s-mixed">Shape</label>
+          <button id="s-mixed" type="button" class="r-field r-field--sm r-select" role="combobox" aria-haspopup="listbox" aria-expanded="false"><span class="r-select__value r-select__value--placeholder">Mixed</span><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6l6 -6"/></svg></button>
+          <label for="s-off">Preset</label>
+          <button id="s-off" type="button" class="r-field r-field--sm r-select r-field--disabled" role="combobox" aria-haspopup="listbox" aria-expanded="false" disabled><span class="r-select__value r-select__value--placeholder">No presets saved yet</span><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6l6 -6"/></svg></button>
+        </div>
+        <div class="r-menu r-select__list" role="listbox" id="s-blend-list" aria-label="Mode" style="width:220px;max-height:220px">
+          <div class="r-menu__item" role="option" aria-selected="false">Normal</div>
+          <div class="r-menu__item" role="option" aria-selected="false">Multiply</div>
+          <div class="r-menu__item" role="option" aria-selected="false" data-highlighted>Screen</div>
+          <div class="r-menu__item" role="option" aria-selected="true">Overlay <span class="r-menu__shortcut"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5l10 -10"/></svg></span></div>
+          <div class="r-menu__item" role="option" aria-selected="false">Soft light</div>
+          <div class="r-menu__item" role="option" aria-selected="false" aria-disabled="true">Add</div>
+          <div class="r-menu__item" role="option" aria-selected="false">Darken</div>
+          <div class="r-menu__item" role="option" aria-selected="false">Lighten</div>
         </div>
       </div>
     </div>
@@ -432,7 +462,7 @@
           <div class="r-library">
             <div class="r-library__toolbar">
               <label class="r-field r-field--sm r-library__search"><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/><path d="M21 21l-6 -6"/></svg><input type="search" aria-label="Search effects" placeholder="Search"></label>
-              <label class="r-field r-field--sm r-library__show"><select aria-label="Show"><option>All</option><option>Favourites</option><option>Recently used</option></select><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6l6 -6"/></svg></label>
+              <button type="button" class="r-field r-field--sm r-select r-library__show" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Show"><span class="r-select__value">All</span><svg class="r-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6l6 -6"/></svg></button>
             </div>
             <p class="r-library__hint text-small">Point at an effect to see it on the selected clip. Click to apply it, or drag it onto a clip or an effect track.</p>
             <section class="r-library__group" aria-label="Looks">

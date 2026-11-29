@@ -281,6 +281,23 @@ const maskCases: Record<string, Case> = {
       },
     ],
   },
+  "mask: circle, moved, feathered and turned (turning changes nothing)": maskCase(
+    mask("circle", { x: 0.12, y: -0.08, width: 0.6, height: 0.2, rotation: 40, feather: 0.06 }),
+  ),
+  "mask: circle within a letterboxed picture, inverted and expanded": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      {
+        image: letterboxed(0.6),
+        box: [1, 0.6],
+        transform: toTransform({
+          scale: 0.8,
+          rotation: -10,
+          mask: mask("circle", { width: 0.8, expand: 0.04, invert: true }),
+        }),
+      },
+    ],
+  },
   "mask: keyframed position and size, 1.3 s into the clip": {
     layers: [
       { image: base, transform: toTransform({}) },

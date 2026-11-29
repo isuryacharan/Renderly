@@ -6,12 +6,11 @@
 import {
   KEY_ANIMATABLE,
   MASK_ANIMATABLE,
-  MASK_SHAPES,
   type Clip,
   type MaskShape,
   type ProjectStore,
 } from "@renderly/core";
-import { Icon, PropertyChoice, PropertyRow, PropertySection } from "@renderly/ui/react";
+import { PropertyChoice, PropertyRow, PropertySection, Select } from "@renderly/ui/react";
 import { ActionButton } from "../actions/react";
 import { t } from "../i18n";
 import { useComponentEditor, type Fields } from "./Inspector";
@@ -42,7 +41,11 @@ const SHAPE_LABELS: Record<MaskShape, string> = {
   ellipse: t("inspector.mask.ellipse"),
   linear: t("inspector.mask.linear"),
   mirror: t("inspector.mask.mirror"),
+  circle: t("inspector.mask.circle"),
 };
+
+/** The shapes in the order the menu lists them: the closed shapes first, circle by ellipse. */
+const SHAPE_ORDER: MaskShape[] = ["none", "rectangle", "ellipse", "circle", "linear", "mirror"];
 
 /** A share of something shown as a percentage. */
 const percent = { step: 0.001, display: 100, precision: 1, unit: "%" } as const;
@@ -75,22 +78,15 @@ export function MaskSection({
       onReset={reset}
     >
       <PropertyChoice label={t("inspector.mask.shape")} id="inspector-mask-shape">
-        <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
-          <select
-            id="inspector-mask-shape"
-            value={shape ?? ""}
-            disabled={readOnly}
-            onChange={(event) => setNow("shape", event.target.value)}
-          >
-            {shape === null && <option value="">{t("inspector.mixed")}</option>}
-            {MASK_SHAPES.map((s) => (
-              <option key={s} value={s}>
-                {SHAPE_LABELS[s]}
-              </option>
-            ))}
-          </select>
-          <Icon name="chevron-down" />
-        </div>
+        <Select
+          id="inspector-mask-shape"
+          size="sm"
+          value={shape}
+          placeholder={t("inspector.mixed")}
+          disabled={readOnly}
+          options={SHAPE_ORDER.map((s) => ({ value: s, label: SHAPE_LABELS[s] }))}
+          onChange={(s) => setNow("shape", s)}
+        />
       </PropertyChoice>
       {on && (
         <>
@@ -140,18 +136,34 @@ export function MaskSection({
               {...handlers("size", 1)}
             />
           )}
-          <PropertyRow
-            label={t("inspector.rotation")}
-            keyframe={keyframe(["rotation"])}
-            value={pick((m) => m.rotation)}
-            min={-360}
-            max={360}
-            step={0.1}
-            precision={1}
-            unit="°"
-            defaultValue={0}
-            {...handlers("rotation")}
-          />
+          {shape === "circle" && (
+            // Round in pixels: the diameter is a share of the picture's shorter side, and both
+            // halves of the size follow it.
+            <PropertyRow
+              label={t("inspector.mask.diameter")}
+              keyframe={keyframe(["size"])}
+              value={pick((m) => m.size[0])}
+              min={0}
+              max={2}
+              defaultValue={0.5}
+              {...percent}
+              {...handlers("size", undefined, true)}
+            />
+          )}
+          {shape !== "circle" && (
+            <PropertyRow
+              label={t("inspector.rotation")}
+              keyframe={keyframe(["rotation"])}
+              value={pick((m) => m.rotation)}
+              min={-360}
+              max={360}
+              step={0.1}
+              precision={1}
+              unit="°"
+              defaultValue={0}
+              {...handlers("rotation")}
+            />
+          )}
           <PropertyRow
             label={t("inspector.mask.feather")}
             keyframe={keyframe(["feather"])}

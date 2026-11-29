@@ -17,7 +17,8 @@
 // - The mask works in the clip's fitted picture, in its pixels, so a turned mask does not shear
 //   on a picture that is not square. Each shape is a signed distance (negative inside): a
 //   rectangle with rounded corners, an ellipse (the usual first-order distance estimate), a line
-//   (inside below it), or a band along a line. `expand` moves the edge out by a share of the
+//   (inside below it), a band along a line, or a circle (exact, its diameter a share of the
+//   shorter side, so it is round on a picture of any shape). `expand` moves the edge out by a share of the
 //   picture's shorter side; `feather` is the width of the edge in the same unit, at least one
 //   pixel (so a hard mask is still smooth across a pixel), shaped by smoothstep. `invert` keeps
 //   the outside.
@@ -26,7 +27,7 @@ import * as THREE from "three";
 import { MASK_SHAPES, type KeyValues, type MaskValues } from "@renderly/core";
 import { hexColor } from "./blend";
 
-/** The shader's number for a mask shape (1 rectangle, 2 ellipse, 3 linear, 4 mirror). */
+/** The shader's number for a mask shape (1 rectangle, 2 ellipse, 3 linear, 4 mirror, 5 circle). */
 export const maskShapeIndex = (shape: MaskValues["shape"]) => MASK_SHAPES.indexOf(shape);
 
 export const MATTE_GLSL = /* glsl */ `
@@ -112,6 +113,8 @@ float maskAt(vec2 pos, vec2 px) {
     d = k1 > 0.0 ? k0 * (k0 - 1.0) / k1 : -min(half_.x, half_.y);
   } else if (uMaskShape == 3) {
     d = -q.y;
+  } else if (uMaskShape == 5) {
+    d = length(q) - max(uMaskSize.x * shorter * 0.5, 0.001);
   } else {
     d = abs(q.y) - half_.y;
   }

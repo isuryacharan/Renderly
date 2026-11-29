@@ -23,7 +23,7 @@ import {
   type Gesture,
   type ProjectStore,
 } from "@renderly/core";
-import { Icon, PropertyChoice, PropertyRow, PropertySection, useToast } from "@renderly/ui/react";
+import { PropertyChoice, PropertyRow, PropertySection, Select, useToast } from "@renderly/ui/react";
 import { colors, fonts, size } from "@renderly/ui/tokens";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useActions } from "../actions/react";
@@ -227,30 +227,21 @@ export function SpeedSection({
       {curved && (
         <>
           <PropertyChoice label={t("inspector.preset")} id="inspector-speed-preset">
-            <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
-              <select
-                id="inspector-speed-preset"
-                value={preset ?? ""}
-                disabled={readOnly}
-                onChange={(event) => {
-                  const chosen = SPEED_PRESETS.find((p) => p.id === event.target.value);
-                  if (chosen) {
-                    setSelected(0);
-                    command.commit({ curve: chosen.points.map((p) => ({ ...p })) });
-                  }
-                }}
-              >
-                {!preset && (
-                  <option value="">{curve ? t("inspector.custom") : t("inspector.mixed")}</option>
-                )}
-                {SPEED_PRESETS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-              <Icon name="chevron-down" />
-            </div>
+            <Select
+              id="inspector-speed-preset"
+              size="sm"
+              value={preset ?? null}
+              placeholder={curve ? t("inspector.custom") : t("inspector.mixed")}
+              disabled={readOnly}
+              options={SPEED_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+              onChange={(id) => {
+                const chosen = SPEED_PRESETS.find((p) => p.id === id);
+                if (chosen) {
+                  setSelected(0);
+                  command.commit({ curve: chosen.points.map((p) => ({ ...p })) });
+                }
+              }}
+            />
           </PropertyChoice>
           {curve ? (
             <>

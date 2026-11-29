@@ -238,6 +238,10 @@ export function ignoredTarget(event: KeyboardEvent): boolean {
   if (!target) return false;
   if (target.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']"))
     return true;
+  // A design-system select keeps its keys (letters, Delete) as a native one does; shortcuts
+  // with Ctrl, Cmd or Alt still work from it.
+  if (target.closest("[role='combobox']") && !event.ctrlKey && !event.metaKey && !event.altKey)
+    return true;
   if (target.closest("dialog[open], [role='menu']")) return true;
   if (
     (event.key === " " || event.key === "Enter") &&

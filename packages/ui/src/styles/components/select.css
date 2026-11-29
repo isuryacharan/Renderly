@@ -1,0 +1,50 @@
+/* Select. Guidelines: docs/design-system/components/select.md
+   The closed select is a field (field.css) drawn as a button; its list is a menu (menu.css) of
+   options in a popover. */
+
+.r-select {
+  min-width: 0;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+/* The field's edge is its focus ring (field.css, :focus-within), and stays on while the list is
+   open. */
+.r-select:focus-visible {
+  outline: 0;
+}
+.r-select[aria-expanded="true"] {
+  box-shadow:
+    inset 0 0 0 1px var(--focus),
+    0 0 0 2px var(--accent-subtle);
+}
+.r-select__value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* No option chosen: mixed values in a multi-selection, or "Choose…". */
+.r-select__value--placeholder {
+  color: var(--text-secondary);
+}
+.r-select.r-field--sm {
+  font-size: 12px;
+}
+.r-select:disabled > .r-icon {
+  color: var(--text-disabled);
+}
+
+/* The list: a menu at least as wide as its field, scrolling when it is long. */
+.r-select__list {
+  min-width: 0;
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+}
+/* Options are menu items: the highlighted one fills with the accent, the chosen one has a
+   check (menu.css). */
+.r-select__list > [role="option"] {
+  user-select: none;
+}

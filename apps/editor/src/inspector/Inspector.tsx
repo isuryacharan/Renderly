@@ -20,7 +20,8 @@ import {
   type ViewStore,
 } from "@renderly/core";
 import {
-  Icon,
+  Select,
+  Tabs,
   IconButton,
   PropertyChoice,
   PropertyRow,
@@ -40,6 +41,7 @@ import { EffectsSection } from "./EffectsSection";
 import { ChromaKeySection, MaskSection } from "./MaskSection";
 import { TransitionSection } from "./TransitionSection";
 import type { ProjectLuts } from "../colour/luts";
+import { inspectorTabs, rememberTab, shownTab, storedTab, type InspectorTab } from "./tabs";
 
 export type Fields = Record<string, unknown> & { keys?: Record<string, Key[]> };
 
@@ -111,6 +113,7 @@ export function Inspector({
     (listener) => view.select((s) => s.selection, listener),
     () => view.get().selection,
   );
+  const [wanted, setWanted] = useState<InspectorTab>(() => storedTab());
   const sequence =
     project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
   const clips = pictureClips(sequence, selection);
@@ -126,6 +129,19 @@ export function Inspector({
   // Adjustment layers have no picture of their own: only their opacity and colour apply.
   const pictures = clips.filter((clip) => !isAdjustment(clip));
   const adjustments = clips.filter(isAdjustment);
+  const tabs = inspectorTabs({
+    pictures: pictures.length,
+    adjustments: adjustments.length,
+    clips: clips.length,
+    timed: timed.length,
+    sounding: sounding.length,
+  });
+  // The last tab chosen stays chosen while the selection has it; otherwise the first one shows.
+  const tab = shownTab(tabs, wanted);
+  const choose = (next: string) => {
+    setWanted(next as InspectorTab);
+    rememberTab(next as InspectorTab);
+  };
   return (
     <div className="inspector">
       <p className="inspector__subject text-small">
@@ -133,47 +149,83 @@ export function Inspector({
           ? clipName(project, first)
           : t("inspector.subject.count", { count: all.size })}
       </p>
-      {pictures.length > 0 && (
-        <>
-          <TransformSection
+      <Tabs
+        id={TABS_ID}
+        size="sm"
+        label={t("inspector.tabs")}
+        tabs={tabs.map((id) => ({ id, label: TAB_LABELS[id] }))}
+        value={tab}
+        controls={`${TABS_ID}-panel`}
+        onChange={choose}
+      />
+      {/* Only the chosen tab is mounted, so nothing hidden can take focus. */}
+      <div
+        className="inspector__panel"
+        id={`${TABS_ID}-panel`}
+        role="tabpanel"
+        aria-labelledby={`${TABS_ID}-${tab}`}
+      >
+        {tab === "video" && (
+          <>
+            {pictures.length > 0 && (
+              <>
+                <TransformSection
+                  store={store}
+                  sequence={sequence}
+                  clips={pictures}
+                  readOnly={readOnly}
+                />
+                <BlendSection store={store} clips={pictures} readOnly={readOnly} />
+                <CropSection store={store} clips={pictures} readOnly={readOnly} />
+                {/* In the order the picture goes through them: key, then (after its colour and
+                    effects) the mask. */}
+                <ChromaKeySection store={store} clips={pictures} readOnly={readOnly} />
+                <MaskSection store={store} clips={pictures} readOnly={readOnly} />
+              </>
+            )}
+            {adjustments.length > 0 && pictures.length === 0 && (
+              <AdjustmentLayerSection store={store} clips={adjustments} readOnly={readOnly} />
+            )}
+          </>
+        )}
+        {tab === "colour" && (
+          <ColourSection
+            store={store}
+            project={project}
+            sequence={sequence}
+            clips={clips}
+            readOnly={readOnly}
+            luts={luts}
+          />
+        )}
+        {tab === "effects" && <EffectsSection store={store} clips={clips} readOnly={readOnly} />}
+        {tab === "transition" && (
+          <TransitionSection
             store={store}
             sequence={sequence}
             clips={pictures}
             readOnly={readOnly}
           />
-          <BlendSection store={store} clips={pictures} readOnly={readOnly} />
-          <CropSection store={store} clips={pictures} readOnly={readOnly} />
-        </>
-      )}
-      {adjustments.length > 0 && pictures.length === 0 && (
-        <AdjustmentLayerSection store={store} clips={adjustments} readOnly={readOnly} />
-      )}
-      {/* In the order the picture goes through them: key, colour, effects, mask. */}
-      {pictures.length > 0 && (
-        <ChromaKeySection store={store} clips={pictures} readOnly={readOnly} />
-      )}
-      {clips.length > 0 && (
-        <ColourSection
-          store={store}
-          project={project}
-          sequence={sequence}
-          clips={clips}
-          readOnly={readOnly}
-          luts={luts}
-        />
-      )}
-      {clips.length > 0 && <EffectsSection store={store} clips={clips} readOnly={readOnly} />}
-      {pictures.length > 0 && <MaskSection store={store} clips={pictures} readOnly={readOnly} />}
-      {pictures.length > 0 && (
-        <TransitionSection store={store} sequence={sequence} clips={pictures} readOnly={readOnly} />
-      )}
-      {timed.length > 0 && <SpeedSection store={store} clips={timed} readOnly={readOnly} />}
-      {sounding.length > 0 && (
-        <AudioSection store={store} project={project} clips={sounding} readOnly={readOnly} />
-      )}
+        )}
+        {tab === "audio" && (
+          <AudioSection store={store} project={project} clips={sounding} readOnly={readOnly} />
+        )}
+        {tab === "speed" && <SpeedSection store={store} clips={timed} readOnly={readOnly} />}
+      </div>
     </div>
   );
 }
+
+const TABS_ID = "inspector-tab";
+
+const TAB_LABELS: Record<InspectorTab, string> = {
+  video: t("inspector.tab.video"),
+  colour: t("inspector.tab.colour"),
+  effects: t("inspector.tab.effects"),
+  transition: t("inspector.tab.transition"),
+  audio: t("inspector.tab.audio"),
+  speed: t("inspector.tab.speed"),
+};
 
 /** Selected clips with sound: audio clips, and video clips over media with audio. */
 function soundClips(
@@ -647,22 +699,15 @@ function BlendSection({
       onReset={reset}
     >
       <PropertyChoice label={t("inspector.blend.mode")} id="inspector-blend">
-        <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
-          <select
-            id="inspector-blend"
-            value={mode ?? ""}
-            disabled={readOnly}
-            onChange={(event) => setNow("mode", event.target.value)}
-          >
-            {mode === null && <option value="">{t("inspector.mixed")}</option>}
-            {BLEND_MODES.map((m) => (
-              <option key={m} value={m}>
-                {BLEND_LABELS[m]}
-              </option>
-            ))}
-          </select>
-          <Icon name="chevron-down" />
-        </div>
+        <Select
+          id="inspector-blend"
+          size="sm"
+          value={mode}
+          placeholder={t("inspector.mixed")}
+          disabled={readOnly}
+          options={BLEND_MODES.map((m) => ({ value: m, label: BLEND_LABELS[m] }))}
+          onChange={(m) => setNow("mode", m)}
+        />
       </PropertyChoice>
     </PropertySection>
   );

@@ -16,7 +16,7 @@
 //   playhead, and a tile can be dragged onto a clip.
 
 import type { ProjectStore, ViewStore } from "@renderly/core";
-import { Icon, IconButton, type IconName } from "@renderly/ui/react";
+import { Icon, IconButton, Select, type IconName } from "@renderly/ui/react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useActions } from "../actions/react";
 import { englishKeys, t, type MessageKey } from "../i18n";
@@ -244,23 +244,19 @@ export function EffectsLibrary({
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
-        <label className="r-field r-field--sm r-library__show">
-          <select
-            aria-label={t("library.show")}
-            value={show}
-            onChange={(event) => setShow(event.target.value)}
-          >
-            <option value="all">{t("library.show.all")}</option>
-            <option value="favourites">{t("library.show.favourites")}</option>
-            <option value="recent">{t("library.show.recent")}</option>
-            {categories.map((c) => (
-              <option key={c} value={`category:${c}`}>
-                {categoryLabel(c)}
-              </option>
-            ))}
-          </select>
-          <Icon name="chevron-down" />
-        </label>
+        <Select
+          className="r-library__show"
+          size="sm"
+          aria-label={t("library.show")}
+          value={show}
+          options={[
+            { value: "all", label: t("library.show.all") },
+            { value: "favourites", label: t("library.show.favourites") },
+            { value: "recent", label: t("library.show.recent") },
+            ...categories.map((c) => ({ value: `category:${c}`, label: categoryLabel(c) })),
+          ]}
+          onChange={setShow}
+        />
       </div>
       {toolbar && <div className="r-library__toolbar">{toolbar}</div>}
       <p className="r-library__hint text-small">{text.hint}</p>

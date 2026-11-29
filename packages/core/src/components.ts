@@ -234,16 +234,18 @@ registerComponent("speed", {
     .optional(),
 });
 
-/** Shapes of a mask (version 7); "none" is no mask. */
-export const MASK_SHAPES = ["none", "rectangle", "ellipse", "linear", "mirror"] as const;
+/** Shapes of a mask (version 7; `circle` version 11); "none" is no mask. */
+export const MASK_SHAPES = ["none", "rectangle", "ellipse", "linear", "mirror", "circle"] as const;
 export type MaskShape = (typeof MASK_SHAPES)[number];
 
 /**
  * A mask on a picture clip (version 7): cuts a shape out of the clip after its colour and before
  * it is blended (it multiplies the clip's alpha). Defined in the clip's fitted picture, like the
  * crop, so it moves, scales and turns with the clip. Every number is keyframable.
- * - `shape`: `rectangle` and `ellipse` keep what is inside; `linear` keeps the side of a line
- *   below it (turned by `rotation`); `mirror` keeps a band along a line, `size[1]` tall.
+ * - `shape`: `rectangle`, `ellipse` and `circle` keep what is inside; `linear` keeps the side of
+ *   a line below it (turned by `rotation`); `mirror` keeps a band along a line, `size[1]` tall.
+ *   A `circle` is round in pixels on a picture of any shape: its diameter is `size[0]` of the
+ *   picture's shorter side (`size[1]` and `rotation` do not change it).
  * - `position`: the shape's centre (the line's point), as a fraction of the picture from its
  *   centre (x right, y down).
  * - `size`: width and height as a fraction of the picture.

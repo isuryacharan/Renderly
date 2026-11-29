@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import { inspectorTabs, rememberTab, shownTab, storedTab, TAB_KEY } from "./tabs";
+
+const none = { pictures: 0, adjustments: 0, clips: 0, timed: 0, sounding: 0 };
+
+describe("inspector tabs", () => {
+  it("show only the groups the selection has", () => {
+    // A video clip with sound.
+    expect(inspectorTabs({ ...none, pictures: 1, clips: 1, timed: 1, sounding: 1 })).toEqual([
+      "video",
+      "colour",
+      "effects",
+      "transition",
+      "audio",
+      "speed",
+    ]);
+    // An audio clip.
+    expect(inspectorTabs({ ...none, timed: 1, sounding: 1 })).toEqual(["audio", "speed"]);
+    // An adjustment layer: its amount, its grade and effects; no transition, sound or speed.
+    expect(inspectorTabs({ ...none, adjustments: 1, clips: 1 })).toEqual([
+      "video",
+      "colour",
+      "effects",
+    ]);
+    expect(inspectorTabs(none)).toEqual([]);
+  });
+
+  it("keep the tab chosen last while the selection has it, else show the first", () => {
+    expect(shownTab(["video", "colour", "audio"], "audio")).toBe("audio");
+    expect(shownTab(["audio", "speed"], "colour")).toBe("audio");
+    expect(shownTab([], "colour")).toBe("video");
+  });
+
+  it("remember the tab in storage, ignoring what it does not know", () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+    };
+    expect(storedTab(storage)).toBe("video");
+    rememberTab("speed", storage);
+    expect(values.get(TAB_KEY)).toBe("speed");
+    expect(storedTab(storage)).toBe("speed");
+    values.set(TAB_KEY, "toString");
+    expect(storedTab(storage)).toBe("video");
+    const broken = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+    };
+    expect(storedTab(broken)).toBe("video");
+    expect(() => rememberTab("audio", broken)).not.toThrow();
+  });
+});
