@@ -378,6 +378,9 @@ export function serveRenderer(scope: RendererScope): void {
   }
 
   /** Redraws the pictures after the targets were lost or rebuilt. */
+  /** A hover preview changed while paused: the next refresh composites it (newest wins). */
+  let previewDue = false;
+
   function repaint(): void {
     if (!playing) void showExact(playhead);
   }
@@ -899,6 +902,11 @@ export function serveRenderer(scope: RendererScope): void {
 
   function tick(now: number): void {
     const start = performance.now();
+    // Hover previews changed while paused: one composite for the newest (see "preview-effect").
+    if (previewDue) {
+      previewDue = false;
+      if (!playing) composite();
+    }
     const refresh = lastTick === null ? 0 : now - lastTick;
     lastTick = now;
     refreshMax = Math.max(refreshMax, refresh);
@@ -1358,7 +1366,10 @@ export function serveRenderer(scope: RendererScope): void {
         override = message.override;
         // Composites cached for scrubbing do not have it (or still have it).
         gpu?.cache.clear();
-        if (!playing) composite();
+        // Drawn on the next refresh, not now: moving across the library (or Tab through it)
+        // sends a burst, and only the newest is worth a frame. Composited at once, each queued a
+        // full render on the GPU; on a software GPU the page then waited seconds behind them.
+        if (!playing) previewDue = true;
         return;
       case "matte":
         matte = message.layer;

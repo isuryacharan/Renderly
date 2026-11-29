@@ -936,7 +936,22 @@ async function runAll(browser, list) {
 async function main() {
   mkdirSync(OUT, { recursive: true });
   const wanted = (list) => Object.keys(list).some((name) => !only || name.includes(only));
-  const browser = await chromium.launch({ channel, headless: true });
+  // --software: as CI's runner has it: SwiftShader for the GPU, no hardware video.
+  const software = process.argv.includes("--software");
+  const browser = await chromium.launch({
+    channel,
+    headless: true,
+    ...(software
+      ? {
+          args: [
+            "--use-angle=swiftshader",
+            "--enable-unsafe-swiftshader",
+            "--disable-accelerated-video-encode",
+            "--disable-accelerated-video-decode",
+          ],
+        }
+      : {}),
+  });
   let failed = 0;
   try {
     if (wanted(scenarios)) {
