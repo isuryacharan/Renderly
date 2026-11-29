@@ -16,6 +16,8 @@ import {
   sourceOffset,
   speedCurveOf,
   trackTransitions,
+  transitionOf,
+  transitionRoom,
   type Clip,
   type Command,
   type LabelColor,
@@ -32,10 +34,13 @@ import { colors, fonts, radius, spacing, textStyles, type ThemeId } from "@rende
 import type { MediaStatus } from "../editor/media-status";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { draggedEffect, draggedMedia } from "./drag";
+import { clipEffects, clipKeyTimes, moveKeysPayload, type EffectState } from "./marks";
 import {
   CLIP_INSET,
   clampTrackHeight,
   clipsInBox,
+  cutAt,
+  type Cut,
   edgeScroll,
   firstVisible,
   hitClip,
@@ -82,6 +87,9 @@ const MARKER_GRAB = 6;
 const BADGE_HEIGHT = 14;
 const BADGE_MIN = 12;
 const BADGE_GRAB = 4;
+/** The effect mark on clips: its size, and the least visible clip width that shows it. */
+const FX_SIZE = 14;
+const FX_MIN_PX = 36;
 
 type Drag =
   | { kind: "scrub" }
@@ -96,9 +104,8 @@ type Drag =
     }
   | {
       kind: "key";
+      /** The clip as it was when grabbed: every key at `from` on it moves. */
       clip: Clip;
-      /** Fields keyed at the grabbed time. */
-      fields: string[];
       /** Timeline time of the key when grabbed. */
       from: number;
       gesture: Gesture;
@@ -177,10 +184,22 @@ export interface TimelineOptions {
    * stretch. Returns false when it cannot go there (the drag then shows no drop).
    */
   onEffectDrop?: (key: string, target: EffectDropTarget) => void;
+  /**
+   * A dragged library item's default length (flicks) and placement when it is a transition, else
+   * null: transitions go on cuts, everything else as `onEffectDrop` says.
+   */
+  transitionDefaults?: (key: string) => { duration: number; overlap: boolean } | null;
+  /** A library transition was dropped on the cut at the end of clip `clip`. */
+  onTransitionDrop?: (key: string, clip: string) => void;
 }
 
 /** Where a dragged library effect lands: a clip, or a time on an effect track. */
 export type EffectDropTarget = { clip: string } | { track: string; time: number };
+
+/** Where a dragged transition lands: a cut and the stretch it takes, or a refusal at the pointer. */
+type TransitionGhost =
+  | { kind: "cut"; cut: Cut; replace: boolean; x0: number; x1: number }
+  | { kind: "refused"; message: string; x: number; y: number };
 
 export class TimelineView {
   readonly canvas = document.createElement("canvas");
@@ -214,6 +233,8 @@ export class TimelineView {
   private ghost: Ghost | null = null;
   /** A library effect dragged over the timeline: what it would land on (S3.4). */
   private effectGhost: { target: EffectDropTarget; row: Row; x0: number; x1: number } | null = null;
+  /** A library transition dragged over the timeline: the cut it would go on, or why not. */
+  private transitionGhost: TransitionGhost | null = null;
   /**
    * Clips being dragged onto a magnetic track: drawn where the pointer has them, over an outline
    * of the place they will land (a magnetic track packs them into a slot while dragging).
@@ -229,6 +250,8 @@ export class TimelineView {
   private readonly textWidths = new Map<string, number>();
   /** The project's media by id, rebuilt each draw. */
   private mediaById = new Map<string, MediaItem>();
+  /** Where each clip's effect mark was drawn in the last draw (canvas pixels), for the checks. */
+  private readonly effectMarks = new Map<string, { x: number; y: number; size: number }>();
   private readonly cleanup: (() => void)[] = [];
 
   constructor(
@@ -312,6 +335,7 @@ export class TimelineView {
     on("dragleave", () => {
       this.ghost = null;
       this.effectGhost = null;
+      this.transitionGhost = null;
       this.snapLine = null;
       this.invalidate();
     });
@@ -666,7 +690,6 @@ export class TimelineView {
       this.drag = {
         kind: "key",
         clip: hit.clip,
-        fields: key.fields,
         from: key.t,
         gesture,
         payload: null,
@@ -787,14 +810,8 @@ export class TimelineView {
           clipEnd(drag.clip),
           Math.max(drag.clip.start, this.snapFrame(snapped.t)),
         );
-        const payload = {
-          clip: drag.clip.id,
-          component: "transform",
-          fields: drag.fields,
-          from: drag.from,
-          to,
-        };
-        if (drag.gesture.preview(payload).ok) drag.payload = payload;
+        const payload = moveKeysPayload(drag.clip, drag.from, to);
+        if (payload && drag.gesture.preview(payload).ok) drag.payload = payload;
         this.invalidate();
         return;
       }
@@ -1342,7 +1359,48 @@ export class TimelineView {
     };
   }
 
+  /**
+   * Where a dragged library transition would land: the cut nearest the pointer, with the stretch
+   * it would take there, or why it cannot go where the pointer is. Null when the drag is not a
+   * transition (or transitions cannot be dropped here at all).
+   */
+  private transitionTarget(e: DragEvent): TransitionGhost | null {
+    const key = draggedEffect(e);
+    const item = key ? this.options.transitionDefaults?.(key) : null;
+    const sequence = this.sequence;
+    if (!item || !sequence || this.options.readOnly() || !this.options.onTransitionDrop)
+      return null;
+    const { x, y } = this.local(e);
+    const view = this.viewport;
+    const cut = cutAt(this.rows, view, x, this.contentY(y));
+    const refuse = (message: string): TransitionGhost => ({ kind: "refused", message, x, y });
+    if (!cut) return refuse("Drop on a cut between two clips");
+    if (cut.row.track.locked) return refuse("The track is locked");
+    const room = transitionRoom(sequence, cut.row.track, cut.from.id, item.overlap);
+    const frame = this.frame();
+    if (room < frame) return refuse("No room for a transition at this cut");
+    const length = Math.min(room, Math.max(frame, Math.round(item.duration / frame) * frame));
+    const start = item.overlap ? cut.at - length : cut.at - length / 2;
+    return {
+      kind: "cut",
+      cut,
+      replace: transitionOf(cut.from) !== undefined,
+      x0: timeToX(view, start),
+      x1: timeToX(view, start + length),
+    };
+  }
+
   private onDragOver(e: DragEvent): void {
+    const transition = this.transitionTarget(e);
+    if (transition) {
+      // Always taken (a "none" drop effect would swallow the drop), so a drop off a cut can say
+      // why it was refused; the badge at the pointer says it before the drop.
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      this.transitionGhost = transition;
+      this.invalidate();
+      return;
+    }
     if (draggedEffect(e)) {
       const target = this.effectTarget(e);
       this.effectGhost = target;
@@ -1363,6 +1421,15 @@ export class TimelineView {
 
   private onDrop(e: DragEvent): void {
     const key = draggedEffect(e);
+    const transition = this.transitionTarget(e);
+    if (key && transition) {
+      e.preventDefault();
+      this.transitionGhost = null;
+      this.invalidate();
+      if (transition.kind === "cut") this.options.onTransitionDrop?.(key, transition.cut.from.id);
+      else this.options.onError(`${transition.message}.`);
+      return;
+    }
     if (key) {
       const target = this.effectTarget(e);
       this.effectGhost = null;
@@ -1434,6 +1501,7 @@ export class TimelineView {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = c.viewer;
     ctx.fillRect(0, 0, width, height);
+    this.effectMarks.clear();
     const sequence = this.sequence;
     if (!sequence) return;
 
@@ -1507,6 +1575,7 @@ export class TimelineView {
     }
     if (this.ghost) this.drawGhost(this.ghost, rows, view);
     if (this.effectGhost) this.drawEffectGhost(this.effectGhost);
+    if (this.transitionGhost) this.drawTransitionGhost(this.transitionGhost);
     if (this.drag?.kind === "move" && !this.floating) {
       const insert = this.dropMode(this.pointer.ctrl) === "insert";
       this.drawBadge(insert ? "Insert" : "Overwrite", this.pointer.x + 12, this.pointer.y + 14);
@@ -1817,6 +1886,61 @@ export class TimelineView {
     );
   }
 
+  /**
+   * Where a dragged transition lands: the cut marked across its row, the stretch the transition
+   * would take as a see-through badge, and what the drop does; or, off a cut, why it cannot go.
+   */
+  private drawTransitionGhost(ghost: TransitionGhost): void {
+    if (ghost.kind === "refused") {
+      this.drawBadge(ghost.message, ghost.x + 12, ghost.y + 14);
+      return;
+    }
+    const { ctx } = this;
+    const c = colors[this.theme];
+    const row = ghost.cut.row;
+    const rowY = RULER_HEIGHT + row.y - this.scrollY;
+    const cut = Math.round(timeToX(this.viewport, ghost.cut.at));
+    ctx.fillStyle = c.selectionEdge;
+    ctx.fillRect(cut - 2, rowY + 1, 4, row.height - 2);
+    ctx.fillStyle = c.selection;
+    ctx.fillRect(cut - 1, rowY + 1, 2, row.height - 2);
+    const grow = Math.max(0, BADGE_MIN - (ghost.x1 - ghost.x0)) / 2;
+    const x0 = ghost.x0 - grow;
+    const w = ghost.x1 - ghost.x0 + 2 * grow;
+    const y = rowY + Math.round((row.height - BADGE_HEIGHT) / 2);
+    ctx.beginPath();
+    ctx.roundRect(x0, y, w, BADGE_HEIGHT, radius.radiusSm);
+    ctx.globalAlpha = 0.6;
+    ctx.fillStyle = c.selection;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = c.selectionEdge;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    this.drawBadge(
+      ghost.replace ? "Replace transition" : "Add transition",
+      cut + 6,
+      rowY + CLIP_INSET + 2,
+    );
+  }
+
+  /** What a library drag over the timeline would do, for the checks. */
+  get dropPreview():
+    | { kind: "cut"; clip: string; replace: boolean }
+    | {
+        kind: "refused";
+        message: string;
+      }
+    | null {
+    const g = this.transitionGhost;
+    if (!g) return null;
+    return g.kind === "cut"
+      ? { kind: "cut", clip: g.cut.from.id, replace: g.replace }
+      : { kind: "refused", message: g.message };
+  }
+
   /** A small amber label (the drop mode) at (x, y), kept inside the canvas. */
   private drawBadge(text: string, x: number, y: number): void {
     const { ctx } = this;
@@ -1991,6 +2115,9 @@ export class TimelineView {
     const state = media ? this.options.status.get(media.id) : undefined;
     const offline = state?.status === "offline";
     const dim = !clip.enabled || row.track.hidden;
+    // The effect mark sits at the right end of the name row, where the clip is wide enough.
+    const visible = Math.min(x1, width) - Math.max(x0, 0);
+    const effects = visible >= FX_MIN_PX && h >= NAME_ROW ? clipEffects(clip) : null;
 
     ctx.save();
     if (dim) ctx.globalAlpha = 0.5;
@@ -2051,7 +2178,7 @@ export class TimelineView {
               ? `${Number(clip.speed.toFixed(2))}×`
               : "";
       const name = pace ? `${base} · ${pace}` : base;
-      const left = Math.min(x1, width) - textX - spacing.space6;
+      const left = Math.min(x1, width) - textX - spacing.space6 - (effects ? FX_SIZE + 4 : 0);
       if (left > 8) {
         ctx.font = this.font("small");
         ctx.fillStyle = c.onClip;
@@ -2075,16 +2202,35 @@ export class TimelineView {
       ctx.restore();
     }
 
-    // Keyframes: diamonds over the filmstrip, one per keyed time.
+    // Effects: a mark in the selection colour, faint when every effect is off.
+    if (effects) {
+      const fx = Math.round(Math.min(x1, width) - FX_SIZE - 4) + 0.5;
+      const fy = y + 2.5;
+      ctx.save();
+      ctx.globalAlpha = (dim ? 0.5 : 1) * (effects === "on" ? 1 : 0.45);
+      ctx.beginPath();
+      ctx.roundRect(fx, fy, FX_SIZE, FX_SIZE, radius.radiusSm);
+      ctx.fillStyle = c.selection;
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = c.selectionEdge;
+      ctx.stroke();
+      drawIcon(ctx, "effect", fx + 2, fy + 2, FX_SIZE - 4, c.selectionEdge);
+      ctx.restore();
+      this.effectMarks.set(clip.id, { x: fx, y: fy, size: FX_SIZE });
+    }
+
+    // Keyframes: diamonds over the filmstrip, one per keyed time (every keyed property).
     if (w > KEY_SIZE * 2) {
       const mid = Math.round(y + NAME_ROW + (h - NAME_ROW) / 2) + 0.5;
       ctx.save();
       ctx.beginPath();
       ctx.rect(x0, y, w, h);
       ctx.clip();
-      for (const t of this.keyTimes(clip).keys()) {
+      for (const t of clipKeyTimes(clip).keys()) {
         const kx = Math.round(timeToX(view, clip.start + t)) + 0.5;
-        if (kx < -KEY_SIZE || kx > width + KEY_SIZE) continue;
+        if (kx > width + KEY_SIZE) break; // times are in order
+        if (kx < -KEY_SIZE) continue;
         ctx.beginPath();
         ctx.moveTo(kx, mid - KEY_SIZE / 2);
         ctx.lineTo(kx + KEY_SIZE / 2, mid);
@@ -2101,30 +2247,38 @@ export class TimelineView {
     }
   }
 
-  /** Clip times of the transform's keyframes, each with the fields keyed there. */
-  private keyTimes(clip: Clip): Map<number, string[]> {
-    const transform = clip.components.find((c) => (c as { type: string }).type === "transform") as
-      { keys?: Record<string, { t: number }[]> } | undefined;
-    const times = new Map<number, string[]>();
-    for (const [field, keys] of Object.entries(transform?.keys ?? {}))
-      for (const key of keys) times.set(key.t, [...(times.get(key.t) ?? []), field]);
-    return times;
-  }
-
-  /** The keyframe diamond under (x, content y) on a clip, if any. */
-  private keyAt(
-    row: Row,
-    clip: Clip,
-    x: number,
-    cy: number,
-  ): { t: number; fields: string[] } | null {
+  /** The keyframe diamond under (x, content y) on a clip, if any: its timeline time. */
+  private keyAt(row: Row, clip: Clip, x: number, cy: number): { t: number } | null {
     const mid = row.y + CLIP_INSET + NAME_ROW + (row.height - CLIP_INSET * 2 - NAME_ROW) / 2;
     if (Math.abs(cy - mid) > KEY_SIZE) return null;
-    for (const [t, fields] of this.keyTimes(clip)) {
+    for (const t of clipKeyTimes(clip).keys()) {
       if (Math.abs(timeToX(this.viewport, clip.start + t) - x) <= KEY_SIZE / 2 + 2)
-        return { t: clip.start + t, fields };
+        return { t: clip.start + t };
     }
     return null;
+  }
+
+  /**
+   * What the timeline marks on a clip (for the checks): its keyframe times on the timeline,
+   * whether it has effects, and where the effect mark was last drawn, in page pixels (null when
+   * the clip was too narrow for it or off screen).
+   */
+  clipMarks(id: string): {
+    keys: number[];
+    effects: EffectState;
+    effectMark: { x: number; y: number; width: number; height: number } | null;
+  } | null {
+    const clip = this.rows.flatMap((r) => r.track.clips).find((c) => c.id === id);
+    if (!clip) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    const mark = this.effectMarks.get(id);
+    return {
+      keys: [...clipKeyTimes(clip).keys()].map((t) => clip.start + t),
+      effects: clipEffects(clip),
+      effectMark: mark
+        ? { x: rect.left + mark.x, y: rect.top + mark.y, width: mark.size, height: mark.size }
+        : null,
+    };
   }
 
   private sequenceName(clip: Clip): string | undefined {

@@ -165,6 +165,52 @@ export function clipsInBox(
   return ids;
 }
 
+/** Pointer distance within which a dragged transition goes to a cut. */
+export const CUT_SNAP_PX = 24;
+
+/** A cut between two picture clips on a video track: where a transition goes. */
+export interface Cut {
+  row: Row;
+  /** The outgoing clip (the transition is stored on it) and the incoming one. */
+  from: Clip;
+  to: Clip;
+  /** Timeline time of the cut. */
+  at: number;
+}
+
+/**
+ * The cut nearest content point (x, y) within `reach` pixels: on the row under the point, between
+ * two picture clips that touch, on a video track. Undefined when there is none.
+ */
+export function cutAt(
+  rows: readonly Row[],
+  view: View,
+  x: number,
+  y: number,
+  reach = CUT_SNAP_PX,
+): Cut | undefined {
+  const row = rowAt(rows, y);
+  if (!row || row.track.kind !== "video") return undefined;
+  const clips = row.track.clips;
+  const t = xToTime(view, x);
+  let best: Cut | undefined;
+  let distance = reach;
+  for (let k = Math.max(0, firstVisible(clips, t - reach * view.zoom) - 1); k < clips.length; k++) {
+    const from = clips[k];
+    const to = clips[k + 1];
+    if (!from || !to) break;
+    const at = clipEnd(from);
+    if (at - t > reach * view.zoom) break;
+    if (to.start !== at || from.media === undefined || to.media === undefined) continue;
+    const d = Math.abs(timeToX(view, at) - x);
+    if (d <= distance) {
+      best = { row, from, to, at };
+      distance = d;
+    }
+  }
+  return best;
+}
+
 /** Snaps `t` to the nearest target within `tolerance`. `hit` is the target, or null. */
 export function snapNearest(
   targets: readonly number[],
