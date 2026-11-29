@@ -12,7 +12,14 @@ import {
 } from "@renderly/core";
 import { Button, Dialog, Icon, NumericField, Tabs } from "@renderly/ui/react";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { encoderRecord, lastChoice, probeEncoders, rememberChoice, type Encoders } from "./memory";
+import {
+  encoderRecord,
+  lastChoice,
+  probeEncoders,
+  rememberChoice,
+  usableKbps,
+  type Encoders,
+} from "./memory";
 import {
   applyPreset,
   aspectMismatch,
@@ -143,11 +150,15 @@ export function ExportDialog({
             now);
       const videoCodec = prefer(video, "video", c.videoCodec);
       const audioCodec = prefer(audio, "audio", c.audioCodec);
-      return videoCodec === c.videoCodec && audioCodec === c.audioCodec
+      // The bitrate the sound's codec takes: the platform AAC encoder takes only a few.
+      const soundCodec =
+        c.kind === "audio" ? (AUDIO_FORMATS[c.audioFormat].codec ?? audioCodec) : audioCodec;
+      const audioKbps = usableKbps(c.audioKbps, encoders.audioKbps[soundCodec]);
+      return videoCodec === c.videoCodec && audioCodec === c.audioCodec && audioKbps === c.audioKbps
         ? c
-        : { ...c, videoCodec, audioCodec };
+        : { ...c, videoCodec, audioCodec, audioKbps };
     });
-  }, [encoders, choice.container, record]);
+  }, [encoders, choice.container, choice.kind, choice.audioFormat, choice.audioKbps, record]);
 
   if (!sequence || !preview || !basis) return null;
   const frame = FLICKS_PER_SECOND * (sequence.fps[1] / sequence.fps[0]);
@@ -346,6 +357,11 @@ export function ExportDialog({
           event.preventDefault();
           void start();
         }}
+        onKeyDown={(event) => {
+          // Enter in a number field commits the number; it does not start the export.
+          if (event.key === "Enter" && (event.target as HTMLElement).closest(".r-field--number"))
+            event.preventDefault();
+        }}
       >
         {kind === "video" && (
           <>
@@ -435,7 +451,11 @@ export function ExportDialog({
             {select<number>(
               "Audio bitrate",
               choice.audioKbps,
-              AUDIO_KBPS.map((k) => ({ value: k, label: `${k} kbps` })),
+              AUDIO_KBPS.map((k) => ({
+                value: k,
+                label: `${k} kbps`,
+                disabled: encoders !== null && !encoders.audioKbps[choice.audioCodec].includes(k),
+              })),
               (audioKbps) => set({ audioKbps }),
             )}
             {rangeRows}
@@ -456,7 +476,15 @@ export function ExportDialog({
               select<number>(
                 "Bitrate",
                 choice.audioKbps,
-                AUDIO_KBPS.map((k) => ({ value: k, label: `${k} kbps` })),
+                AUDIO_KBPS.map((k) => ({
+                  value: k,
+                  label: `${k} kbps`,
+                  disabled:
+                    encoders !== null &&
+                    !encoders.audioKbps[AUDIO_FORMATS[choice.audioFormat].codec ?? "aac"].includes(
+                      k,
+                    ),
+                })),
                 (audioKbps) => setChoice((c) => ({ ...c, audioKbps })),
               )}
             {rangeRows}

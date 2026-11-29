@@ -27,7 +27,6 @@
   width: 340px;
   max-height: 420px;
   overflow: auto;
-  padding: var(--space-12);
 }
 .r-jobs__header {
   display: flex;
@@ -36,6 +35,7 @@
 }
 .r-jobs__title {
   flex: 1;
+  margin: 0;
 }
 .r-jobs__empty {
   color: var(--text-tertiary);

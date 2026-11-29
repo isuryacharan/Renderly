@@ -16,7 +16,14 @@ import {
   toSettings,
   validChoice,
 } from "./options";
-import { encoderRecord, lastChoice, rememberChoice, rememberEncoders } from "./memory";
+import {
+  blamedEncoders,
+  encoderRecord,
+  lastChoice,
+  rememberChoice,
+  rememberEncoders,
+  usableKbps,
+} from "./memory";
 
 const basis = {
   width: 1920,
@@ -161,6 +168,21 @@ describe("export memory", () => {
     });
     // Both survive each other's writes.
     expect(lastChoice(store).size).toBe(720);
+  });
+
+  it("picks a bitrate the encoder takes, and blames only a named encoder", () => {
+    expect(usableKbps(256, [96, 128, 192])).toBe(192);
+    expect(usableKbps(64, [96, 128])).toBe(96);
+    expect(usableKbps(128, [96, 128])).toBe(128);
+    expect(usableKbps(320, [])).toBe(320);
+    const keys = ["video:avc", "audio:aac"];
+    expect(
+      blamedEncoders(
+        keys,
+        "This specific encoder configuration (mp4a.40.2, 256000 bps) is not supported",
+      ),
+    ).toEqual(["audio:aac"]);
+    expect(blamedEncoders(keys, "QuotaExceededError: the disk is full")).toEqual([]);
   });
 
   it("copes with broken or missing storage", () => {

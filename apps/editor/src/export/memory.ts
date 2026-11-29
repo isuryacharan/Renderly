@@ -4,7 +4,7 @@
 // encode, so the dialog only offers what works.
 
 import { canEncodeAudio, canEncodeVideo, type VideoCodec } from "mediabunny";
-import { validChoice, type ExportChoice, type SoundCodec } from "./options";
+import { AUDIO_KBPS, validChoice, type ExportChoice, type SoundCodec } from "./options";
 
 const KEY = "renderly:export:v1";
 
@@ -69,6 +69,8 @@ export function rememberEncoders(
 export interface Encoders {
   video: Set<VideoCodec>;
   audio: Set<SoundCodec>;
+  /** The audio bitrates (kbps) each audio codec can encode; platform AAC encoders take few. */
+  audioKbps: Record<SoundCodec, number[]>;
 }
 
 const VIDEO: VideoCodec[] = ["avc", "hevc", "vp9", "av1", "vp8"];
@@ -85,14 +87,48 @@ export async function probeEncoders(width: number, height: number, fps: number):
     ),
     Promise.all(
       AUDIO.map((codec) =>
-        safely(
-          canEncodeAudio(codec, { numberOfChannels: 2, sampleRate: 48_000, bitrate: 128_000 }),
-        ),
+        Promise.all(
+          AUDIO_KBPS.map((kbps) =>
+            safely(
+              canEncodeAudio(codec, {
+                numberOfChannels: 2,
+                sampleRate: 48_000,
+                bitrate: kbps * 1000,
+              }),
+            ),
+          ),
+        ).then((ok) => AUDIO_KBPS.filter((_, i) => ok[i])),
       ),
     ),
   ]);
+  const audioKbps = { aac: audio[0] ?? [], opus: audio[1] ?? [] };
   return {
     video: new Set(VIDEO.filter((_, i) => video[i])),
-    audio: new Set(AUDIO.filter((_, i) => audio[i])),
+    audio: new Set(AUDIO.filter((codec) => audioKbps[codec].length > 0)),
+    audioKbps,
   };
+}
+
+/** The bitrate to use: the one asked for if it works, else the nearest lower one, else the lowest. */
+export function usableKbps(wanted: number, available: number[]): number {
+  if (available.length === 0 || available.includes(wanted)) return wanted;
+  const lower = available.filter((k) => k <= wanted);
+  return lower.length ? Math.max(...lower) : Math.min(...available);
+}
+
+/** Codec strings as encoder errors name them. */
+const CODEC_STRINGS: Record<string, RegExp> = {
+  "video:avc": /avc1|avc3|h\.?264/i,
+  "video:hevc": /hvc1|hev1|hevc|h\.?265/i,
+  "video:vp9": /vp09|vp9/i,
+  "video:av1": /av01|av1/i,
+  "video:vp8": /vp8/i,
+  "audio:aac": /mp4a|aac/i,
+  "audio:opus": /opus/i,
+};
+
+/** The encoders a failed export's message blames ("not supported" for a named codec). */
+export function blamedEncoders(keys: string[], message: string): string[] {
+  if (!/not supported|unsupported/i.test(message)) return [];
+  return keys.filter((key) => CODEC_STRINGS[key]?.test(message));
 }

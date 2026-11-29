@@ -209,7 +209,7 @@ function Frame({
             view={view}
             projectName={project.name}
           />
-          <ActionTextButton id="export.open">Export</ActionTextButton>
+          <ActionTextButton id="export.open" />
           <ActionButton id="help.shortcuts" />
         </header>
         {role === "follower" && (

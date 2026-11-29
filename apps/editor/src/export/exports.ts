@@ -13,7 +13,7 @@ import {
 import { createExporter, type ExportSettings } from "@renderly/engine";
 import type { ProjectLuts } from "../colour/luts";
 import type { MediaStatus } from "../editor/media-status";
-import { rememberEncoders } from "./memory";
+import { blamedEncoders, rememberEncoders } from "./memory";
 import { toSettings, type ExportChoice, type ExportRange } from "./options";
 import { snapshotForExport, type ExportSnapshot } from "./snapshot";
 
@@ -98,7 +98,9 @@ export class Exports {
                 value: { file: file.name, frames: result.frames, seconds: result.seconds },
               };
             }
-            if (result.reason === "failed") rememberEncoders(encoders, "failed");
+            // Only an encoder the failure names is remembered as failing (not a full disk).
+            if (result.reason === "failed")
+              rememberEncoders(blamedEncoders(encoders, result.message), "failed");
             return result;
           })
           .finally(() => exporter.dispose()),

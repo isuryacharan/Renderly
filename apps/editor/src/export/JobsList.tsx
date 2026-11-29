@@ -50,7 +50,7 @@ export const JobsButton = forwardRef<JobsPopoverHandle, { jobs: Jobs }>(function
           <button
             type="button"
             className="r-button r-button--ghost r-button--sm"
-            aria-label={running ? `${action.label}: ${running} running` : action.label}
+            aria-label={action.label}
             disabled={!actions.isEnabled("jobs.show")}
             onClick={() => actions.run("jobs.show")}
           >
