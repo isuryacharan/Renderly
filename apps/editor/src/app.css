@@ -197,6 +197,7 @@ body {
   list-style: none;
 }
 .timeline__head {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -420,4 +421,149 @@ body {
 }
 .jobs-button {
   display: contents;
+}
+
+/* --- editing depth (S2.9) --- */
+
+/* Dragging a track header's bottom edge sets the track's height. */
+.timeline__head-resize {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  z-index: 1;
+  display: flex;
+}
+.timeline__head-resize > .r-splitter {
+  flex: 1;
+  background: transparent;
+}
+.timeline__head-resize > .r-splitter:hover,
+.timeline__head-resize > .r-splitter[data-dragging] {
+  background: var(--selection);
+}
+
+/* Colour labels: swatches named in words (aria-label and title). */
+.label-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+.label-swatch {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  cursor: pointer;
+}
+.label-swatch[aria-checked="true"] {
+  box-shadow:
+    0 0 0 2px var(--surface-raised),
+    0 0 0 4px var(--selection);
+}
+.label-swatch--accent {
+  background: var(--accent);
+}
+.label-swatch--red {
+  background: var(--label-red);
+}
+.label-swatch--orange {
+  background: var(--label-orange);
+}
+.label-swatch--yellow {
+  background: var(--label-yellow);
+}
+.label-swatch--green {
+  background: var(--label-green);
+}
+.label-swatch--teal {
+  background: var(--label-teal);
+}
+.label-swatch--blue {
+  background: var(--label-blue);
+}
+.label-swatch--purple {
+  background: var(--label-purple);
+}
+.label-swatch--pink {
+  background: var(--label-pink);
+}
+.marker-form {
+  min-width: 320px;
+}
+
+.paste-attributes {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.paste-attributes__hint {
+  margin: 0 0 var(--space-12);
+  color: var(--text-secondary);
+}
+
+/* The undo history: a floating panel under the toolbar, at the right. */
+.history-panel {
+  top: 44px;
+  right: var(--space-12);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  width: 260px;
+  max-height: 60vh;
+  padding: var(--space-8);
+}
+.history-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0 var(--space-8) var(--space-4);
+}
+.history-panel__header > h2 {
+  margin: 0;
+}
+.history-panel__list {
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.history-panel__step {
+  display: block;
+  width: 100%;
+  padding: var(--space-4) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.history-panel__step:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.history-panel__step--current {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+  cursor: default;
+}
+.history-panel__step--undone {
+  color: var(--text-tertiary);
+}
+
+/* Source preview: what the viewer shows instead of the sequence. */
+.viewer__source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--accent-text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

@@ -13,6 +13,7 @@ import {
   type Key,
   type Track,
 } from "@renderly/core";
+import { EDITING_ACTIONS } from "./editing-actions";
 import type { Action, ActionContext } from "./registry";
 
 const writable = (ctx: ActionContext) => !ctx.readOnly;
@@ -399,7 +400,8 @@ export const EDITOR_ACTIONS: Action[] = [
     label: "Show the selected clip's matte",
     group: "Viewer",
     icon: "matte",
-    keys: ["Shift+M"],
+    // Shift+M edits a marker (M adds one); decided while the owner was away (2026-11-29).
+    keys: ["Alt+M"],
     enabled: (ctx) => ctx.viewer !== null && ctx.link !== null,
     pressed: (ctx) => ctx.viewer?.matte ?? false,
     run: (ctx) => ctx.viewer?.setMatte(!ctx.viewer.matte),
@@ -605,11 +607,11 @@ export const EDITOR_ACTIONS: Action[] = [
   },
   {
     id: "timeline.delete",
-    label: "Delete the selected clips",
+    label: "Delete the selected clips or markers",
     group: "Timeline",
     icon: "delete",
     keys: ["Delete", "Backspace"],
-    enabled: editSelection,
+    enabled: (ctx) => writable(ctx) && (ctx.timeline?.canDeleteSelection ?? false),
     run: (ctx) => ctx.timeline?.deleteSelected(false),
   },
   {
@@ -896,6 +898,8 @@ export const EDITOR_ACTIONS: Action[] = [
       if (media) ctx.bin?.remove(media);
     },
   },
+
+  ...EDITING_ACTIONS,
 ];
 
 /** The job a jobs action is for (its id, given by the jobs list). */

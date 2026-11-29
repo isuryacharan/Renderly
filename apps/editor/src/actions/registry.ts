@@ -55,6 +55,16 @@ export interface ExportApi {
   jobs: Jobs;
 }
 
+/** Dialogs and panels the editing actions open (S2.9). */
+export interface DialogsApi {
+  /** The paste attributes chooser, for the selected clips. */
+  pasteAttributes(): void;
+  /** The marker editor: name, colour, note. */
+  editMarker(id: string): void;
+  historyOpen: boolean;
+  toggleHistory(): void;
+}
+
 export interface ActionContext {
   store: ProjectStore;
   view: ViewStore;
@@ -67,6 +77,9 @@ export interface ActionContext {
   exports?: ExportApi | null;
   /** Opens the keyboard shortcuts list. */
   showShortcuts: () => void;
+  dialogs?: DialogsApi | null;
+  /** Tells the person why an action did nothing (a toast). */
+  notify?: ((message: string) => void) | undefined;
   navigateHome: () => void;
 }
 

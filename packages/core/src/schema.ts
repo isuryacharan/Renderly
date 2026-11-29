@@ -9,7 +9,25 @@ import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 7;
+export const CURRENT_VERSION = 8;
+
+/**
+ * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
+ * markers may also be "accent", the default.
+ */
+export const LABEL_COLORS = [
+  "red",
+  "orange",
+  "yellow",
+  "green",
+  "teal",
+  "blue",
+  "purple",
+  "pink",
+] as const;
+export type LabelColor = (typeof LABEL_COLORS)[number];
+export const MARKER_COLORS = ["accent", ...LABEL_COLORS] as const;
+export type MarkerColor = (typeof MARKER_COLORS)[number];
 
 export const Id = z.string().regex(ID_PATTERN, "must be a 16-character id");
 export const Flicks = z.int().min(0);
@@ -95,6 +113,8 @@ function clipSchema() {
        */
       speed: z.number().min(0).default(1),
       enabled: z.boolean().default(true),
+      /** A colour label (version 8); none when left out. */
+      label: z.enum(LABEL_COLORS).optional(),
       components: z.array(componentSchema()).default([]),
     })
     .refine((clip) => clip.media === undefined || clip.sequence === undefined, {
@@ -147,8 +167,21 @@ export const Marker = z.strictObject({
   id: Id,
   t: Flicks,
   name: z.string().default(""),
-  color: z.string().default("accent"),
+  /** One of MARKER_COLORS (version 8; any string before). */
+  color: z.enum(MARKER_COLORS).default("accent"),
+  /** Free text (version 8). */
+  note: z.string().default(""),
 });
+
+/**
+ * The sequence's in and out marks (version 8): the part an export renders by default. Either may
+ * be left out (from the start, to the end); with both, `in` comes before `out`.
+ */
+export const Range = z
+  .strictObject({ in: Flicks.optional(), out: Flicks.optional() })
+  .refine((r) => r.in === undefined || r.out === undefined || r.in < r.out, {
+    message: "`in` must come before `out`",
+  });
 
 function sequenceSchema() {
   return z.strictObject({
@@ -161,6 +194,7 @@ function sequenceSchema() {
     background: Background.default(() => ({ kind: "color" as const, color: "#000000", blur: 0.5 })),
     tracks: z.array(trackSchema()).default([]),
     markers: z.array(Marker).default([]),
+    range: Range.optional(),
   });
 }
 
@@ -267,6 +301,8 @@ export type Clip = Track["clips"][number];
 export type MediaItem = z.infer<typeof Media>;
 export type BackgroundSettings = z.infer<typeof Background>;
 export type ProjectLut = z.infer<typeof Lut>;
+export type SequenceMarker = z.infer<typeof Marker>;
+export type SequenceRange = z.infer<typeof Range>;
 
 /** `sequences[0].tracks[1].clips[2].start` from a path array. */
 export function formatPath(path: readonly PropertyKey[]): string {

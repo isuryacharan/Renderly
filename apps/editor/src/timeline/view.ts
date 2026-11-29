@@ -16,6 +16,7 @@ import {
   speedCurveOf,
   type Clip,
   type Command,
+  type LabelColor,
   type Gesture,
   type MediaItem,
   type Project,
@@ -31,6 +32,7 @@ import { onThemeChange, resolvedTheme } from "../theme";
 import { draggedMedia } from "./drag";
 import {
   CLIP_INSET,
+  clampTrackHeight,
   clipsInBox,
   edgeScroll,
   firstVisible,
@@ -70,9 +72,22 @@ const NARROW_PX = 8;
 const NAME_ROW = 18;
 const AUDIO_STRIP = 14;
 const DRAG_THRESHOLD = 3;
+/** Marker flags on the ruler: half width, height, and how near a click must be to grab one. */
+const MARKER_HALF = 5;
+const MARKER_HEIGHT = 11;
+const MARKER_GRAB = 6;
 
 type Drag =
   | { kind: "scrub" }
+  | {
+      kind: "marker";
+      id: string;
+      /** The marker's time when grabbed. */
+      from: number;
+      startT: number;
+      gesture: Gesture | null;
+      payload: unknown;
+    }
   | {
       kind: "key";
       clip: Clip;
@@ -120,9 +135,11 @@ type Drag =
 
 interface Ghost {
   media: MediaItem;
+  /** The track it goes on; null makes a new one (below the last track, or none fits). */
   row: Row | null;
   start: number;
   duration: number;
+  insert: boolean;
 }
 
 export interface TimelineOptions {
@@ -135,6 +152,8 @@ export interface TimelineOptions {
   onChange: () => void;
   /** Waveform peaks for clips with sound; without them sound is a flat line. */
   waveforms?: Waveforms;
+  /** A marker was double-clicked: open its editor. */
+  onEditMarker?: (id: string) => void;
 }
 
 export class TimelineView {
@@ -149,6 +168,13 @@ export class TimelineView {
 
   tool: Tool = "select";
   snapping = true;
+  /**
+   * Drops and moves insert (pushing later clips along) instead of overwriting. Holding Ctrl (Cmd)
+   * while dragging does the other one; the mode shows next to what is being dragged.
+   */
+  insertMode = false;
+  /** Track heights the person dragged, by track id; kept per project in this browser. */
+  private heights: Record<string, number> = {};
   /** Vertical scroll of the track rows, in pixels. */
   scrollY = 0;
   /** Milliseconds the last redraw took. */
@@ -192,6 +218,14 @@ export class TimelineView {
     host.appendChild(this.canvas);
     this.theme = resolvedTheme();
     this.scrollY = options.view.get().scroll.y;
+    try {
+      const saved = JSON.parse(localStorage.getItem(this.heightsKey) ?? "null") as unknown;
+      if (saved && typeof saved === "object")
+        for (const [track, height] of Object.entries(saved))
+          if (typeof height === "number" && Number.isFinite(height)) this.heights[track] = height;
+    } catch {
+      // nothing kept
+    }
 
     this.thumbs = new Thumbnails(
       (media) => {
@@ -339,7 +373,34 @@ export class TimelineView {
 
   get rows(): Row[] {
     const sequence = this.sequence;
-    return sequence ? layoutRows(sequence) : [];
+    return sequence ? layoutRows(sequence, this.heights) : [];
+  }
+
+  private get heightsKey(): string {
+    return `renderly:track-heights:${this.project.id}`;
+  }
+
+  /** Sets a track row's height (dragging its header edge); kept for this project. */
+  setTrackHeight(track: string, height: number): void {
+    this.heights = { ...this.heights, [track]: clampTrackHeight(height) };
+    try {
+      localStorage.setItem(this.heightsKey, JSON.stringify(this.heights));
+    } catch {
+      // private mode: heights last for this page only
+    }
+    this.options.onChange();
+    this.invalidate();
+  }
+
+  setInsertMode(on: boolean): void {
+    this.insertMode = on;
+    this.options.onChange();
+    this.invalidate();
+  }
+
+  /** Overwrite or insert, for a drag with Ctrl held or not. */
+  private dropMode(ctrl: boolean): "overwrite" | "insert" {
+    return this.insertMode !== ctrl ? "insert" : "overwrite";
   }
 
   private get trackAreaHeight(): number {
@@ -483,6 +544,9 @@ export class TimelineView {
     this.pointer = { x, y, ctrl: e.ctrlKey || e.metaKey };
     const view = this.viewport;
     const readOnly = this.options.readOnly();
+    // Working on the timeline ends a source preview: the viewer goes back to the sequence.
+    const source = this.options.view.get().source;
+    if (source) this.options.view.set({ source: null, playhead: source.resume });
 
     if (e.button === 1 || y >= this.height - SCROLLBAR) {
       this.capture(e);
@@ -491,6 +555,24 @@ export class TimelineView {
       return;
     }
     if (y < RULER_HEIGHT) {
+      const marker = this.markerAt(x);
+      if (marker) {
+        this.select([marker.id]);
+        if (e.detail >= 2) {
+          this.options.onEditMarker?.(marker.id);
+          return;
+        }
+        this.capture(e);
+        this.drag = {
+          kind: "marker",
+          id: marker.id,
+          from: marker.t,
+          startT: xToTime(view, x),
+          gesture: null,
+          payload: null,
+        };
+        return;
+      }
       this.capture(e);
       this.follow = true;
       this.drag = { kind: "scrub" };
@@ -628,6 +710,27 @@ export class TimelineView {
       case "scrub":
         this.scrubTo(x);
         return;
+      case "marker": {
+        const sequence = this.sequence;
+        if (!sequence) return;
+        if (!drag.gesture) {
+          if (Math.abs(t - drag.startT) / view.zoom < DRAG_THRESHOLD || this.options.readOnly())
+            return;
+          drag.gesture = this.begin("marker-move", "marker.move");
+          if (!drag.gesture) {
+            this.drag = null;
+            return;
+          }
+        }
+        const raw = Math.max(0, drag.from + t - drag.startT);
+        const targets = this.targets().filter((target) => target !== drag.from);
+        const snapped = snapNearest(targets, raw, SNAP_PX * view.zoom);
+        this.snapLine = snapped.hit;
+        const payload = { sequence: sequence.id, id: drag.id, t: this.snapFrame(snapped.t) };
+        if (drag.gesture.preview(payload).ok) drag.payload = payload;
+        this.invalidate();
+        return;
+      }
       case "key": {
         const raw = Math.min(clipEnd(drag.clip), Math.max(drag.clip.start, t));
         const snapped = snapNearest(this.targets(), raw, SNAP_PX * view.zoom);
@@ -701,7 +804,7 @@ export class TimelineView {
           clips: drag.clips,
           delta,
           tracks: drag.trackOffset,
-          mode: ctrl ? "insert" : "overwrite",
+          mode: this.dropMode(ctrl),
         };
         if (drag.gesture.preview(payload).ok) drag.payload = payload;
         // Clips landing on a magnetic track follow the pointer as they are drawn.
@@ -759,7 +862,18 @@ export class TimelineView {
       this.follow = true;
       this.options.view.set({ playhead: this.snapFrame(Math.max(0, drag.startT)) });
     }
-    if ((drag.kind === "move" || drag.kind === "trim" || drag.kind === "key") && drag.gesture) {
+    if (drag.kind === "marker" && !drag.gesture) {
+      // A click on a marker: the playhead goes to it.
+      this.follow = true;
+      this.options.view.set({ playhead: drag.from });
+    }
+    if (
+      (drag.kind === "move" ||
+        drag.kind === "trim" ||
+        drag.kind === "key" ||
+        drag.kind === "marker") &&
+      drag.gesture
+    ) {
       if (drag.payload === null) drag.gesture.cancel();
       else {
         const result = drag.gesture.commit(drag.payload);
@@ -784,7 +898,13 @@ export class TimelineView {
     this.floating = null;
     if (!drag) return;
     this.endViewerDrag(drag);
-    if ((drag.kind === "move" || drag.kind === "trim" || drag.kind === "key") && drag.gesture)
+    if (
+      (drag.kind === "move" ||
+        drag.kind === "trim" ||
+        drag.kind === "key" ||
+        drag.kind === "marker") &&
+      drag.gesture
+    )
       drag.gesture.cancel();
     if (drag.kind === "box") this.select(drag.add);
     this.canvas.style.cursor = this.tool === "blade" ? "crosshair" : "default";
@@ -793,7 +913,8 @@ export class TimelineView {
 
   private hover(x: number, y: number): void {
     if (y < RULER_HEIGHT || y >= this.height - SCROLLBAR) {
-      this.canvas.style.cursor = y < RULER_HEIGHT ? "text" : "default";
+      this.canvas.style.cursor =
+        y < RULER_HEIGHT ? (this.markerAt(x) ? "pointer" : "text") : "default";
       if (this.bladeAt !== null) {
         this.bladeAt = null;
         this.invalidate();
@@ -1007,10 +1128,52 @@ export class TimelineView {
   }
 
   deleteSelected(ripple: boolean): void {
+    const sequence = this.sequence;
+    const markers = (sequence?.markers ?? []).filter((m) => this.selection.includes(m.id));
     const clips = this.editable(this.selection);
-    if (clips.length === 0) return;
-    if (this.dispatch({ type: ripple ? "clip.rippleDelete" : "clip.delete", payload: { clips } }))
-      this.select([]);
+    if (clips.length === 0 && markers.length === 0) return;
+    const ok = this.options.store.transaction(
+      clips.length === 0
+        ? `Remove ${markers.length === 1 ? "marker" : `${markers.length} markers`}`
+        : "Delete",
+      () => {
+        for (const marker of markers) {
+          const result = this.options.store.dispatch({
+            type: "marker.remove",
+            payload: { sequence: sequence?.id ?? "", id: marker.id },
+          });
+          if (!result.ok) return (this.options.onError(result.error.message), false);
+        }
+        if (clips.length === 0) return true;
+        const result = this.options.store.dispatch({
+          type: ripple ? "clip.rippleDelete" : "clip.delete",
+          payload: { clips },
+        });
+        if (!result.ok) this.options.onError(result.error.message);
+        return result.ok;
+      },
+    );
+    if (ok) this.select([]);
+  }
+
+  /** True when a selected clip or marker can be deleted. */
+  get canDeleteSelection(): boolean {
+    const markers = this.sequence?.markers ?? [];
+    return this.canEditSelection || markers.some((m) => this.selection.includes(m.id));
+  }
+
+  /** The marker whose flag is under ruler x, nearest first. */
+  private markerAt(x: number): { id: string; t: number } | null {
+    let best: { id: string; t: number } | null = null;
+    let distance = MARKER_GRAB;
+    for (const marker of this.sequence?.markers ?? []) {
+      const d = Math.abs(timeToX(this.viewport, marker.t) - x);
+      if (d <= distance) {
+        best = { id: marker.id, t: marker.t };
+        distance = d;
+      }
+    }
+    return best;
   }
 
   /** Splits the selected clips at the playhead; with nothing selected, every clip under it. */
@@ -1043,10 +1206,13 @@ export class TimelineView {
     const kind: Track["kind"] = media.video ? "video" : "audio";
     const { x, y } = this.local(e);
     const rows = this.rows;
-    const under = rowAt(rows, this.contentY(y));
+    const cy = this.contentY(y);
+    const under = rowAt(rows, cy);
     const fits = (row: Row | undefined) =>
       row !== undefined && row.track.kind === kind && !row.track.locked;
-    const row = (fits(under) ? under : rows.find(fits)) ?? null;
+    // Below the last track: a new track for it.
+    const below = rows.length > 0 && cy >= rowsHeight(rows);
+    const row = below ? null : ((fits(under) ? under : rows.find(fits)) ?? null);
     const frame = this.frame();
     const duration = Math.floor(media.duration / frame) * frame;
     if (duration < frame) return null;
@@ -1055,7 +1221,13 @@ export class TimelineView {
     const snap = snapSpan(this.targets(), raw, duration, SNAP_PX * view.zoom);
     this.snapLine = snap.hit;
     const start = Math.max(0, this.snapFrame(raw + snap.shift));
-    return { media, row, start, duration };
+    return {
+      media,
+      row,
+      start,
+      duration,
+      insert: this.dropMode(e.ctrlKey || e.metaKey) === "insert",
+    };
   }
 
   private onDragOver(e: DragEvent): void {
@@ -1076,7 +1248,7 @@ export class TimelineView {
     const sequence = this.sequence;
     if (!ghost || !sequence) return;
     e.preventDefault();
-    this.addMedia(ghost.media, ghost.start, ghost.row?.track.id ?? null, e.ctrlKey || e.metaKey);
+    this.addMedia(ghost.media, ghost.start, ghost.row?.track.id ?? null, ghost.insert);
   }
 
   /** Puts a media item on a track (a new one when `trackId` is null) and selects the new clip. */
@@ -1202,6 +1374,10 @@ export class TimelineView {
       ctx.globalAlpha = 1;
     }
     if (this.ghost) this.drawGhost(this.ghost, rows, view);
+    if (this.drag?.kind === "move" && !this.floating) {
+      const insert = this.dropMode(this.pointer.ctrl) === "insert";
+      this.drawBadge(insert ? "Insert" : "Overwrite", this.pointer.x + 12, this.pointer.y + 14);
+    }
     if (this.box) {
       const x0 = Math.min(this.box.x0, this.box.x1);
       const y0 = top + Math.min(this.box.y0, this.box.y1) - this.scrollY;
@@ -1237,8 +1413,10 @@ export class TimelineView {
       ctx.setLineDash([]);
     }
 
-    // Playhead: a 1px line with a handle in the ruler.
-    const px = Math.round(timeToX(view, this.options.view.get().playhead));
+    // Playhead: a 1px line with a handle in the ruler. During a source preview the playhead is in
+    // the library item: the sequence's own playhead waits where it was.
+    const { source, playhead } = this.options.view.get();
+    const px = Math.round(timeToX(view, source ? source.resume : playhead));
     if (px >= -6 && px <= width + 6) {
       ctx.fillStyle = c.playhead;
       ctx.fillRect(px, 6, 1, areaBottom - 6);
@@ -1289,6 +1467,86 @@ export class TimelineView {
       const t = i * major;
       ctx.fillText(rulerLabel(t, sequence, withFrames), Math.round(timeToX(view, t)) + 4, 3);
     }
+    this.drawRange(sequence, view);
+    this.drawMarkers(sequence, view);
+  }
+
+  /** The in and out marks: a band along the bottom of the ruler with a bracket at each mark. */
+  private drawRange(sequence: Sequence, view: View): void {
+    const range = sequence.range;
+    if (!range) return;
+    const { ctx, width } = this;
+    const c = colors[this.theme];
+    const end = Math.max(sequenceDuration(sequence), range.in ?? 0);
+    const x0 = range.in === undefined ? 0 : Math.round(timeToX(view, range.in));
+    const x1 = Math.round(timeToX(view, range.out ?? end));
+    const left = Math.max(-2, x0);
+    const right = Math.min(width + 2, x1);
+    const band = 4;
+    const y = RULER_HEIGHT - 1 - band;
+    if (right > left) {
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = c.selection;
+      ctx.fillRect(left, y, right - left, band);
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = c.selection;
+    // [ at in, ] at out: a 2px upright with a foot pointing into the range.
+    if (range.in !== undefined && x0 >= -4 && x0 <= width + 4) {
+      ctx.fillRect(x0, RULER_HEIGHT - 14, 2, 13);
+      ctx.fillRect(x0, RULER_HEIGHT - 3, 6, 2);
+      ctx.fillRect(x0, RULER_HEIGHT - 14, 6, 2);
+    }
+    if (range.out !== undefined && x1 >= -4 && x1 <= width + 4) {
+      ctx.fillRect(x1 - 2, RULER_HEIGHT - 14, 2, 13);
+      ctx.fillRect(x1 - 6, RULER_HEIGHT - 3, 6, 2);
+      ctx.fillRect(x1 - 6, RULER_HEIGHT - 14, 6, 2);
+    }
+  }
+
+  /** Marker flags along the top of the ruler, in their colours, with names where there is room. */
+  private drawMarkers(sequence: Sequence, view: View): void {
+    const { ctx, width } = this;
+    const c = colors[this.theme];
+    const selected = new Set(this.selection);
+    const markers = sequence.markers;
+    markers.forEach((marker, i) => {
+      const x = Math.round(timeToX(view, marker.t)) + 0.5;
+      if (x < -MARKER_HALF || x > width + 200) return;
+      ctx.beginPath();
+      ctx.moveTo(x - MARKER_HALF, 1);
+      ctx.lineTo(x + MARKER_HALF, 1);
+      ctx.lineTo(x + MARKER_HALF, MARKER_HEIGHT - 4);
+      ctx.lineTo(x, MARKER_HEIGHT);
+      ctx.lineTo(x - MARKER_HALF, MARKER_HEIGHT - 4);
+      ctx.closePath();
+      ctx.fillStyle = labelColor(c, marker.color);
+      ctx.fill();
+      if (selected.has(marker.id)) {
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = c.selection;
+        ctx.stroke();
+      }
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = c.selectionEdge;
+      ctx.stroke();
+      ctx.fillStyle = labelColor(c, marker.color);
+      ctx.fillRect(x - 0.5, MARKER_HEIGHT, 1, RULER_HEIGHT - MARKER_HEIGHT - 1);
+      // The name, up to the next marker.
+      const next = markers[i + 1];
+      const room = (next ? timeToX(view, next.t) : width) - x - MARKER_HALF - 6;
+      if (marker.name && room > 16) {
+        const font = this.font("caption");
+        const text = this.ellipsize(marker.name, room, font);
+        // Over the ruler's own labels: on the ruler colour.
+        ctx.fillStyle = c.surface;
+        ctx.fillRect(x + MARKER_HALF + 1, 0, this.measure(text, font) + 4, 14);
+        ctx.font = font;
+        ctx.fillStyle = c.textSecondary;
+        ctx.textBaseline = "top";
+        ctx.fillText(text, x + MARKER_HALF + 3, 1);
+      }
+    });
   }
 
   private drawScrollbar(view: View): void {
@@ -1326,6 +1584,29 @@ export class TimelineView {
     ctx.setLineDash([4, 3]);
     ctx.stroke();
     ctx.setLineDash([]);
+    const words = [
+      ghost.insert || ghost.row?.track.magnetic ? "Insert" : "Overwrite",
+      ...(ghost.row ? [] : ["new track"]),
+    ];
+    this.drawBadge(words.join(" · "), x0 + 4, y + 4);
+  }
+
+  /** A small amber label (the drop mode) at (x, y), kept inside the canvas. */
+  private drawBadge(text: string, x: number, y: number): void {
+    const { ctx } = this;
+    const c = colors[this.theme];
+    const font = this.font("caption");
+    const w = this.measure(text, font) + spacing.space8;
+    const h = 16;
+    const left = Math.min(Math.max(2, x), this.width - w - 2);
+    ctx.fillStyle = c.accent;
+    ctx.beginPath();
+    ctx.roundRect(left, y, w, h, radius.radiusSm);
+    ctx.fill();
+    ctx.fillStyle = c.onAccent;
+    ctx.font = font;
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, left + spacing.space8 / 2, y + h / 2 + 0.5);
   }
 
   /**
@@ -1489,7 +1770,7 @@ export class TimelineView {
     if (dim) ctx.globalAlpha = 0.5;
     ctx.beginPath();
     ctx.roundRect(x0, y, w, h, Math.min(radius.radiusSm, w / 2));
-    ctx.fillStyle = clipColor(c, kind);
+    ctx.fillStyle = clip.label ? labelColor(c, clip.label) : clipColor(c, kind);
     ctx.fill();
     if (w < 3) {
       ctx.restore();
@@ -1727,6 +2008,12 @@ export class TimelineView {
  */
 function isMainTrack(sequence: Sequence, kind: Track["kind"]): boolean {
   return kind === "video" && !sequence.tracks.some((track) => track.kind === "video");
+}
+
+/** A colour label's token (`label-<name>`); markers also take "accent". */
+export function labelColor(c: (typeof colors)[ThemeId], label: LabelColor | "accent"): string {
+  const key = `label${label[0]?.toUpperCase() ?? ""}${label.slice(1)}` as keyof typeof c;
+  return label === "accent" ? c.accent : (c[key] ?? c.accent);
 }
 
 function clipColor(c: (typeof colors)[ThemeId], kind: Track["kind"]): string {

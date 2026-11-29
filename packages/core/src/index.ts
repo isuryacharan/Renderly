@@ -29,8 +29,15 @@ export {
   Background,
   CURRENT_VERSION,
   formatPath,
+  LABEL_COLORS,
   Lut,
   Marker,
+  MARKER_COLORS,
+  Range,
+  type LabelColor,
+  type MarkerColor,
+  type SequenceMarker,
+  type SequenceRange,
   type ProjectLut,
   Media,
   PackRef,
@@ -77,8 +84,18 @@ export {
   ResetComponent,
   SetComponentField,
   SetComponentFieldMany,
+  SetMarker,
   SetProjectName,
 } from "./basic-commands";
+export {
+  DeleteSide,
+  JoinClips,
+  MarkRange,
+  markedRange,
+  PasteAttributes,
+  PasteClips,
+  SetClipLabel,
+} from "./editing-commands";
 export { INITIAL_VIEW, ViewStore, type ViewState } from "./view-state";
 export {
   checkTimeline,
@@ -183,3 +200,4 @@ export {
   type JobState,
   type JobTask,
 } from "./jobs";
+export { sourcePreview } from "./source-preview";

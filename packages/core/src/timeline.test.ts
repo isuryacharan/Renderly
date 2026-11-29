@@ -5,6 +5,7 @@ import "./sequence-commands";
 import "./basic-commands";
 import "./keyframe-commands";
 import "./audio-commands";
+import "./editing-commands";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
@@ -64,7 +65,7 @@ const track = (trackId: string, kind: Track["kind"], clips: Clip[], magnetic = f
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 7,
+    version: 8,
     id: id("pj"),
     name: "Timeline",
     revision: 0,
@@ -787,6 +788,16 @@ const editArb = fc.tuple(
     "fps",
     "link",
     "unlinked",
+    "label",
+    "paste",
+    "pasteInsert",
+    "attributes",
+    "deleteLeft",
+    "deleteRight",
+    // Twice: a join needs a cut to rejoin, and half the time it first has to make one.
+    "join",
+    "join",
+    "mark",
     "undo",
   ),
   pickArb,
@@ -898,6 +909,95 @@ function toCommand(
         payload: { sequence: SEQ, fps: rates[pick.c % rates.length] as [number, number] },
       };
     }
+    case "label":
+      return {
+        type: "clip.label",
+        payload: {
+          clips: some(),
+          label: flag ? null : (["red", "teal", "pink"][pick.c % 3] as string),
+        },
+      };
+    case "paste":
+    case "pasteInsert": {
+      // Copies of one or two clips, each on its own track, at t: what the editor's paste sends.
+      const chosen = some()
+        .map((cid) => sequence.tracks.find((tr) => tr.clips.some((c) => c.id === cid)))
+        .filter((tr): tr is Track => tr !== undefined);
+      const ids = some();
+      const entries = new Map<string, Record<string, unknown>[]>();
+      ids.forEach((cid, i) => {
+        const owner = chosen[i];
+        const source = clips.find((c) => c.id === cid);
+        if (!owner || !source) return;
+        const list = entries.get(owner.id) ?? [];
+        if (list.length > 0) return;
+        const copy = JSON.parse(JSON.stringify(source)) as Record<string, unknown>;
+        copy["id"] = id(`p${serial.toString(32).replace(/[ilou]/g, "x")}${i}`);
+        copy["start"] = t;
+        copy["components"] = source.components.filter(
+          (c) => (c as { type: string }).type !== "link",
+        );
+        entries.set(owner.id, [copy]);
+      });
+      if (entries.size === 0) return "undo";
+      return {
+        type: "clip.paste",
+        payload: {
+          mode: kind === "paste" ? "overwrite" : "insert",
+          tracks: [...entries].map(([trackId, list]) => ({ track: trackId, clips: list })),
+        },
+      };
+    }
+    case "attributes": {
+      const source = clips[pick.c % Math.max(1, clips.length)];
+      const components = (source?.components ?? []).filter(
+        (c) => (c as { type: string }).type !== "link",
+      ) as Record<string, unknown>[];
+      if (components.length === 0)
+        components.push({ type: "blend", mode: flag ? "screen" : "normal" });
+      return {
+        type: "clip.pasteAttributes",
+        payload: { clips: some(), components, speed: source?.speed },
+      };
+    }
+    case "deleteLeft":
+    case "deleteRight":
+      return {
+        type: "clip.deleteSide",
+        payload: { clips: some(), t, side: kind === "deleteLeft" ? "left" : "right" },
+      };
+    case "join": {
+      // Cuts that could be rejoined: neighbours over continuous footage (often left by a split).
+      const candidates = sequence.tracks.flatMap((tr) =>
+        tr.clips.filter((c, i) => {
+          const next = tr.clips[i + 1];
+          return (
+            next !== undefined &&
+            next.start === c.start + c.duration &&
+            next.media === c.media &&
+            next.speed === c.speed &&
+            next.in === c.in + Math.round(c.duration * c.speed)
+          );
+        }),
+      );
+      const left = candidates[pick.b % Math.max(1, candidates.length)];
+      // None yet: make one, so a later join has something to rejoin.
+      return left
+        ? { type: "clip.join", payload: { clips: [left.id] } }
+        : (() => {
+            const target = clips[pick.b % Math.max(1, clips.length)];
+            if (!target || target.duration < 2 * F) return "undo";
+            const middle = target.start + Math.round(target.duration / 2 / F) * F;
+            return { type: "clip.split", payload: { clips: [target.id], t: middle } } as Command;
+          })();
+    }
+    case "mark":
+      return {
+        type: "sequence.mark",
+        payload: flag
+          ? { sequence: SEQ, in: t }
+          : { sequence: SEQ, out: pick.c % 5 === 0 ? null : t },
+      };
     case "lock":
       return {
         type: "track.set",
@@ -928,10 +1028,11 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
       while (store.undo().ok);
       expect(serialiseProject({ ...store.project, revision: 0 })).toBe(original);
     }),
-    { numRuns: 1000 },
+    { numRuns: 1500 },
   );
   // Most edits should succeed; a fuzz test that only exercises refusals proves little. Each type
-  // must succeed often enough to matter (closing a gap is the rarest: about 45-70 per 1,000 runs).
+  // must succeed often enough to matter (closing a gap is the rarest: about 40-60 per 1,500 runs
+  // since S2.9 added its edits to the mix).
   const succeeded = [...counts].filter(([k]) => k.endsWith(" ok")).reduce((n, [, v]) => n + v, 0);
   const total = [...counts.values()].reduce((n, v) => n + v, 0);
   expect(succeeded / total).toBeGreaterThan(0.5);
@@ -947,6 +1048,12 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "clip.link",
     "sequence.set",
     "track.closeGap",
+    "clip.label",
+    "clip.paste",
+    "clip.pasteAttributes",
+    "clip.deleteSide",
+    "clip.join",
+    "sequence.mark",
   ])
     expect(counts.get(`${type} ok`) ?? 0).toBeGreaterThan(20);
 });

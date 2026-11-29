@@ -17,7 +17,15 @@ import type { Draft } from "immer";
 import { z } from "zod";
 import { CommandError, defineCommand } from "./commands";
 import { deriveId } from "./ids";
-import { Flicks, Id, type Clip, type Project, type Sequence, type Track } from "./schema";
+import {
+  Flicks,
+  Id,
+  LABEL_COLORS,
+  type Clip,
+  type Project,
+  type Sequence,
+  type Track,
+} from "./schema";
 import { shiftKeys as shiftKeyList, valueAt, type Key } from "./keyframes";
 import {
   clipEnd,
@@ -409,8 +417,10 @@ const NewClip = z
     start: Flicks,
     duration: z.int().positive(),
     in: Flicks.default(0),
-    speed: z.number().positive().default(1),
+    /** 0 is a freeze frame (a pasted one, S2.9). */
+    speed: z.number().min(0).default(1),
     enabled: z.boolean().default(true),
+    label: z.enum(LABEL_COLORS).optional(),
     components: z.array(z.record(z.string(), z.unknown())).default([]),
   })
   .refine((c) => c.media === undefined || c.sequence === undefined, {
@@ -476,6 +486,7 @@ export const AddClips = defineCommand({
         in: input.in,
         speed: input.speed,
         enabled: input.enabled,
+        ...(input.label === undefined ? {} : { label: input.label }),
         components: input.components,
       };
       if (

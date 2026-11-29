@@ -19,6 +19,8 @@ import {
   flicksPerFrame,
   frameAt,
   graphHash,
+  sourcePreview,
+  type Project,
   type ProjectStore,
   type SequenceGraph,
   type ViewStore,
@@ -148,6 +150,12 @@ export class EngineLink {
         () => this.sendMatte(),
       ),
     );
+    this.cleanup.push(
+      view.select(
+        (s) => s.source?.media ?? null,
+        () => this.sync(),
+      ),
+    );
     const loop = (now: number) => {
       this.frameId = requestAnimationFrame(loop);
       this.follow();
@@ -228,9 +236,27 @@ export class EngineLink {
   }
 
   private sequence() {
+    return this.target().sequence;
+  }
+
+  /**
+   * What the viewer shows: the sequence on screen, or (source preview) a sequence made only here
+   * that plays one library item on the sequence's frame grid.
+   */
+  private target(): { project: Project; sequence: Project["sequences"][number] | undefined } {
     const project = this.store.project;
     const id = this.view.get().sequence;
-    return project.sequences.find((s) => s.id === id) ?? project.sequences[0];
+    const sequence = project.sequences.find((s) => s.id === id) ?? project.sequences[0];
+    const source = this.view.get().source;
+    if (source && sequence) {
+      const preview = sourcePreview(project, source.media, sequence.fps);
+      if (preview)
+        return {
+          project: preview.project,
+          sequence: preview.project.sequences.find((s) => s.id === preview.sequence),
+        };
+    }
+    return { project, sequence };
   }
 
   // --- project to engine ---
@@ -271,17 +297,17 @@ export class EngineLink {
   }
 
   private async syncOnce(): Promise<void> {
-    const sequence = this.sequence();
+    const { project, sequence } = this.target();
     if (!sequence) return;
     const fileOf = (media: string) => {
       const state = this.status.get(media);
       return state?.status === "online" && !state.unsupported ? state.file : null;
     };
-    const graph = evaluateSequence(this.store.project, sequence.id, {
+    const graph = evaluateSequence(project, sequence.id, {
       available: (media) => fileOf(media) !== null,
     });
     this.graph = graph;
-    const sound = evaluateAudio(this.store.project, sequence.id, {
+    const sound = evaluateAudio(project, sequence.id, {
       available: (media) => fileOf(media) !== null,
     });
     // Hash the files too: a relinked item is a different file under the same media id.

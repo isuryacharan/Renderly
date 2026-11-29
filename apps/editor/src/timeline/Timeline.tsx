@@ -1,13 +1,20 @@
 // The timeline panel: a toolbar, track headers (React, so they are real buttons for keyboard and
 // screen readers) and the canvas track area (TimelineView).
 
-import { type Project, type Track, type ViewStore } from "@renderly/core";
+import { LABEL_COLORS, type Project, type Track, type ViewStore } from "@renderly/core";
 import type { ProjectSession } from "@renderly/storage";
-import { Icon, IconButton, MenuButton, useToast, type IconName } from "@renderly/ui/react";
+import {
+  Icon,
+  IconButton,
+  MenuButton,
+  Splitter,
+  useToast,
+  type IconName,
+} from "@renderly/ui/react";
 import { ActionButton, ActionSegment, actionItem, useActions } from "../actions/react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { MediaStatus } from "../editor/media-status";
-import { layoutRows, RULER_HEIGHT } from "./geometry";
+import { layoutRows, RULER_HEIGHT, TRACK_MAX_HEIGHT, TRACK_MIN_HEIGHT } from "./geometry";
 import { TimelineView } from "./view";
 import { Waveforms } from "./waveforms";
 import { LevelMeter } from "../viewer/LevelMeter";
@@ -77,6 +84,7 @@ export function Timeline({
         refresh();
         actions.changed();
       },
+      onEditMarker: (id) => actions.ctx.dialogs?.editMarker(id),
     });
     draw = () => created.invalidate();
     setTimeline(created);
@@ -92,7 +100,7 @@ export function Timeline({
 
   const sequence =
     project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
-  const rows = sequence ? layoutRows(sequence) : [];
+  const rows = timeline?.rows ?? (sequence ? layoutRows(sequence) : []);
   const counts = new Map<string, number>();
   const labels = new Map<string, string>();
   for (const track of sequence?.tracks ?? []) {
@@ -121,6 +129,9 @@ export function Timeline({
         <h2 className="text-body-strong timeline__title">Timeline</h2>
         <ActionSegment ids={["timeline.selectTool", "timeline.bladeTool"]} label="Tool" />
         <ActionButton id="timeline.split" />
+        <ActionButton id="clip.rejoin" />
+        <ActionButton id="timeline.deleteLeft" />
+        <ActionButton id="timeline.deleteRight" />
         <ActionButton id="clip.freeze" />
         <ActionButton id="clip.mirror" />
         <ActionButton id="clip.rotate" />
@@ -128,7 +139,23 @@ export function Timeline({
         <ActionButton id="clip.link" />
         <ActionButton id="audio.crossfade" />
         <ActionButton id="timeline.delete" />
+        <MenuButton
+          label={<Icon name="label" />}
+          aria-label="Colour label for the selected clips"
+          tooltip="Colour label"
+          className="r-button r-button--icon r-button--sm"
+          disabled={readOnly || !actions.isEnabled("clip.label.none")}
+          items={[...LABEL_COLORS, "none"].map((label) =>
+            actionItem(actions, `clip.label.${label}`),
+          )}
+        />
+        <ActionButton id="edit.pasteAttributes" />
+        <ActionButton id="marker.add" />
+        <ActionButton id="timeline.markIn" />
+        <ActionButton id="timeline.markOut" />
+        <ActionButton id="timeline.clearRange" />
         <ActionButton id="timeline.snapping" />
+        <ActionButton id="timeline.insertMode" />
         <span className="r-toolbar__spacer" />
         <ActionButton id="timeline.zoomOut" />
         <ActionButton id="timeline.zoomIn" />
@@ -159,6 +186,16 @@ export function Timeline({
                     className={`timeline__head${track.hidden ? " timeline__head--hidden" : ""}`}
                     style={{ height }}
                   >
+                    <div className="timeline__head-resize">
+                      <Splitter
+                        orientation="horizontal"
+                        label={`Resize ${name}`}
+                        value={height}
+                        min={TRACK_MIN_HEIGHT}
+                        max={TRACK_MAX_HEIGHT}
+                        onChange={(value) => timeline?.setTrackHeight(track.id, value)}
+                      />
+                    </div>
                     <span className="timeline__head-name text-caption" title={name}>
                       <Icon name={KIND_ICON[track.kind]} />
                       {name}

@@ -444,6 +444,7 @@ export function MediaBin({
                 aria-label={`${item.name}${readOnly ? "" : ". Enter adds it to the timeline at the playhead"}`}
                 draggable={!readOnly}
                 onDragStart={(event) => startMediaDrag(event.nativeEvent, item.id)}
+                onDoubleClick={() => actions.run("media.preview", { media: item.id })}
               >
                 <div className="r-bin__thumb">
                   {thumb && state.status !== "offline" ? (
@@ -506,6 +507,7 @@ export function MediaBin({
                       className="r-button r-button--icon r-button--sm"
                       items={[
                         actionItem(actions, "media.append", { media: item.id }),
+                        actionItem(actions, "media.preview", { media: item.id }),
                         ...(state.status === "offline" && state.reason === "permission"
                           ? [actionItem(actions, "media.reconnect")]
                           : state.status === "offline" && picker.showOpenFilePicker

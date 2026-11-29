@@ -1,0 +1,282 @@
+// Dialogs and the panel of the editing actions (S2.9): the paste attributes chooser, the marker
+// editor and the undo history. The actions open them through `ctx.dialogs`.
+
+import {
+  MARKER_COLORS,
+  type MarkerColor,
+  type Project,
+  type ProjectStore,
+  type ViewStore,
+} from "@renderly/core";
+import { Button, Dialog, useToast } from "@renderly/ui/react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { ActionButton, useActions } from "../actions/react";
+import {
+  ATTRIBUTE_NAMES,
+  clipboard,
+  pastableAttributes,
+  pasteAttributesCommand,
+} from "../timeline/clipboard";
+
+const COLOR_WORDS: Record<MarkerColor, string> = {
+  accent: "Amber",
+  red: "Red",
+  orange: "Orange",
+  yellow: "Yellow",
+  green: "Green",
+  teal: "Teal",
+  blue: "Blue",
+  purple: "Purple",
+  pink: "Pink",
+};
+
+export function EditingDialogs({
+  store,
+  project,
+  view,
+}: {
+  store: ProjectStore;
+  project: Project;
+  view: ViewStore;
+}) {
+  const actions = useActions();
+  const toast = useToast();
+  const [pasting, setPasting] = useState<string[] | null>(null);
+  const [marker, setMarker] = useState<string | null>(null);
+  const [history, setHistory] = useState(false);
+
+  useEffect(() => {
+    actions.attach({
+      notify: (message) => toast(message, { kind: "danger" }),
+      dialogs: {
+        pasteAttributes: () => setPasting(pastableAttributes(clipboard.get())),
+        editMarker: (id) => setMarker(id),
+        historyOpen: history,
+        toggleHistory: () => setHistory((open) => !open),
+      },
+    });
+  }, [actions, toast, history]);
+  useEffect(() => () => actions.attach({ dialogs: null, notify: undefined }), [actions]);
+  // The clipboard is not project state: buttons re-read paste's enabled state when it changes.
+  useEffect(() => clipboard.subscribe(() => actions.changed()), [actions]);
+
+  const sequence =
+    project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
+
+  return (
+    <>
+      <PasteAttributesDialog
+        key={pasting === null ? "closed" : `open:${pasting.join()}`}
+        types={pasting}
+        onClose={() => setPasting(null)}
+        onPaste={(types) => {
+          const data = clipboard.get();
+          const selected = new Set(view.get().selection);
+          const targets =
+            sequence?.tracks
+              .filter((t) => !t.locked)
+              .flatMap((t) => t.clips.filter((c) => selected.has(c.id)).map((c) => c.id)) ?? [];
+          const command = data ? pasteAttributesCommand(data, targets, types) : null;
+          setPasting(null);
+          if (!command) return;
+          const result = store.dispatch(command);
+          if (!result.ok) toast(result.error.message, { kind: "danger" });
+        }}
+      />
+      {sequence && marker && (
+        <MarkerDialog
+          key={marker}
+          store={store}
+          sequence={sequence.id}
+          marker={sequence.markers.find((m) => m.id === marker) ?? null}
+          onClose={() => setMarker(null)}
+        />
+      )}
+      {history && <HistoryPanel store={store} />}
+    </>
+  );
+}
+
+function PasteAttributesDialog({
+  types,
+  onClose,
+  onPaste,
+}: {
+  types: string[] | null;
+  onClose: () => void;
+  onPaste: (types: string[]) => void;
+}) {
+  // Every attribute is ticked when it opens (it remounts each time: see its key).
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set(types ?? []));
+  return (
+    <Dialog
+      open={types !== null}
+      onClose={onClose}
+      title="Paste attributes"
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={chosen.size === 0}
+            onClick={() => onPaste([...chosen])}
+          >
+            Paste
+          </Button>
+        </>
+      }
+    >
+      <p className="paste-attributes__hint">
+        Settings of the copied clip to paste onto the selected clips. Keyframes come too.
+      </p>
+      <fieldset className="paste-attributes">
+        <legend className="r-label">Paste</legend>
+        {(types ?? []).map((type) => (
+          <label key={type} className="r-choice">
+            <input
+              type="checkbox"
+              className="r-checkbox"
+              checked={chosen.has(type)}
+              onChange={(event) => {
+                const next = new Set(chosen);
+                if (event.target.checked) next.add(type);
+                else next.delete(type);
+                setChosen(next);
+              }}
+            />
+            {ATTRIBUTE_NAMES[type] ?? type}
+          </label>
+        ))}
+      </fieldset>
+    </Dialog>
+  );
+}
+
+function MarkerDialog({
+  store,
+  sequence,
+  marker,
+  onClose,
+}: {
+  store: ProjectStore;
+  sequence: string;
+  marker: { id: string; name: string; note: string; color: MarkerColor } | null;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const [name, setName] = useState(marker?.name ?? "");
+  const [note, setNote] = useState(marker?.note ?? "");
+  const [color, setColor] = useState<MarkerColor>(marker?.color ?? "accent");
+  if (!marker) return null;
+  const save = () => {
+    const result = store.dispatch({
+      type: "marker.set",
+      payload: { sequence, id: marker.id, name, note, color },
+    });
+    if (!result.ok) toast(result.error.message, { kind: "danger" });
+    onClose();
+  };
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Marker"
+      actions={
+        <>
+          <Button
+            variant="danger"
+            onClick={() => {
+              store.dispatch({ type: "marker.remove", payload: { sequence, id: marker.id } });
+              onClose();
+            }}
+          >
+            Remove
+          </Button>
+          <span className="r-toolbar__spacer" />
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" onClick={save}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="r-form marker-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save();
+        }}
+      >
+        <label htmlFor="marker-name">Name</label>
+        <div className="r-field">
+          <input
+            id="marker-name"
+            value={name}
+            autoFocus
+            onChange={(event) => setName(event.target.value)}
+          />
+        </div>
+        <label htmlFor="marker-note">Note</label>
+        <div className="r-field">
+          <input id="marker-note" value={note} onChange={(event) => setNote(event.target.value)} />
+        </div>
+        <span className="r-label" id="marker-colour">
+          Colour: {COLOR_WORDS[color]}
+        </span>
+        <div className="label-swatches" role="radiogroup" aria-labelledby="marker-colour">
+          {MARKER_COLORS.map((option) => (
+            <button
+              key={option}
+              type="button"
+              role="radio"
+              aria-checked={option === color}
+              aria-label={COLOR_WORDS[option]}
+              title={COLOR_WORDS[option]}
+              className={`label-swatch label-swatch--${option}`}
+              onClick={() => setColor(option)}
+            />
+          ))}
+        </div>
+        <button type="submit" hidden />
+      </form>
+    </Dialog>
+  );
+}
+
+/** The undo history: every step from the project's opening, the current one marked. */
+function HistoryPanel({ store }: { store: ProjectStore }) {
+  const actions = useActions();
+  useSyncExternalStore(
+    (listener) => store.subscribe(listener),
+    () => store.revision,
+  );
+  const done = [...store.undoLabels].reverse();
+  const undone = store.redoLabels;
+  const steps = ["Opened", ...done, ...undone];
+  const current = done.length;
+  return (
+    <aside className="r-popover history-panel" aria-label="Undo history">
+      <div className="history-panel__header">
+        <h2 className="text-body-strong">History</h2>
+        <ActionButton id="edit.history" />
+      </div>
+      <ol className="history-panel__list">
+        {steps.map((label, i) => (
+          <li key={i}>
+            <button
+              type="button"
+              className={`history-panel__step${i === current ? " history-panel__step--current" : ""}${
+                i > current ? " history-panel__step--undone" : ""
+              }`}
+              aria-current={i === current ? "step" : undefined}
+              disabled={i === current || !actions.isEnabled("edit.historyGo")}
+              onClick={() => actions.run("edit.historyGo", { steps: i - current })}
+            >
+              {label}
+            </button>
+          </li>
+        ))}
+      </ol>
+    </aside>
+  );
+}

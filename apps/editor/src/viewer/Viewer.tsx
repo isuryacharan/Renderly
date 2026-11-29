@@ -12,7 +12,7 @@ import {
 import { createPreview } from "@renderly/engine";
 import { colors } from "@renderly/ui/tokens";
 import { Icon, MenuButton, useToast } from "@renderly/ui/react";
-import { ActionButton, actionItem, useActions } from "../actions/react";
+import { ActionButton, ActionTextButton, actionItem, useActions } from "../actions/react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MediaStatus } from "../editor/media-status";
 import { onThemeChange, resolvedTheme } from "../theme";
@@ -116,6 +116,11 @@ export function Viewer({
     (listener) => view.select((s) => s.playing, listener),
     () => view.get().playing,
   );
+  const source = useSyncExternalStore(
+    (listener) => view.select((s) => s.source, listener),
+    () => view.get().source,
+  );
+  const sourceItem = source ? project.media.find((m) => m.id === source.media) : undefined;
 
   // The zoom actions reach the viewer through the registry.
   useEffect(() => {
@@ -243,6 +248,13 @@ export function Viewer({
     <section className="r-panel r-panel--viewer editor__viewer" aria-label="Viewer">
       <div className="r-panel__header viewer__header">
         <h2 className="text-body-strong viewer__title">Viewer</h2>
+        {sourceItem && (
+          <span className="viewer__source text-caption" role="status">
+            <Icon name="source-preview" />
+            Source: {sourceItem.name}
+          </span>
+        )}
+        {sourceItem && <ActionTextButton id="viewer.showSequence" />}
         <span className="r-toolbar__spacer" />
         <ActionButton id="viewer.matte" />
         <ActionButton id="viewer.safeArea" />
@@ -310,7 +322,9 @@ export function Viewer({
           label="Master level, left and right"
         />
         <span className="viewer__duration r-tabular" aria-label="Duration">
-          {sequence && fps ? formatTimecode(sequenceDuration(sequence), fps) : ""}
+          {sequence && fps
+            ? formatTimecode(sourceItem ? sourceItem.duration : sequenceDuration(sequence), fps)
+            : ""}
         </span>
       </div>
     </section>

@@ -157,6 +157,36 @@ export const ICONS = {
   "list": [["path",{"d":"M9 6l11 0"}],["path",{"d":"M9 12l11 0"}],["path",{"d":"M9 18l11 0"}],["path",{"d":"M5 6l0 .01"}],["path",{"d":"M5 12l0 .01"}],["path",{"d":"M5 18l0 .01"}]],
   /** Point offline media at its file again. Tabler: link. */
   "relink": [["path",{"d":"M9 15l6 -6"}],["path",{"d":"M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464"}],["path",{"d":"M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463"}]],
+  /** Add or edit a marker on the timeline. Tabler: bookmark. */
+  "marker": [["path",{"d":"M18 7v14l-6 -4l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4"}]],
+  /** The undo history. Tabler: history. */
+  "history": [["path",{"d":"M12 8l0 4l2 2"}],["path",{"d":"M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5"}]],
+  /** Copy clips. Tabler: clipboard-copy. */
+  "copy": [["path",{"d":"M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h3m9 -9v-5a2 2 0 0 0 -2 -2h-2"}],["path",{"d":"M13 17v-1a1 1 0 0 1 1 -1h1m3 0h1a1 1 0 0 1 1 1v1m0 3v1a1 1 0 0 1 -1 1h-1m-3 0h-1a1 1 0 0 1 -1 -1v-1"}],["path",{"d":"M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2"}]],
+  /** Cut clips: copy them and take them away. Tabler: cut. */
+  "cut": [["path",{"d":"M4 17a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"}],["path",{"d":"M14 17a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"}],["path",{"d":"M9.15 14.85l8.85 -10.85"}],["path",{"d":"M6 4l8.85 10.85"}]],
+  /** Paste clips at the playhead. Tabler: clipboard. */
+  "paste": [["path",{"d":"M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2"}],["path",{"d":"M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2"}]],
+  /** Paste chosen settings of a copied clip onto other clips. Tabler: brush. */
+  "paste-attributes": [["path",{"d":"M3 21v-4a4 4 0 1 1 4 4h-4"}],["path",{"d":"M21 3a16 16 0 0 0 -12.8 10.2"}],["path",{"d":"M21 3a16 16 0 0 1 -10.2 12.8"}],["path",{"d":"M10.6 9a9 9 0 0 1 4.4 4.4"}]],
+  /** A clip's colour label. Tabler: tag. */
+  "label": [["path",{"d":"M6.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M3 6v5.172a2 2 0 0 0 .586 1.414l7.71 7.71a2.41 2.41 0 0 0 3.408 0l5.592 -5.592a2.41 2.41 0 0 0 0 -3.408l-7.71 -7.71a2 2 0 0 0 -1.414 -.586h-5.172a3 3 0 0 0 -3 3"}]],
+  /** Rejoin a cut into one clip. Tabler: arrows-join. */
+  "rejoin": [["path",{"d":"M3 7h5l3.5 5h9.5"}],["path",{"d":"M3 17h5l3.495 -5"}],["path",{"d":"M18 15l3 -3l-3 -3"}]],
+  /** Delete the part of clips before the playhead. Tabler: arrow-left-bar. */
+  "delete-left": [["path",{"d":"M21 12h-18"}],["path",{"d":"M6 9l-3 3l3 3"}],["path",{"d":"M21 9v6"}]],
+  /** Delete the part of clips after the playhead. Tabler: arrow-right-bar. */
+  "delete-right": [["path",{"d":"M18 15l3 -3l-3 -3"}],["path",{"d":"M3 12h18"}],["path",{"d":"M3 9v6"}]],
+  /** Set the in mark. Tabler: arrow-bar-to-right. */
+  "mark-in": [["path",{"d":"M14 12l-10 0"}],["path",{"d":"M14 12l-4 4"}],["path",{"d":"M14 12l-4 -4"}],["path",{"d":"M20 4l0 16"}]],
+  /** Set the out mark. Tabler: arrow-bar-to-left. */
+  "mark-out": [["path",{"d":"M10 12l10 0"}],["path",{"d":"M10 12l4 4"}],["path",{"d":"M10 12l4 -4"}],["path",{"d":"M4 4l0 16"}]],
+  /** Clear the in and out marks. Tabler: eraser. */
+  "clear-range": [["path",{"d":"M19 20h-10.5l-4.21 -4.3a1 1 0 0 1 0 -1.41l10 -10a1 1 0 0 1 1.41 0l5 5a1 1 0 0 1 0 1.41l-9.2 9.3"}],["path",{"d":"M18 13.3l-6.3 -6.3"}]],
+  /** Drops insert and push later clips along, instead of overwriting. Tabler: row-insert-bottom. */
+  "insert-mode": [["path",{"d":"M20 6v4a1 1 0 0 1 -1 1h-14a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h14a1 1 0 0 1 1 1"}],["path",{"d":"M12 15l0 4"}],["path",{"d":"M14 17l-4 0"}]],
+  /** Show a library item in the viewer without adding it. Tabler: eye-search. */
+  "source-preview": [["path",{"d":"M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"}],["path",{"d":"M12 18c-.328 0 -.652 -.017 -.97 -.05c-3.172 -.332 -5.85 -2.315 -8.03 -5.95c2.4 -4 5.4 -6 9 -6c3.465 0 6.374 1.853 8.727 5.558"}],["path",{"d":"M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"}],["path",{"d":"M20.2 20.2l1.8 1.8"}]],
   /** Video clips and tracks. Tabler: movie. */
   "video": [["path",{"d":"M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12"}],["path",{"d":"M8 4l0 16"}],["path",{"d":"M16 4l0 16"}],["path",{"d":"M4 8l4 0"}],["path",{"d":"M4 16l4 0"}],["path",{"d":"M4 12l16 0"}],["path",{"d":"M16 8l4 0"}],["path",{"d":"M16 16l4 0"}]],
   /** Audio clips and tracks. Tabler: music. */
