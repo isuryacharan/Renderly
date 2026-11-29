@@ -213,6 +213,9 @@ importers:
       '@renderly/media':
         specifier: workspace:*
         version: link:../media
+      '@renderly/packs':
+        specifier: workspace:*
+        version: link:../packs
     devDependencies:
       typescript:
         specifier: ~6.0.3
