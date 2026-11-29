@@ -1,5 +1,5 @@
 // App quality checks in a real browser (S2.11):
-// - accessibility on home, the editor and the export dialog: every control, image and dialog has
+// - accessibility on home, the editor (and its effects library, S3.4) and the export dialog: every control, image and dialog has
 //   an accessible name (Chrome's own accessibility tree), no positive tabindex, every control is
 //   reached with Tab and shows a focus ring when it is;
 // - the first-run tour by keyboard: shown once, remembered, opened again from Help;
@@ -420,6 +420,19 @@ const scenarios = {
     const e = await accessibility(page);
     results.push(`editor ${e.controls}`);
     check(e.problems.length === 0, `editor:\n  ${e.problems.join("\n  ")}`);
+
+    // The effects library (S3.4): its tab, tiles and their buttons; and an effect in the
+    // inspector with its generated controls.
+    await page.getByRole("tab", { name: "Effects" }).click();
+    await until(page, () => document.querySelectorAll(".r-library__item").length >= 16);
+    await page
+      .locator('.r-library__item[data-key="builtin.effects/lens-flare@1.0.0"] .r-library__apply')
+      .click();
+    await until(page, () => document.querySelector(".inspector__effect") !== null);
+    const l = await accessibility(page);
+    results.push(`effects library and an effect ${l.controls}`);
+    check(l.problems.length === 0, `effects library:\n  ${l.problems.join("\n  ")}`);
+    await page.getByRole("tab", { name: "Media" }).click();
 
     await page.keyboard.press("Control+E");
     const dialog = page.getByRole("dialog", { name: "Export" });

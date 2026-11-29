@@ -2508,7 +2508,8 @@ const scenarios = {
       const labels = new Set(window.renderlyActions.list().map((a) => a.label));
       const bars =
         ".r-toolbar, .r-panel__header, .viewer__transport, .timeline__corner, .r-bin__toolbar";
-      return [...document.querySelectorAll(`:is(${bars}) button`)]
+      // Tabs (the library's Media and Effects, S3.4) switch what a panel shows: not actions.
+      return [...document.querySelectorAll(`:is(${bars}) button:not([role="tab"])`)]
         .filter((b) => !b.hasAttribute("aria-haspopup"))
         .map((b) => ({
           label: b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "",
