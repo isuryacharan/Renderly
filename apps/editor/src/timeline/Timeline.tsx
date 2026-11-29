@@ -3,8 +3,8 @@
 
 import { type Project, type Track, type ViewStore } from "@renderly/core";
 import type { ProjectSession } from "@renderly/storage";
-import { Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
-import { ActionButton, ActionSegment, useActions } from "../actions/react";
+import { Icon, IconButton, MenuButton, useToast, type IconName } from "@renderly/ui/react";
+import { ActionButton, ActionSegment, actionItem, useActions } from "../actions/react";
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { MediaStatus } from "../editor/media-status";
 import { layoutRows, RULER_HEIGHT } from "./geometry";
@@ -172,6 +172,16 @@ export function Timeline({
                       />
                     )}
                     <span className="timeline__head-buttons">
+                      <MenuButton
+                        label={<Icon name="more" />}
+                        aria-label={`More actions for ${name}`}
+                        tooltip="More actions"
+                        className="r-button r-button--icon r-button--sm"
+                        disabled={readOnly}
+                        items={[
+                          actionItem(actions, "timeline.deleteTrack", { track: track.id }, true),
+                        ]}
+                      />
                       <IconButtonPressed
                         icon={track.locked ? "locked" : "unlocked"}
                         label={track.locked ? `Unlock ${name}` : `Lock ${name}`}

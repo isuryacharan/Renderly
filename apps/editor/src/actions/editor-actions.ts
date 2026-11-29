@@ -718,6 +718,17 @@ export const EDITOR_ACTIONS: Action[] = [
     },
   },
   {
+    id: "timeline.deleteTrack",
+    label: "Delete track and its clips",
+    group: "Timeline",
+    icon: "delete",
+    enabled: writable,
+    run: (ctx, args) => {
+      const track = args?.["track"];
+      if (typeof track === "string") ctx.timeline?.removeTrack(track);
+    },
+  },
+  {
     id: "timeline.addAudioTrack",
     label: "Add an audio track",
     group: "Timeline",
