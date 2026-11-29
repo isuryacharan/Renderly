@@ -7,6 +7,9 @@ import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { EDITOR_ACTIONS } from "../actions/editor-actions";
 import { ActionButton, ActionsProvider, ActionTextButton, ShortcutsDialog } from "../actions/react";
+import { KeymapDialog } from "../actions/KeymapDialog";
+import { KEYMAP_STORAGE_KEY, KeymapStore, resolveKeymap } from "../actions/keymap";
+import { CommandPalette } from "../actions/Palette";
 import { Actions } from "../actions/registry";
 import { openRoot, reconnectFolder, saveLastProject, type Place } from "../places";
 import { navigate } from "../route";
@@ -15,6 +18,8 @@ import { ExportCentre } from "../export/ExportCentre";
 import { Exports } from "../export/exports";
 import { EditingDialogs } from "./EditingDialogs";
 import { Layout } from "./Layout";
+import { LayoutMenu, SaveLayoutDialog } from "./LayoutMenu";
+import { LAYOUT_PRESETS, LayoutStore, type LayoutPresetId } from "./layouts";
 import { MediaStatus } from "./media-status";
 
 type State =
@@ -147,6 +152,12 @@ function Frame({
     };
   }, [exports]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [keymapOpen, setKeymapOpen] = useState(false);
+  const [saveLayoutOpen, setSaveLayoutOpen] = useState(false);
+  // The person's keymap and panel layouts: this browser's, for every project (S2.10).
+  const keymap = useMemo(() => new KeymapStore(), []);
+  const layouts = useMemo(() => new LayoutStore(), []);
   const actions = useMemo(() => {
     const created = new Actions({
       store: session.store,
@@ -157,6 +168,11 @@ function Frame({
       bin: null,
       viewer: null,
       showShortcuts: () => setShortcutsOpen(true),
+      showPalette: () => setPaletteOpen(true),
+      showKeymap: () => {
+        setShortcutsOpen(false);
+        setKeymapOpen(true);
+      },
       navigateHome: () => navigate({ name: "home" }),
     });
     created.register(EDITOR_ACTIONS);
@@ -165,6 +181,52 @@ function Frame({
   }, [session, view]);
 
   useEffect(() => actions.attach({ readOnly: role !== "writer" }), [actions, role]);
+
+  // The key handler and every shortcut shown read the keymap in use; another tab saving one
+  // reaches this one through the storage event.
+  useEffect(() => {
+    const apply = () => actions.setBindings(resolveKeymap(actions.list(), keymap.get()));
+    apply();
+    const stop = keymap.subscribe(apply);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === KEYMAP_STORAGE_KEY) keymap.reload();
+    };
+    addEventListener("storage", onStorage);
+    return () => {
+      stop();
+      removeEventListener("storage", onStorage);
+    };
+  }, [actions, keymap]);
+
+  // Layouts, for the layout actions.
+  useEffect(() => {
+    actions.attach({
+      layout: {
+        apply: (which) => {
+          if ("preset" in which) {
+            if (which.preset in LAYOUT_PRESETS) layouts.applyPreset(which.preset as LayoutPresetId);
+          } else layouts.applySaved(which.saved);
+        },
+        matching: () => layouts.matching(),
+        shown: (panel) =>
+          panel === "library" ? layouts.current.showLibrary : layouts.current.showInspector,
+        toggle: (panel) =>
+          layouts.set(
+            panel === "library"
+              ? { showLibrary: !layouts.current.showLibrary }
+              : { showInspector: !layouts.current.showInspector },
+          ),
+        saveAs: () => setSaveLayoutOpen(true),
+        remove: (name) => layouts.remove(name),
+        saved: () => layouts.saved.map((s) => s.name),
+      },
+    });
+    const stop = layouts.subscribe(() => actions.changed());
+    return () => {
+      stop();
+      actions.attach({ layout: null });
+    };
+  }, [actions, layouts]);
 
   // Buttons re-read enabled states after edits and selection, tool or transport changes.
   useEffect(() => {
@@ -220,6 +282,8 @@ function Frame({
             projectName={project.name}
           />
           <ActionTextButton id="export.open" />
+          <LayoutMenu layouts={layouts} />
+          <ActionButton id="help.palette" />
           <ActionButton id="help.shortcuts" />
         </header>
         {role === "follower" && (
@@ -268,8 +332,16 @@ function Frame({
           view={view}
           status={status}
           luts={luts}
+          layouts={layouts}
         />
         <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+        <KeymapDialog open={keymapOpen} onClose={() => setKeymapOpen(false)} keymap={keymap} />
+        <SaveLayoutDialog
+          open={saveLayoutOpen}
+          onClose={() => setSaveLayoutOpen(false)}
+          layouts={layouts}
+        />
         <EditingDialogs store={session.store} project={project} view={view} />
       </div>
     </ActionsProvider>

@@ -2,7 +2,14 @@
 // the keyboard shortcuts list.
 
 import { Button, Dialog, Icon, IconButton, Tooltip } from "@renderly/ui/react";
-import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { formatKey, type Action, type Actions } from "./registry";
 
 const ActionsContext = createContext<Actions | null>(null);
@@ -117,29 +124,68 @@ export function actionItem(
   };
 }
 
-const GROUPS: Action["group"][] = [
+/** An action's keys for a sentence ("Enter or E"), or a fallback when it has none. */
+function keyWords(actions: Actions, id: string, fallback: string): string {
+  const keys = actions.keysOf(id).map(formatKey);
+  return keys.length ? keys.join(" or ") : fallback;
+}
+
+/** Groups in the order the shortcuts list, the keymap editor and the palette show them. */
+export const ACTION_GROUPS: Action["group"][] = [
   "Playback",
   "Timeline",
   "Viewer",
   "Edit",
   "Media",
+  "Layout",
   "Project",
   "Help",
 ];
 
-/** Every action with a shortcut, grouped. */
+/**
+ * The cheat sheet: every action that has a key in the keymap in use, grouped, generated from the
+ * registry. It prints on its own (see the print styles in app.css).
+ */
 export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const actions = useActions();
-  const all = actions.list().filter((action) => action.keys?.length);
+  const sheet = useRef<HTMLDivElement>(null);
+  // Paper is white: the list prints in the light theme whatever the screen shows.
+  useEffect(() => {
+    if (!open) return;
+    let before: string | null = null;
+    const dialog = () => sheet.current?.closest("dialog") ?? null;
+    const start = () => {
+      before = dialog()?.getAttribute("data-theme") ?? null;
+      dialog()?.setAttribute("data-theme", "light");
+    };
+    const end = () => {
+      if (before === null) dialog()?.removeAttribute("data-theme");
+      else dialog()?.setAttribute("data-theme", before);
+    };
+    addEventListener("beforeprint", start);
+    addEventListener("afterprint", end);
+    return () => {
+      removeEventListener("beforeprint", start);
+      removeEventListener("afterprint", end);
+    };
+  }, [open]);
+  const all = actions.list().filter((action) => actions.keysOf(action.id).length > 0);
   return (
     <Dialog
       open={open}
+      wide
       onClose={onClose}
       title="Keyboard shortcuts"
-      actions={<Button onClick={onClose}>Close</Button>}
+      actions={
+        <>
+          <ActionTextButton id="help.printShortcuts" />
+          <ActionTextButton id="help.keymap" />
+          <Button onClick={onClose}>Close</Button>
+        </>
+      }
     >
-      <div className="shortcuts">
-        {GROUPS.map((group) => {
+      <div ref={sheet} className="shortcuts" tabIndex={-1}>
+        {ACTION_GROUPS.map((group) => {
           const rows = all.filter((action) => action.group === group);
           if (rows.length === 0) return null;
           return (
@@ -150,7 +196,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
                   <div key={action.id} className="shortcuts__row">
                     <dt>{action.label}</dt>
                     <dd>
-                      {(action.keys ?? []).map((key) => (
+                      {actions.keysOf(action.id).map((key) => (
                         <kbd key={key} className="shortcuts__key">
                           {formatKey(key)}
                         </kbd>
@@ -163,11 +209,13 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
           );
         })}
         <p className="shortcuts__note">
-          Shortcuts do not fire while you type in a field. In the library, Enter or E adds the
-          focused file to the timeline at the playhead, Shift+Enter (or a double-click) shows it in
-          the viewer without adding it, and Delete removes it from the project. Hold Ctrl while
-          dragging clips or files to insert instead of overwrite (or the other way round in insert
-          mode).
+          Shortcuts do not fire while you type in a field. In the library,{" "}
+          {keyWords(actions, "media.append", "its menu")} adds the focused file to the timeline at
+          the playhead, {keyWords(actions, "media.preview", "its menu")} (or a double-click) shows
+          it in the viewer without adding it, and {keyWords(actions, "media.remove", "its menu")}{" "}
+          removes it from the project. Hold Ctrl while dragging clips or files to insert instead of
+          overwrite (or the other way round in insert mode). Every action, with or without a key, is
+          in the command palette ({formatKey("Mod+K")}).
         </p>
       </div>
     </Dialog>

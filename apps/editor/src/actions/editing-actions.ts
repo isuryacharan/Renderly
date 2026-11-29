@@ -239,6 +239,7 @@ export const EDITING_ACTIONS: Action[] = [
   },
   {
     id: "edit.historyGo",
+    needsArgs: true,
     label: "Go back or forward to a step in the history",
     group: "Edit",
     enabled: writable,

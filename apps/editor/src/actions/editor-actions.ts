@@ -15,6 +15,7 @@ import {
   markedRange,
 } from "@renderly/core";
 import { EDITING_ACTIONS } from "./editing-actions";
+import { LAYOUT_ACTIONS } from "./layout-actions";
 import type { Action, ActionContext } from "./registry";
 
 const writable = (ctx: ActionContext) => !ctx.readOnly;
@@ -173,6 +174,7 @@ export const EDITOR_ACTIONS: Action[] = [
   },
   {
     id: "jobs.pause",
+    needsArgs: true,
     label: "Pause",
     group: "Project",
     icon: "pause",
@@ -180,6 +182,7 @@ export const EDITOR_ACTIONS: Action[] = [
   },
   {
     id: "jobs.resume",
+    needsArgs: true,
     label: "Resume",
     group: "Project",
     icon: "play",
@@ -187,6 +190,7 @@ export const EDITOR_ACTIONS: Action[] = [
   },
   {
     id: "jobs.cancel",
+    needsArgs: true,
     label: "Cancel",
     group: "Project",
     icon: "close",
@@ -806,6 +810,7 @@ export const EDITOR_ACTIONS: Action[] = [
   },
   {
     id: "timeline.deleteTrack",
+    needsArgs: true,
     label: "Delete track and its clips",
     group: "Timeline",
     icon: "delete",
@@ -906,6 +911,7 @@ export const EDITOR_ACTIONS: Action[] = [
   },
 
   ...EDITING_ACTIONS,
+  ...LAYOUT_ACTIONS,
 ];
 
 /** The job a jobs action is for (its id, given by the jobs list). */

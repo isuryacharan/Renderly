@@ -7,6 +7,8 @@ The menu floats on `surface-raised` with `radius-lg`, `space-4` padding and `sha
 - Order items by how often they are used, and group related ones between 1px `border` separators.
 - An item that opens a dialog ends with an ellipsis.
 - A destructive item is labelled in `danger` and sits last, after a separator.
+- An item that switches something on and off (a panel shown, a layout in use) is a checkbox item
+  with a check before its shortcut when it is on.
 - Disabled items use `text-disabled` and do not highlight. Prefer disabling to hiding, so the menu's shape stays familiar.
 - Menus open in 180ms with no slide, close immediately, and never have a scrim.
 - Arrow keys move, Enter activates, Escape closes, and typing a letter jumps to the matching item.

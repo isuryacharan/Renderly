@@ -316,6 +316,146 @@ body {
   color: var(--text-tertiary);
 }
 
+/* The shortcuts list prints on its own: only the open list, every row, no buttons. */
+@media print {
+  .r-app:has(dialog[open] .shortcuts) > :not(dialog) {
+    display: none;
+  }
+  .r-dialog:has(.shortcuts) {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+    box-shadow: none;
+    background: var(--bg);
+  }
+  .r-dialog:has(.shortcuts)::backdrop {
+    background: transparent;
+  }
+  .r-dialog:has(.shortcuts) .r-dialog__actions,
+  .r-toasts {
+    display: none;
+  }
+  .shortcuts {
+    max-height: none;
+    overflow: visible;
+    outline: 0;
+  }
+  .shortcuts__group {
+    break-inside: avoid;
+  }
+}
+
+/* --- keymap editor (S2.10) --- */
+
+.keymap__top {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-12);
+}
+.keymap__preset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 200px;
+  color: var(--text-secondary);
+}
+.keymap__filter {
+  flex: 1;
+}
+.keymap__summary,
+.keymap__clash {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  margin: 0;
+  color: var(--danger);
+}
+.keymap__summary > span,
+.keymap__clash > span {
+  color: var(--text);
+}
+.keymap__summary strong,
+.keymap__clash strong {
+  color: var(--danger);
+}
+.keymap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  max-height: 52vh;
+  overflow: auto;
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-sm);
+}
+.keymap__title {
+  margin: 0 0 var(--space-4);
+}
+.keymap__row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: var(--space-12);
+  min-height: var(--control-md);
+  border-bottom: 1px solid var(--border);
+}
+.keymap__label {
+  color: var(--text-secondary);
+}
+.keymap__keys {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.keymap__key {
+  display: inline-flex;
+  align-items: center;
+}
+.keymap__keys [data-capturing] {
+  box-shadow: 0 0 0 1px var(--focus);
+  color: var(--accent-text);
+}
+.keymap__spacer {
+  width: var(--control-sm);
+}
+.keymap__clash,
+.keymap__note {
+  grid-column: 1 / -1;
+  padding-bottom: var(--space-4);
+  font-size: 12px;
+}
+.keymap__note {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+/* --- saved layouts (S2.10) --- */
+
+.layouts__error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0;
+  color: var(--danger);
+}
+.layouts__saved {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+.layouts__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--control-md);
+  border-bottom: 1px solid var(--border);
+}
+
 /* --- inspector --- */
 
 .inspector {

@@ -175,6 +175,10 @@
     { "name": "video", "tabler": "movie", "usage": "Video clips and tracks" },
     { "name": "audio", "tabler": "music", "usage": "Audio clips and tracks" },
     { "name": "text", "tabler": "typography", "usage": "Text clips and tracks" },
-    { "name": "effect", "tabler": "sparkles", "usage": "Effect clips and tracks" }
+    { "name": "effect", "tabler": "sparkles", "usage": "Effect clips and tracks" },
+
+    { "name": "keyboard", "tabler": "keyboard", "usage": "Keyboard shortcuts and the keymap" },
+    { "name": "layout", "tabler": "layout-dashboard", "usage": "Panel layouts of the editor" },
+    { "name": "print", "tabler": "printer", "usage": "Print a page, such as the shortcuts list" }
   ]
 }

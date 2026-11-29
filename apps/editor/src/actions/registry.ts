@@ -65,6 +65,21 @@ export interface DialogsApi {
   toggleHistory(): void;
 }
 
+/** What the panel layout offers to actions (S2.10). */
+export interface LayoutApi {
+  /** Applies a preset ("edit", "colour", "vertical") or a saved layout by name. */
+  apply(which: { preset: string } | { saved: string }): void;
+  /** The preset the panels match now, if any. */
+  matching(): string | null;
+  /** Whether a panel is shown. */
+  shown(panel: "library" | "inspector"): boolean;
+  toggle(panel: "library" | "inspector"): void;
+  /** Opens the dialog that names and saves the current layout. */
+  saveAs(): void;
+  remove(name: string): void;
+  saved(): readonly string[];
+}
+
 export interface ActionContext {
   store: ProjectStore;
   view: ViewStore;
@@ -77,6 +92,12 @@ export interface ActionContext {
   exports?: ExportApi | null;
   /** Opens the keyboard shortcuts list. */
   showShortcuts: () => void;
+  /** Opens the command palette (S2.10). */
+  showPalette?: () => void;
+  /** Opens the keymap editor (S2.10). */
+  showKeymap?: () => void;
+  /** Panel layouts; absent until the editor frame attaches them. */
+  layout?: LayoutApi | null;
   dialogs?: DialogsApi | null;
   /** Tells the person why an action did nothing (a toast). */
   notify?: ((message: string) => void) | undefined;
@@ -86,7 +107,7 @@ export interface ActionContext {
 export interface Action {
   id: string;
   label: string;
-  group: "Project" | "Edit" | "Playback" | "Viewer" | "Timeline" | "Media" | "Help";
+  group: "Project" | "Edit" | "Playback" | "Viewer" | "Timeline" | "Media" | "Layout" | "Help";
   icon?: IconName;
   /** Default keys, such as "Mod+Shift+Z", "Space", "Shift+Delete", ",". */
   keys?: readonly string[];
@@ -94,6 +115,11 @@ export interface Action {
   scope?: string;
   /** A key held down repeats the action. */
   repeat?: boolean;
+  /**
+   * Only runs with arguments its button or menu gives (a job, a track, a history step): it takes
+   * no keys and is left out of the command palette and the keymap editor.
+   */
+  needsArgs?: boolean;
   enabled?: (ctx: ActionContext) => boolean;
   /** For toggles: whether it is on. */
   pressed?: (ctx: ActionContext) => boolean;
@@ -190,6 +216,8 @@ declare global {
 export class Actions {
   private readonly actions = new Map<string, Action>();
   private readonly byKey = new Map<string, Action[]>();
+  /** Keys chosen in the keymap (S2.10); actions not in it keep their default keys. */
+  private bindings: Readonly<Record<string, readonly string[]>> = {};
   private readonly listeners = new Set<() => void>();
   private version = 0;
 
@@ -203,12 +231,30 @@ export class Actions {
     for (const action of list) {
       if (this.actions.has(action.id)) throw new Error(`Action ${action.id} is registered twice`);
       this.actions.set(action.id, action);
-      for (const key of action.keys ?? []) {
-        const existing = this.byKey.get(key) ?? [];
-        this.byKey.set(key, [...existing, action]);
-      }
     }
+    this.indexKeys();
     this.changed();
+  }
+
+  /** Uses a keymap: keys per action id (see keymap.ts). Actions not in it keep their defaults. */
+  setBindings(bindings: Readonly<Record<string, readonly string[]>>): void {
+    this.bindings = bindings;
+    this.indexKeys();
+    this.changed();
+  }
+
+  /** The keys that run an action now, first one shown on buttons and menus. */
+  keysOf(id: string): readonly string[] {
+    const action = this.get(id);
+    if (action.needsArgs) return [];
+    return this.bindings[id] ?? action.keys ?? [];
+  }
+
+  private indexKeys(): void {
+    this.byKey.clear();
+    for (const action of this.actions.values())
+      for (const key of new Set(this.keysOf(action.id)))
+        this.byKey.set(key, [...(this.byKey.get(key) ?? []), action]);
   }
 
   /** Adds or replaces parts of the context (a panel attaching itself) and refreshes buttons. */
@@ -236,9 +282,9 @@ export class Actions {
     return this.get(id).pressed?.(this.context);
   }
 
-  /** The first default key, written for this platform; undefined when there is none. */
+  /** The first key, written for this platform; undefined when there is none. */
   shortcut(id: string): string | undefined {
-    const key = this.get(id).keys?.[0];
+    const key = this.keysOf(id)[0];
     return key ? formatKey(key) : undefined;
   }
 

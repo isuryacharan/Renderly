@@ -11,6 +11,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
+import { Icon } from "./icons";
 
 /** Places a floating element below its anchor (or above, if there is no room), inside the window. */
 export function place(anchor: Element, floating: HTMLElement, gap = 4): void {
@@ -33,9 +34,11 @@ export interface DialogProps {
   children?: ReactNode;
   /** Buttons, primary last. */
   actions: ReactNode;
+  /** Up to 760px wide, for lists people work through (shortcuts, the keymap). */
+  wide?: boolean;
 }
 
-export function Dialog({ open, onClose, title, children, actions }: DialogProps) {
+export function Dialog({ open, onClose, title, children, actions, wide = false }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -47,7 +50,7 @@ export function Dialog({ open, onClose, title, children, actions }: DialogProps)
   return (
     <dialog
       ref={ref}
-      className="r-dialog"
+      className={wide ? "r-dialog r-dialog--wide" : "r-dialog"}
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
@@ -78,6 +81,8 @@ export type MenuEntry =
       shortcut?: string;
       danger?: boolean;
       disabled?: boolean;
+      /** For an item that switches something on and off: whether it is on (shows a check). */
+      checked?: boolean;
     }
   | "separator";
 
@@ -116,7 +121,7 @@ export function MenuButton({
 
   const focusItem = useCallback((which: "first" | "last" | 1 | -1) => {
     const options = [
-      ...(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ??
+      ...(menu.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ??
         []),
     ];
     if (options.length === 0) return;
@@ -214,7 +219,7 @@ export function MenuButton({
               // Typing a letter jumps to the next item that starts with it.
               const options = [
                 ...(menu.current?.querySelectorAll<HTMLButtonElement>(
-                  '[role="menuitem"]:not(:disabled)',
+                  '[role^="menuitem"]:not(:disabled)',
                 ) ?? []),
               ];
               const from = options.indexOf(document.activeElement as HTMLButtonElement);
@@ -236,7 +241,8 @@ export function MenuButton({
               <button
                 key={item.label}
                 type="button"
-                role="menuitem"
+                role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+                {...(item.checked === undefined ? {} : { "aria-checked": item.checked })}
                 tabIndex={-1}
                 disabled={item.disabled}
                 className={`r-menu__item${item.danger ? " r-menu__item--danger" : ""}`}
@@ -247,7 +253,12 @@ export function MenuButton({
                 }}
               >
                 {item.label}
-                {item.shortcut && <span className="r-menu__shortcut">{item.shortcut}</span>}
+                {(item.shortcut || item.checked) && (
+                  <span className="r-menu__shortcut">
+                    {item.checked && <Icon name="check" />}
+                    {item.shortcut}
+                  </span>
+                )}
               </button>
             ),
           )}

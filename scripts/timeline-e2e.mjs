@@ -18,6 +18,9 @@
 // S2.9: markers (add, edit, snap to), colour labels, copy, paste, duplicate, paste attributes,
 // delete either side of the playhead, rejoin, in and out marks, the undo history, track heights,
 // a drop below the tracks, an insert drop, and source preview.
+// S2.10: the command palette (find, run, a disabled action refused), the keymap editor (a clash
+// keeps Save off, a browser key is refused, a rebinding survives a reload, presets, Reset all),
+// the shortcuts list follows the keymap (and prints), layout presets and a saved layout.
 // The media lab makes the test files (see media-e2e.mjs).
 //
 //   pnpm test:timeline                    installed Edge
@@ -1765,8 +1768,8 @@ const scenarios = {
         .filter((b) => !b.hasAttribute("aria-haspopup"))
         .map((b) => ({
           label: b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "",
-          // A menu item's text is its label followed by its shortcut.
-          item: b.getAttribute("role") === "menuitem",
+          // A menu item's text is its label followed by its shortcut (checkbox items too).
+          item: (b.getAttribute("role") ?? "").startsWith("menuitem"),
         }))
         .filter(
           ({ label, item }) =>
@@ -1896,6 +1899,294 @@ const scenarios = {
     const errors = await again.evaluate(() => window.renderlyViewer?.errors ?? []);
     check(errors.length === 0, `no preview errors after reopening: ${errors.join("; ")}`);
     return `${JSON.parse(after).sequences[0].tracks[0].clips.length} clips cut by keyboard; reopened identical`;
+  },
+
+  async "shortcuts: a rebinding survives a reload, a clash blocks saving; palette and layouts"({
+    context,
+  }) {
+    let page = await playbackProject(context, "Keys");
+    const clipCount = (p) =>
+      p.evaluate(() => window.renderlyTimeline.sequence.tracks.flatMap((t) => t.clips).length);
+    const storedKeymap = (p) => p.evaluate(() => localStorage.getItem("renderly:keymap:v1"));
+    /** Puts the playhead at `t` with nothing selected and the page itself focused. */
+    const ready = async (p, t) => {
+      await p.evaluate((t) => {
+        document.activeElement?.blur?.();
+        window.renderlyTimeline["options"].view.set({ selection: [] });
+        window.renderlyTimeline.movePlayhead(t);
+      }, t);
+      await until(p, (t) => window.renderlyTimeline["options"].view.get().playhead === t, t);
+    };
+    const openDialog = (p, selector) =>
+      until(p, (s) => document.querySelector(s)?.open === true, selector, { timeout: 5000 });
+    const noDialog = (p) => until(p, () => !document.querySelector("dialog[open]"));
+
+    // --- the command palette ---
+    await ready(page, SECOND / 2);
+    await page.keyboard.press("Control+k");
+    await openDialog(page, ".r-palette");
+    await page.keyboard.type("safe area");
+    /** Waits until the palette highlights `label`, so the list has caught up with the typing. */
+    const highlights = (label) =>
+      until(
+        page,
+        (label) =>
+          document.querySelector(".r-palette [aria-selected=true] .r-palette__label")
+            ?.textContent === label,
+        label,
+        { timeout: 5000 },
+      ).catch(() => {});
+    await highlights("Show the safe areas");
+    const highlighted = () =>
+      page.evaluate(() => {
+        const el = document.querySelector(".r-palette [role=option][aria-selected=true]");
+        return {
+          label: el?.querySelector(".r-palette__label")?.textContent ?? null,
+          disabled: el?.getAttribute("aria-disabled") === "true",
+          hint: document.querySelector(".r-palette__hint")?.textContent ?? "",
+        };
+      });
+    let h = await highlighted();
+    check(h.label === "Show the safe areas", `typing "safe area" finds it first: ${h.label}`);
+    await page.screenshot({ path: "test-results/palette-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.screenshot({ path: "test-results/palette-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await page.keyboard.press("Enter");
+    await noDialog(page);
+    check(
+      await page.evaluate(() => window.renderlyActions.isPressed("viewer.safeArea")),
+      "Enter ran the action: the safe areas show",
+    );
+    // A disabled action is listed, dimmed, and Enter does nothing.
+    await page.keyboard.press("Control+Shift+p");
+    await openDialog(page, ".r-palette");
+    await page.keyboard.type("pick key colour");
+    await highlights("Pick the key colour from the viewer");
+    h = await highlighted();
+    check(
+      h.label === "Pick the key colour from the viewer" && h.disabled,
+      `the eyedropper is listed but disabled with nothing selected: ${JSON.stringify(h)}`,
+    );
+    await page.keyboard.press("Enter");
+    h = await highlighted();
+    check(
+      h.hint.includes("cannot run now") &&
+        (await page.evaluate(() => document.querySelector(".r-palette").open)),
+      `Enter on a disabled action keeps the palette open and says why: ${h.hint}`,
+    );
+    // Arrow keys move the highlight.
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("zoom");
+    const first = (await highlighted()).label;
+    await page.keyboard.press("ArrowDown");
+    const second = (await highlighted()).label;
+    check(first !== second && second !== null, `ArrowDown moves on: ${first} → ${second}`);
+    await page.keyboard.press("Escape");
+    await noDialog(page);
+
+    // --- the keymap editor: a clash blocks Save ---
+    await page.keyboard.press("Control+k");
+    await openDialog(page, ".r-palette");
+    await page.keyboard.type("change keyboard");
+    await page.keyboard.press("Enter");
+    await until(page, () =>
+      [...document.querySelectorAll("dialog[open] .r-dialog__title")].some(
+        (t) => t.textContent === "Change keyboard shortcuts",
+      ),
+    );
+    const dialog = page.locator("dialog[open]");
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    const splitLabel = await page.evaluate(
+      () => window.renderlyActions.get("timeline.split").label,
+    );
+    const markerLabel = await page.evaluate(() => window.renderlyActions.get("marker.add").label);
+    await dialog.getByRole("button", { name: `Add a key to ${markerLabel}` }).click();
+    await page.keyboard.press("s");
+    await until(page, () => document.querySelector(".keymap__summary") !== null);
+    const clash = await page.evaluate(() => ({
+      summary: document.querySelector(".keymap__summary")?.textContent ?? "",
+      rows: [...document.querySelectorAll(".keymap__row[data-clash]")].map((r) => r.dataset.action),
+    }));
+    check(
+      clash.rows.includes("timeline.split") && clash.rows.includes("marker.add"),
+      `both actions show the clash: ${JSON.stringify(clash)}`,
+    );
+    check(await save.isDisabled(), "Save is off while S runs two actions");
+    await page.screenshot({ path: "test-results/keymap-clash-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.screenshot({ path: "test-results/keymap-clash-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    check((await storedKeymap(page)) === null, "nothing was stored while it clashed");
+    // A key the browser keeps is refused, with the reason.
+    await dialog.getByRole("button", { name: `Add a key to ${splitLabel}` }).click();
+    await page.keyboard.press("Control+w");
+    await until(page, () =>
+      document.querySelector(".keymap__note")?.textContent?.includes("closes the tab"),
+    );
+    await page.keyboard.press("Escape"); // ends listening, the dialog stays
+    check(
+      await page.evaluate(() => document.querySelector("dialog[open] .keymap") !== null),
+      "Escape while listening for a key keeps the dialog open",
+    );
+    // Resolve the clash: S goes back to split only, and split also gets G instead of S.
+    await dialog.getByRole("button", { name: `Remove S from ${markerLabel}` }).click();
+    await until(page, () => document.querySelector(".keymap__summary") === null);
+    await dialog.getByRole("button", { name: `Remove S from ${splitLabel}` }).click();
+    await dialog.getByRole("button", { name: `Add a key to ${splitLabel}` }).click();
+    await page.keyboard.press("g");
+    await until(
+      page,
+      () =>
+        document.querySelector('.keymap__row[data-action="timeline.split"] kbd')?.textContent ===
+        "G",
+    );
+    check(!(await save.isDisabled()), "Save is on once nothing clashes");
+    await save.click();
+    await noDialog(page);
+    const stored = JSON.parse((await storedKeymap(page)) ?? "null");
+    check(
+      JSON.stringify(stored) ===
+        JSON.stringify({ version: 1, preset: "default", overrides: { "timeline.split": ["G"] } }),
+      `only the change is stored: ${JSON.stringify(stored)}`,
+    );
+
+    // The new key splits, the old one does nothing; the cheat sheet and tooltips follow.
+    const pressSplit = async (p, key, t) => {
+      await ready(p, t);
+      const before = await clipCount(p);
+      await p.keyboard.press(key);
+      // A key that does nothing has nothing to wait for: give the page a moment to act on it,
+      // then compare (a split would already be in the store when the key handler returns).
+      await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+      return (await clipCount(p)) - before;
+    };
+    check((await pressSplit(page, "s", 12 * FRAME)) === 0, "S no longer splits");
+    check((await pressSplit(page, "g", 12 * FRAME)) === 1, "G splits");
+    await page.keyboard.press("Shift+Slash");
+    await openDialog(page, "dialog:has(.shortcuts)");
+    const sheet = await page.evaluate((label) => {
+      const row = [...document.querySelectorAll(".shortcuts__row")].find(
+        (r) => r.querySelector("dt")?.textContent === label,
+      );
+      return [...(row?.querySelectorAll("kbd") ?? [])].map((k) => k.textContent);
+    }, splitLabel);
+    check(JSON.stringify(sheet) === '["G"]', `the shortcuts list shows G for split: ${sheet}`);
+    await page.screenshot({ path: "test-results/shortcuts-sheet-dark.png" });
+    await page.emulateMedia({ media: "print" });
+    await page.evaluate(() => dispatchEvent(new Event("beforeprint")));
+    await page.screenshot({ path: "test-results/shortcuts-sheet-print.png", fullPage: true });
+    await page.evaluate(() => dispatchEvent(new Event("afterprint")));
+    await page.emulateMedia({ media: "screen" });
+    await page.keyboard.press("Escape");
+    await noDialog(page);
+
+    // --- after a reload, the rebinding still holds ---
+    await until(
+      page,
+      () => document.querySelector(".r-status")?.textContent?.includes("Saved"),
+      null,
+      { timeout: 10_000 },
+    );
+    const url = page.url();
+    await page.close();
+    page = await openEditor(context, url.split("/").pop());
+    check(
+      JSON.stringify(await page.evaluate(() => window.renderlyActions.keysOf("timeline.split"))) ===
+        '["G"]',
+      "after a reload split is still on G",
+    );
+    check((await pressSplit(page, "s", 24 * FRAME)) === 0, "after a reload S does not split");
+    check((await pressSplit(page, "g", 24 * FRAME)) === 1, "after a reload G splits");
+
+    // --- a preset keymap replaces the changes; Reset all goes back to the defaults ---
+    await page.evaluate(() => window.renderlyActions.run("help.keymap"));
+    await until(page, () => document.querySelector("dialog[open] .keymap") !== null);
+    await page.locator("dialog[open] select").selectOption("left-hand");
+    await page.locator("dialog[open]").getByRole("button", { name: "Save", exact: true }).click();
+    await noDialog(page);
+    const keys = (id) => page.evaluate((id) => window.renderlyActions.keysOf(id), id);
+    check(
+      JSON.stringify(await keys("timeline.split")) === '["C"]' &&
+        JSON.stringify(await keys("playback.pause")) === '["S"]',
+      "the left-hand keymap: C splits, S pauses",
+    );
+    check((await pressSplit(page, "c", 36 * FRAME)) === 1, "with the left-hand keymap C splits");
+    await page.evaluate(() => window.renderlyActions.run("help.keymap"));
+    await until(page, () => document.querySelector("dialog[open] .keymap") !== null);
+    await page.locator("dialog[open]").getByRole("button", { name: "Reset all" }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Save", exact: true }).click();
+    await noDialog(page);
+    check(JSON.stringify(await keys("timeline.split")) === '["S"]', "Reset all: S splits again");
+
+    // --- layouts ---
+    const panels = () =>
+      page.evaluate(() => {
+        const box = (label) => {
+          const el = document.querySelector(`section[aria-label="${label}"]`);
+          return el && getComputedStyle(el).display !== "none"
+            ? Math.round(el.getBoundingClientRect().width)
+            : 0;
+        };
+        return {
+          library: box("Library"),
+          inspector: box("Inspector"),
+          timeline: Math.round(
+            document.querySelector(".editor__timeline").getBoundingClientRect().height,
+          ),
+        };
+      });
+    await ready(page, 0);
+    await page.keyboard.press("Alt+2");
+    await until(page, () => window.renderlyActions.isPressed("layout.colour"));
+    let p = await panels();
+    check(
+      p.library === 0 && p.inspector === 440 && p.timeline === 200,
+      `Colour: no library, a wide inspector, a short timeline: ${JSON.stringify(p)}`,
+    );
+    await page.screenshot({ path: "test-results/layout-colour-dark.png" });
+    await page.keyboard.press("Alt+3");
+    await until(page, () => window.renderlyActions.isPressed("layout.vertical"));
+    // Save it under a name from the layout menu.
+    await page.getByRole("button", { name: "Layout", exact: true }).click();
+    await until(page, () => {
+      const menu = document.querySelector(".r-popover--menu:popover-open");
+      return menu !== null && menu.getAnimations().every((a) => a.playState === "finished");
+    });
+    await page.screenshot({ path: "test-results/layout-menu-dark.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await page.screenshot({ path: "test-results/layout-menu-light.png" });
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await page.getByRole("menuitem", { name: "Save the layout…" }).click();
+    await until(page, () => document.querySelector("dialog[open] input") !== null);
+    await page.keyboard.type("Tall picture");
+    await page.keyboard.press("Enter");
+    await noDialog(page);
+    await page.keyboard.press("Alt+1");
+    await until(page, () => window.renderlyActions.isPressed("layout.edit"));
+    p = await panels();
+    check(p.library === 280 && p.inspector === 320, `Edit: ${JSON.stringify(p)}`);
+    // Hide the inspector from the menu, then bring the saved layout back from it.
+    await page.getByRole("button", { name: "Layout", exact: true }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Show the inspector" }).click();
+    await until(page, () => !window.renderlyActions.isPressed("layout.inspector"));
+    check((await panels()).inspector === 0, "the inspector is hidden");
+    await page.getByRole("button", { name: "Layout", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Tall picture" }).click();
+    await until(page, () => window.renderlyActions.isPressed("layout.vertical"));
+    p = await panels();
+    check(
+      p.library === 360 && p.inspector === 400 && p.timeline === 160,
+      `the saved layout is Vertical's: ${JSON.stringify(p)}`,
+    );
+    const layoutStored = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("renderly:layout:v2")),
+    );
+    check(
+      layoutStored.version === 2 && layoutStored.saved[0]?.name === "Tall picture",
+      `layouts are stored: ${JSON.stringify(layoutStored)}`,
+    );
+    return `S→G survived a reload, a clash kept Save off, palette ran an action and refused a disabled one; presets and a saved layout applied`;
   },
 
   async "drag from the bin, then move, trim, split and delete with the mouse and keys"({
