@@ -136,7 +136,8 @@ export function ExportDialog({
     };
   }, [open, probeKey]);
 
-  // Keep the codecs on ones that can be encoded, preferring ones that worked before.
+  // Keep the codecs on ones that can be encoded, preferring ones that worked before. Also after a
+  // preset sets a codec this browser lacks (AAC in Chrome on Linux): the codecs are dependencies.
   useEffect(() => {
     if (!encoders) return;
     setChoice((c) => {
@@ -159,7 +160,16 @@ export function ExportDialog({
         ? c
         : { ...c, videoCodec, audioCodec, audioKbps };
     });
-  }, [encoders, choice.container, choice.kind, choice.audioFormat, choice.audioKbps, record]);
+  }, [
+    encoders,
+    choice.container,
+    choice.kind,
+    choice.videoCodec,
+    choice.audioCodec,
+    choice.audioFormat,
+    choice.audioKbps,
+    record,
+  ]);
 
   if (!sequence || !preview || !basis) return null;
   const frame = FLICKS_PER_SECOND * (sequence.fps[1] / sequence.fps[0]);
