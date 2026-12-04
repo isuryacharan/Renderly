@@ -72,6 +72,7 @@ import type { Size } from "./layout";
 import { MATTE_GLSL, applyMatte, matteUniforms } from "./matte-shader";
 import { layerCoordinate } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
+import { StickerRuntime, type StickerData } from "./sticker-runtime";
 import { LruKeys } from "./scrub";
 import type { CutPair, Transform } from "./timeline";
 
@@ -256,6 +257,8 @@ export interface LayerDraw {
   seed?: number;
   /** Time since the clip started, in flicks: what its pack effects animate with. */
   clipTime?: number;
+  /** A sticker (S3.10): its picture at its own time is drawn into the layer's target first. */
+  sticker?: { key: string; time: number };
   /** A transition between two clips at timeline time `t` (timeline.ts `frameDraws`). */
   transition?: { from: LayerDraw; to: LayerDraw; pair: CutPair; t: number };
 }
@@ -323,6 +326,8 @@ export class Compositor {
   private readonly grades = new GradeTextures();
   /** Pack effects and builtin.color as a pass (S3.2). */
   private readonly effects: EffectRuntime;
+  /** Sticker pictures (S3.10). */
+  private readonly stickers: StickerRuntime;
   /** A clip as it sits in the frame, keyed and graded: what its pack effects read. */
   private placed: THREE.WebGLRenderTarget | null = null;
   /** A transition's two clips, each drawn whole as it sits in the frame. */
@@ -341,6 +346,7 @@ export class Compositor {
     onEffectImages?: () => void,
   ) {
     this.effects = new EffectRuntime(renderer, budget, name, onEffectError, onEffectImages);
+    this.stickers = new StickerRuntime(renderer, onEffectImages);
     this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
   }
 
@@ -350,6 +356,16 @@ export class Compositor {
   }
 
   /** Resolves once every pack effect's images are decoded (export waits for it). */
+  /** Gives the compositor a sticker clips name by `key`, or takes it away (null). */
+  setSticker(key: string, data: StickerData | null): void {
+    this.stickers.set(key, data);
+  }
+
+  /** Resolves once every sticker given so far is decoded (export waits for it). */
+  stickersReady(): Promise<void> {
+    return this.stickers.ready();
+  }
+
   effectsReady(): Promise<void> {
     return this.effects.ready();
   }
@@ -429,6 +445,9 @@ export class Compositor {
   composite(draws: readonly LayerDraw[]): void {
     if (!this.output) return;
     const r = this.renderer;
+    // Stickers' pictures go into their layers' targets first, as decoded frames are uploaded.
+    const drawn = draws.filter((d) => !d.sticker || this.drawSticker(d));
+    if (drawn.length !== draws.length) draws = drawn;
     r.setRenderTarget(this.output);
     if (this.matte !== null) {
       this.drawMatte(draws.find((d) => d.layer === this.matte && !d.adjustment));
@@ -444,6 +463,18 @@ export class Compositor {
       else if (draw.transition) this.drawTransition(draw);
       else this.drawLayer(draw);
     }
+  }
+
+  /** A sticker's picture into its layer's target; false when it cannot be drawn (not ready). */
+  private drawSticker(draw: LayerDraw): boolean {
+    const sticker = draw.sticker;
+    if (!sticker) return false;
+    const target = this.layerTarget(draw.layer);
+    if (!target) return false;
+    const box = this.stickers.draw(draw.layer, sticker.key, sticker.time, target);
+    if (!box) return false;
+    this.boxes.set(draw.layer, box);
+    return true;
   }
 
   /** One clip over the composite so far, with its effects, mask, opacity and blend mode. */
@@ -821,6 +852,7 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.effects.dispose();
+    this.stickers.dispose();
     this.grades.dispose();
     for (const pass of [
       this.normal,

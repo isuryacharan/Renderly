@@ -9,6 +9,7 @@ import { effectDataKey, type EffectItemData } from "./effect-program";
 import { Pass } from "./gpu";
 import { MemoryBudget } from "./memory";
 import type { ReferenceLayer } from "./reference";
+import type { StickerData } from "./sticker-runtime";
 
 const COPY = /* glsl */ `
 uniform sampler2D tImage;
@@ -23,6 +24,8 @@ export interface GoldenOptions {
   effects?: readonly EffectItemData[];
   /** Effects that cannot run (each once), as the editor would show them. */
   onEffectError?: (key: string, message: string) => void;
+  /** Sticker items the layers name (S3.10); `renderGoldenReady` waits until they are decoded. */
+  stickers?: readonly StickerData[];
 }
 
 /** Renders `layers` (bottom first) over `background` at `width` × `height` with the compositor. */
@@ -85,6 +88,12 @@ export class StillRenderer {
     );
     this.compositor.resize({ width, height });
     for (const item of options.effects ?? []) this.setItem(item);
+    for (const sticker of options.stickers ?? []) this.compositor.setSticker(sticker.key, sticker);
+  }
+
+  /** Resolves once every sticker and effect image given so far is decoded. */
+  async ready(): Promise<void> {
+    await Promise.all([this.compositor.stickersReady(), this.compositor.effectsReady()]);
   }
 
   setItem(item: EffectItemData): void {
@@ -103,6 +112,28 @@ export class StillRenderer {
   }
 }
 
+/**
+ * `renderGoldenFrames` for layers with stickers (S3.10): waits until the stickers are decoded,
+ * then renders the frames in turn with one compositor.
+ */
+export async function renderGoldenReady(
+  canvas: HTMLCanvasElement | OffscreenCanvas,
+  width: number,
+  height: number,
+  frames: readonly (readonly ReferenceLayer[])[],
+  background?: BackgroundSettings,
+  options: GoldenOptions = {},
+): Promise<Uint8Array[]> {
+  const still = new StillRenderer(canvas, width, height, options);
+  try {
+    if (background) still.compositor.setBackground(background);
+    await still.ready();
+    return frames.map((layers) => still.render(layers));
+  } finally {
+    still.dispose();
+  }
+}
+
 /** A transition's incoming clip goes on layer PIECES + i, out of the way of the real layers. */
 const PIECES = 1000;
 
@@ -114,10 +145,11 @@ function drawFrame(
 ): Uint8Array {
   const upload = (
     layer: number,
-    { image, box, adjustment, lut, transform }: ReferenceLayer,
+    { image, box, adjustment, lut, transform, sticker }: ReferenceLayer,
   ): void => {
     if (lut && transform.lut) compositor.setLut(transform.lut, lut);
-    if (adjustment) return;
+    // A sticker's picture is drawn by the compositor itself, from its item.
+    if (adjustment || sticker) return;
     if (box) compositor.setPictureBox(layer, box);
     const target = compositor.layerTarget(layer);
     if (!target) throw new Error("No layer target");
@@ -141,10 +173,14 @@ function drawFrame(
     copy.run(renderer, target);
     texture.dispose();
   };
-  const draw = (layer: number, { transform, adjustment, seed, clipTime }: ReferenceLayer) => ({
+  const draw = (
+    layer: number,
+    { transform, adjustment, seed, clipTime, sticker }: ReferenceLayer,
+  ) => ({
     layer,
     transform,
     ...(adjustment ? { adjustment } : {}),
+    ...(sticker ? { sticker } : {}),
     ...(seed === undefined ? {} : { seed }),
     ...(clipTime === undefined ? {} : { clipTime }),
   });

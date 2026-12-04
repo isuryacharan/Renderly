@@ -74,6 +74,11 @@ export interface Cut {
    * it grades everything below its layer with its transform's grade, mixed by its opacity.
    */
   adjustment?: boolean;
+  /**
+   * A sticker clip (S3.10): no source to decode (`source` is ignored); the sticker item's key
+   * (pack/item@version), shown at source time [in, out) as a clip shows its footage.
+   */
+  sticker?: string;
   /** Timeline time of the clip's own start, when the cut is a piece of it played elsewhere. */
   origin?: Flicks;
   /** A transition's piece: the layer it pairs with and the transition (see the top). */
@@ -112,6 +117,8 @@ export interface Run {
   timing?: ClipTiming;
   /** See `Cut`. */
   origin?: Flicks;
+  /** See `Cut`. */
+  sticker?: string;
   pair?: CutPair;
   /** FPS lag (fps-lag.ts): the picture holds frames; only on a run of one clip with effects. */
   hold?: Hold;
@@ -172,6 +179,7 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       !last.timing &&
       !cut.timing &&
       last.source === cut.source &&
+      last.sticker === cut.sticker &&
       last.out === cut.in &&
       last.end === cut.start &&
       sameTransform(last.transform, transform)
@@ -193,6 +201,7 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(cut.freeze ? { freeze: true as const } : {}),
         ...(cut.timing ? { timing: cut.timing } : {}),
         ...(cut.origin !== undefined ? { origin: cut.origin } : {}),
+        ...(cut.sticker ? { sticker: cut.sticker } : {}),
         ...(cut.pair ? { pair: cut.pair } : {}),
         ...(hold ? { hold } : {}),
       });
@@ -277,6 +286,8 @@ export interface Timeline {
   layers: { layer: number; ids: number[] }[];
   /** Adjustment layers: nothing to decode, drawn as passes over what is below. */
   adjustments: { layer: number; runs: Run[] }[];
+  /** Sticker layers (S3.10): nothing to decode, drawn from their sticker item at each time. */
+  stickers: { layer: number; runs: Run[] }[];
   /** Transitions, by their start (see the top). */
   transitions: TimelineTransition[];
   duration: Flicks;
@@ -305,6 +316,25 @@ export function adjustmentDraws(
   return draws;
 }
 
+/** The sticker layers' runs at `t`, as draws: each names its item and the sticker's own time. */
+export function stickerDraws(timeline: Timeline, t: Flicks): FrameDraw[] {
+  const draws: FrameDraw[] = [];
+  for (const { layer, runs } of timeline.stickers) {
+    const run = runs[runAt(runs, t)];
+    if (run?.sticker)
+      draws.push({
+        ...runDraw(layer, run, t),
+        sticker: { key: run.sticker, time: sourceTime(run, t) },
+      });
+  }
+  return draws;
+}
+
+/** True when a sticker layer has a clip at either time (stickers may animate: recomposite). */
+export function stickersAt(timeline: Timeline, a: Flicks, b: Flicks): boolean {
+  return timeline.stickers.some(({ runs }) => runAt(runs, a) >= 0 || runAt(runs, b) >= 0);
+}
+
 /** A drawing layer's run at `t`, as a draw for the compositor. */
 export function runDraw(layer: number, run: Run, t: Flicks) {
   return {
@@ -322,6 +352,8 @@ export interface FrameDraw {
   adjustment?: boolean;
   seed?: number;
   clipTime?: number;
+  /** A sticker (S3.10): its item and its own time; the compositor draws its picture first. */
+  sticker?: { key: string; time: Flicks };
   /** A transition: `from` and `to` drawn into it, at its progress (S3.3). */
   transition?: { from: FrameDraw; to: FrameDraw; pair: CutPair; t: Flicks };
 }
@@ -338,7 +370,9 @@ export function frameDraws(
   draws: readonly FrameDraw[],
   t: Flicks,
 ): FrameDraw[] {
-  const all = [...draws, ...adjustmentDraws(timeline, t)].sort((a, b) => a.layer - b.layer);
+  const all = [...draws, ...stickerDraws(timeline, t), ...adjustmentDraws(timeline, t)].sort(
+    (a, b) => a.layer - b.layer,
+  );
   if (timeline.transitions.length === 0) return all;
   const pieces = new Set(timeline.transitions.map((tr) => tr.pieces));
   const out: FrameDraw[] = [];
@@ -422,9 +456,10 @@ export function adjustmentsChange(timeline: Timeline, a: Flicks, b: Flicks): boo
 export function toTimeline(cuts: readonly Cut[]): Timeline {
   const byLayer = new Map<number, Cut[]>();
   const adjusting = new Map<number, Cut[]>();
+  const stickering = new Map<number, Cut[]>();
   for (const cut of cuts) {
     const layer = cut.layer ?? 0;
-    const into = cut.adjustment ? adjusting : byLayer;
+    const into = cut.adjustment ? adjusting : cut.sticker ? stickering : byLayer;
     into.set(layer, [...(into.get(layer) ?? []), cut]);
   }
   const runs: Run[] = [];
@@ -440,6 +475,9 @@ export function toTimeline(cuts: readonly Cut[]): Timeline {
   const adjustments = [...adjusting.keys()]
     .sort((a, b) => a - b)
     .map((layer) => ({ layer, runs: toRuns(adjusting.get(layer) ?? []) }));
+  const stickers = [...stickering.keys()]
+    .sort((a, b) => a - b)
+    .map((layer) => ({ layer, runs: toRuns(stickering.get(layer) ?? []) }));
   const transitions: TimelineTransition[] = [];
   for (const cut of cuts) {
     const pair = cut.pair;
@@ -448,11 +486,12 @@ export function toTimeline(cuts: readonly Cut[]): Timeline {
     transitions.push({ ...pair, pieces: cut.layer ?? 0 });
   }
   transitions.sort((a, b) => a.start - b.start || a.layer - b.layer);
-  const duration = [...runs, ...adjustments.flatMap((a) => a.runs)].reduce(
-    (end, run) => Math.max(end, run.end),
-    0,
-  );
-  return { runs, layers, adjustments, transitions, duration };
+  const duration = [
+    ...runs,
+    ...adjustments.flatMap((a) => a.runs),
+    ...stickers.flatMap((a) => a.runs),
+  ].reduce((end, run) => Math.max(end, run.end), 0);
+  return { runs, layers, adjustments, stickers, transitions, duration };
 }
 
 function layerRuns(timeline: Timeline, ids: number[]): Run[] {

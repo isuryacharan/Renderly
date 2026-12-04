@@ -36,6 +36,7 @@ import type { FromRenderer, LayerStats, LoadResult, RenderStats, ToRenderer } fr
 import { RefreshMeter } from "./refresh-meter";
 import { LatestWins, SETTLE_MS } from "./scrub";
 import type { EffectItemData } from "./effect-program";
+import type { StickerData } from "./sticker-runtime";
 import {
   runAnimates,
   runDraw,
@@ -43,6 +44,7 @@ import {
   runTransformAt,
   frameDraws,
   adjustmentsChange,
+  stickersAt,
   shownTime,
   sourceTime,
   timelineDuration,
@@ -200,7 +202,14 @@ export function serveRenderer(scope: RendererScope): void {
   let slots: Slot[] = [];
   let reserved: Slot | null = null;
   let sources: { input: MediaInput; info: SourceInfo | null }[] = [];
-  let timeline: Timeline = { runs: [], layers: [], adjustments: [], transitions: [], duration: 0 };
+  let timeline: Timeline = {
+    runs: [],
+    layers: [],
+    adjustments: [],
+    stickers: [],
+    transitions: [],
+    duration: 0,
+  };
   let sequence: Size = { width: 2, height: 2 };
   let canvasSize: Size = { width: 1, height: 1 };
   let scale: PreviewScale = 1;
@@ -228,6 +237,8 @@ export function serveRenderer(scope: RendererScope): void {
   const luts = new Map<string, LutData>();
   /** Pack effects by `pack/item@version` (S3.2), kept likewise. */
   const effectItems = new Map<string, EffectItemData>();
+  /** Sticker items clips name (S3.10), kept to give a new compositor after a context loss. */
+  const stickerItems = new Map<string, StickerData>();
   /** An effect that cannot run is reported once (both compositors would report it). */
   const effectErrors = new Set<string>();
   const reportEffect = (key: string, message: string) => {
@@ -345,6 +356,10 @@ export function serveRenderer(scope: RendererScope): void {
     for (const [key, item] of effectItems) {
       gpu.compositor.setEffectItem(key, item);
       gpu.scrubCompositor.setEffectItem(key, item);
+    }
+    for (const [key, item] of stickerItems) {
+      gpu.compositor.setSticker(key, item);
+      gpu.scrubCompositor.setSticker(key, item);
     }
     gpu.compositor.setMatte(matte);
     gpu.scrubCompositor.setMatte(matte);
@@ -1019,7 +1034,13 @@ export function serveRenderer(scope: RendererScope): void {
         const run = runOf(state.currentRun);
         return run !== undefined && runAnimates(run);
       });
-    if (changed || animated || adjustmentsChange(timeline, composedAt, playhead)) composite();
+    if (
+      changed ||
+      animated ||
+      adjustmentsChange(timeline, composedAt, playhead) ||
+      stickersAt(timeline, composedAt, playhead)
+    )
+      composite();
     if (audioSession) checkSync();
   }
 
@@ -1198,7 +1219,14 @@ export function serveRenderer(scope: RendererScope): void {
     if (!reserved) throw new Error("Renderer is not initialised");
     stopPlayback();
     endScrub();
-    timeline = { runs: [], layers: [], adjustments: [], transitions: [], duration: 0 };
+    timeline = {
+      runs: [],
+      layers: [],
+      adjustments: [],
+      stickers: [],
+      transitions: [],
+      duration: 0,
+    };
     layers = [];
     sources = inputs.map((input) => ({ input, info: null }));
     // Open each source once to learn its size and duration, spreading them over the decoders.
@@ -1257,7 +1285,9 @@ export function serveRenderer(scope: RendererScope): void {
     exactChain = opening.catch(() => null);
     await opening;
     // Adjustment layers read no source: they always stay.
-    const usable = cuts.filter((cut) => cut.adjustment || sources[cut.source]?.info);
+    const usable = cuts.filter(
+      (cut) => cut.adjustment || cut.sticker !== undefined || sources[cut.source]?.info,
+    );
     const next = toTimeline(usable);
     const key = (run: Run) =>
       [
@@ -1364,6 +1394,14 @@ export function serveRenderer(scope: RendererScope): void {
         effectErrors.delete(message.key);
         gpu?.compositor.setEffectItem(message.key, message.item);
         gpu?.scrubCompositor.setEffectItem(message.key, message.item);
+        gpu?.cache.clear();
+        if (!playing) composite();
+        return;
+      case "sticker-item":
+        if (message.item) stickerItems.set(message.key, message.item);
+        else stickerItems.delete(message.key);
+        gpu?.compositor.setSticker(message.key, message.item);
+        gpu?.scrubCompositor.setSticker(message.key, message.item);
         gpu?.cache.clear();
         if (!playing) composite();
         return;
