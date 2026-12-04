@@ -61,7 +61,7 @@
 /* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
 
 import { execSync, spawn } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7056,7 +7056,23 @@ const scenarios = {
     await refresh();
     check((await state()).problem === null, "the real index is accepted again");
     check((await storeDigest(page)) === applied, "the clip still renders the installed pack");
-    return `checks: ${flow.report.packs[0].checks.length} for the test pack (frame time ${timed?.detail}); CDN: ${flow.cdn}`;
+
+    // 6. A maintainer yanks the version: it stays downloadable, the store flags it, and the
+    // project that pins it is warned on opening; it still renders.
+    await flow.yank("community.warm-pulse", "1.0.0", "flashes too fast");
+    await page.reload();
+    await until(page, () => window.renderlyViewer?.updates > 0, null, { timeout: 20_000 });
+    const warning = await toastSaying(
+      page,
+      /Warm pulse 1\.0\.0, used in this project, was withdrawn/,
+    );
+    check(/flashes too fast/.test(warning), `the project is warned: ${warning}`);
+    check((await fetch(ARCHIVE)).ok, "the yanked archive is still downloadable");
+    check((await storeDigest(page)) === applied, "the project still renders the yanked version");
+    // The registry copy, keys and CDN folder were for this run only.
+    await stopStore();
+    rmSync(flow.work, { recursive: true, force: true });
+    return `checks: ${flow.report.packs[0].checks.length} for the test pack (frame time ${timed?.detail})`;
   },
 };
 

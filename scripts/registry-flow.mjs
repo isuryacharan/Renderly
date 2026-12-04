@@ -173,7 +173,18 @@ export async function runRegistryFlow({
   ];
   const missing = expected.filter((f) => !existsSync(join(cdn, f)));
   if (missing.length) throw new Error(`the CDN folder lacks ${missing.join(", ")}`);
+  /** Yanks a version as a maintainer would (yanked.json, merged), and publishes again. */
+  const yank = async (id, version, reason) => {
+    writeFileSync(
+      join(root, "yanked.json"),
+      `${JSON.stringify([{ id, version, reason, date: "2026-12-04" }], null, 2)}\n`,
+    );
+    git(root, "commit", "-qam", `Yank ${id}@${version}`);
+    const result = await cli(["publish", root, "--cdn", cdn, ...common], { env: signing, log });
+    if (result.code !== 0) fail("the publish after a yank", result);
+  };
   return {
+    yank,
     work,
     cdn,
     publicKey,

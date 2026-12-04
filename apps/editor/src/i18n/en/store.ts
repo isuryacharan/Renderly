@@ -43,6 +43,8 @@ export const store = {
   "store.yanked": "Withdrawn",
   "store.yanked.why": "Withdrawn from the store: {reason}",
   "store.yanked.noReason": "Withdrawn from the store.",
+  "store.yanked.project":
+    "{name} {version}, used in this project, was withdrawn from the store ({reason}). The project keeps its own copy and still renders it.",
   "store.back": "Back to the store",
   "store.open": "Open {name}",
   "store.uninstallNamed": "Uninstall {name}",
