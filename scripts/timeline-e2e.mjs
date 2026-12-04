@@ -3909,7 +3909,9 @@ const scenarios = {
     await inspectorTab(page, "Video");
     let s = await state();
     check(
-      ["Video", "Colour", "Effects", "Transition", "Speed"].every((n) => s.tabs.includes(n)),
+      ["Video", "Animation", "Colour", "Effects", "Transition", "Speed"].every((n) =>
+        s.tabs.includes(n),
+      ),
       `a picture clip's tabs: ${s.tabs}`,
     );
     check(
@@ -3943,10 +3945,12 @@ const scenarios = {
     await page.keyboard.press("ArrowRight");
     s = await state();
     check(s.selected === "Effects" && s.focused, `Right: ${JSON.stringify(s)}`);
+    // Effects → Colour → Animation (S3.10) → Video.
+    await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("ArrowLeft");
     s = await state();
-    check(s.selected === "Video" && s.focused, `Left twice: ${JSON.stringify(s)}`);
+    check(s.selected === "Video" && s.focused, `Left three times: ${JSON.stringify(s)}`);
     await page.keyboard.press("End");
     s = await state();
     check(s.selected === s.tabs[s.tabs.length - 1] && s.focused, `End: ${JSON.stringify(s)}`);
