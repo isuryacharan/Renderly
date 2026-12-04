@@ -4,8 +4,7 @@
 
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
-import { Compositor } from "./compositor";
-import { effectDataKey, type EffectItemData } from "./effect-program";
+import { Compositor, type LayerDraw, type PackItemData } from "./compositor";
 import { Pass } from "./gpu";
 import { MemoryBudget } from "./memory";
 import type { ReferenceLayer } from "./reference";
@@ -20,7 +19,7 @@ void main() {
 
 export interface GoldenOptions {
   /** Pack effects the layers use. */
-  effects?: readonly EffectItemData[];
+  effects?: readonly PackItemData[];
   /** Effects that cannot run (each once), as the editor would show them. */
   onEffectError?: (key: string, message: string) => void;
 }
@@ -87,13 +86,23 @@ export class StillRenderer {
     for (const item of options.effects ?? []) this.setItem(item);
   }
 
-  setItem(item: EffectItemData): void {
-    this.compositor.setEffectItem(effectDataKey(item), item);
+  setItem(item: PackItemData): void {
+    this.compositor.setEffectItem(`${item.pack}/${item.item.id}@${item.version}`, item);
   }
 
   /** Composites `layers` (bottom first); 8-bit RGBA, rows bottom first. */
   render(layers: readonly ReferenceLayer[]): Uint8Array {
-    return drawFrame(this.renderer, this.compositor, this.copy, layers);
+    return finish(this.compositor, uploadFrame(this.renderer, this.compositor, this.copy, layers));
+  }
+
+  /**
+   * The same, after asking an asynchronous script sandbox (S3.9's worker prototype) for what the
+   * frame needs; with QuickJS it is `render`.
+   */
+  async renderPrepared(layers: readonly ReferenceLayer[]): Promise<Uint8Array> {
+    const draws = uploadFrame(this.renderer, this.compositor, this.copy, layers);
+    await this.compositor.prepare(draws);
+    return finish(this.compositor, draws);
   }
 
   dispose(): void {
@@ -106,12 +115,20 @@ export class StillRenderer {
 /** A transition's incoming clip goes on layer PIECES + i, out of the way of the real layers. */
 const PIECES = 1000;
 
-function drawFrame(
+function finish(compositor: Compositor, draws: LayerDraw[]): Uint8Array {
+  compositor.composite(draws);
+  const pixels = compositor.readPixels();
+  if (!pixels) throw new Error("Nothing composited");
+  return pixels;
+}
+
+/** Loads the layers' pictures into the compositor and returns the frame's draws. */
+function uploadFrame(
   renderer: THREE.WebGLRenderer,
   compositor: Compositor,
   copy: Pass,
   layers: readonly ReferenceLayer[],
-): Uint8Array {
+): LayerDraw[] {
   const upload = (
     layer: number,
     { image, box, adjustment, lut, transform }: ReferenceLayer,
@@ -152,22 +169,17 @@ function drawFrame(
     upload(layer, l);
     if (l.transition) upload(PIECES + layer, l.transition.to);
   });
-  compositor.composite(
-    layers.map((l, layer) => {
-      const tr = l.transition;
-      if (!tr || l.adjustment) return draw(layer, l);
-      return {
-        ...draw(layer, l),
-        transition: {
-          from: draw(layer, l),
-          to: draw(PIECES + layer, tr.to),
-          pair: tr.pair,
-          t: tr.t,
-        },
-      };
-    }),
-  );
-  const pixels = compositor.readPixels();
-  if (!pixels) throw new Error("Nothing composited");
-  return pixels;
+  return layers.map((l, layer) => {
+    const tr = l.transition;
+    if (!tr || l.adjustment) return draw(layer, l);
+    return {
+      ...draw(layer, l),
+      transition: {
+        from: draw(layer, l),
+        to: draw(PIECES + layer, tr.to),
+        pair: tr.pair,
+        t: tr.t,
+      },
+    };
+  });
 }

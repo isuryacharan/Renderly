@@ -38,6 +38,10 @@
 // with the clips' blend mode when they share one (normal otherwise). Drawn into a cleared picture
 // and then over the composite, an opaque pixel keeps exactly the value a plain draw gives it, so a
 // transition that returns u_from at progress 0 (u_to at 1) shows exactly the plain clip there.
+//
+// Scripted transitions (S3.9, scripted-runtime.ts) take the same place: the two clips drawn whole,
+// the item (a sandboxed script's description, executed by the host) over them, the result over
+// the composite. A scripted item that cannot draw (suspended, starting) is a plain cut too.
 
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
@@ -67,6 +71,8 @@ import {
   type EffectItemData,
 } from "./effect-program";
 import { EffectRuntime, type EffectStatus, type EffectStep } from "./effect-runtime";
+import { ScriptedRuntime, type ScriptBackend } from "./scripted-runtime";
+import { isScriptedItem, type ScriptedItemData } from "@renderly/packs";
 import { effectItemKey } from "@renderly/core";
 import type { Size } from "./layout";
 import { MATTE_GLSL, applyMatte, matteUniforms } from "./matte-shader";
@@ -247,6 +253,9 @@ void main() {
   fragColor = mix(texture(tBackdrop, vUv), texture(tImage, vUv), uOpacity);
 }`;
 
+/** What the compositor runs: a declarative pack item, or a scripted transition (S3.9). */
+export type PackItemData = EffectItemData | ScriptedItemData;
+
 export interface LayerDraw {
   layer: number;
   transform: Transform;
@@ -323,6 +332,8 @@ export class Compositor {
   private readonly grades = new GradeTextures();
   /** Pack effects and builtin.color as a pass (S3.2). */
   private readonly effects: EffectRuntime;
+  /** Scripted transitions (S3.9). */
+  private readonly scripted: ScriptedRuntime;
   /** A clip as it sits in the frame, keyed and graded: what its pack effects read. */
   private placed: THREE.WebGLRenderTarget | null = null;
   /** A transition's two clips, each drawn whole as it sits in the frame. */
@@ -342,21 +353,60 @@ export class Compositor {
   ) {
     this.effects = new EffectRuntime(renderer, budget, name, onEffectError, onEffectImages);
     this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
+    this.scripted = new ScriptedRuntime(renderer, budget, name, onEffectError, onEffectImages);
   }
 
-  /** Gives the compositor a pack effect clips name by `key`, or takes it away (null). */
-  setEffectItem(key: string, data: EffectItemData | null): void {
-    this.effects.setItem(key, data);
+  /**
+   * Gives the compositor a pack item clips name by `key` (an effect or transition, or a scripted
+   * transition), or takes it away (null).
+   */
+  setEffectItem(key: string, data: PackItemData | null): void {
+    if (isScriptedItem(data)) {
+      this.effects.setItem(key, null);
+      this.scripted.setItem(key, data);
+    } else {
+      this.scripted.setItem(key, null);
+      this.effects.setItem(key, data);
+    }
   }
 
-  /** Resolves once every pack effect's images are decoded (export waits for it). */
-  effectsReady(): Promise<void> {
-    return this.effects.ready();
+  /**
+   * Which sandbox scripted items given from now on run in (S3.9 prototypes; QuickJS by default).
+   * With "worker", `prepare` must be awaited before each composite that draws one.
+   */
+  setScriptBackend(backend: ScriptBackend): void {
+    this.scripted.backend = backend;
+  }
+
+  /** The scripted runtime, for its prototype checks and benchmarks. */
+  get scriptedRuntime(): ScriptedRuntime {
+    return this.scripted;
+  }
+
+  /** Resolves once every pack effect's images are decoded and every script has started. */
+  async effectsReady(): Promise<void> {
+    await Promise.all([this.effects.ready(), this.scripted.ready()]);
+  }
+
+  /**
+   * For scripted items in an asynchronous sandbox: asks for what `draws` will need. Nothing to do
+   * with QuickJS, which answers during the draw.
+   */
+  async prepare(draws: readonly LayerDraw[]): Promise<void> {
+    for (const draw of draws) {
+      const tr = draw.transition;
+      if (!tr) continue;
+      const key = effectItemKey(tr.pair.use);
+      if (!this.scripted.has(key)) continue;
+      const { width, height } = this.size;
+      const host = transitionHostValues(tr.pair, tr.pair.use, tr.t, width, height);
+      await this.scripted.prepare(key, { use: tr.pair.use, start: tr.pair.start, host }, this.size);
+    }
   }
 
   /** Effects that cannot run, and the time per frame of those that ran since the last call. */
   effectStatus(): EffectStatus[] {
-    return this.effects.status();
+    return [...this.effects.status(), ...this.scripted.status()];
   }
 
   get texture(): THREE.Texture | null {
@@ -374,6 +424,7 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.effects.releaseTargetsAll();
+    this.scripted.releaseTargetsAll();
     if (
       this.budget.reserve(`${this.name}composite`, halfFloatTargetBytes(size.width, size.height))
     ) {
@@ -501,8 +552,36 @@ export class Compositor {
     if (!tr || !target) return;
     const { width, height } = this.size;
     const host = transitionHostValues(tr.pair, tr.pair.use, tr.t, width, height);
+    const key = effectItemKey(tr.pair.use);
+    if (this.scripted.has(key)) {
+      const sides = this.sideTargets();
+      const result =
+        sides &&
+        this.drawWhole(tr.from, sides[0]) &&
+        this.drawWhole(tr.to, sides[1]) &&
+        this.scripted.runTransition(
+          key,
+          { use: tr.pair.use, start: tr.pair.start, host },
+          sides[0].texture,
+          sides[1].texture,
+          this.size,
+        );
+      if (!result) {
+        this.drawLayer((host.progress ?? 0) < 0.5 ? tr.from : tr.to);
+        return;
+      }
+      const a = tr.from.transform.blend;
+      this.drawPicture(
+        target,
+        draw,
+        result,
+        a === tr.to.transform.blend ? blendIndex(a) : 0,
+        false,
+      );
+      return;
+    }
     // A pinned transition, like an effect, runs only from a copy with the pinned hash (S3.5).
-    const program = usableProgram(tr.pair.use, this.effects.program(effectItemKey(tr.pair.use)));
+    const program = usableProgram(tr.pair.use, this.effects.program(key));
     const sides = program?.kind === "transition" ? this.sideTargets() : null;
     const result =
       program &&
@@ -821,6 +900,7 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.effects.dispose();
+    this.scripted.dispose();
     this.grades.dispose();
     for (const pass of [
       this.normal,

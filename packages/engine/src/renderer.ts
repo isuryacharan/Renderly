@@ -25,7 +25,7 @@ import {
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
 import { BLACK_BACKGROUND } from "./blend";
-import { Compositor, FrameCache } from "./compositor";
+import { Compositor, FrameCache, type PackItemData } from "./compositor";
 import { FrameQueue } from "./frame-queue";
 import { FrameUploader } from "./frame-upload";
 import { makeTarget } from "./gpu";
@@ -35,7 +35,6 @@ import { Presenter } from "./present";
 import type { FromRenderer, LayerStats, LoadResult, RenderStats, ToRenderer } from "./protocol";
 import { RefreshMeter } from "./refresh-meter";
 import { LatestWins, SETTLE_MS } from "./scrub";
-import type { EffectItemData } from "./effect-program";
 import {
   runAnimates,
   runDraw,
@@ -227,7 +226,7 @@ export function serveRenderer(scope: RendererScope): void {
   /** Colour lookup tables by id, kept to hand them to a new compositor. */
   const luts = new Map<string, LutData>();
   /** Pack effects by `pack/item@version` (S3.2), kept likewise. */
-  const effectItems = new Map<string, EffectItemData>();
+  const effectItems = new Map<string, PackItemData>();
   /** An effect that cannot run is reported once (both compositors would report it). */
   const effectErrors = new Set<string>();
   const reportEffect = (key: string, message: string) => {
@@ -1435,6 +1434,8 @@ export function serveRenderer(scope: RendererScope): void {
       case "read-frame": {
         stopPlayback();
         playhead = message.time;
+        // Scripted items start their sandbox asynchronously: an exact frame waits for them.
+        await gpu?.compositor.effectsReady();
         await showExact(message.time);
         const pixels = gpu?.compositor.readPixels();
         if (!pixels) throw new Error("No composite to read");
