@@ -3,9 +3,11 @@
 // to be credited with.
 //
 // - The index comes from the store's base URL (config.ts; none by default). Its bytes go through
-//   `verifyIndex` (the registry's signature check, S3.7) before they are read. The last index read
-//   is kept in Cache Storage (`renderly-store-index`), so offline the store still lists packs and
-//   says it is showing what it saw last.
+//   `verifyIndex` (the registry's signature over its exact bytes, `index.json.sig`, checked
+//   against the public keys in config.ts; S3.7) before they are read. An index refused there is
+//   not used at all, and the store says why. The last index that passed is kept in Cache Storage
+//   (`renderly-store-index`), so offline the store still lists packs and says it is showing what
+//   it saw last.
 // - Installing fetches the version's archive and keeps it only if its files hash to the index's
 //   hash (`resolvePack`); it goes into this browser's pack cache (OPFS `pack-cache/`, S3.5), the
 //   same cache the library and every project read. Installing a version never changes a clip.
@@ -29,10 +31,12 @@ import {
   indexPack,
   needsCredit,
   pinKey,
+  parseStoreIndex,
   readStoreIndex,
   resolvePack,
   savePack,
   STORE_INDEX,
+  STORE_SIGNATURE,
   storePacks,
   storeShelf,
   updateFor,
@@ -108,6 +112,8 @@ export type SideloadResult =
 export interface PackStoreOptions {
   /** The store's base URL (ending in "/"), or null when there is none. */
   base: string | null;
+  /** The registry's public keys (Ed25519, base64): with any, the index must be signed by one. */
+  keys?: readonly string[];
   fetch?: typeof fetch;
   kept?: KeptIndex;
   /** This browser's pack cache (null without a private file system). */
@@ -172,22 +178,34 @@ export class PackStore {
       return;
     }
     const url = this.url(STORE_INDEX);
+    const keys = this.options.keys ?? [];
     try {
       const response = await this.fetch(url, { cache: "no-cache" });
       if (!response.ok) throw new Error(`the store answered ${response.status}`);
       const bytes = new Uint8Array(await response.arrayBuffer());
-      // S3.7 publishes a detached signature next to the index; `verifyIndex` will check it.
-      const read = await readStoreIndex(bytes, null);
-      if (!read.ok) throw new Error(read.reason);
+      // The detached signature next to the index (only asked for when a key is configured).
+      let signature: Uint8Array | null = null;
+      if (keys.length > 0) {
+        const signed = await this.fetch(this.url(STORE_SIGNATURE), { cache: "no-cache" });
+        if (signed.ok) signature = new Uint8Array(await signed.arrayBuffer());
+      }
+      const read = await readStoreIndex(bytes, signature, keys);
+      if (!read.ok) {
+        // Refused (not signed, signed by another key, changed after signing, not an index):
+        // never used, and the kept copy is not shown in its place as if only the network failed.
+        this.index = null;
+        this.offline = false;
+        this.problem = `its index was refused: ${read.reason}`;
+        this.changed();
+        return;
+      }
       this.index = read.index;
       this.offline = false;
       this.problem = null;
       await this.kept.write(url, read.index).catch(() => undefined);
     } catch (error) {
       const kept = await this.kept.read(url).catch(() => null);
-      const read = kept
-        ? await readStoreIndex(new TextEncoder().encode(JSON.stringify(kept)))
-        : null;
+      const read = kept ? parseStoreIndex(new TextEncoder().encode(JSON.stringify(kept))) : null;
       if (read?.ok) {
         this.index = read.index;
         this.offline = true;

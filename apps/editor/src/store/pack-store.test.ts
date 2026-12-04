@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildCatalogue,
+  generateSigningKeys,
+  signIndex,
   memoryShelf,
   pinKey,
   writeZip,
@@ -200,5 +202,73 @@ describe("PackStore", () => {
     ]);
     await store.install("test.credits");
     expect(store.installedCredits().map((c) => c.version)).toEqual(["1.1.0"]);
+  });
+});
+
+describe("PackStore with the registry's signing key (S3.7)", () => {
+  /** A store whose index is signed by a TEST key; `serve` picks what the server answers. */
+  async function signed(
+    serve: (index: Uint8Array, sig: Uint8Array) => [Uint8Array, Uint8Array | null],
+  ) {
+    const TEST = await generateSigningKeys();
+    const { index } = await build();
+    const bytes = new TextEncoder().encode(JSON.stringify(index));
+    const [indexBody, sigBody] = serve(bytes, await signIndex(bytes, TEST.privateKey));
+    const kept = new Map<string, unknown>();
+    const store = (keys: string[]) =>
+      new PackStore({
+        base: BASE,
+        keys,
+        fetch: (async (input: RequestInfo | URL) => {
+          const name = String(input).slice(BASE.length);
+          if (name === "index.json") return new Response(indexBody as Uint8Array<ArrayBuffer>);
+          if (name === "index.json.sig" && sigBody)
+            return new Response(sigBody as Uint8Array<ArrayBuffer>);
+          return new Response("", { status: 404 });
+        }) as typeof fetch,
+        kept: {
+          read: async (url) => kept.get(url) ?? null,
+          write: async (url, json) => void kept.set(url, json),
+        },
+        cache: async () => memoryShelf("cache"),
+        app: { ready: Promise.resolve(), lists: () => false },
+        installer: { add: async () => undefined, remove: async () => undefined },
+      });
+    return { TEST, store, kept };
+  }
+
+  it("accepts the index signed by a trusted key", async () => {
+    const { TEST, store } = await signed((i, s) => [i, s]);
+    const s = store([TEST.publicKey]);
+    await s.ready;
+    expect(s.problem).toBeNull();
+    expect(s.packs().map((p) => p.id)).toEqual(["test.credits"]);
+  });
+
+  it("refuses a changed index, no signature and another key, without a kept copy instead", async () => {
+    const changed = await signed((i, s) => [
+      new TextEncoder().encode(new TextDecoder().decode(i).replace("Credit", "Kredit")),
+      s,
+    ]);
+    // A copy kept from an earlier visit must not stand in for a refused index.
+    changed.kept.set(`${BASE}index.json`, (await build()).index);
+    const a = changed.store([changed.TEST.publicKey]);
+    await a.ready;
+    expect(a.index).toBeNull();
+    expect(a.offline).toBe(false);
+    expect(a.problem).toBe(
+      "its index was refused: the signature does not match the index (it was changed after signing)",
+    );
+    const unsigned = await signed((i) => [i, null]);
+    const b = unsigned.store([unsigned.TEST.publicKey]);
+    await b.ready;
+    expect(b.problem).toBe("its index was refused: the index is not signed");
+    const other = await generateSigningKeys();
+    const stranger = await signed((i, s) => [i, s]);
+    const d = stranger.store([other.publicKey]);
+    await d.ready;
+    expect(d.problem).toMatch(
+      /^its index was refused: the index was signed by a key that is not trusted/,
+    );
   });
 });

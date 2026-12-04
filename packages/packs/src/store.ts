@@ -8,10 +8,11 @@
 // versions, search, updates, credits, and the store as a pack shelf. No DOM; the network is
 // whatever `fetch` the caller hands in.
 //
-// Trust: the index is the store's word on which archive hashes to accept. `verifyIndex` is where
-// the registry's signature check goes (S3.7); until then it accepts every index. Archives are
-// checked as every pack copy is: a copy whose files do not hash to the index's hash is refused
-// (`resolvePack`).
+// Trust: the index is the store's word on which archive hashes to accept, so it is signed
+// (S3.7, signature.ts): `verifyIndex` checks the registry's Ed25519 signature over its exact
+// bytes against the public keys the app trusts, and refuses an unsigned or badly signed index
+// whenever a key is configured. Archives are then checked twice: their own SHA-256 before they
+// are opened (`sha256` in the index), and their files against the content hash (`resolvePack`).
 
 import {
   filesFromArchive,
@@ -21,37 +22,54 @@ import {
   type PackCatalogue,
 } from "./catalogue";
 import type { ItemType, PackManifest } from "./manifest";
+import { sha256Of } from "./hash";
 import type { PackPin, PackShelf } from "./resolve";
+import { verifyIndexSignature } from "./signature";
 import { compareVersions, parseVersion } from "./version";
 
 /** The index's file name in a store. */
 export const STORE_INDEX = "index.json";
-/** Where S3.7 will publish the index's signature, next to it (not read yet). */
+/** The index's detached signature, next to it (signature.ts, `SIGNATURE_FILE`). */
 export const STORE_SIGNATURE = "index.json.sig";
 
 export type IndexCheck = { ok: true } | { ok: false; reason: string };
 
 /**
- * The registry's signature check (S3.7 plugs in here): `bytes` are the index exactly as served,
- * `signature` the detached signature when the store has one. Accepts every index for now, so the
- * hash checks of archives are the only protection until S3.7 lands.
+ * The registry's signature check (S3.7): `bytes` are the index exactly as served, `signature`
+ * the bytes of `index.json.sig` (null when the store has none), `trustedKeys` the Ed25519 public
+ * keys (base64) the app trusts. With a key configured, an unsigned index, a signature by another
+ * key and an index changed after signing are all refused. With none configured (a build made
+ * without one, as before the registry had a key) every index passes and the archive hashes are
+ * the only check. Never throws.
  */
 export async function verifyIndex(
   bytes: Uint8Array,
   signature: Uint8Array | null,
+  trustedKeys: readonly string[] = [],
 ): Promise<IndexCheck> {
-  void bytes;
-  void signature;
-  return { ok: true };
+  if (trustedKeys.length === 0) return { ok: true };
+  const check = await verifyIndexSignature(bytes, signature, trustedKeys);
+  return check.ok ? { ok: true } : { ok: false, reason: check.reason };
 }
 
 /** Reads a store index from its bytes, after `verifyIndex`; why not when it cannot be used. */
 export async function readStoreIndex(
   bytes: Uint8Array,
   signature: Uint8Array | null = null,
+  trustedKeys: readonly string[] = [],
 ): Promise<{ ok: true; index: PackCatalogue } | { ok: false; reason: string }> {
-  const check = await verifyIndex(bytes, signature);
+  const check = await verifyIndex(bytes, signature, trustedKeys);
   if (!check.ok) return check;
+  return parseStoreIndex(bytes);
+}
+
+/**
+ * Reads an index without checking a signature: only for a copy this browser kept after it
+ * passed `verifyIndex` (the store offline).
+ */
+export function parseStoreIndex(
+  bytes: Uint8Array,
+): { ok: true; index: PackCatalogue } | { ok: false; reason: string } {
   let json: unknown;
   try {
     json = JSON.parse(new TextDecoder().decode(bytes));
@@ -272,7 +290,13 @@ export function storeShelf(options: {
       if (!pack || pack.hash !== pin.hash) return null;
       const response = await options.fetch(options.url(pack.archive));
       if (!response.ok) throw new Error(`the store answered ${response.status}`);
-      return filesFromArchive(new Uint8Array(await response.arrayBuffer()));
+      const archive = new Uint8Array(await response.arrayBuffer());
+      // The archive's own hash first, so a changed archive is never even unzipped.
+      if (pack.sha256 && (await sha256Of(archive)) !== pack.sha256)
+        throw new Error(
+          `the archive of ${pin.id}@${pin.version} does not match its content hash in the index`,
+        );
+      return filesFromArchive(archive);
     },
   };
 }

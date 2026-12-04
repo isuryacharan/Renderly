@@ -24,3 +24,31 @@ export function storeBaseUrl(): string | null {
     return null;
   }
 }
+
+/**
+ * The registry's public signing keys (S3.7, docs/decisions/0010-registry.md): Ed25519, 32 raw
+ * bytes in base64 each. The store's index must be signed by one of them; with none, the index is
+ * not checked (only the archives' hashes are). The owner fills in the real key when the registry
+ * goes live, here or at build time with `VITE_RENDERLY_STORE_KEYS` (comma-separated). Several
+ * keys let a new key be rolled out before the old one stops signing.
+ */
+export const REGISTRY_PUBLIC_KEYS: readonly string[] = [];
+
+/** The keys the store's index is checked against. */
+export function storePublicKeys(): string[] {
+  // Development builds take `?store-key=<base64>` so the browser checks can use a key made for
+  // the test run; production builds ignore it, like `?store=`.
+  const fromPage =
+    import.meta.env.DEV && typeof location !== "undefined"
+      ? new URLSearchParams(location.search).getAll("store-key")
+      : [];
+  if (fromPage.length > 0) return fromPage;
+  const built = (import.meta.env["VITE_RENDERLY_STORE_KEYS"] as string | undefined) ?? "";
+  return [
+    ...REGISTRY_PUBLIC_KEYS,
+    ...built
+      .split(",")
+      .map((k) => k.trim())
+      .filter(Boolean),
+  ];
+}

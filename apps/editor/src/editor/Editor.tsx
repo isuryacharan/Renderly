@@ -20,6 +20,7 @@ import { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
 import { ProjectPacks } from "../effects/project-packs";
 import { packStore } from "../store/store";
+import { useStoreRevision } from "../store/StoreBrowser";
 import { AttributionsDialog, StoreDialog } from "../store/StoreWindows";
 import { ExportCentre } from "../export/ExportCentre";
 import { Exports } from "../export/exports";
@@ -257,6 +258,28 @@ function Frame({
   const [, setPacksSeen] = useState(0);
   useEffect(() => packs.subscribe(() => setPacksSeen((n) => n + 1)), [packs]);
   const usedPacks = useMemo(() => new Set(project.packs.map((p) => p.id)), [project.packs]);
+  // A pinned version the store has yanked (spec §8.1): say so once per version and session. The
+  // project keeps rendering with its own copy; the store page offers the other versions.
+  const storeRevision = useStoreRevision();
+  const [warnedYanked] = useState(() => new Set<string>());
+  useEffect(() => {
+    for (const pin of project.packs) {
+      const pack = packStore.index?.packs.find(
+        (p) => p.id === pin.id && p.version === pin.version && p.hash === pin.hash,
+      );
+      const key = `${pin.id}@${pin.version}`;
+      if (!pack?.yanked || warnedYanked.has(key)) continue;
+      warnedYanked.add(key);
+      toast(
+        t("store.yanked.project", {
+          name: pack.name,
+          version: pack.version,
+          reason: pack.yankedReason ?? t("store.yanked.noReason"),
+        }),
+        { kind: "danger" },
+      );
+    }
+  }, [project.packs, storeRevision, toast, warnedYanked]);
 
   // The key handler and every shortcut shown read the keymap in use; another tab saving one
   // reaches this one through the storage event.

@@ -13,4 +13,12 @@ record.
 |---|---|---|
 | [0001](0001-engine.md) | The WebCodecs engine: go | Accepted |
 | [0002](0002-speed.md) | Speed: an exact time map and our own time-stretch | Accepted |
+| [0003](0003-pack-runtime.md) | The declarative pack runtime: where effects run, and `builtin.color` | Proposed |
+| [0004](0004-resampling.md) | Resampling: our own band-limited interpolator in the decode worker | Proposed |
+| [0005](0005-packs-on-demand.md) | Packs on demand: a catalogue index, archives fetched when used, animated previews | Proposed |
+| [0006](0006-pack-cli.md) | The pack CLI runs the workspace's TypeScript through Node, with no build step | Proposed |
+| [0007](0007-stores.md) | Stores: one index for the app and the web, a configurable store, offline from a kept copy | Proposed |
+| [0008](0008-scripted-sandbox.md) | Scripted packs run in QuickJS inside the render worker | Proposed |
 | [0009](0009-item-types.md) | More item types: sticker clips, a Lottie subset drawn by our own code, presets as plain data | Proposed |
+| [0010](0010-registry.md) | The pack registry: checks run by `renderly-pack`, an additive publish, an Ed25519-signed index | Proposed |
+| [0011](0011-pack-studio.md) | Pack Studio: a session-only developer mode on the real compositor | Proposed |

@@ -109,7 +109,8 @@ describe("buildCatalogue", () => {
       (sum, s) => sum + Object.values(s.files).reduce((n, f) => n + f.byteLength, 0),
       0,
     );
-    expect(JSON.stringify(index).length).toBeLessThan(packs / 8);
+    // (1/7: the registry added each archive's hash, licence and author, S3.7.)
+    expect(JSON.stringify(index).length).toBeLessThan(packs / 7);
   });
 
   it("adds the stills and previews it is given", async () => {

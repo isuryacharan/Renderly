@@ -1,0 +1,12 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "community.warm-pulse",
+  "version": "1.0.0",
+  "name": "Warm pulse",
+  "description": "A warm tint that breathes in and out with time.",
+  "author": { "name": "Registry test author" },
+  "license": "MIT",
+  "requires": { "renderly": ">=1.0", "inputs": [] },
+  "items": [{ "type": "effect", "path": "effects/warm-pulse/effect.json" }]
+}

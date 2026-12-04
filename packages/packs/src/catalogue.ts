@@ -9,7 +9,7 @@
 // the app. No DOM, no network here.
 
 import { z } from "zod";
-import { packContentHash } from "./hash";
+import { packContentHash, sha256Of } from "./hash";
 import { ITEM_TYPES, type ItemType } from "./manifest";
 import type { PackFiles, PackPin } from "./resolve";
 import { fileMapSource } from "./source";
@@ -61,6 +61,9 @@ const cataloguePack = z.object({
   archive: z.string(),
   /** The archive's size in bytes. */
   size: z.number(),
+  // Added for the registry (S3.7); optional, so indexes written before still read.
+  /** The archive's own SHA-256 ("sha256-", base64), checked before it is opened. */
+  sha256: z.string().optional(),
   // Store fields (S3.8): optional, so an index without them (the app's own, an older one) still
   // reads. A store index fills them from each pack's `pack.json`; the registry (S3.7) adds the
   // rest.
@@ -183,6 +186,7 @@ export async function buildCatalogue(
       builtin,
       archive: name,
       size: archive.byteLength,
+      sha256: await sha256Of(archive),
       ...(!store.fields || builtin
         ? {}
         : {

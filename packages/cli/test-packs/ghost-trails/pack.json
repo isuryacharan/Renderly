@@ -1,0 +1,12 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "community.ghost-trails",
+  "version": "1.0.0",
+  "name": "Ghost trails",
+  "description": "Dark parts of the picture leave trails behind.",
+  "author": { "name": "Registry test author" },
+  "license": "MIT",
+  "requires": { "renderly": ">=1.0", "inputs": [] },
+  "items": [{ "type": "effect", "path": "effects/ghost-trails/effect.json" }]
+}

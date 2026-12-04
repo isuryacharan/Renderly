@@ -1,0 +1,67 @@
+# Frame time on the reference GPU (draft). A self-hosted runner labelled "gpu" (installed Edge or
+# Chrome, a real GPU) times each changed item at 1920×1080 against registry.json's budget.
+#
+# Self-hosted runners must not run code from strangers' pull requests, so this starts only when a
+# maintainer adds the "run-gpu" label after reading the pack, and runs in the base repository's
+# context (pull_request_target): the pack is checked out as data into `pr/`, and every program
+# run comes from Renderly at the pinned commit. A pack's shaders run inside the browser's GPU
+# sandbox, as they would in anyone's editor. Until a runner exists the job waits in the queue.
+
+name: Pack frame time
+
+on:
+  pull_request_target:
+    types: [labeled, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  RENDERLY_REPOSITORY: OWNER/Renderly # to be set by the owner
+  RENDERLY_REF: main # pin to a commit before going live
+
+jobs:
+  frame-time:
+    if: contains(github.event.pull_request.labels.*.name, 'run-gpu')
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RENDERLY_REPOSITORY }}
+          ref: ${{ env.RENDERLY_REF }}
+          path: renderly
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: renderly/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+        working-directory: renderly
+      - name: Fetch the published index
+        run: |
+          base=$(jq -r .cdnBaseUrl pr/registry.json)
+          mkdir -p published
+          curl -fsS "${base}index.json" -o published/index.json || rm -f published/index.json
+          curl -fsS "${base}index.json.sig" -o published/index.json.sig || true
+      - name: Time the changed items
+        run: >
+          node renderly/packages/cli/bin/renderly-pack.mjs check pr
+          --base origin/${{ github.base_ref }}
+          --published published
+          --frame-time only
+          --browser msedge
+          --out out
+      - name: Post the result
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --body-file out/comment.md

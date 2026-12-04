@@ -1,0 +1,14 @@
+{
+  "id": "warm-pulse",
+  "name": "Warm pulse",
+  "description": "Tints the picture warm, more and less once a second.",
+  "category": "color",
+  "tags": ["warm", "pulse", "tint"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    { "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 0.8 },
+    { "key": "color", "type": "color", "default": "#ff9a3c" }
+  ],
+  "passes": [{ "frag": "warm-pulse.frag", "inputs": ["source"], "target": "out" }]
+}

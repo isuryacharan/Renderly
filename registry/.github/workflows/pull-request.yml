@@ -1,0 +1,71 @@
+# Pack checks on every pull request (draft: this file runs only once the registry is its own
+# repository). Everything the checks run comes from Renderly at a pinned commit, never from the
+# pull request: the pack under review is only read, as data.
+#
+# Runs on GitHub's hosted runner (no GPU): schema, folder, licence, size, URLs, version rules,
+# shader compile, determinism, transition endpoints and previews on Chrome's software renderer.
+# Frame time is measured by frame-time.yml on the GPU runner. The comment is posted by
+# post-comment.yml, which has the write permission this workflow (fork pull requests) lacks.
+
+name: Pack checks
+
+on:
+  pull_request:
+    paths: ["packs/**", "yanked.json", "registry.json"]
+
+permissions:
+  contents: read
+
+env:
+  # The Renderly commit whose `renderly-pack` the registry trusts. Raised by a reviewed pull request.
+  RENDERLY_REPOSITORY: OWNER/Renderly # to be set by the owner
+  RENDERLY_REF: main # pin to a commit before going live
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: registry
+          fetch-depth: 0 # the base branch, to find the packs that changed
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RENDERLY_REPOSITORY }}
+          ref: ${{ env.RENDERLY_REF }}
+          path: renderly
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: renderly/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+        working-directory: renderly
+      # The published index (and its signature, checked against registry.json's keys).
+      - name: Fetch the published index
+        run: |
+          base=$(jq -r .cdnBaseUrl registry/registry.json)
+          mkdir -p published
+          curl -fsS "${base}index.json" -o published/index.json || rm -f published/index.json
+          curl -fsS "${base}index.json.sig" -o published/index.json.sig || true
+      - name: Check the changed packs
+        run: >
+          node renderly/packages/cli/bin/renderly-pack.mjs check registry
+          --base origin/${{ github.base_ref }}
+          --published published
+          --frame-time skip
+          --browser chrome
+          --out out
+          --preview-base "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+      # The comment and previews go to post-comment.yml even when a check failed.
+      - name: Keep the comment
+        if: always()
+        run: echo "${{ github.event.pull_request.number }}" > out/pr-number
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pack-checks
+          path: out
+          retention-days: 30

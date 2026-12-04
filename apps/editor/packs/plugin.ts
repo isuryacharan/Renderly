@@ -3,7 +3,9 @@
 // the page. At `packs/` the app finds:
 //
 // - `index.json`: every pack (id, version, content hash, archive) and item (kind, name, category,
-//   still and animated preview), built by `buildCatalogue` (@renderly/packs). Small: names only.
+//   still and animated preview), and `search.json`, made by `publishCatalogue` (@renderly/packs),
+//   the same code the pack registry's publish job runs (S3.7), so there is one way to make an
+//   index. Small: names only. Not signed: it comes from the app's own server, like its code.
 // - `<id>@<version>.zip`: each pack's files, fetched when the pack is first used.
 // - `previews/<id>@<version>/<item>.webp|.webm`: stills and looping previews made by
 //   `scripts/make-pack-previews.mjs` (kept in packs/previews/items/, outside the packs, so a
@@ -16,11 +18,12 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { Connect, Plugin } from "vite";
+import type { CatalogueSource } from "../../../packages/packs/src/catalogue";
 import {
-  buildCatalogue,
-  type CatalogueBuild,
-  type CatalogueSource,
-} from "../../../packages/packs/src/catalogue";
+  INDEX_FILE,
+  publishCatalogue,
+  type PublishOutput,
+} from "../../../packages/packs/src/publish";
 
 const REPO = join(import.meta.dirname, "../../..");
 const PREVIEWS = join(REPO, "packs/previews/items");
@@ -70,8 +73,8 @@ function media(pack: string, version: string, item: string) {
   return out;
 }
 
-export async function buildPackCatalogue(): Promise<CatalogueBuild> {
-  const build = await buildCatalogue(catalogueSources(), media);
+export async function buildPackCatalogue(): Promise<PublishOutput> {
+  const build = await publishCatalogue({ sources: catalogueSources(), media });
   if (build.problems.length > 0)
     throw new Error(`A pack the app ships does not validate:\n${build.problems.join("\n")}`);
   return build;
@@ -85,7 +88,7 @@ const TYPES: Record<string, string> = {
 };
 
 export function packCatalogue(): Plugin {
-  let latest: Promise<CatalogueBuild> | null = null;
+  let latest: Promise<PublishOutput> | null = null;
   const serve: Connect.NextHandleFunction = (req, res, next) => {
     const path = decodeURIComponent((req.url ?? "").split("?")[0] ?? "");
     const send = (body: Uint8Array | string, name: string) => {
@@ -97,16 +100,14 @@ export function packCatalogue(): Plugin {
       res.end(body);
     };
     void (async () => {
-      if (path === "/index.json") {
-        latest = buildPackCatalogue();
-        send(JSON.stringify((await latest).index), path);
-        return;
-      }
-      const archive = /^\/([^/]+\.zip)$/.exec(path)?.[1];
-      if (archive) {
+      // A new index request builds again (a pack edited while the server runs is picked up).
+      if (path === `/${INDEX_FILE}`) latest = buildPackCatalogue();
+      // The index, the search index and the archives.
+      const file = /^\/([^/]+\.(?:json|zip))$/.exec(path)?.[1];
+      if (file) {
         latest ??= buildPackCatalogue();
-        const bytes = (await latest).archives.get(archive);
-        if (bytes) return send(bytes, archive);
+        const bytes = (await latest).files.get(file);
+        if (bytes) return send(bytes, file);
       }
       const preview = /^\/previews\/([^/]+@[^/]+\/[^/]+\.(?:webp|webm))$/.exec(path)?.[1];
       if (preview && !preview.includes("..") && existsSync(join(PREVIEWS, preview)))
@@ -123,9 +124,8 @@ export function packCatalogue(): Plugin {
       server.middlewares.use("/packs", serve);
     },
     async generateBundle() {
-      const { index, archives } = await buildPackCatalogue();
-      this.emitFile({ type: "asset", fileName: "packs/index.json", source: JSON.stringify(index) });
-      for (const [name, bytes] of archives)
+      const { index, files } = await buildPackCatalogue();
+      for (const [name, bytes] of files)
         this.emitFile({ type: "asset", fileName: `packs/${name}`, source: bytes });
       for (const item of index.items)
         for (const file of [item.thumbnail, item.preview])

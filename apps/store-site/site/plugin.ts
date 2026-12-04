@@ -22,11 +22,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { delimiter, join, relative } from "node:path";
 import type { Connect, Plugin, ViteDevServer } from "vite";
-import {
-  buildCatalogue,
-  type CatalogueSource,
-  type PackCatalogue,
-} from "../../../packages/packs/src/catalogue";
+import type { CatalogueSource, PackCatalogue } from "../../../packages/packs/src/catalogue";
+import { publishCatalogue } from "../../../packages/packs/src/publish";
 import { packCategories, storePacks, type StorePack } from "../../../packages/packs/src/store";
 import { ICONS, type IconName } from "../../../packages/ui/src/icons";
 
@@ -34,7 +31,15 @@ const REPO = join(import.meta.dirname, "../../..");
 
 export interface StoreFiles {
   index: PackCatalogue;
-  /** Every file the store publishes besides the index, by path: archives, stills, previews. */
+  /**
+   * The index exactly as published: served byte for byte, because its signature
+   * (`index.json.sig`, S3.7) covers these bytes, not the parsed index.
+   */
+  indexBytes: Uint8Array;
+  /**
+   * Every file the store publishes besides the index, by path: archives, stills, previews, and
+   * the search index and signature when the registry made them.
+   */
   files: Map<string, Uint8Array>;
 }
 
@@ -95,7 +100,7 @@ export async function storeFiles(s: SiteSettings): Promise<StoreFiles> {
     const index = parseCatalogue(JSON.parse(new TextDecoder().decode(json)));
     if (!index) throw new Error(`${s.indexDir}/index.json is not a pack index`);
     const files = new Map(Object.entries(all).filter(([path]) => path !== "index.json"));
-    return { index, files };
+    return { index, indexBytes: json, files };
   }
   const sources: CatalogueSource[] = packFolders(s.packs).map((dir) => ({
     files: readFolder(dir),
@@ -108,10 +113,12 @@ export async function storeFiles(s: SiteSettings): Promise<StoreFiles> {
     if (existsSync(join(s.previews, `${base}.webm`))) out.preview = `previews/${base}.webm`;
     return out;
   };
-  const build = await buildCatalogue(sources, media, { fields: true });
+  // The same publish code as the registry's (S3.7): index, search index and archives.
+  const build = await publishCatalogue({ sources, media, store: true });
   if (build.problems.length > 0)
     throw new Error(`A pack in the store does not validate:\n${build.problems.join("\n")}`);
-  const files = new Map<string, Uint8Array>(build.archives);
+  const indexBytes = build.files.get("index.json") as Uint8Array;
+  const files = new Map([...build.files].filter(([path]) => path !== "index.json"));
   for (const item of build.index.items)
     for (const file of [item.thumbnail, item.preview])
       if (file)
@@ -119,7 +126,7 @@ export async function storeFiles(s: SiteSettings): Promise<StoreFiles> {
           file,
           new Uint8Array(readFileSync(join(s.previews, file.slice("previews/".length)))),
         );
-  return { index: build.index, files };
+  return { index: build.index, indexBytes, files };
 }
 
 // --- pages ---
@@ -310,6 +317,7 @@ export function sitePages(
 
 const TYPES: Record<string, string> = {
   json: "application/json",
+  sig: "application/json",
   zip: "application/zip",
   webp: "image/webp",
   webm: "video/webm",
@@ -334,8 +342,8 @@ export function storeSite(): Plugin {
       return next();
     void (async () => {
       const s = settings();
-      const { index, files } = await storeFiles(s);
-      if (path === "index.json") return send(JSON.stringify(index), path);
+      const { index, indexBytes, files } = await storeFiles(s);
+      if (path === "index.json") return send(indexBytes, path);
       const file = files.get(path);
       if (file) return send(file, path);
       const pages = sitePages(index, s.appUrl, {
@@ -370,8 +378,8 @@ export function storeSite(): Plugin {
         },
       };
       const s = settings();
-      const { index, files } = await storeFiles(s);
-      this.emitFile({ type: "asset", fileName: "index.json", source: JSON.stringify(index) });
+      const { index, indexBytes, files } = await storeFiles(s);
+      this.emitFile({ type: "asset", fileName: "index.json", source: indexBytes });
       for (const [path, bytes] of files)
         this.emitFile({ type: "asset", fileName: path, source: bytes });
       for (const [path, html] of sitePages(index, s.appUrl, assets))

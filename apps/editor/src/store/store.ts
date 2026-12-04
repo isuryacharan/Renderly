@@ -4,7 +4,7 @@ import { browserPackCache } from "@renderly/storage";
 import { catalogue } from "../effects/catalogue";
 import { effectLibrary } from "../effects/library";
 import { transitionLibrary } from "../effects/transitions";
-import { storeBaseUrl } from "./config";
+import { storeBaseUrl, storePublicKeys } from "./config";
 import { PackStore } from "./pack-store";
 
 declare global {
@@ -16,6 +16,7 @@ declare global {
 
 export const packStore = new PackStore({
   base: storeBaseUrl(),
+  keys: storePublicKeys(),
   cache: () => browserPackCache(),
   app: catalogue,
   installer: {

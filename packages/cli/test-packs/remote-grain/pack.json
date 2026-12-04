@@ -1,0 +1,13 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "community.remote-grain",
+  "version": "1.0.0",
+  "name": "Remote grain",
+  "description": "Film grain.",
+  "author": { "name": "Registry test author", "url": "https://example.org/author" },
+  "license": "MIT",
+  "homepage": "https://example.org/remote-grain",
+  "requires": { "renderly": ">=1.0", "inputs": [] },
+  "items": [{ "type": "effect", "path": "effects/remote-grain/effect.json" }]
+}

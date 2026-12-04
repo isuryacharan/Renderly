@@ -72,6 +72,9 @@ Node's own type stripping, so there is nothing to build first.
 | `validate <folder or .zip>... [--json] [--builtin]` | Checks packs with the same validator the app and the registry use, so the three always agree. Each problem is printed as `severity file:line path — message`. Exits with 1 when any pack has an error (warnings alone exit 0). `--json` prints `{ ok, results: [{ target, kind, ok, pack, issues }] }` for tools. `--builtin` allows the reserved `builtin.` ids (the app's own packs only). |
 | `preview <folder> [--out <dir>] [--browser msedge\|chrome] [--port <n>]` | Renders every item the way the library shows it: a looping WebM (2.5 s, 320×180, 24 fps, VP9) and a still WebP (192×108), with the app's real compositor over the same footage as the app's own previews, in a headless Edge (default) or Chrome. Files go to `<out>/<id>@<version>/<item>.webm` and `.webp` (default `previews/`), outside the pack, so the pack's content hash does not change. Needs the installed browser and a free port (default 5186, or `PORT`). |
 | `build <folder> [--out <dir>] [--builtin]` | Validates, then writes `<id>@<version>.zip` and `<id>@<version>.json` (default `dist/`). The JSON holds the pack's content hash (what a project pins), the archive's size and SHA-256, and every file's size and SHA-256. Building the same files twice gives the same bytes. |
+| `check <registry> [--base <ref>] [--published <dir\|url\|none>] [--out <dir>] [--frame-time auto\|skip\|only] [--no-browser]` | The registry's pull-request checks on the pack folders changed since `--base` (all without it). Writes `report.json`, `comment.md` and `previews/` (default `registry-check/`). Exits with 1 when a pack fails. Frame time needs a GPU; without one it reports "skipped: no GPU". |
+| `publish <registry> --cdn <dir> [--builtin-packs <dirs>] [--previews-from <dirs>] [--no-previews]` | The registry's publish job: adds every new version to the CDN folder (archive, previews, `index.json`, `search.json`, and `index.json.sig` when `RENDERLY_INDEX_SIGNING_KEY` holds the key). Never rewrites a published file. |
+| `keygen --out <dir>` | Makes the Ed25519 key pair that signs the registry's index ([decision 0010](../decisions/0010-registry.md)). |
 
 Files and folders whose names start with a dot (`.git`, `.DS_Store`) are not part of a pack: the
 app, the validator and `build` all skip them.
@@ -167,9 +170,12 @@ below the budget.
 
 ## Publishing
 
-The store's registry, where packs are submitted by pull request, is not open yet. When it is, the
-pull request is checked with the same validator, the determinism and transition checks, the frame
-time budget and the previews that `renderly-pack` already runs. Until then:
+The store's registry, where packs are submitted by pull request, is not open yet (its documents
+are drafted in `registry/`; see its CONTRIBUTING.md). Its checks are `renderly-pack check`, which
+you can run on a copy of the registry before opening a pull request: the validator, the folder
+name, the licence, size limits, no external URLs, the version rules, then shader compile,
+determinism, transition endpoints, frame time (on a GPU) and previews, with the bot's comment in
+`comment.md`. Until the registry is open:
 
 - Choose a licence from the allow-list in [format.md, Versions and licences](format.md#versions-and-licences).
   Packs under CC-BY-4.0 need an `attribution`.
