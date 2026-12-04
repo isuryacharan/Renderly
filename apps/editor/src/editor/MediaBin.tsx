@@ -534,6 +534,9 @@ export function MediaBin({
                       items={[
                         actionItem(actions, "media.append", { media: item.id }),
                         actionItem(actions, "media.preview", { media: item.id }),
+                        ...(item.audio
+                          ? [actionItem(actions, "ai.transcribe", { media: item.id })]
+                          : []),
                         ...(state.status === "offline" && state.reason === "permission"
                           ? [actionItem(actions, "media.reconnect")]
                           : state.status === "offline" && picker.showOpenFilePicker

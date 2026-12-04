@@ -138,6 +138,21 @@ export interface ActionContext {
   studio?: StudioApi | null;
   /** The pack store's dialogs (S3.8); attached by the editor frame. */
   storeUi?: StoreUiApi | null;
+  /** Speech recognition's dialogs (S4.7); attached by the editor frame. */
+  speech?: SpeechUiApi | null;
+}
+
+/** Speech recognition's windows (S4.7): the models list, download consent, a transcription. */
+export interface SpeechUiApi {
+  openModels(): void;
+  /** Asks before downloading a model (size, licence, source). */
+  askDownload(model: string): void;
+  /** Starts a download the person agreed to. */
+  download(model: string): void;
+  cancelDownload(model: string): void;
+  removeModel(model: string): Promise<void>;
+  /** Opens the transcription window for a media item. */
+  transcribe(media: string): void;
 }
 
 /** Pack Studio's panel: whether it shows (in the inspector's place). */

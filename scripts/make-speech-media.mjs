@@ -106,16 +106,47 @@ async function firstFiles(url, wanted, count) {
   return files;
 }
 
-/** One 16-bit mono WAV from several, with `gap` seconds of silence between them. */
+/** One 16-bit mono WAV from several (16-bit or float, any channels), with `gap` s of silence between. */
 function joinWavs(wavs, gap) {
-  const rate = wavs[0].readUInt32LE(24);
+  let rate = 0;
   const parts = [];
   for (const wav of wavs) {
+    let format = 1;
+    let channels = 1;
+    let bits = 16;
     let at = 12;
-    while (at < wav.length) {
+    while (at + 8 <= wav.length) {
       const id = wav.toString("ascii", at, at + 4);
-      const size = wav.readUInt32LE(at + 4);
-      if (id === "data") parts.push(wav.subarray(at + 8, at + 8 + size));
+      const size = Math.min(wav.readUInt32LE(at + 4), wav.length - at - 8);
+      if (id === "fmt ") {
+        format = wav.readUInt16LE(at + 8);
+        channels = wav.readUInt16LE(at + 10);
+        rate ||= wav.readUInt32LE(at + 12);
+        bits = wav.readUInt16LE(at + 22);
+        if (format === 0xfffe) format = wav.readUInt16LE(at + 32);
+      }
+      if (id === "data") {
+        const bytes = bits / 8;
+        const frames = Math.floor(size / (bytes * channels));
+        const out = Buffer.alloc(frames * 2);
+        for (let f = 0; f < frames; f++) {
+          let sum = 0;
+          for (let c = 0; c < channels; c++) {
+            const p = at + 8 + (f * channels + c) * bytes;
+            sum +=
+              format === 3
+                ? wav.readFloatLE(p)
+                : bits === 32
+                  ? wav.readInt32LE(p) / 2 ** 31
+                  : wav.readInt16LE(p) / 32768;
+          }
+          out.writeInt16LE(
+            Math.max(-32768, Math.min(32767, Math.round((sum / channels) * 32767))),
+            f * 2,
+          );
+        }
+        parts.push(out);
+      }
       at += 8 + size + (size % 2);
     }
     parts.push(Buffer.alloc(Math.round(gap * rate) * 2));

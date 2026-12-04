@@ -76,7 +76,8 @@ type Pending = {
 };
 
 export class SpeechService {
-  readonly source: string;
+  /** Base URL models are downloaded from; the app may change it (one setting). */
+  source: string;
   private readonly catalogue: SpeechModel[];
   private readonly runtime: RuntimeFiles;
   private readonly createWorker: () => Worker;

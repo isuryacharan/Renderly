@@ -216,6 +216,11 @@
       "name": "pack",
       "tabler": "package",
       "usage": "A pack: sideloading one from a folder or a file"
+    },
+    {
+      "name": "captions",
+      "tabler": "badge-cc",
+      "usage": "Speech recognition: the speech models and transcribing a media item's speech (S4.7)"
     }
   ]
 }
