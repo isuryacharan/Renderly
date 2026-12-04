@@ -6,6 +6,8 @@ import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/sto
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { APP_ACTIONS } from "../actions/app-actions";
+import { STUDIO_ACTIONS } from "../actions/studio-actions";
+import { studio } from "../studio/studio";
 import { EDITOR_ACTIONS } from "../actions/editor-actions";
 import { ActionButton, ActionsProvider, ActionTextButton, ShortcutsDialog } from "../actions/react";
 import { KeymapDialog } from "../actions/KeymapDialog";
@@ -188,6 +190,8 @@ function Frame({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [keymapOpen, setKeymapOpen] = useState(false);
   const [saveLayoutOpen, setSaveLayoutOpen] = useState(false);
+  // Pack Studio (S3.6): a developer mode in the inspector's place.
+  const [studioOpen, setStudioOpen] = useState(false);
   // The person's keymap and panel layouts: this browser's, for every project (S2.10).
   const keymap = useMemo(() => new KeymapStore(), []);
   const layouts = useMemo(() => new LayoutStore(), []);
@@ -213,6 +217,7 @@ function Frame({
     });
     created.register(EDITOR_ACTIONS);
     created.register(APP_ACTIONS);
+    created.register(STUDIO_ACTIONS);
     if (import.meta.env.DEV) window.renderlyActions = created;
     return created;
   }, [session, view]);
@@ -240,6 +245,13 @@ function Frame({
       removeEventListener("storage", onStorage);
     };
   }, [actions, keymap]);
+
+  // Pack Studio's panel, and its state for the Studio actions' enabled and pressed states.
+  useEffect(() => {
+    actions.attach({ studio: { open: studioOpen, setOpen: setStudioOpen } });
+    return () => actions.attach({ studio: null });
+  }, [actions, studioOpen]);
+  useEffect(() => studio.subscribe(() => actions.changed()), [actions]);
 
   // Layouts, for the layout actions.
   useEffect(() => {
@@ -326,6 +338,7 @@ function Frame({
           />
           <ActionTextButton id="export.open" />
           <LayoutMenu layouts={layouts} />
+          <ActionButton id="studio.toggle" />
           <ActionButton id="help.palette" />
           <ActionButton id="help.tour" />
           <ActionButton id="help.shortcuts" />
@@ -375,6 +388,7 @@ function Frame({
           status={status}
           luts={luts}
           layouts={layouts}
+          studioOpen={studioOpen}
         />
         <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />

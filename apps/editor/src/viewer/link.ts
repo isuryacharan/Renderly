@@ -28,6 +28,7 @@ import {
   frameAt,
   graphHash,
   sourcePreview,
+  type EffectParamValue,
   type Project,
   type ProjectStore,
   type SequenceGraph,
@@ -99,7 +100,15 @@ export class EngineLink {
   /** A peek was showing: when it ends, the viewer goes back to the playhead. */
   private peeking = false;
   /** The hover preview: a library item shown on a clip (S3.4), and what was last sent for it. */
-  private hover: { clip: string; key: string } | null = null;
+  private hover: {
+    clip: string;
+    key: string;
+    /** Pack Studio (S3.6): the item in development itself, and the values it is shown with. */
+    item?: EffectItemData;
+    params?: Record<string, EffectParamValue>;
+  } | null = null;
+  /** The item in development last given to the renderer (Pack Studio), by key. */
+  private studioItem: { key: string; item: EffectItemData } | null = null;
   private sentOverride = "null";
   /** The matte view is on, and the layer it was last sent for (null: the picture). */
   private matteOn = false;
@@ -297,6 +306,33 @@ export class EngineLink {
     this.sendOverride();
   }
 
+  /**
+   * Pack Studio (S3.6): shows an item in development on `clip` through the same override channel
+   * as the hover preview (no command, no undo step, never saved or exported), with the values the
+   * Studio panel has. The item reaches the renderer under its own development key, so it never
+   * replaces an installed version; null takes it away and puts the picture back.
+   */
+  studioPreview(
+    target: { clip: string; item: EffectItemData; params: Record<string, EffectParamValue> } | null,
+  ): void {
+    const sent = this.studioItem;
+    if (!target) {
+      if (this.hover?.item) this.hover = null;
+      this.sendOverride();
+      if (sent) this.preview.setEffectItem(sent.key, null);
+      this.studioItem = null;
+      return;
+    }
+    const key = effectDataKey(target.item);
+    if (sent?.item !== target.item) {
+      if (sent && sent.key !== key) this.preview.setEffectItem(sent.key, null);
+      this.preview.setEffectItem(key, target.item);
+      this.studioItem = { key, item: target.item };
+    }
+    this.hover = { clip: target.clip, key, item: target.item, params: target.params };
+    this.sendOverride();
+  }
+
   /** The item the hover preview shows now, and on which clip (tests). */
   get previewing(): { clip: string; key: string } | null {
     return this.hover;
@@ -306,7 +342,7 @@ export class EngineLink {
     const hover = this.hover;
     const graph = this.graph;
     let override: PreviewOverride | null = null;
-    const item = hover ? effectLibrary.get(hover.key) : undefined;
+    const item = hover ? (hover.item ?? effectLibrary.get(hover.key)) : undefined;
     if (hover && graph && item) {
       const layer = graph.layers.findIndex((l) => l.clips.some((c) => c.clip === hover.clip));
       const kind = graph.layers[layer]?.kind;
@@ -323,7 +359,7 @@ export class EngineLink {
             item: item.item.id,
             version: item.version,
             hash: item.hash,
-            params: {},
+            params: hover.params ?? {},
             seed: seedOf(hover.clip),
             rate: [graph.fps[0], graph.fps[1]],
           },
