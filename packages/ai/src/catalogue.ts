@@ -44,8 +44,11 @@ export const SPEECH_MODELS: readonly SpeechModel[] = (data.speech as SpeechModel
   m.files.every((f) => f.size > 0 && /^[0-9a-f]{64}$/.test(f.sha256)),
 );
 
-/** The model used when the person has not chosen one. */
-export const DEFAULT_SPEECH_MODEL = "whisper-base";
+/**
+ * The model used when the person has not chosen one: large-v3 turbo, the only size whose Hindi and
+ * Arabic are usable (docs/decisions/0016-speech-recognition.md), at about 5x real time with WebGPU.
+ */
+export const DEFAULT_SPEECH_MODEL = "whisper-large-v3-turbo";
 
 export function speechModel(id: string): SpeechModel | undefined {
   return SPEECH_MODELS.find((m) => m.id === id);

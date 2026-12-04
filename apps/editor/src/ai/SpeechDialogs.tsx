@@ -5,7 +5,13 @@
 // Every button that does something is an action (actions/ai-actions.ts); this file attaches
 // `ctx.speech` for them and draws what the service and the jobs say.
 
-import { modelSize, WHISPER_LANGUAGES, type ModelInfo, type TranscribeResult } from "@renderly/ai";
+import {
+  DEFAULT_SPEECH_MODEL,
+  modelSize,
+  WHISPER_LANGUAGES,
+  type ModelInfo,
+  type TranscribeResult,
+} from "@renderly/ai";
 import { FLICKS_PER_SECOND, type JobInfo, type Jobs, type ProjectStore } from "@renderly/core";
 import type { Dir } from "@renderly/storage";
 import { Button, Dialog, Icon, Select, useToast, type IconName } from "@renderly/ui/react";
@@ -216,11 +222,7 @@ export function SpeechModelsDialog({
                   {state.text}
                 </span>
                 {info.state === "absent" && (
-                  <AiButton
-                    id="ai.download"
-                    args={{ model: model.id }}
-                    label={`${t("ai.download.job", { name: model.name })}`}
-                  />
+                  <AiButton id="ai.download" args={{ model: model.id }} />
                 )}
                 {info.state === "downloading" && (
                   <AiButton id="ai.cancelDownload" args={{ model: model.id }} />
@@ -303,7 +305,7 @@ export function DownloadConsentDialog({
           <p>{t("ai.consent.body", { size: formatBytes(modelSize(info)), host })}</p>
           <p>
             {t("ai.consent.licence", { licence: info.licence })}{" "}
-            <a href={info.licenceUrl} target="_blank" rel="noreferrer">
+            <a className="r-models__link" href={info.licenceUrl} target="_blank" rel="noreferrer">
               {t("ai.consent.licenceLink")}
             </a>
           </p>
@@ -345,7 +347,10 @@ export function TranscribeDialog({
   const [language, setLanguage] = useState("auto");
   const [model, setModel] = useState<string | null>(null);
   const [run, setRun] = useState<Run>({ state: "idle" });
-  const chosen = model ?? installed[0]?.model.id ?? null;
+  const chosen =
+    model ??
+    (installed.find((m) => m.model.id === DEFAULT_SPEECH_MODEL) ?? installed[0])?.model.id ??
+    null;
   const languages = useMemo(
     () => [
       { value: "auto", label: t("ai.transcribe.auto") },
