@@ -22,3 +22,4 @@ record.
 | [0009](0009-item-types.md) | More item types: sticker clips, a Lottie subset drawn by our own code, presets as plain data | Proposed |
 | [0010](0010-registry.md) | The pack registry: checks run by `renderly-pack`, an additive publish, an Ed25519-signed index | Proposed |
 | [0011](0011-pack-studio.md) | Pack Studio: a session-only developer mode on the real compositor | Proposed |
+| [0014](0014-text-model.md) | The text model: style runs, keyed styles that win over runs, staggered animators | Proposed |

@@ -319,4 +319,29 @@ describe("determinism", () => {
       { numRuns: 300 },
     );
   });
+
+  it("orders units by reading order, so a right-to-left text animates like its mirror", () => {
+    fc.assert(
+      fc.property(
+        unitsArb,
+        fc.array(animatorArb, { minLength: 1, maxLength: 3 }),
+        fc.integer({ min: 0, max: 60 }),
+        (units, animators, n) => {
+          const mirrored = { ...units, glyphs: units.glyphs.map((g) => ({ ...g, x: -g.x })) };
+          const active = activeTextAnimations(
+            { in: { duration: s(1), animators } },
+            (n * SEC) / 30,
+            s(3),
+          );
+          const a = textGlyphStates(units, active);
+          const b = textGlyphStates(mirrored, active);
+          // Everything but the horizontal geometry is the same glyph for glyph.
+          expect(b.map((g) => [g.opacity, g.fill, g.blur])).toEqual(
+            a.map((g) => [g.opacity, g.fill, g.blur]),
+          );
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
 });
