@@ -142,12 +142,15 @@ export function coverage(
   width: number,
   height: number,
 ): Float32Array {
-  const acc = new Float32Array(width * height + 2);
+  // Rows are two cells wider than the bitmap, so an edge on the right border still has the
+  // cells it writes to; the running sum returns to zero by the end of each row.
+  const stride = width + 2;
+  const acc = new Float32Array(stride * height + 2);
   for (const p of polys)
     for (let i = 0; i + 3 < p.length; i += 2)
       line(
         acc,
-        width,
+        stride,
         height,
         p[i] as number,
         p[i + 1] as number,
@@ -156,10 +159,11 @@ export function coverage(
       );
   const out = new Float32Array(width * height);
   let sum = 0;
-  for (let i = 0; i < out.length; i++) {
-    sum += acc[i] as number;
-    out[i] = Math.min(1, Math.abs(sum));
-  }
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < stride; x++) {
+      sum += acc[y * stride + x] as number;
+      if (x < width) out[y * width + x] = Math.min(1, Math.abs(sum));
+    }
   return out;
 }
 
@@ -185,7 +189,7 @@ function line(
     x1p = ax;
     y1p = ay;
   }
-  const maxX = w - 1.0001;
+  const maxX = w - 2; // the bitmap's right edge (w is the row stride)
   x0p = Math.min(maxX, Math.max(0, x0p));
   x1p = Math.min(maxX, Math.max(0, x1p));
   const dxdy = (x1p - x0p) / (y1p - y0p);

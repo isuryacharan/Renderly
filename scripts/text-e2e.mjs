@@ -10,7 +10,7 @@
 //
 //   PORT=5400 pnpm test:text                  installed Edge on this machine's GPU
 //   PORT=5400 pnpm test:text --browser chrome
-//   PORT=5400 pnpm test:text --software       SwiftShader instead of the GPU
+//   PORT=5400 pnpm test:text --software       SwiftShader instead of the GPU (speed not gated)
 //
 // The Noto fonts are fetched first into .cache/fonts (scripts/fetch-fonts.mjs, pinned hashes).
 
@@ -118,6 +118,10 @@ async function main() {
     log(`${pass ? "PASS" : "FAIL"} ${text}`);
     if (!pass) failed++;
   };
+  // Speed is measured but not gated on the software GPU: SwiftShader draws a 1080p frame in
+  // ~20 ms on its own, and the runners it stands in for (CI) are slower than this machine.
+  const timed = (pass, text) =>
+    software ? log(`INFO ${text} (software GPU: not gated)`) : check(pass, text);
   try {
     const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
     const errors = [];
@@ -201,7 +205,7 @@ async function main() {
 
     // 5. Layout speed.
     for (const r of await page.evaluate(() => window.textLab.benchLayout()))
-      check(
+      timed(
         r.cold.median < 2 && r.warm.median < 2,
         `layout of ${r.glyphs} glyphs (${r.name}, ${r.lines} lines): cold median ${f(r.cold.median, 3)} ms (p95 ${f(r.cold.p95, 3)}), warm median ${f(r.warm.median, 3)} ms (p95 ${f(r.warm.p95, 3)})`,
       );
@@ -209,7 +213,7 @@ async function main() {
     // 6. Every glyph animating.
     for (const mode of ["bitmap", "sdf"]) {
       const r = await page.evaluate(([m]) => window.textLab.benchAnimate(600, m), [mode]);
-      check(
+      timed(
         r.fps >= 58 && r.animateP95 + r.drawP95 < 8 && (!r.timerQuery || r.gpuP95 < 8),
         `animation (${mode}): ${r.glyphs} glyphs, ${r.frames} frames at ${f(r.fps, 1)} fps (interval median ${f(r.intervalMedian)} ms, p99 ${f(r.intervalP99)} ms, ${r.over20ms} over 20 ms); CPU per frame: animate median ${f(r.animateMedian, 3)} / p95 ${f(r.animateP95, 3)} ms, draw median ${f(r.drawMedian, 3)} / p95 ${f(r.drawP95, 3)} ms; GPU ${r.timerQuery ? `median ${f(r.gpuMedian, 3)} / p95 ${f(r.gpuP95, 3)} ms (${r.gpuSamples} samples)` : "timer query unavailable"}`,
       );
