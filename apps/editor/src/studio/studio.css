@@ -1,0 +1,97 @@
+/* Pack Studio (S3.6): its panel, in the inspector's place while it is open. Colours, sizes and type
+   come from the design system tokens. */
+
+.studio__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+.studio__header h2 {
+  margin: 0;
+}
+.studio {
+  display: grid;
+  gap: var(--space-12);
+  min-width: 0;
+}
+.studio__bar,
+.studio__row,
+.studio__folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+.studio__folder {
+  gap: var(--space-8);
+}
+.studio__name {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.studio__quiet {
+  color: var(--text-tertiary);
+}
+/* The sample picture, drawn by Studio's renderer: 16:9 on the viewer's surround. */
+.studio__view {
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm);
+  background: var(--viewer);
+}
+.studio__view[hidden] {
+  display: none;
+}
+.studio__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.studio__heading {
+  margin: 0 0 var(--space-4);
+}
+.studio__list {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0 0 var(--space-6);
+  padding: 0;
+  list-style: none;
+}
+.studio__checks {
+  display: grid;
+  gap: var(--space-6);
+}
+.studio__check,
+.studio__status {
+  display: grid;
+  gap: var(--space-2);
+}
+.studio__label,
+.studio__detail {
+  color: var(--text-secondary);
+}
+/* A status: its icon and word first (never a colour alone), then what it means. */
+.studio__word {
+  font-weight: 600;
+}
+.studio__word--success {
+  color: var(--success);
+}
+.studio__word--danger {
+  color: var(--danger);
+}
+.studio__word--warning {
+  color: var(--warning);
+}
+.studio__word--quiet {
+  color: var(--text);
+}
+/* File, line and message, as the validator and the shader compiler give them (text-timecode). */
+.studio__code {
+  overflow-wrap: anywhere;
+  color: var(--text);
+}

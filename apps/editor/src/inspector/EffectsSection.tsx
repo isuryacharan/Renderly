@@ -383,7 +383,7 @@ function EffectBlock({
         </div>
       )}
       {item?.item.params.map((param) => (
-        <ParamControl
+        <EffectParamControl
           key={param.key}
           param={param}
           value={shown(param)}
@@ -402,7 +402,11 @@ function EffectBlock({
   );
 }
 
-function ParamControl({
+/**
+ * The control generated for one parameter of an effect item, by its type. Also Pack Studio's
+ * parameter panel (S3.6), which gives no keyframes (its values are its own, not a clip's).
+ */
+export function EffectParamControl({
   param,
   value,
   effectId,
@@ -428,7 +432,7 @@ function ParamControl({
     onCancel: () => void;
     disabled: boolean;
   };
-  keyframe: (param: string) => KeyframeState;
+  keyframe: (param: string) => KeyframeState | undefined;
   valueGesture: <T>(param: string) => ValueGesture<T>;
   /** The item's own images (what an image parameter chooses from), by path. */
   images: readonly string[];

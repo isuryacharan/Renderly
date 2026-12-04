@@ -132,6 +132,14 @@ export interface ActionContext {
   packs?: PacksApi | null;
   /** Applying and importing LUTs; attached by the library's LUTs tab. */
   luts?: LutsApi | null;
+  /** Pack Studio's panel (S3.6); attached by the editor frame. */
+  studio?: StudioApi | null;
+}
+
+/** Pack Studio's panel: whether it shows (in the inspector's place). */
+export interface StudioApi {
+  open: boolean;
+  setOpen(on: boolean): void;
 }
 
 /** The library's LUTs tab: applying a LUT and importing one. */
