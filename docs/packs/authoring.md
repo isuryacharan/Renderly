@@ -37,10 +37,12 @@ There is a template per item type: `new effect`, `new transition`, `new filter`.
 complete, working pack that passes the validator with no issues. Pick an id that is yours:
 reverse-dotted lowercase words, such as `yourname.glow`. `builtin.` is reserved for the app.
 
-**2. Open it in the editor.** Open the folder in the editor's developer mode, Pack Studio. It
-loads the pack from the folder, reloads it whenever you save a file, builds the parameter panel
-from the manifest, and runs the determinism and transition checks as you work. Apply the effect to
-a clip from the Effects library as you would any other.
+**2. Open it in the editor.** Open Pack Studio from the toolbar (or "Pack Studio" in the command
+palette) and choose the folder. Studio shows the item on a sample picture, or an effect on the
+clip you have selected, reloads it whenever you save a file, builds the parameter panel from the
+manifest, and runs the determinism and transition checks as you work. A pack open in Studio is
+for this session only: it is never saved into a project. To use it in a project, build it
+(`renderly-pack build`) and install the archive.
 
 **3. Change it.** Edit the shader and `effect.json`, save, and watch the viewer. When something is
 wrong, the problem is shown with its file, line or JSON path. You can check the same thing from
@@ -160,8 +162,8 @@ below the budget.
 - **Mind the loops.** A loop of texture reads per pixel is the usual reason for a slow effect.
   Keep the count fixed and small; let a parameter scale the spacing, not the number of reads.
 - **Compute per-frame values once** in shaped uniforms, not in the shader for every pixel.
-- **Check on ordinary hardware.** Watch the frame time in Pack Studio at the sizes people edit
-  at (1080p and 4K), not only in a small viewer.
+- **Check on ordinary hardware.** Pack Studio's frame time on the sample picture is measured at
+  640×360; switch it to a selected 1080p or 4K clip to see the time at the sizes people edit at.
 
 ## Publishing
 
