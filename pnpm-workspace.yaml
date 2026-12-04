@@ -1,3 +1,9 @@
 packages:
   - apps/*
   - packages/*
+
+# The speech runtime's Node-only dependencies are never used by the browser build: sharp (whose
+# prebuilt libvips is LGPL-3.0) and onnxruntime-node (native binaries) are left out entirely.
+overrides:
+  sharp: "-"
+  onnxruntime-node: "-"

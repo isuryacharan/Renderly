@@ -29,3 +29,15 @@ Third-party material bundled with Renderly:
 - The font list in packages/fonts/catalogue/google-fonts.json is made from the public metadata of
   the Google Fonts catalogue; the fonts themselves are fetched when used, under their own licences
   (SIL Open Font License 1.1, Apache-2.0 or the Ubuntu Font Licence 1.0, named per family).
+- Speech recognition (packages/ai) ships, in a chunk loaded only when something is transcribed:
+  Transformers.js (@huggingface/transformers, https://github.com/huggingface/transformers.js),
+  Copyright Hugging Face, under the Apache License 2.0, with @huggingface/tokenizers (Apache-2.0)
+  and @huggingface/jinja (MIT); ONNX Runtime Web (onnxruntime-web and onnxruntime-common,
+  https://github.com/microsoft/onnxruntime), Copyright (c) Microsoft Corporation, under the MIT
+  License, whose WebAssembly build includes the third-party components listed in ONNX Runtime's
+  ThirdPartyNotices.txt; flatbuffers (Apache-2.0), long (Apache-2.0), protobufjs (BSD-3-Clause),
+  guid-typescript (ISC) and platform (MIT).
+- Speech models are not bundled. They are downloaded on request, after consent, from the source
+  set in the app; the Whisper weights (https://github.com/openai/whisper), Copyright (c) 2022
+  OpenAI, are under the MIT License, converted to ONNX by the onnx-community organisation on
+  Hugging Face.

@@ -13,6 +13,7 @@ import { execSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { chromium } from "playwright-core";
+import { speechBenchmark } from "./bench-speech.mjs";
 
 const root = join(import.meta.dirname, "..");
 const arg = (name, fallback) => {
@@ -117,6 +118,18 @@ async function openPage(context, path) {
 }
 
 const scenarios = {
+  /**
+   * S4.7: speech recognition of a 10-minute talk (WebGPU and WebAssembly), Hindi and Arabic, per
+   * model size; the editor's own dev server on SPEECH_PORT (default PORT + 1). See bench-speech.mjs.
+   */
+  async speech(context) {
+    return speechBenchmark(context, {
+      root,
+      port: Number(process.env.SPEECH_PORT ?? PORT + 1),
+      quick,
+      log,
+    });
+  },
   /** Cold start: navigation to a usable preview (workers, audio worklet, GL context). */
   async coldStart(context) {
     const page = await openPage(context, PREVIEW);
@@ -773,12 +786,37 @@ function compare(r) {
           x.underruns === 0 && (x.outOfSync === 0 || (x.file.startsWith("a_4k") && x.speed > 1)),
       ),
     ),
+    ...speechRows(r.speech),
     row(
       "Cold start to interactive",
       "< 2 s on a warm cache",
       `${r.coldStart.readyMs} ms (spike page)`,
       r.coldStart.readyMs < 2000,
     ),
+  ];
+}
+
+/** S4.7: a 10-minute talk captioned faster than real time; every run reported. */
+function speechRows(speech) {
+  const runs = speech?.runs ?? [];
+  const talk = runs.find((x) => x.recording === "en-talk" && x.device === "webgpu" && !x.error);
+  const describe = (x) =>
+    x.error
+      ? `${x.model} ${x.recording} ${x.device}: ${x.error}`
+      : `${x.model} ${x.recording} ${x.device}: ${x.timesRealTime}× real time, WER ${x.wordErrorRate}%, cache ${x.cacheHitMs} ms`;
+  return [
+    {
+      measure: "A 10-minute talk captioned with WebGPU (S4.7)",
+      target: "faster than real time; a cache hit < 100 ms",
+      value: speech?.error ?? (talk ? describe(talk) : "not run"),
+      pass: talk ? talk.timesRealTime > 1 && talk.cacheHit && talk.cacheHitMs < 100 : false,
+    },
+    {
+      measure: "Speech recognition per model, device and language (S4.7)",
+      target: "reported",
+      value: runs.map(describe).join("; ") || "not run",
+      pass: null,
+    },
   ];
 }
 
@@ -789,7 +827,11 @@ async function main() {
   const browser = await chromium.launch({
     channel,
     headless: true,
-    args: ["--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"],
+    args: [
+      "--ignore-gpu-blocklist",
+      "--autoplay-policy=no-user-gesture-required",
+      "--enable-unsafe-webgpu",
+    ],
   });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {

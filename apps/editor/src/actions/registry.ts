@@ -142,6 +142,8 @@ export interface ActionContext {
   captions?: CaptionsApi | null;
   /** The project's fonts and the font picker (S4.2); attached by the editor frame. */
   fonts?: FontsApi | null;
+  /** Speech recognition's dialogs (S4.7); attached by the editor frame. */
+  speech?: SpeechUiApi | null;
 }
 
 /** The caption editor (S4.6): its selection, search fields and file dialogs. */
@@ -182,6 +184,19 @@ export interface FontsApi {
   remove(id: string): string | null;
   /** Looks for missing fonts again (after going online, say). */
   retry(): void;
+}
+
+/** Speech recognition's windows (S4.7): the models list, download consent, a transcription. */
+export interface SpeechUiApi {
+  openModels(): void;
+  /** Asks before downloading a model (size, licence, source). */
+  askDownload(model: string): void;
+  /** Starts a download the person agreed to. */
+  download(model: string): void;
+  cancelDownload(model: string): void;
+  removeModel(model: string): Promise<void>;
+  /** Opens the transcription window for a media item. */
+  transcribe(media: string): void;
 }
 
 /** Pack Studio's panel: whether it shows (in the inspector's place). */

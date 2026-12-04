@@ -5,6 +5,7 @@ import { ViewStore, type Project } from "@renderly/core";
 import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/storage";
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { AI_ACTIONS } from "../actions/ai-actions";
 import { APP_ACTIONS } from "../actions/app-actions";
 import { STUDIO_ACTIONS } from "../actions/studio-actions";
 import { FONT_ACTIONS } from "../actions/font-actions";
@@ -27,6 +28,7 @@ import { ProjectPacks } from "../effects/project-packs";
 import { packStore } from "../store/store";
 import { useStoreRevision } from "../store/StoreBrowser";
 import { AttributionsDialog, StoreDialog } from "../store/StoreWindows";
+import { SpeechWindows } from "../ai/SpeechDialogs";
 import { ExportCentre } from "../export/ExportCentre";
 import { Exports } from "../export/exports";
 import { EditingDialogs } from "./EditingDialogs";
@@ -253,6 +255,7 @@ function Frame({
     created.register(APP_ACTIONS);
     created.register(STUDIO_ACTIONS);
     created.register(FONT_ACTIONS);
+    created.register(AI_ACTIONS);
     if (import.meta.env.DEV) window.renderlyActions = created;
     return created;
   }, [session, view]);
@@ -469,6 +472,7 @@ function Frame({
           <ActionButton id="fonts.open" />
           <ActionButton id="store.open" />
           <ActionButton id="store.attributions" />
+          <ActionButton id="ai.models" />
           <LayoutMenu layouts={layouts} />
           <ActionButton id="studio.toggle" />
           <ActionButton id="help.palette" />
@@ -554,6 +558,12 @@ function Frame({
           onChoice={setFontChoice}
         />
         <EditingDialogs store={session.store} project={project} view={view} />
+        <SpeechWindows
+          store={session.store}
+          status={status}
+          jobs={exports.jobs}
+          project={role === "writer" ? session.dir : null}
+        />
       </div>
     </ActionsProvider>
   );

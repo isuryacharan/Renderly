@@ -1,6 +1,7 @@
 // The English catalogue: every area's messages in one object. Keys are unique across areas (a
 // unit test checks each area keeps to its prefix).
 
+import { ai } from "./ai";
 import { app } from "./app";
 import { bin } from "./bin";
 import { captions } from "./captions";
@@ -29,6 +30,7 @@ export const areas = {
   store,
   captions,
   fonts,
+  ai,
 };
 
 export const en = {
@@ -45,4 +47,5 @@ export const en = {
   ...store,
   ...captions,
   ...fonts,
+  ...ai,
 } as const;

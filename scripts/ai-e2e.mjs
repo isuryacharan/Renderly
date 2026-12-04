@@ -1,0 +1,553 @@
+// Speech recognition (S4.7) in a real browser:
+// - models (a tiny test model served by the test, no network): consent first ("Not now" fetches
+//   nothing), download with progress into OPFS, a file that does not match its hash refused with
+//   nothing kept, a download cancelled half way with nothing kept, removal;
+// - transcription (whisper-base from test-media/models, served by the dev server: run
+//   `node scripts/fetch-ai-models.mjs` and `node scripts/make-speech-media.mjs` first): words and
+//   their word error rate, the same media again from the analysis cache, a range from the cache,
+//   and a cancelled transcription keeping nothing;
+// - the transcription window in the editor on an imported recording, in dark and light.
+// Every wait is for a condition. Screenshots go to test-results/ai-e2e/.
+//
+//   pnpm test:ai                      installed Edge
+//   pnpm test:ai --browser chrome     installed Chrome
+//   pnpm test:ai --only models        scenarios whose name contains "models"
+//   PORT=5441 pnpm test:ai            on another port (5441 by default)
+
+/* global aiLab, mediaLab -- the labs' test hooks, used inside page.evaluate() */
+
+import { execSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const arg = (name, fallback) => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 ? process.argv[i + 1] : fallback;
+};
+const channel = arg("browser", "msedge");
+const only = arg("only", null);
+const PORT = Number(process.env.PORT ?? 5441);
+const BASE = `http://localhost:${PORT}`;
+const root = fileURLToPath(new URL("..", import.meta.url));
+const OUT = join(root, "test-results", "ai-e2e");
+const FS = `${BASE}/@fs/${root.replace(/\\/g, "/").replace(/\/$/, "")}`;
+const LOCAL_MODELS = `${FS}/test-media/models/`;
+const SPEECH = join(root, "test-media", "speech");
+const FAKE_SOURCE = "https://models.test/";
+
+const log = (...parts) => console.log(new Date().toISOString().slice(11, 19), ...parts);
+const up = () =>
+  fetch(`${BASE}/`).then(
+    () => true,
+    () => false,
+  );
+
+let running = null;
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+  process.once(
+    signal,
+    () => void (running ? stop(running) : Promise.resolve()).then(() => process.exit(130)),
+  );
+
+async function startServer() {
+  if (await up())
+    throw new Error(`Port ${PORT} is already in use, probably by a server from an earlier run.`);
+  const server = spawn(`pnpm --filter @renderly/editor exec vite --port ${PORT} --strictPort`, {
+    detached: process.platform !== "win32",
+    cwd: root,
+    shell: true,
+    stdio: "ignore",
+  });
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    if (await up()) return server;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error("The dev server did not start");
+}
+
+async function stop(server) {
+  if (process.platform === "win32") {
+    try {
+      execSync(`taskkill /pid ${server.pid} /T /F`, { stdio: "ignore" });
+    } catch {
+      // already gone
+    }
+  } else {
+    try {
+      process.kill(-server.pid, "SIGTERM");
+    } catch {
+      server.kill();
+    }
+  }
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline && (await up()))
+    await new Promise((resolve) => setTimeout(resolve, 200));
+}
+
+/** Waits for `fn` to be true in the page, checking every 100 ms; says what it waited for. */
+function until(target, fn, arg, options = {}) {
+  return target.waitForFunction(fn, arg, { polling: 100, ...options }).catch((error) => {
+    const condition = String(fn).replace(/\s+/g, " ").slice(0, 160);
+    throw new Error(
+      `${error instanceof Error ? error.message : String(error)} — waiting for: ${condition}`,
+    );
+  });
+}
+
+class Failure extends Error {}
+const pageErrors = [];
+function check(condition, message) {
+  if (!condition) throw new Failure(message);
+}
+
+function watch(page) {
+  page.on("pageerror", (error) => {
+    log("page error:", error.message);
+    pageErrors.push(error.message);
+  });
+  return page;
+}
+
+const setTheme = (page, theme) =>
+  page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+
+async function shots(page, target, name) {
+  for (const theme of ["dark", "light"]) {
+    await setTheme(page, theme);
+    await target.screenshot({ path: join(OUT, `${name}-${theme}.png`) });
+  }
+  await setTheme(page, "dark");
+}
+
+// --- word error rate ---
+
+/** Words for scoring: lower case, letters, marks and digits only (any script). */
+export const normalise = (text) =>
+  text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[’']/g, "")
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+/** Word error rate (substitutions, deletions and insertions over reference words), 0 to 1+. */
+export function wer(reference, heard) {
+  const ref = normalise(reference);
+  const hyp = normalise(heard);
+  let previous = Array.from({ length: hyp.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= ref.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= hyp.length; j++)
+      row[j] = Math.min(
+        previous[j] + 1,
+        row[j - 1] + 1,
+        previous[j - 1] + (ref[i - 1] === hyp[j - 1] ? 0 : 1),
+      );
+    previous = row;
+  }
+  return { rate: previous[hyp.length] / Math.max(1, ref.length), words: ref.length };
+}
+
+// --- test models: a few small files, served by the test ---
+
+function fakeModel(id, sizes) {
+  const files = sizes.map((size, i) => {
+    const bytes = Buffer.alloc(size);
+    for (let k = 0; k < size; k++) bytes[k] = (k * 31 + i * 7 + id.length) & 255;
+    return { path: i === 0 ? "config.json" : `weights-${i}.bin`, bytes };
+  });
+  return {
+    entry: {
+      id,
+      name: `Test model ${id.split(".").pop()}`,
+      repo: `test/${id}`,
+      revision: "0123456789abcdef0123456789abcdef01234567",
+      licence: "MIT",
+      licenceUrl: "https://models.test/licence",
+      dtype: {},
+      files: files.map((f) => ({
+        path: f.path,
+        size: f.bytes.length,
+        sha256: createHash("sha256").update(f.bytes).digest("hex"),
+      })),
+    },
+    files: new Map(files.map((f) => [f.path, f.bytes])),
+  };
+}
+
+const FAKES = {
+  tiny: fakeModel("test.tiny", [200, 300_000, 700_000]),
+  slow: fakeModel("test.slow", [200, ...Array(12).fill(400_000)]),
+  bad: fakeModel("test.bad", [200, 500_000]),
+};
+
+/** Serves the test models at FAKE_SOURCE: `slow` one file every 300 ms, `bad` with a changed byte. */
+async function serveFakes(context, requests) {
+  await context.route(`${FAKE_SOURCE}**`, async (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url.pathname);
+    const match = url.pathname.match(/^\/test\/([^/]+)\/resolve\/[^/]+\/(.+)$/);
+    const fake = Object.values(FAKES).find((f) => f.entry.id === match?.[1]);
+    let body = fake?.files.get(match?.[2] ?? "");
+    if (!body) return route.fulfill({ status: 404, body: "" });
+    if (fake === FAKES.slow) await new Promise((resolve) => setTimeout(resolve, 300));
+    if (fake === FAKES.bad && match[2] !== "config.json") {
+      body = Buffer.from(body);
+      body[1000] ^= 1;
+    }
+    await route.fulfill({
+      status: 200,
+      body,
+      headers: {
+        "access-control-allow-origin": "*",
+        "cross-origin-resource-policy": "cross-origin",
+        "content-type": "application/octet-stream",
+      },
+    });
+  });
+}
+
+/** What the model store holds for a model: its files, by path under ai-models/<id>/. */
+const storeFiles = (page, id) =>
+  page.evaluate(async (id) => {
+    const out = [];
+    const root = await navigator.storage.getDirectory();
+    let dir;
+    try {
+      dir = await (await root.getDirectoryHandle("ai-models")).getDirectoryHandle(id);
+    } catch {
+      return out;
+    }
+    const walk = async (d, prefix) => {
+      for await (const entry of d.values())
+        if (entry.kind === "directory") await walk(entry, `${prefix}${entry.name}/`);
+        else out.push(`${prefix}${entry.name}`);
+    };
+    await walk(dir, "");
+    return out;
+  }, id);
+
+async function openLab(context, path = "/ai-lab.html") {
+  const page = watch(await context.newPage());
+  await page.goto(`${BASE}${path}`);
+  return page;
+}
+
+/** A project (made in the media lab) open in the editor, with `wav` imported when given. */
+async function editorWith(context, wav) {
+  const lab = await openLab(context, "/media-lab.html");
+  await until(lab, () => window.labReadyAt !== undefined, null, { timeout: 60_000 });
+  const folder = await lab.evaluate(
+    async ({ url, name }) => {
+      if (url) {
+        const outside = await (
+          await navigator.storage.getDirectory()
+        ).getDirectoryHandle("outside", { create: true });
+        const writable = await (
+          await outside.getFileHandle(name, { create: true })
+        ).createWritable();
+        await (await fetch(url)).body.pipeTo(writable);
+      }
+      const folder = await mediaLab.createProject("Speech");
+      await mediaLab.open(folder);
+      if (url) await mediaLab.importOutside([name]);
+      await mediaLab.close();
+      return folder;
+    },
+    { url: wav ? `${FS}/test-media/speech/${wav}` : null, name: wav },
+  );
+  await lab.close();
+  const page = watch(await context.newPage());
+  await page.goto(`${BASE}/#/project/browser/${folder}`);
+  await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+    timeout: 30_000,
+  });
+  await until(page, () => !window.renderlyTimeline["options"].readOnly(), null, {
+    timeout: 10_000,
+  });
+  return page;
+}
+
+const modelRow = (page, id) => page.locator(`.r-model[data-model="${id}"]`);
+async function waitState(page, id, state, timeout = 30_000) {
+  await until(
+    page,
+    ({ id, state }) =>
+      document.querySelector(`.r-model[data-model="${id}"] .r-model__state`)?.dataset.state ===
+      state,
+    { id, state },
+    { timeout },
+  );
+}
+
+// --- scenarios ---
+
+const scenarios = {
+  async "models: consent, download, a bad copy refused, cancel, removal"({ context }) {
+    const requests = [];
+    await serveFakes(context, requests);
+    await context.addInitScript(
+      ({ models, source }) => {
+        window.__renderlyTestModels = models;
+        localStorage.setItem("renderly:ai:v1", JSON.stringify({ version: 1, source }));
+      },
+      { models: Object.values(FAKES).map((f) => f.entry), source: FAKE_SOURCE },
+    );
+    const page = await editorWith(context, null);
+    await page.getByRole("button", { name: "Speech models" }).click();
+    const dialog = page.getByRole("dialog", { name: "Speech models" });
+    await dialog.waitFor();
+    await waitState(page, "test.tiny", "absent");
+
+    // Consent: the dialog names the size, the licence and the source; "Not now" fetches nothing.
+    await modelRow(page, "test.tiny")
+      .getByRole("button", { name: /Download/ })
+      .click();
+    const consent = page.getByRole("dialog", { name: "Download Test model tiny?" });
+    const confirm = (name) =>
+      page
+        .getByRole("dialog", { name: `Download ${name}?` })
+        .getByRole("button", { name: "Download", exact: true })
+        .click();
+    await consent.waitFor();
+    const text = await consent.innerText();
+    check(/1\.0 MB/.test(text), `consent names the size: ${text}`);
+    check(/MIT licence/.test(text) && /models\.test/.test(text), `consent: ${text}`);
+    await shots(page, consent, "consent");
+    await consent.getByRole("button", { name: "Not now" }).click();
+    await consent.waitFor({ state: "hidden" });
+    check(requests.length === 0, `"Not now" fetched ${requests.length} files`);
+    check((await storeFiles(page, "test.tiny")).length === 0, "nothing stored before consent");
+
+    // Agreed: downloaded, checked and marked complete.
+    await modelRow(page, "test.tiny")
+      .getByRole("button", { name: /Download/ })
+      .click();
+    await consent.waitFor();
+    await consent.getByRole("button", { name: "Download", exact: true }).click();
+    await waitState(page, "test.tiny", "installed");
+    const stored = await storeFiles(page, "test.tiny");
+    check(
+      stored.length === 4 && stored.some((f) => f.endsWith("/complete.json")),
+      `stored ${stored.join(", ")}`,
+    );
+    check(requests.length === 3, `${requests.length} requests for 3 files`);
+    await shots(page, dialog, "models");
+
+    // A file that is not the reviewed copy: refused, nothing kept.
+    await modelRow(page, "test.bad")
+      .getByRole("button", { name: /Download/ })
+      .click();
+    await confirm("Test model bad");
+    await page
+      .getByText(/Test model bad could not be downloaded: .*not the reviewed copy/)
+      .waitFor();
+    await waitState(page, "test.bad", "absent");
+    const bad = await storeFiles(page, "test.bad");
+    check(bad.length === 0, `a bad copy left ${bad.join(", ")}`);
+
+    // Cancelled half way: progress shown, then nothing kept.
+    await modelRow(page, "test.slow")
+      .getByRole("button", { name: /Download/ })
+      .click();
+    await confirm("Test model slow");
+    await waitState(page, "test.slow", "downloading");
+    await until(
+      page,
+      () =>
+        Number(
+          document
+            .querySelector('.r-model[data-model="test.slow"] [role="progressbar"]')
+            ?.getAttribute("aria-valuenow") ?? 0,
+        ) >= 20,
+      null,
+      { timeout: 30_000 },
+    );
+    await modelRow(page, "test.slow").getByRole("button", { name: "Cancel download" }).click();
+    await waitState(page, "test.slow", "absent");
+    const slow = await storeFiles(page, "test.slow");
+    check(slow.length === 0, `a cancelled download left ${slow.join(", ")}`);
+    const slowRequests = requests.filter((r) => r.includes("test.slow")).length;
+    check(slowRequests < 13, `cancel stopped the download (${slowRequests} of 13 files fetched)`);
+
+    // Removal.
+    await modelRow(page, "test.tiny").getByRole("button", { name: "Remove" }).click();
+    await waitState(page, "test.tiny", "absent");
+    check((await storeFiles(page, "test.tiny")).length === 0, "a removed model left files");
+    return `consent fetched nothing; 3 files checked; bad copy refused; cancel after ${slowRequests} of 13 files; removed`;
+  },
+
+  async "transcribe: words, cache hit, range, cancel"({ context }) {
+    const page = await openLab(context);
+    await until(page, () => window.aiLabReady === true, null, { timeout: 120_000 });
+    page.setDefaultTimeout(1_200_000);
+    await page.evaluate((source) => aiLab.reset({ source }), LOCAL_MODELS);
+    await page.evaluate(() => aiLab.refresh());
+    const download = await page.evaluate(() => aiLab.download("whisper-base"));
+    check(download.result.ok, `download: ${JSON.stringify(download.result)}`);
+    await page.evaluate(
+      (url) => aiLab.stage(url, "en-short.wav"),
+      `${FS}/test-media/speech/en-short.wav`,
+    );
+    await page.evaluate(
+      (url) => aiLab.stage(url, "en-talk.wav"),
+      `${FS}/test-media/speech/en-talk.wav`,
+    );
+    const webgpu = await page.evaluate(() => aiLab.webgpu());
+
+    const first = await page.evaluate(() =>
+      aiLab.transcribe({ name: "en-short.wav", model: "whisper-base", language: "auto" }),
+    );
+    check(first.result.words, `transcription failed: ${JSON.stringify(first.result)}`);
+    const heard = first.result.words.map((w) => w.text).join(" ");
+    const score = wer(readFileSync(join(SPEECH, "en-short.txt"), "utf8"), heard);
+    check(first.result.language === "en", `language ${first.result.language}`);
+    check(score.rate < 0.15, `word error rate ${(score.rate * 100).toFixed(1)}%`);
+    const ordered = first.result.words.every(
+      (w, i, all) => w.end >= w.start && (i === 0 || w.start >= all[i - 1].start),
+    );
+    check(ordered, "word times run forward");
+    check(
+      first.result.words.every((w) => w.confidence >= 0 && w.confidence <= 1),
+      "confidences are 0 to 1",
+    );
+    const progressed = first.progress.length > 2 && first.progress.at(-1) > 59;
+    check(progressed, `progress ${first.progress.join(", ")}`);
+
+    const again = await page.evaluate(() =>
+      aiLab.transcribe({ name: "en-short.wav", model: "whisper-base", language: "auto" }),
+    );
+    check(again.result.cached === true, "the second run is from the cache");
+    check(again.ms < 100, `the cache answered in ${again.ms.toFixed(1)} ms`);
+    check(
+      JSON.stringify(again.result.words) === JSON.stringify(first.result.words),
+      "the cache gives the same words",
+    );
+    const SECOND = 705_600_000;
+    const range = await page.evaluate(
+      (r) => aiLab.transcribe({ name: "en-short.wav", model: "whisper-base", range: r }),
+      { start: 10 * SECOND, end: 20 * SECOND },
+    );
+    check(
+      range.result.cached &&
+        range.result.words.length > 10 &&
+        range.result.words.every((w) => w.start >= 10 * SECOND && w.start < 20 * SECOND),
+      "a range is answered from the whole file's transcript",
+    );
+
+    // Cancelled half way: nothing kept, the model is free again, and it still works after.
+    const before = await page.evaluate(() => aiLab.cacheFiles());
+    const cancelled = await page.evaluate(() =>
+      aiLab.transcribe({
+        name: "en-talk.wav",
+        model: "whisper-base",
+        language: "en",
+        cancelAfterSeconds: 40,
+      }),
+    );
+    check(
+      cancelled.result.ok === false && cancelled.result.reason === "cancelled",
+      `cancel: ${JSON.stringify(cancelled.result)}`,
+    );
+    const after = await page.evaluate(() => aiLab.cacheFiles());
+    check(
+      JSON.stringify(after) === JSON.stringify(before),
+      `a cancelled job kept files: ${after.filter((f) => !before.includes(f)).join(", ")}`,
+    );
+    const models = await page.evaluate(() => aiLab.refresh());
+    check(
+      models.every((m) => m.inUse === 0),
+      "no model in use after the cancel",
+    );
+    const third = await page.evaluate(() =>
+      aiLab.transcribe({
+        name: "en-short.wav",
+        model: "whisper-base",
+        language: "en",
+        cache: false,
+      }),
+    );
+    check(third.result.words?.length > 100, "a transcription after the cancel works");
+    return `${webgpu ? "WebGPU" : "WASM"}: ${first.result.words.length} words in ${(first.ms / 1000).toFixed(1)} s, WER ${(score.rate * 100).toFixed(1)}%, cache ${again.ms.toFixed(1)} ms, cancelled after 40 s of 655 with no new cache file (${after.length} before and after)`;
+  },
+
+  async "transcribe window: in the editor, in dark and light"({ context }) {
+    // The model from the previous scenario is in another context: download it here.
+    const lab = await openLab(context);
+    await until(lab, () => window.aiLabReady === true, null, { timeout: 120_000 });
+    await lab.evaluate((source) => aiLab.reset({ source }), LOCAL_MODELS);
+    await lab.evaluate(() => aiLab.refresh());
+    const download = await lab.evaluate(() => aiLab.download("whisper-base"));
+    check(download.result.ok, `download: ${JSON.stringify(download.result)}`);
+    await lab.close();
+    const page = await editorWith(context, "en-short.wav");
+    page.setDefaultTimeout(300_000);
+    await page.getByRole("button", { name: /More actions for en-short/ }).click();
+    await page.getByRole("menuitem", { name: "Transcribe speech" }).click();
+    const dialog = page.getByRole("dialog", { name: "Transcribe speech" });
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: "Transcribe", exact: true }).click();
+    const result = dialog.locator("[data-words]");
+    await result.waitFor({ timeout: 300_000 });
+    const words = Number(await result.getAttribute("data-words"));
+    check(words > 150, `${words} words shown`);
+    check(
+      (await dialog.getByRole("list", { name: "Words heard" }).getByRole("listitem").count()) ===
+        words,
+      "every word is listed",
+    );
+    await shots(page, dialog, "transcribe");
+    await dialog.getByRole("button", { name: "Transcribe", exact: true }).click();
+    await dialog.getByText("From the analysis cache").waitFor();
+    return `${words} words, again from the cache`;
+  },
+};
+
+async function main() {
+  mkdirSync(OUT, { recursive: true });
+  const haveModels = existsSync(join(root, "test-media", "models", "onnx-community"));
+  const haveSpeech = existsSync(join(SPEECH, "en-short.wav"));
+  log(`starting the dev server on ${PORT}; browser: ${channel}`);
+  running = await startServer();
+  const browser = await chromium.launch({ channel, headless: true });
+  let failed = 0;
+  try {
+    for (const [name, run] of Object.entries(scenarios)) {
+      if (only && !name.includes(only)) continue;
+      if (name.startsWith("transcribe") && !(haveModels && haveSpeech)) {
+        log(
+          `SKIP ${name}: run node scripts/fetch-ai-models.mjs and node scripts/make-speech-media.mjs first`,
+        );
+        continue;
+      }
+      const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+      const started = Date.now();
+      pageErrors.length = 0;
+      try {
+        const detail = await run({ context });
+        check(pageErrors.length === 0, `uncaught page errors: ${pageErrors.join("; ")}`);
+        log(`PASS ${name} (${Date.now() - started} ms)${detail ? ` — ${detail}` : ""}`);
+      } catch (error) {
+        failed++;
+        for (const [i, page] of context.pages().entries())
+          await page.screenshot({ path: join(OUT, `failure-${i}.png`) }).catch(() => undefined);
+        log(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await browser.close();
+    await stop(running);
+    running = null;
+  }
+  log(failed === 0 ? "all checks passed" : `${failed} check(s) failed`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await main();
