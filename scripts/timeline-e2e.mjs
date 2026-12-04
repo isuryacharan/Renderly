@@ -560,6 +560,44 @@ const storeDigest = (page) =>
     return `${data.length}:${[...hash].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
   }, 0.5 * SECOND);
 
+/**
+ * The frame at 0.5 s: kept (`against` null: returned as base64, so it outlasts a page reload), or
+ * compared with a kept one: how many pixels differ and by how much, in 8-bit steps.
+ */
+const storeFrame = (page, against = null) =>
+  page.evaluate(
+    async ({ t, against }) => {
+      await window.renderlyProjectPacks?.settled();
+      await window.renderlyViewer.settled();
+      const frame = new Uint8Array(await window.renderlyViewer.preview.readFrame(t));
+      if (against === null) {
+        let text = "";
+        for (let i = 0; i < frame.length; i += 0x8000)
+          text += String.fromCharCode(...frame.subarray(i, i + 0x8000));
+        return btoa(text);
+      }
+      const kept = Uint8Array.from(atob(against), (c) => c.charCodeAt(0));
+      let pixels = 0;
+      let max = 0;
+      for (let i = 0; i < frame.length; i += 4) {
+        let d = 0;
+        for (let c = 0; c < 4; c++) d = Math.max(d, Math.abs(frame[i + c] - kept[i + c]));
+        if (d) pixels++;
+        max = Math.max(max, d);
+      }
+      return { pixels, max, share: pixels / (frame.length / 4) };
+    },
+    { t: 0.5 * SECOND, against },
+  );
+
+/**
+ * The same picture as a kept one, as golden frames count it: within 1 step, on all but 0.01% of
+ * pixels. Exact frames can come from different decoders (hardware or not, after the pool is
+ * reshuffled), whose pictures may differ by less than a step; an effect that divides by luma can
+ * carry that across a rounding boundary on a pixel or two.
+ */
+const sameFrame = (d) => d.max <= 1 && d.share <= 0.0001;
+
 /** Waits for a toast whose text matches `pattern`; returns its text. */
 async function toastSaying(page, pattern) {
   const handle = await until(
@@ -7383,6 +7421,7 @@ const scenarios = {
     );
     const applied = await storeDigest(page);
     check(applied !== plain, "the published effect changes the picture");
+    const appliedFrame = await storeFrame(page);
 
     // 5. The index: changed after signing, a broken signature, and none at all are each refused
     // (the store then offers nothing, and says why); the real one is accepted again.
@@ -7425,7 +7464,8 @@ const scenarios = {
     }
     await refresh();
     check((await state()).problem === null, "the real index is accepted again");
-    check((await storeDigest(page)) === applied, "the clip still renders the installed pack");
+    const still = await storeFrame(page, appliedFrame);
+    check(sameFrame(still), `the clip still renders the installed pack: ${JSON.stringify(still)}`);
 
     // 6. A maintainer yanks the version: it stays downloadable, the store flags it, and the
     // project that pins it is warned on opening; it still renders.
@@ -7438,7 +7478,11 @@ const scenarios = {
     );
     check(/flashes too fast/.test(warning), `the project is warned: ${warning}`);
     check((await fetch(ARCHIVE)).ok, "the yanked archive is still downloadable");
-    check((await storeDigest(page)) === applied, "the project still renders the yanked version");
+    const yankedFrame = await storeFrame(page, appliedFrame);
+    check(
+      sameFrame(yankedFrame),
+      `the project still renders the yanked version: ${JSON.stringify(yankedFrame)}`,
+    );
     // The registry copy, keys and CDN folder were for this run only.
     await stopStore();
     rmSync(flow.work, { recursive: true, force: true });

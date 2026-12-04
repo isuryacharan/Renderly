@@ -36,7 +36,13 @@ import {
   hashOf,
 } from "@renderly/packs";
 import { folderSource } from "./fs-source";
-import { openPreviews, previewPaths, type ItemCheck, type PreviewSession } from "./previews";
+import {
+  openPreviews,
+  PREVIEWED_KINDS,
+  previewPaths,
+  type ItemCheck,
+  type PreviewSession,
+} from "./previews";
 
 export const REGISTRY_FORMAT = "renderly-registry";
 
@@ -525,7 +531,8 @@ async function browserChecks(
 
   if (frameTime === "only") return;
   const failed: string[] = [];
-  for (const item of pack.items) {
+  const previewed = pack.items.filter((item) => PREVIEWED_KINDS.has(item.kind));
+  for (const item of previewed) {
     const rendered = await session.render(item.key);
     if (rendered.errors.length) {
       failed.push(`${item.key}: ${rendered.errors.join("; ")}`);
@@ -542,7 +549,11 @@ async function browserChecks(
   add(
     "Previews",
     failed.length ? "fail" : "pass",
-    failed.length ? failed.join("; ") : `${plural(pack.items.length, "preview")} rendered`,
+    failed.length
+      ? failed.join("; ")
+      : previewed.length
+        ? `${plural(previewed.length, "preview")} rendered`
+        : "no item kind with a rendered preview",
   );
 }
 
@@ -696,7 +707,7 @@ export async function publishRegistry(options: PublishOptions): Promise<PublishS
   // First, which versions are new; then their previews; then the index that lists them.
   const dry = await publishCatalogue(base);
   const newKeys = dry.index.items
-    .filter((i) => dry.added.includes(`${i.pack}@${i.version}`))
+    .filter((i) => dry.added.includes(`${i.pack}@${i.version}`) && PREVIEWED_KINDS.has(i.kind))
     .map((i) => i.key);
   let session: PreviewSession | null = null;
   try {

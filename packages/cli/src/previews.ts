@@ -65,6 +65,12 @@ export function previewPaths(
   return { dir, webm: join(dir, `${item}.webm`), webp: join(dir, `${item}.webp`) };
 }
 
+/**
+ * The item kinds the previews page renders (a looping video and a still). Presets, curves and
+ * stickers (S3.10) have no rendered preview: the app shows them with an icon or their own picture.
+ */
+export const PREVIEWED_KINDS: ReadonlySet<string> = new Set(["effect", "transition", "filter"]);
+
 export function toBase64Map(files: Readonly<Record<string, Uint8Array>>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [path, data] of Object.entries(files))

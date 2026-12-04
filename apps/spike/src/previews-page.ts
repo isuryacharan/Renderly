@@ -54,13 +54,15 @@ const WINDOW = FRAMES - 2 * LEAD;
 const MAX_BYTES = 100 * 1024;
 const BITRATE = 180_000;
 
+// Pack files by URL, fetched as bytes: packs hold pictures (stickers, PNG LUTs), which `?raw`
+// would read as text and spoil.
 const BUILTIN = import.meta.glob("../../../packs/builtin/*/**/*", {
-  query: "?raw",
+  query: "?url",
   import: "default",
   eager: true,
 }) as Record<string, string>;
 const EXAMPLES = import.meta.glob("../../../docs/packs/examples/*/**/*", {
-  query: "?raw",
+  query: "?url",
   import: "default",
   eager: true,
 }) as Record<string, string>;
@@ -70,14 +72,18 @@ const FOOTAGE = import.meta.glob("../../../packs/previews/footage/*.mp4", {
   eager: true,
 }) as Record<string, string>;
 
-function packsIn(files: Record<string, string>, root: RegExp) {
-  const packs: Record<string, Record<string, string>> = {};
-  for (const [path, text] of Object.entries(files)) {
-    const m = root.exec(path);
-    if (!m) continue;
-    const [, folder = "", file = ""] = m;
-    (packs[folder] ??= {})[file] = text;
-  }
+/** The packs under `root`, each a map of its files' bytes. */
+async function packsIn(urls: Record<string, string>, root: RegExp) {
+  const packs: Record<string, Record<string, Uint8Array>> = {};
+  await Promise.all(
+    Object.entries(urls).map(async ([path, url]) => {
+      const m = root.exec(path);
+      if (!m) return;
+      const [, folder = "", file = ""] = m;
+      const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+      (packs[folder] ??= {})[file] = bytes;
+    }),
+  );
   return Object.values(packs);
 }
 
@@ -138,11 +144,11 @@ async function addFromTool(files: Record<string, string>, builtin = false): Prom
 
 async function loadItems(): Promise<void> {
   const sources = [
-    ...packsIn(BUILTIN, /packs\/builtin\/([^/]+)\/(.+)$/).map((files) => ({
+    ...(await packsIn(BUILTIN, /packs\/builtin\/([^/]+)\/(.+)$/)).map((files) => ({
       files,
       builtin: true,
     })),
-    ...packsIn(EXAMPLES, /docs\/packs\/examples\/([^/]+)\/(.+)$/).map((files) => ({
+    ...(await packsIn(EXAMPLES, /docs\/packs\/examples\/([^/]+)\/(.+)$/)).map((files) => ({
       files,
       builtin: false,
     })),
