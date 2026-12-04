@@ -21,7 +21,8 @@ export const packStore = new PackStore({
   installer: {
     add: async (files) => {
       const problems = await effectLibrary.add(files);
-      if (problems.length > 0) console.warn(`A pack's effects did not load: ${problems.join("; ")}`);
+      if (problems.length > 0)
+        console.warn(`A pack's effects did not load: ${problems.join("; ")}`);
       await transitionLibrary.install(files);
     },
     // Transitions and LUTs of an uninstalled pack stay listed until the page reloads; the open

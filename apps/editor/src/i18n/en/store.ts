@@ -26,7 +26,8 @@ export const store = {
   "store.problem": "The store's list of packs could not be read: {problem}",
   "store.empty": "No packs match.",
   "store.empty.store": "The store lists no packs.",
-  "store.empty.installed": "No packs are installed yet. Install one from the store, or from a folder or a zip file.",
+  "store.empty.installed":
+    "No packs are installed yet. Install one from the store, or from a folder or a zip file.",
 
   "store.by": "by {author}",
   "store.state.available": "In the store",
@@ -78,6 +79,7 @@ export const store = {
   "store.credits.noneInstalled": "No other installed pack asks for credit.",
   "store.credits.licence": "{licence}",
   "store.credits.copied": "Credits copied.",
-  "store.credits.copyFailed": "The credits could not be copied. Select the text and copy it instead.",
+  "store.credits.copyFailed":
+    "The credits could not be copied. Select the text and copy it instead.",
   "store.credits.text": "Credits as text",
 } as const;

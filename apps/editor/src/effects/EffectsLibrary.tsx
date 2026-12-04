@@ -378,9 +378,7 @@ function Tile({
       <button
         type="button"
         className="r-library__apply"
-        aria-label={
-          inStore ? t("store.library.install", { name }) : t("library.apply", { name })
-        }
+        aria-label={inStore ? t("store.library.install", { name }) : t("library.apply", { name })}
         title={entry.description}
         disabled={inStore ? entry.download === "downloading" : readOnly}
         draggable={!readOnly && !inStore && source.draggable}

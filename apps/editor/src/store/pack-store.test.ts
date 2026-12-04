@@ -43,7 +43,9 @@ async function setup(options: { offline?: () => boolean; tamper?: boolean } = {}
     if (name === "index.json") return new Response(JSON.stringify(index));
     let bytes = archives.get(name);
     if (bytes && options.tamper) bytes = await writeZip({ "pack.json": new Uint8Array([1]) });
-    return bytes ? new Response(bytes as Uint8Array<ArrayBuffer>) : new Response("", { status: 404 });
+    return bytes
+      ? new Response(bytes as Uint8Array<ArrayBuffer>)
+      : new Response("", { status: 404 });
   }) as typeof fetch;
   const kept = new Map<string, unknown>();
   const keptIndex: KeptIndex = {
@@ -166,7 +168,10 @@ describe("PackStore", () => {
   it("sideloads a pack, unreviewed unless the store lists that very copy", async () => {
     const { make } = await setup();
     const store = make();
-    const changed = { ...V1(), "effects/warm/warm.frag": new TextEncoder().encode("void main(){}") };
+    const changed = {
+      ...V1(),
+      "effects/warm/warm.frag": new TextEncoder().encode("void main(){}"),
+    };
     const own = await store.sideload(changed);
     expect(own.ok).toBe(true);
     expect(store.installedPacks().find((p) => p.pin.version === "1.0.0")?.unreviewed).toBe(true);

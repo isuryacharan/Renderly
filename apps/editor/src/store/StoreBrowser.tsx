@@ -12,7 +12,12 @@ import { Button, Icon, IconButton, Select, Tabs, type IconName } from "@renderly
 import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
 import { STORE_ACTIONS } from "../actions/store-actions";
 import { categoryLabel } from "../effects/EffectsLibrary";
-import { previewUrl, previewsVersion, requestPreview, subscribePreviews } from "../effects/previews";
+import {
+  previewUrl,
+  previewsVersion,
+  requestPreview,
+  subscribePreviews,
+} from "../effects/previews";
 import { t } from "../i18n";
 import type { InstalledPack } from "./pack-store";
 import { packStore } from "./store";
@@ -285,11 +290,7 @@ function PackCard({ pack, used, onOpen }: { pack: StorePack; used: boolean; onOp
     <li className="r-store__card" data-pack={pack.id}>
       <button type="button" className="r-store__open" onClick={onOpen}>
         <span className="r-store__cover">
-          {still ? (
-            <img src={packStore.url(still)} alt="" loading="lazy" />
-          ) : (
-            <Icon name="pack" />
-          )}
+          {still ? <img src={packStore.url(still)} alt="" loading="lazy" /> : <Icon name="pack" />}
         </span>
         <span className="r-store__name text-body-strong">{pack.latest.name}</span>
         <span className="r-store__meta text-small">

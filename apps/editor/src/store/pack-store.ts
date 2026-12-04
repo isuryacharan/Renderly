@@ -102,7 +102,8 @@ export async function filesOf(source: PackSource): Promise<PackFiles> {
   return out;
 }
 
-export type SideloadResult = { ok: true; pin: PackPin; name: string } | { ok: false; problems: string[] };
+export type SideloadResult =
+  { ok: true; pin: PackPin; name: string } | { ok: false; problems: string[] };
 
 export interface PackStoreOptions {
   /** The store's base URL (ending in "/"), or null when there is none. */
@@ -184,7 +185,9 @@ export class PackStore {
       await this.kept.write(url, read.index).catch(() => undefined);
     } catch (error) {
       const kept = await this.kept.read(url).catch(() => null);
-      const read = kept ? await readStoreIndex(new TextEncoder().encode(JSON.stringify(kept))) : null;
+      const read = kept
+        ? await readStoreIndex(new TextEncoder().encode(JSON.stringify(kept)))
+        : null;
       if (read?.ok) {
         this.index = read.index;
         this.offline = true;
@@ -288,8 +291,7 @@ export class PackStore {
     try {
       const pin = { id: pack.id, version: pack.version, hash: pack.hash };
       const found = await resolvePack(pin, [this.shelf]);
-      if (!found.ok)
-        return `${pack.name} could not be installed: ${found.reasons.join("; ")}.`;
+      if (!found.ok) return `${pack.name} could not be installed: ${found.reasons.join("; ")}.`;
       const problem = await this.keep(pin, found.files);
       if (problem) return problem;
       for (const old of this.installedVersions(id))

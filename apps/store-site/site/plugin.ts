@@ -115,18 +115,17 @@ export async function storeFiles(s: SiteSettings): Promise<StoreFiles> {
   for (const item of build.index.items)
     for (const file of [item.thumbnail, item.preview])
       if (file)
-        files.set(file, new Uint8Array(readFileSync(join(s.previews, file.slice("previews/".length)))));
+        files.set(
+          file,
+          new Uint8Array(readFileSync(join(s.previews, file.slice("previews/".length)))),
+        );
   return { index: build.index, files };
 }
 
 // --- pages ---
 
 const esc = (text: string) =>
-  text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 function icon(name: IconName): string {
   const shapes = ICONS[name]
@@ -227,11 +226,7 @@ ${cards}
   );
 }
 
-function packPage(
-  pack: StorePack,
-  appUrl: string,
-  assets: PageAssets,
-): string {
+function packPage(pack: StorePack, appUrl: string, assets: PageAssets): string {
   const info = pack.latest;
   const up = "../../";
   const items = pack.items
@@ -309,10 +304,7 @@ export function sitePages(
 ): Map<string, string> {
   const pages = new Map<string, string>([["index.html", homePage(index, assets)]]);
   for (const pack of storePacks(index))
-    pages.set(
-      `packs/${encodeURIComponent(pack.id)}/index.html`,
-      packPage(pack, appUrl, assets),
-    );
+    pages.set(`packs/${encodeURIComponent(pack.id)}/index.html`, packPage(pack, appUrl, assets));
   return pages;
 }
 
@@ -329,7 +321,10 @@ export function storeSite(): Plugin {
   const serve: Connect.NextHandleFunction = (req, res, next) => {
     const path = decodeURIComponent((req.url ?? "/").split("?")[0] ?? "/").replace(/^\/+/, "");
     const send = (body: Uint8Array | string, name: string) => {
-      res.setHeader("Content-Type", TYPES[name.split(".").pop() ?? ""] ?? "application/octet-stream");
+      res.setHeader(
+        "Content-Type",
+        TYPES[name.split(".").pop() ?? ""] ?? "application/octet-stream",
+      );
       res.setHeader("Access-Control-Allow-Origin", "*");
       res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
       res.setHeader("Cache-Control", "no-cache");
@@ -377,7 +372,8 @@ export function storeSite(): Plugin {
       const s = settings();
       const { index, files } = await storeFiles(s);
       this.emitFile({ type: "asset", fileName: "index.json", source: JSON.stringify(index) });
-      for (const [path, bytes] of files) this.emitFile({ type: "asset", fileName: path, source: bytes });
+      for (const [path, bytes] of files)
+        this.emitFile({ type: "asset", fileName: path, source: bytes });
       for (const [path, html] of sitePages(index, s.appUrl, assets))
         this.emitFile({ type: "asset", fileName: path, source: html });
     },
