@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import { hostileProbe } from "./hostile-probe-plugin";
 import { testMedia } from "./test-media-plugin";
+import { textFonts } from "./text-fonts-plugin";
 
 // Cross-origin isolation is required for SharedArrayBuffer (the audio ring buffer in S0.4)
 // and for precise performance timers. Both the dev server and the preview server send it.
@@ -11,7 +12,11 @@ const crossOriginIsolation = {
 };
 
 export default defineConfig({
-  plugins: [testMedia(resolve(import.meta.dirname, "../../test-media")), hostileProbe()],
+  plugins: [
+    testMedia(resolve(import.meta.dirname, "../../test-media")),
+    hostileProbe(),
+    textFonts(resolve(import.meta.dirname, "../../.cache/fonts")),
+  ],
   server: { headers: crossOriginIsolation },
   preview: { headers: crossOriginIsolation },
   worker: { format: "es" },
@@ -25,6 +30,7 @@ export default defineConfig({
         golden: resolve(import.meta.dirname, "golden.html"),
         previews: resolve(import.meta.dirname, "previews.html"),
         scripted: resolve(import.meta.dirname, "scripted.html"),
+        text: resolve(import.meta.dirname, "text.html"),
       },
     },
   },

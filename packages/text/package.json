@@ -1,0 +1,26 @@
+{
+  "name": "@renderly/text",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Text engine: shaping (HarfBuzz in WASM), bidirectional text, itemisation, line breaking, layout, glyph rasterisation and atlases. The layout part has no DOM and runs in workers and tests; the GPU glyph renderer is in ./gpu.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./gpu": "./src/gpu/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/three": "^0.187.0",
+    "typescript": "~6.0.3"
+  },
+  "dependencies": {
+    "bidi-js": "^1.1.0",
+    "harfbuzzjs": "^1.6.4",
+    "linebreak": "^2.1.0",
+    "three": "^0.187.0"
+  }
+}
