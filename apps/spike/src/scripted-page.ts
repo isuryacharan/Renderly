@@ -36,7 +36,7 @@ import {
   ScriptError,
   WorkerSandbox,
   type ScriptedItemData,
-} from "@renderly/packs";
+} from "@renderly/packs/scripted";
 import { BufferTarget, CanvasSource, Output, QUALITY_HIGH, WebMOutputFormat } from "mediabunny";
 import * as THREE from "three";
 import { particlesEffect } from "./poc-reference/particles";
@@ -410,7 +410,7 @@ async function hostile(backend: ScriptBackend) {
         outcome = result.found.length === 0 ? "clean" : `found ${result.found.join(", ")}`;
       else {
         // What the host does with a result: checked against a setup, or refused.
-        const { checkCall, checkSetup } = await import("@renderly/packs");
+        const { checkCall, checkSetup } = await import("@renderly/packs/scripted");
         if (pack.call === "setup") checkSetup(result, new Set(["x.frag"]), false);
         else
           checkCall(
@@ -595,7 +595,7 @@ async function bench(id: string, backend: ScriptBackend, width = 1920, height = 
     const frames: { wall: number; script: number; cpu: number }[] = [];
     for (let k = 2; k < FRAMES; k++) {
       const wall = await timeFrame(s.still, backend, draws, k);
-      const last = runtime.lastFrame(key);
+      const last = runtime?.lastFrame(key);
       frames.push({ wall, script: last?.scriptMs ?? 0, cpu: last?.totalMs ?? 0 });
     }
     // A seek back to the middle (the simulation restores a checkpoint, the others just draw).

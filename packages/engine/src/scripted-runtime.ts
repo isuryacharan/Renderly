@@ -47,7 +47,7 @@ import {
   type ScriptFunction,
   type SetupSpec,
   type TargetSpec,
-} from "@renderly/packs";
+} from "@renderly/packs/scripted";
 import type { TransitionUse } from "@renderly/core";
 import * as THREE from "three";
 import type { HostValues } from "./effect-program";

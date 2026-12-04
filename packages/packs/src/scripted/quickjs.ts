@@ -10,15 +10,15 @@
 //   QuickJS's allocator refuses past the runtime's limit; the stack is limited too. A call that
 //   runs out of either throws inside the interpreter and the host gets an error, never a hang.
 // - Calls are synchronous: `frame` is answered in the middle of compositing a frame.
+// - The interpreter (about 0.6 MB of JavaScript with the WASM inside) is loaded only when the
+//   first scripted item is given to a worker: no bundle carries it otherwise.
 
-import variant from "@jitl/quickjs-singlefile-mjs-release-sync";
-import {
-  DefaultIntrinsics,
-  newQuickJSWASMModuleFromVariant,
-  type QuickJSContext,
-  type QuickJSHandle,
-  type QuickJSRuntime,
-  type QuickJSWASMModule,
+import type {
+  Intrinsics,
+  QuickJSContext,
+  QuickJSHandle,
+  QuickJSRuntime,
+  QuickJSWASMModule,
 } from "quickjs-emscripten-core";
 import { SANDBOX_BOOTSTRAP, type CallArgs, type ScriptFunction } from "./bootstrap";
 import type { RawResult } from "./graph";
@@ -71,9 +71,26 @@ let loading: Promise<QuickJSWASMModule> | null = null;
 
 /** Loads (once per worker) and returns the QuickJS module. About 15 ms. */
 export function loadQuickJs(): Promise<QuickJSWASMModule> {
-  loading ??= newQuickJSWASMModuleFromVariant(variant);
+  loading ??= Promise.all([
+    import("quickjs-emscripten-core"),
+    import("@jitl/quickjs-singlefile-browser-release-sync"),
+  ]).then(([core, variant]) => core.newQuickJSWASMModuleFromVariant(variant.default));
   return loading;
 }
+
+/** The language a script gets: QuickJS's defaults without Date (no clock). */
+const INTRINSICS: Intrinsics = {
+  BaseObjects: true,
+  Date: false,
+  Eval: true,
+  StringNormalize: true,
+  RegExp: true,
+  JSON: true,
+  Proxy: true,
+  MapSet: true,
+  TypedArrays: true,
+  Promise: true,
+};
 
 const now = () => globalThis.performance.now();
 
@@ -99,7 +116,7 @@ export class QuickJsSandbox implements ScriptSandbox {
     this.runtime.setMemoryLimit(limits.memoryBytes);
     this.runtime.setMaxStackSize(limits.stackBytes);
     this.runtime.setInterruptHandler(() => now() > this.deadline);
-    this.vm = this.runtime.newContext({ intrinsics: { ...DefaultIntrinsics, Date: false } });
+    this.vm = this.runtime.newContext({ intrinsics: INTRINSICS });
     try {
       this.run(limits.setupMs, () => this.vm.evalCode(SANDBOX_BOOTSTRAP, "bootstrap.js"));
       this.run(limits.setupMs, () => this.vm.evalCode(source, file));

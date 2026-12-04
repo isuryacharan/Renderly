@@ -71,8 +71,8 @@ import {
   type EffectItemData,
 } from "./effect-program";
 import { EffectRuntime, type EffectStatus, type EffectStep } from "./effect-runtime";
-import { ScriptedRuntime, type ScriptBackend } from "./scripted-runtime";
-import { isScriptedItem, type ScriptedItemData } from "@renderly/packs";
+import type { ScriptedRuntime, ScriptBackend } from "./scripted-runtime";
+import type { ScriptedItemData } from "@renderly/packs/scripted";
 import { effectItemKey } from "@renderly/core";
 import type { Size } from "./layout";
 import { MATTE_GLSL, applyMatte, matteUniforms } from "./matte-shader";
@@ -256,6 +256,10 @@ void main() {
 /** What the compositor runs: a declarative pack item, or a scripted transition (S3.9). */
 export type PackItemData = EffectItemData | ScriptedItemData;
 
+/** Written here rather than imported, so the compositor needs nothing of the sandboxes at load. */
+const isScripted = (data: PackItemData | null): data is ScriptedItemData =>
+  data !== null && "scripted" in data && data.scripted === true;
+
 export interface LayerDraw {
   layer: number;
   transform: Transform;
@@ -332,8 +336,15 @@ export class Compositor {
   private readonly grades = new GradeTextures();
   /** Pack effects and builtin.color as a pass (S3.2). */
   private readonly effects: EffectRuntime;
-  /** Scripted transitions (S3.9). */
-  private readonly scripted: ScriptedRuntime;
+  /**
+   * Scripted transitions (S3.9): loaded with the sandboxes the first time a scripted item is
+   * given, so no bundle carries them before then. Null until loaded.
+   */
+  private scripted: ScriptedRuntime | null = null;
+  /** The load, then every change to the scripted items in the order they were asked for. */
+  private scriptedQueue: Promise<void> | null = null;
+  private scriptBackend: ScriptBackend = "quickjs";
+  private disposed = false;
   /** A clip as it sits in the frame, keyed and graded: what its pack effects read. */
   private placed: THREE.WebGLRenderTarget | null = null;
   /** A transition's two clips, each drawn whole as it sits in the frame. */
@@ -347,13 +358,12 @@ export class Compositor {
     /** Prefix for this compositor's budget entries, when there is more than one. */
     private readonly name = "",
     /** Called once for each pack effect that cannot run (it is skipped), with the reason. */
-    onEffectError?: (key: string, message: string) => void,
+    private readonly onEffectError?: (key: string, message: string) => void,
     /** Called when a pack effect's images have been decoded (S3.4): the picture may change. */
-    onEffectImages?: () => void,
+    private readonly onEffectImages?: () => void,
   ) {
     this.effects = new EffectRuntime(renderer, budget, name, onEffectError, onEffectImages);
     this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
-    this.scripted = new ScriptedRuntime(renderer, budget, name, onEffectError, onEffectImages);
   }
 
   /**
@@ -361,13 +371,31 @@ export class Compositor {
    * transition), or takes it away (null).
    */
   setEffectItem(key: string, data: PackItemData | null): void {
-    if (isScriptedItem(data)) {
+    if (isScripted(data)) {
       this.effects.setItem(key, null);
-      this.scripted.setItem(key, data);
+      this.withScripted((s) => s.setItem(key, data));
     } else {
-      this.scripted.setItem(key, null);
+      if (this.scriptedQueue) this.withScripted((s) => s.setItem(key, null));
       this.effects.setItem(key, data);
     }
+  }
+
+  /** Runs `change` on the scripted runtime, loading it first if need be; in the order asked. */
+  private withScripted(change: (runtime: ScriptedRuntime) => void): void {
+    this.scriptedQueue ??= import("./scripted-runtime").then(({ ScriptedRuntime }) => {
+      if (this.disposed) return;
+      this.scripted = new ScriptedRuntime(
+        this.renderer,
+        this.budget,
+        this.name,
+        this.onEffectError,
+        this.onEffectImages,
+      );
+      this.scripted.backend = this.scriptBackend;
+    });
+    this.scriptedQueue = this.scriptedQueue.then(() => {
+      if (this.scripted) change(this.scripted);
+    });
   }
 
   /**
@@ -375,17 +403,19 @@ export class Compositor {
    * With "worker", `prepare` must be awaited before each composite that draws one.
    */
   setScriptBackend(backend: ScriptBackend): void {
-    this.scripted.backend = backend;
+    this.scriptBackend = backend;
+    if (this.scripted) this.scripted.backend = backend;
   }
 
-  /** The scripted runtime, for its prototype checks and benchmarks. */
-  get scriptedRuntime(): ScriptedRuntime {
+  /** The scripted runtime once loaded (after `effectsReady`), for the prototype's checks. */
+  get scriptedRuntime(): ScriptedRuntime | null {
     return this.scripted;
   }
 
   /** Resolves once every pack effect's images are decoded and every script has started. */
   async effectsReady(): Promise<void> {
-    await Promise.all([this.effects.ready(), this.scripted.ready()]);
+    await this.scriptedQueue;
+    await Promise.all([this.effects.ready(), this.scripted?.ready()]);
   }
 
   /**
@@ -397,7 +427,7 @@ export class Compositor {
       const tr = draw.transition;
       if (!tr) continue;
       const key = effectItemKey(tr.pair.use);
-      if (!this.scripted.has(key)) continue;
+      if (!this.scripted?.has(key)) continue;
       const { width, height } = this.size;
       const host = transitionHostValues(tr.pair, tr.pair.use, tr.t, width, height);
       await this.scripted.prepare(key, { use: tr.pair.use, start: tr.pair.start, host }, this.size);
@@ -406,7 +436,7 @@ export class Compositor {
 
   /** Effects that cannot run, and the time per frame of those that ran since the last call. */
   effectStatus(): EffectStatus[] {
-    return [...this.effects.status(), ...this.scripted.status()];
+    return [...this.effects.status(), ...(this.scripted?.status() ?? [])];
   }
 
   get texture(): THREE.Texture | null {
@@ -424,7 +454,7 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.effects.releaseTargetsAll();
-    this.scripted.releaseTargetsAll();
+    this.scripted?.releaseTargetsAll();
     if (
       this.budget.reserve(`${this.name}composite`, halfFloatTargetBytes(size.width, size.height))
     ) {
@@ -553,7 +583,7 @@ export class Compositor {
     const { width, height } = this.size;
     const host = transitionHostValues(tr.pair, tr.pair.use, tr.t, width, height);
     const key = effectItemKey(tr.pair.use);
-    if (this.scripted.has(key)) {
+    if (this.scripted?.has(key)) {
       const sides = this.sideTargets();
       const result =
         sides &&
@@ -900,7 +930,8 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.effects.dispose();
-    this.scripted.dispose();
+    this.disposed = true;
+    this.scripted?.dispose();
     this.grades.dispose();
     for (const pass of [
       this.normal,
