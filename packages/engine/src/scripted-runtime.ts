@@ -210,26 +210,25 @@ function compileCheck(
   }
 }
 
-const GL = WebGL2RenderingContext;
-const SAMPLERS = new Set<number>([
-  GL.SAMPLER_2D,
-  GL.SAMPLER_3D,
-  GL.INT_SAMPLER_2D,
-  GL.UNSIGNED_INT_SAMPLER_2D,
-]);
+// WebGL's uniform type numbers, written out: this module is imported where there is no WebGL
+// (unit tests of code that imports the engine), so it cannot read them from
+// WebGL2RenderingContext at load.
+/** SAMPLER_2D, SAMPLER_3D, INT_SAMPLER_2D, UNSIGNED_INT_SAMPLER_2D. */
+const SAMPLERS = new Set<number>([0x8b5e, 0x8b5f, 0x8dca, 0x8dd2]);
+/** Numbers per value of FLOAT, INT, BOOL, UNSIGNED_INT, the vectors and mat3 and mat4. */
 const LENGTHS = new Map<number, number>([
-  [GL.FLOAT, 1],
-  [GL.INT, 1],
-  [GL.BOOL, 1],
-  [GL.UNSIGNED_INT, 1],
-  [GL.FLOAT_VEC2, 2],
-  [GL.FLOAT_VEC3, 3],
-  [GL.FLOAT_VEC4, 4],
-  [GL.INT_VEC2, 2],
-  [GL.INT_VEC3, 3],
-  [GL.INT_VEC4, 4],
-  [GL.FLOAT_MAT3, 9],
-  [GL.FLOAT_MAT4, 16],
+  [0x1406, 1],
+  [0x1404, 1],
+  [0x8b56, 1],
+  [0x1405, 1],
+  [0x8b50, 2],
+  [0x8b51, 3],
+  [0x8b52, 4],
+  [0x8b53, 2],
+  [0x8b54, 3],
+  [0x8b55, 4],
+  [0x8b5b, 9],
+  [0x8b5c, 16],
 ]);
 
 /** The value three.js is given for a uniform of `type`, before a draw sets it. */

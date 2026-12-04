@@ -260,8 +260,9 @@ describe("hostile packs in QuickJS", () => {
         outcome = "refused";
       }
       expect(outcome).toBe(pack.expect);
-      // Never hangs: every refusal comes within its budget and a little.
-      expect(performance.now() - started).toBeLessThan(limits.setupMs + limits.callMs + 200);
+      // Never hangs: every refusal comes within its budgets and a margin. (Filling 64 MB of WASM
+      // memory, between two checks of the clock, took 0.9 s once with every test file running.)
+      expect(performance.now() - started).toBeLessThan(limits.setupMs + limits.callMs + 2000);
       // The host's own prototypes are untouched.
       expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
       expect(([] as unknown as Record<string, unknown>)["polluted"]).toBeUndefined();
