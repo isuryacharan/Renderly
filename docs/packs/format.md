@@ -76,7 +76,7 @@ retro-vhs/                     the pack's root folder (or the root of a .zip)
 | `homepage` | no | An `https://` address. |
 | `requires.renderly` | no | Versions of Renderly the pack works with, such as `">=1.0"` (see [versions](#versions-and-licences)). |
 | `requires.inputs` | no | Every AI input any item reads (`personMask`, `depth`, `face`, `pose`). |
-| `items` | yes | 1 to 500 entries of `{ "type": "effect" \| "transition" \| "filter", "path": "….json" }`. |
+| `items` | yes | 1 to 500 entries of `{ "type", "path": "….json" }`; `type` is one of `effect`, `transition`, `filter`, `animation`, `curve`, `sticker`, `adjustment`. |
 
 Unknown fields are errors in every file of the format, so a misspelt field never goes unnoticed.
 
@@ -305,6 +305,121 @@ DOMAIN_MAX 1 1 1
 
 The example LUT is made by `packages/packs/scripts/make-example-lut.mjs` from its own simple
 formula, and its pack is CC0, so it can be copied freely.
+
+### Animation presets
+
+Item type `animation`. Keyframes for a clip's transform that become ordinary keys when the
+preset is applied (one undo step), so the person can edit them afterwards. Values are relative to
+how the clip is set, so one preset suits any clip.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `kind` | yes | `"in"`: runs over the clip's first `duration` seconds. `"out"`: over its last. `"combo"`: over the whole clip. |
+| `duration` | no | Seconds, 0.05 to 10, for `in` and `out` (default 0.5); the clip's length when the clip is shorter. Not allowed on `combo`. |
+| `keys` | yes | At least one of `opacity`, `scale`, `position`, `rotation`, each a list of 1 to 64 keys. |
+
+A key is `{ "t": 0..1, "v": value, "ease": easing }`. `t` is a share of the preset's span and
+must increase from key to key; keys land on whole frames of the sequence. `ease` shapes the move
+to the next key: `"linear"` (default), `"easeIn"`, `"easeOut"`, `"easeInOut"`, a cubic Bézier
+`[x1, y1, x2, y2]` with x from 0 to 1 (y may overshoot), or `"hold"`.
+
+| Property | Value | Applied as |
+|---|---|---|
+| `opacity` | 0 to 1 | multiplies the clip's opacity |
+| `scale` | a factor, or `[x, y]` factors, 0.001 to 100 | multiplies the clip's scale |
+| `position` | `[x, y]`, a share of the frame (x right, y down) | is added to the clip's position |
+| `rotation` | degrees clockwise | is added to the clip's rotation |
+
+The clip's own value is read where the preset meets the rest of the clip (at the end of an `in`
+span, at the start of an `out` or `combo` span), from its keys if it has some. Keys the clip
+already had for the same property inside the span are replaced; the rest stay, so an `in` and an
+`out` preset combine. The validator warns when an `in` preset does not end, or an `out` preset
+does not start, at the neutral value (opacity 1, scale 1, position `[0, 0]`, rotation 0).
+
+```json
+{
+  "id": "pop-in",
+  "name": "Pop in",
+  "kind": "in",
+  "duration": 0.5,
+  "keys": {
+    "scale": [{ "t": 0, "v": 0.2, "ease": [0.34, 1.56, 0.64, 1] }, { "t": 1, "v": 1 }],
+    "opacity": [{ "t": 0, "v": 0, "ease": "easeOut" }, { "t": 0.4, "v": 1 }, { "t": 1, "v": 1 }]
+  }
+}
+```
+
+### Curve presets
+
+Item type `curve`, for the clip speed editor and the keyframe easing menu.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `kind` | yes | `"speed"` or `"easing"`. |
+| `points` | for `speed` | 2 to 32 points `{ "x": 0..1, "v": 0.1..10 }` over the clip's source, the first at x 0 and the last at x 1, x increasing by at least 0.000001. Between points the speed changes log-linearly, as in the speed editor. |
+| `bezier` | for `easing` | `[x1, y1, x2, y2]`, x from 0 to 1, y from -2 to 3. Applied to the span after a keyframe. |
+
+A speed curve has no `bezier` and an easing has no `points`.
+
+### Stickers
+
+Item type `sticker`: a picture with transparency that the person places on a video track as a
+sticker clip. Every frame is a function of the sticker's own time (which runs from the clip's
+`in`, like footage), so preview and export agree.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `kind` | yes | `"image"` (a still), `"animated"` (an animated picture) or `"lottie"`. |
+| `file` | yes | `image`: `.png`, `.jpg` or `.webp`. `animated`: an animated `.png` (APNG), `.gif` or animated `.webp`. `lottie`: a `.json` Lottie file in the subset below. At most 8 MB. |
+| `duration` | no | Seconds a new sticker clip lasts, 0.05 to 600 (default 3). |
+| `loop` | no | Animated pictures and Lottie files loop (default `true`); `false` holds the last frame. |
+
+The validator checks the file's first bytes against its name (a PNG named `.webp` is refused), and
+that an `animated` PNG has an animation chunk. Animated pictures are decoded once, every frame,
+when the sticker is first used; a frame without a duration lasts 0.1 s. Alpha video is not a
+sticker kind in format version 1 (see `docs/decisions/0009-item-types.md`).
+
+#### Lottie subset
+
+Renderly draws Lottie files with its own code, so only this subset is accepted; anything else is
+refused with the JSON path of the first unsupported part.
+
+- Top level: `v`, `fr` (1 to 120), `ip`, `op` (after `ip`), `w` and `h` (1 to 4096 pixels),
+  `layers`. No `assets` (precompositions, images), `fonts` or `chars`; not 3D (`ddd`).
+- Layers: shape layers (`ty` 4) and null layers (`ty` 3), with `ind`, `parent`, `ip`, `op`, `st`
+  and a transform `ks`. Not allowed: masks, track mattes, layer effects, time remapping, time
+  stretch (`sr` other than 1), auto-orient, 3D. At most 200 layers.
+- Transforms: anchor `a`, position `p` (also split into `x` and `y`), scale `s`, rotation `r`,
+  opacity `o`. No skew, no 3D rotation.
+- Shapes: groups `gr` (with a `tr` transform), rectangles `rc` (with rounded corners `r`),
+  ellipses `el`, paths `sh`, solid fills `fl` (non-zero or even-odd), strokes `st` (width, caps,
+  joins, miter limit; not dashed). Not allowed: gradients, trim paths, repeaters, stars and
+  polygons, merge paths and the other modifiers. A fill or stroke paints every path listed
+  before it in its group (nested groups' too); items listed first are on top.
+- Any property may be keyframed, with cubic Bézier easing (`o` and `i` handles; the first
+  dimension's handle is used for every dimension) and hold keys (`h: 1`). Moving positions go
+  in straight lines: spatial tangents are ignored.
+
+The frame shown `t` seconds into a sticker is `ip + (t × fr mod (op − ip))`, or held on the last
+frame when it does not loop.
+
+### Adjustment presets
+
+Item type `adjustment`: values for the basic colour tools.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `values` | yes | At least one of `temperature`, `tint`, `exposure`, `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `saturation`, `vibrance`, `vignette` (each -1 to 1) and `sharpen`, `fade`, `grain` (each 0 to 1). |
+
+Applying one sets every colour field of the clips at once (fields left out to 0) as one undo step.
+
+### Templates and built-in examples
+
+`packages/cli/templates/<item-type>/` holds a minimal valid pack with one item of each type; the
+app's own `builtin.presets` (animation, curve and adjustment presets) and `builtin.stickers` (a
+still, an animated PNG and a Lottie file, drawn by `scripts/make-sticker-assets.mjs`) are the
+built-in examples. "Save as pack item" in the editor writes presets into a personal pack,
+`personal.my-presets`, kept in the browser and exported as a zip from the Presets tab.
 
 ## Parameters
 
