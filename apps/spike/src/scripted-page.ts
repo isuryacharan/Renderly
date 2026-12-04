@@ -745,6 +745,75 @@ function gpuName(): string {
   return info && gl ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "unknown";
 }
 
+/**
+ * The parts of the render-graph API the three ports do not use: instancing (a per-instance
+ * attribute, and `instances` drawing fewer than the geometry holds), an orthographic camera, an
+ * index buffer and a uniform the draw leaves unset. Four coloured squares are described; three are
+ * drawn; the pixels at their centres are read back.
+ */
+async function api(backend: ScriptBackend) {
+  const script = `
+function setup() {
+  return {
+    geometries: {
+      square: {
+        attributes: { position: { data: new Float32Array([-0.1, -0.1, 0, 0.1, -0.1, 0, -0.1, 0.1, 0, 0.1, 0.1, 0]), size: 3 } },
+        instanced: {
+          aOffset: { data: new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), size: 2 },
+          aColor: { data: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1]), size: 3 },
+        },
+        index: new Uint16Array([0, 1, 2, 2, 1, 3]),
+      },
+    },
+    programs: { square: { vertex: "square.vert", fragment: "square.frag" } },
+  };
+}
+function frame() {
+  return {
+    passes: [{
+      clear: [0, 0, 0, 1],
+      draws: [{
+        program: "square",
+        geometry: "square",
+        instances: 3,
+        camera: { type: "orthographic", left: -1, right: 1, top: 1, bottom: -1, near: -1, far: 1, position: [0, 0, 0] },
+      }],
+    }],
+  };
+}`;
+  const item = testItem("instanced", script, {
+    "square.vert":
+      "in vec3 position;\nin vec2 aOffset;\nin vec3 aColor;\nout vec3 vColor;\nvoid main() {\n  vColor = aColor;\n  gl_Position = u_projection * u_view * vec4(position.xy + aOffset, 0.0, 1.0);\n}",
+    "square.frag":
+      "in vec3 vColor;\nuniform float uUnset;\nvoid main() { o_color = vec4(vColor + uUnset, 1.0); }",
+  });
+  const width = 200;
+  const height = 200;
+  const a = busyPicture(width, height, 0);
+  const b = busyPicture(width, height, 1);
+  const s = await still(width, height, backend, [item]);
+  try {
+    const pixels = await renderWith(
+      s.still,
+      backend,
+      frameLayers(a, b, { ...useOf("instanced"), pack: item.pack }, 10),
+    );
+    // Rows bottom first: clip space (x, y) is pixel ((x + 1) / 2 * width, (y + 1) / 2 * height).
+    const at = (x: number, y: number) => {
+      const px = Math.floor(((x + 1) / 2) * width);
+      const py = Math.floor(((y + 1) / 2) * height);
+      return [...pixels.slice((py * width + px) * 4, (py * width + px) * 4 + 4)];
+    };
+    return {
+      squares: [at(-0.5, -0.5), at(0.5, -0.5), at(-0.5, 0.5), at(0.5, 0.5)],
+      between: at(0, 0),
+      errors: [...s.errors.values()],
+    };
+  } finally {
+    s.still.dispose();
+  }
+}
+
 /** Debugging aid: mean distance of a port's frame and the POC's from the two plain pictures. */
 async function inspect(id: string, frame: number, width = 960, height = 540) {
   const a = busyPicture(width, height, 0);
@@ -796,5 +865,6 @@ window.scripted = {
   parity,
   memoryAtLoad,
   inspect,
+  api,
 };
 window.scriptedReady = true;

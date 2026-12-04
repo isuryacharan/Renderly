@@ -151,6 +151,25 @@ async function main() {
         `preview equals export: ${r.id} — ${r.frames.map((f) => `frame ${f.frame} max ${f.max}`).join(", ")}; ${r.differsFromCut ? "differs from a plain cut" : "SAME as a plain cut"}`,
       );
 
+    // 3b. The API beyond the ports: instancing, an index, an orthographic camera.
+    for (const backend of ["quickjs", "worker"]) {
+      const r = await page.evaluate((b) => window.scripted.api(b), backend);
+      const want = [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [0, 0, 0, 255],
+      ];
+      const ok =
+        r.errors.length === 0 &&
+        r.squares.every((p, i) => p.every((v, c) => Math.abs(v - want[i][c]) <= 1)) &&
+        r.between.slice(0, 3).every((v) => v === 0);
+      check(
+        ok,
+        `render-graph API (${backend}): three of four instanced squares drawn — ${JSON.stringify(r.squares)}, between ${JSON.stringify(r.between)}${r.errors.length ? `; errors: ${r.errors.join("; ")}` : ""}`,
+      );
+    }
+
     // 4. Suspension.
     for (const backend of ["quickjs", "worker"]) {
       const r = await page.evaluate((b) => window.scripted.suspension(b), backend);
