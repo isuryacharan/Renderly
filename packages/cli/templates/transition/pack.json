@@ -1,0 +1,12 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "local.my-transition",
+  "version": "0.1.0",
+  "name": "My transition",
+  "description": "A starting point: the incoming clip appears through soft blotches.",
+  "author": { "name": "Your name" },
+  "license": "MIT",
+  "requires": { "renderly": ">=1.0", "inputs": [] },
+  "items": [{ "type": "transition", "path": "transitions/my-transition/transition.json" }]
+}

@@ -6,7 +6,8 @@ reserved `builtin.` namespace.
 
 This page is the reference for pack authors and for the tools that read packs. The rules here are
 the rules the validator (`packages/packs`) checks; the app, the command-line tool and the
-registry's CI all run that same validator, so a pack that passes one passes them all.
+registry's CI all run that same validator, so a pack that passes one passes them all. To start
+writing a pack, read the [authoring guide](authoring.md) first.
 
 - [Layout](#layout)
 - [pack.json](#packjson)
@@ -91,7 +92,7 @@ Every item file has these fields:
 | `description` | no | Up to 500 characters. |
 | `category` | no | A lowercase slug for the library: `retro`, `glitch`, `light`, `wipe`, `cinematic` and so on. |
 | `tags` | no | Up to 16 slugs, for search. |
-| `preview` | no | A short looping `.webm` or `.mp4` of the item. The pack tooling (S3.6) generates it. |
+| `preview` | no | A short looping `.webm` or `.mp4` of the item. `renderly-pack preview` renders one ([authoring guide](authoring.md#the-command-line-tool)). |
 | `thumbnail` | no | A `.png`, `.jpg` or `.webp` still. |
 | `license` | no | Overrides the pack's licence for this item. |
 | `attribution` | with CC-BY-4.0 | Credit line for this item. |

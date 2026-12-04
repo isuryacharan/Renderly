@@ -2,7 +2,9 @@
 // example packs rendered over the preview footage (packs/previews/footage) by the real compositor
 // and pack runtime (StillRenderer, as golden frames and export use), as a short looping WebM and a
 // still WebP. Driven by `scripts/make-pack-previews.mjs`, which writes the files into
-// packs/previews/items/ for the pack catalogue to list.
+// packs/previews/items/ for the pack catalogue to list, and by `renderly-pack preview`
+// (packages/cli), which sends an author's pack in through `add`. Both share packages/cli's
+// `previews.ts`.
 //
 // - Effects: 2.5 s of a clip with the item at its defaults, timed by the clip (they animate).
 // - Transitions: 0.5 s of one clip, the item over 1.5 s into a second clip, 0.5 s of it.
@@ -89,9 +91,52 @@ interface Entry {
 
 const items = new Map<string, Entry>();
 
-async function loadItems(): Promise<void> {
+type PackFileMap = Record<string, string | Uint8Array>;
+
+/** Loads one pack's items (effects, transitions, .cube filters); the keys it added. */
+async function addPack(files: PackFileMap, builtin: boolean): Promise<string[]> {
+  const keys: string[] = [];
   const add = (list: EffectItemData[]) =>
-    list.forEach((data, index) => items.set(effectDataKey(data), { data, index }));
+    list.forEach((data, index) => {
+      const key = effectDataKey(data);
+      items.set(key, { data, index });
+      keys.push(key);
+    });
+  const effects = await loadEffectPack(files, { builtin });
+  if (effects.ok) add(effects.items);
+  else throw new Error(effects.problems.join("; "));
+  const transitions = await loadTransitionPack(files, { builtin });
+  if (transitions.ok) add(transitions.items);
+  // Filters (LUT packs): .cube tables only (a PNG LUT keeps its engine thumbnail).
+  const pack = await loadPackFromFiles(files, { allowBuiltin: builtin });
+  if (!pack.ok) return keys;
+  const { id, version } = pack.pack.manifest;
+  pack.pack.items.forEach((item, index) => {
+    if (item.type !== "filter" || !/.cube$/i.test(item.lutFile)) return;
+    const file = files[item.lutFile] ?? "";
+    const parsed = parseCube(typeof file === "string" ? file : new TextDecoder().decode(file));
+    if (!parsed.ok) return;
+    const key = `${id}/${item.def.id}@${version}`;
+    const data = { pack: id, version, hash: "", item: item.def, passFiles: [], shaders: {} };
+    items.set(key, {
+      data: data as unknown as EffectItemData,
+      filter: { lut: parsed.lut, intensity: item.def.intensity },
+      index,
+    });
+    keys.push(key);
+  });
+  return keys;
+}
+
+/** A pack sent by the pack tooling (`renderly-pack preview`): its files as base64. */
+async function addFromTool(files: Record<string, string>, builtin = false): Promise<string[]> {
+  const bytes: PackFileMap = {};
+  for (const [path, data] of Object.entries(files))
+    bytes[path] = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  return addPack(bytes, builtin);
+}
+
+async function loadItems(): Promise<void> {
   const sources = [
     ...packsIn(BUILTIN, /packs\/builtin\/([^/]+)\/(.+)$/).map((files) => ({
       files,
@@ -102,29 +147,7 @@ async function loadItems(): Promise<void> {
       builtin: false,
     })),
   ];
-  for (const { files, builtin } of sources) {
-    const effects = await loadEffectPack(files, { builtin });
-    if (effects.ok) add(effects.items);
-    else throw new Error(effects.problems.join("; "));
-    const transitions = await loadTransitionPack(files, { builtin });
-    if (transitions.ok) add(transitions.items);
-    // Filters (LUT packs): .cube tables only (a PNG LUT keeps its engine thumbnail).
-    const pack = await loadPackFromFiles(files, { allowBuiltin: builtin });
-    if (!pack.ok) continue;
-    const { id, version } = pack.pack.manifest;
-    pack.pack.items.forEach((item, index) => {
-      if (item.type !== "filter" || !/.cube$/i.test(item.lutFile)) return;
-      const parsed = parseCube(files[item.lutFile] ?? "");
-      if (!parsed.ok) return;
-      const key = `${id}/${item.def.id}@${version}`;
-      const data = { pack: id, version, hash: "", item: item.def, passFiles: [], shaders: {} };
-      items.set(key, {
-        data: data as unknown as EffectItemData,
-        filter: { lut: parsed.lut, intensity: item.def.intensity },
-        index,
-      });
-    });
-  }
+  for (const { files, builtin } of sources) await addPack(files, builtin);
 }
 
 /** The footage clips, in name order, each decoded once into pictures at the preview size. */
@@ -290,6 +313,8 @@ declare global {
   interface Window {
     renderlyPreviews?: {
       keys(): string[];
+      /** Adds a pack sent by `renderly-pack preview` (files as base64); its items' keys. */
+      add(files: Record<string, string>, builtin?: boolean): Promise<string[]>;
       render(key: string): Promise<{ webm: string; webp: string; errors: string[] }>;
     };
     previewsError?: string;
@@ -299,7 +324,7 @@ declare global {
 try {
   await loadItems();
   await loadFootage();
-  window.renderlyPreviews = { keys: () => [...items.keys()], render };
+  window.renderlyPreviews = { keys: () => [...items.keys()], add: addFromTool, render };
 } catch (error) {
   window.previewsError = error instanceof Error ? error.message : String(error);
 }

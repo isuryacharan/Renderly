@@ -1,0 +1,25 @@
+{
+  "name": "@renderly/cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "renderly-pack: pack tooling for authors and the registry. Creates packs from templates, validates them with the app's own validator, renders previews and builds archives.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "renderly-pack": "./bin/renderly-pack.mjs"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@renderly/packs": "workspace:*",
+    "playwright-core": "^1.65.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "~6.0.3"
+  }
+}
