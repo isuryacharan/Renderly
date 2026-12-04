@@ -7,6 +7,7 @@
 
 import { z } from "zod";
 import { ID_PATTERN } from "./ids";
+import { textAnimationFields, textFields } from "./text-schema";
 import { curveProblem } from "./timemap";
 
 export const Ease = z.enum(["linear", "auto", "bezier", "hold"]);
@@ -378,6 +379,18 @@ registerComponent("transitionOut", {
   easing: TransitionEasing.default("linear"),
   params: z.record(z.string(), EffectParamValue).default({}),
 });
+
+/**
+ * A text clip's text (version 13, S4.3; text-schema.ts): the content, its style, style runs over
+ * ranges of it, and how the block is sized. A text clip has no source and sits on a text track.
+ */
+registerComponent("text", textFields);
+
+/**
+ * A text clip's animations (version 13, S4.5): an in, an out and a loop slot, each optional
+ * (text-animation.ts evaluates them).
+ */
+registerComponent("textAnimation", textAnimationFields);
 
 /** Component types a clip may hold more than one of. */
 export const REPEATABLE_COMPONENTS: readonly string[] = ["effect"];

@@ -7,9 +7,11 @@
 import { z } from "zod";
 import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
+import { textComponentProblems } from "./text";
+import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 12;
+export const CURRENT_VERSION = 13;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -299,13 +301,21 @@ function buildProjectSchema() {
                   message: `refers to ${sticker.pack}@${sticker.version}, which is not in the project's packs`,
                 });
             }
-            const adjustment =
+            const sourceless =
               clip.media === undefined && clip.sequence === undefined && clip.sticker === undefined;
-            if (adjustment !== (track.kind === "effect")) {
+            if (track.kind === "text") {
+              // A text track holds text clips (version 13): no source.
+              if (!sourceless)
+                ctx.addIssue({
+                  code: "custom",
+                  path,
+                  message: "is on a text track: only text clips go there",
+                });
+            } else if (sourceless !== (track.kind === "effect")) {
               ctx.addIssue({
                 code: "custom",
                 path,
-                message: adjustment
+                message: sourceless
                   ? "is an adjustment layer: it goes on an effect track"
                   : "is on an effect track: only adjustment layers go there",
               });
@@ -328,7 +338,32 @@ function buildProjectSchema() {
                     message: `refers to ${transition.pack}@${transition.version}, which is not in the project's packs`,
                   });
               }
-              if ((component as { type: string }).type === "effect") {
+              const type = (component as { type: string }).type;
+              if (type === "text" || type === "textAnimation") {
+                for (const problem of textComponentProblems(component, track.kind))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, ...problem.path],
+                    message: problem.message,
+                  });
+                if (type === "textAnimation")
+                  for (const slot of TEXT_ANIMATION_SLOTS) {
+                    const use = (component as Record<string, { pack?: string; version?: string }>)[
+                      slot
+                    ];
+                    if (
+                      use?.pack !== undefined &&
+                      !use.pack.startsWith("builtin.") &&
+                      !packKeys.has(packKey({ pack: use.pack, version: use.version ?? "" }))
+                    )
+                      ctx.addIssue({
+                        code: "custom",
+                        path: [...path, "components", k, slot, "pack"],
+                        message: `refers to ${use.pack}@${use.version ?? ""}, which is not in the project's packs`,
+                      });
+                  }
+              }
+              if (type === "effect") {
                 const effect = component as { id: string; pack: string; version: string };
                 if (effectIds.has(effect.id))
                   ctx.addIssue({

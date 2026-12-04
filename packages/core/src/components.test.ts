@@ -11,7 +11,7 @@ describe("component registry", () => {
     const media = createId();
     const result = migrate({
       format: "renderly",
-      version: 12,
+      version: 13,
       id: createId(),
       name: "Tinted",
       revision: 0,

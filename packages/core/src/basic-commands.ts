@@ -4,6 +4,7 @@
 import type { Draft } from "immer";
 import { z } from "zod";
 import { CommandError, defineCommand } from "./commands";
+import { getPath, hasPath, pathParts, setPath } from "./paths";
 import { componentDefaults, componentTypes, REPEATABLE_COMPONENTS } from "./components";
 import { keyAt } from "./keyframe-commands";
 import type { Key } from "./keyframes";
@@ -163,7 +164,8 @@ export const SetComponentFieldMany = defineCommand({
       throw new CommandError("not-found", `No component type ${component}`, "component");
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
-    if (!(field in componentDefaults(component)))
+    // A field may be a path into the component ("style.size" of a text, paths.ts).
+    if (!((pathParts(field)[0] as string) in componentDefaults(component)))
       throw new CommandError(
         "rejected",
         `The ${component} component has no field ${field}`,
@@ -175,6 +177,12 @@ export const SetComponentFieldMany = defineCommand({
         keys?: Record<string, Key[]>;
       };
       const next = values ? values[i] : value;
+      if (field.includes(".") && !hasPath(target, field))
+        throw new CommandError(
+          "rejected",
+          `The ${component} component has no field ${field}`,
+          "field",
+        );
       // An animated field: edit the key at the time (a plain value would be ignored).
       let holder: Record<string, unknown> = target;
       let slot = field;
@@ -190,10 +198,10 @@ export const SetComponentFieldMany = defineCommand({
         slot = "v";
       }
       if (index === undefined) {
-        holder[slot] = next;
+        setPath(holder, slot, next);
         return;
       }
-      const current = holder[slot];
+      const current = getPath(holder, slot);
       if (!Array.isArray(current) || typeof next !== "number" || index >= current.length)
         throw new CommandError("rejected", `${field} has no element ${index}`, "index");
       current[index] = next;

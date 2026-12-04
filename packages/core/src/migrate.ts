@@ -223,6 +223,15 @@ export function upgrade11to12(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 12 → 13 (S4.3, S4.5, text): nothing stored changes. Text tracks may now hold text clips (no
+ * source, a `text` component and optionally a `textAnimation` component); older projects have
+ * none, and their text tracks were always empty.
+ */
+export function upgrade12to13(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -235,6 +244,7 @@ const UPGRADES: Record<number, Upgrade> = {
   9: upgrade9to10,
   10: upgrade10to11,
   11: upgrade11to12,
+  12: upgrade12to13,
 };
 
 export function migrate(raw: unknown): MigrateResult {
