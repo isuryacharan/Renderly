@@ -16,6 +16,7 @@ import { secondsToFlicks } from "@renderly/core";
 import type { SpeechModel } from "./catalogue";
 import { modelFile } from "./model-store";
 import { SPEECH_RATE, type SpeechSource } from "./speech-audio";
+import { collapseRepeats, endsInLoop } from "./repetition";
 import { settleWindow, WINDOW_SECONDS, type TimedWord } from "./stitch";
 import type { TranscriptWord } from "./transcript";
 
@@ -182,8 +183,9 @@ const generationConfig = (r: Recogniser) =>
  * place and later ones (the timestamp rules) run after this one, so a step is read only when the
  * next one starts, or at the end, when its logits are final; greedy decoding picks their maximum.
  */
-function makeRecorder(t: T, cancelled: () => boolean) {
+function makeRecorder(t: T, cancelled: () => boolean, eos: number) {
   const picked: { token: number; p: number }[] = [];
+  const state = { looped: false };
   let pending: Float32Array | null = null;
   const settle = () => {
     if (!pending) return;
@@ -201,15 +203,22 @@ function makeRecorder(t: T, cancelled: () => boolean) {
     picked.push({ token: best, p: 1 / sum });
   };
   class Recorder extends t.LogitsProcessor {
-    override _call(_inputIds: bigint[][], logits: Transformers.Tensor): Transformers.Tensor {
+    override _call(inputIds: bigint[][], logits: Transformers.Tensor): Transformers.Tensor {
       if (cancelled()) throw new Cancelled();
       settle();
       const row = (logits as unknown as Transformers.Tensor[])[0];
       pending = (row?.data as Float32Array | undefined) ?? null;
+      // A loop: end this segment here (only the end of text is left possible).
+      const text = (inputIds[0] ?? []).map(Number).filter((token) => token < eos);
+      if (pending && endsInLoop(text)) {
+        state.looped = true;
+        pending.fill(-Infinity);
+        pending[eos] = 0;
+      }
       return logits;
     }
   }
-  return { processor: new Recorder(), settle, picked };
+  return { processor: new Recorder(), settle, picked, state };
 }
 
 /** Whisper's language for `features`: the most likely language token after start-of-transcript. */
@@ -255,8 +264,10 @@ async function recogniseWindow(
   language: string,
   offset: number,
   cancelled: () => boolean,
-): Promise<TimedWord[]> {
-  const recorder = makeRecorder(r.t, cancelled);
+  strict = false,
+): Promise<{ words: TimedWord[]; looped: boolean }> {
+  const config = generationConfig(r);
+  const recorder = makeRecorder(r.t, cancelled, config.eos_token_id);
   const list = new r.t.LogitsProcessorList();
   list.push(recorder.processor);
   const output = (await r.whisper.generate({
@@ -266,6 +277,8 @@ async function recogniseWindow(
     return_timestamps: true,
     return_token_timestamps: true,
     logits_processor: list,
+    // A second try after a loop: repeats discouraged.
+    ...(strict ? { no_repeat_ngram_size: 4, repetition_penalty: 1.15 } : {}),
   } as unknown as Parameters<Transformers.PreTrainedModel["generate"]>[0])) as unknown as {
     sequences: Transformers.Tensor;
     token_timestamps: Transformers.Tensor;
@@ -273,7 +286,6 @@ async function recogniseWindow(
   recorder.settle();
   const sequence = (output.sequences.tolist() as bigint[][])[0]?.map(Number) ?? [];
   const times = (output.token_timestamps.tolist() as number[][])[0] ?? [];
-  const config = generationConfig(r);
   // Text tokens and their times: a token lasts until the next token (text or timestamp) starts.
   const tokens: number[] = [];
   const spans: [number, number][] = [];
@@ -319,7 +331,7 @@ async function recogniseWindow(
       confidence: Math.exp(logSum / at.length),
     });
   }
-  return out;
+  return { words: collapseRepeats(out), looped: recorder.state.looped };
 }
 
 export interface RecogniseOptions {
@@ -359,7 +371,10 @@ export async function recognise(
     let heard: TimedWord[] = [];
     if (hasSound(samples)) {
       language ??= await detectLanguage(r, features, options.cancelled);
-      heard = await recogniseWindow(r, features, language, start, options.cancelled);
+      const tried = await recogniseWindow(r, features, language, start, options.cancelled);
+      heard = tried.looped
+        ? (await recogniseWindow(r, features, language, start, options.cancelled, true)).words
+        : tried.words;
     }
     features.dispose?.();
     const settled = settleWindow(heard, start, end, last);
