@@ -21,6 +21,7 @@ import {
   Flicks,
   Id,
   LABEL_COLORS,
+  StickerRef,
   type Clip,
   type Project,
   type Sequence,
@@ -418,6 +419,8 @@ const NewClip = z
     id: Id,
     media: Id.optional(),
     sequence: Id.optional(),
+    /** A sticker (version 12); its pack, unless it is the app's own, must be pinned already. */
+    sticker: StickerRef.optional(),
     start: Flicks,
     duration: z.int().positive(),
     in: Flicks.default(0),
@@ -429,6 +432,9 @@ const NewClip = z
   })
   .refine((c) => c.media === undefined || c.sequence === undefined, {
     message: "cannot have both `media` and `sequence`",
+  })
+  .refine((c) => c.sticker === undefined || (!c.media && !c.sequence), {
+    message: "a sticker has no `media` or `sequence`",
   });
 
 export const AddClips = defineCommand({
@@ -461,6 +467,19 @@ export const AddClips = defineCommand({
             `cannot go on a ${track.kind} track`,
             `${where}.media`,
           );
+      } else if (input.sticker !== undefined) {
+        const sticker = input.sticker;
+        if (track.kind !== "video")
+          throw new CommandError("rejected", "a sticker goes on a video track", `${where}.sticker`);
+        if (
+          !sticker.pack.startsWith("builtin.") &&
+          !project.packs.some((p) => p.id === sticker.pack && p.version === sticker.version)
+        )
+          throw new CommandError(
+            "rejected",
+            `${sticker.pack}@${sticker.version} is not in the project's packs (add it with sticker.add)`,
+            `${where}.sticker`,
+          );
       } else if (input.sequence === undefined) {
         // An adjustment layer: no source, on an effect track.
         if (track.kind !== "effect")
@@ -485,6 +504,7 @@ export const AddClips = defineCommand({
         id: input.id,
         ...(input.media === undefined ? {} : { media: input.media }),
         ...(input.sequence === undefined ? {} : { sequence: input.sequence }),
+        ...(input.sticker === undefined ? {} : { sticker: { ...input.sticker } }),
         start,
         duration,
         in: input.in,

@@ -7,6 +7,7 @@ import { z } from "zod";
 import { CommandError, defineCommand } from "./commands";
 import { componentDefaults, componentTypes, REPEATABLE_COMPONENTS } from "./components";
 import {
+  applyBezier,
   applyEase,
   colourToKey,
   insertKey,
@@ -273,16 +274,30 @@ export const MoveKeyframe = defineCommand({
 
 export const EaseKeyframe = defineCommand({
   type: "keyframe.ease",
-  payload: z.strictObject({
-    clips: z.array(Id).min(1),
-    component: z.string().min(1),
-    effect: Id.optional(),
-    fields: z.array(z.string().min(1)).min(1),
-    time: Flicks,
-    preset: z.enum(["linear", "ease-in", "ease-out", "ease-in-out", "auto", "hold"]),
-  }),
+  payload: z
+    .strictObject({
+      clips: z.array(Id).min(1),
+      component: z.string().min(1),
+      effect: Id.optional(),
+      fields: z.array(z.string().min(1)).min(1),
+      time: Flicks,
+      /** A named easing, or (with `bezier`) a curve preset's easing for the span after the key. */
+      preset: z.enum(["linear", "ease-in", "ease-out", "ease-in-out", "auto", "hold"]).optional(),
+      /** A cubic Bézier [x1, y1, x2, y2] (an easing curve preset, S3.10); x in 0..1. */
+      bezier: z
+        .tuple([
+          z.number().min(0).max(1),
+          z.number().min(-2).max(3),
+          z.number().min(0).max(1),
+          z.number().min(-2).max(3),
+        ])
+        .optional(),
+    })
+    .refine((p) => (p.preset === undefined) !== (p.bezier === undefined), {
+      message: "needs either `preset` or `bezier`",
+    }),
   label: ({ clips }) => `Change ${plural(clips.length, "keyframe")}' easing`,
-  apply: (project, { clips, component, effect, fields, time, preset }) => {
+  apply: (project, { clips, component, effect, fields, time, preset, bezier }) => {
     let changed = 0;
     for (const id of clips)
       for (const field of fields) {
@@ -292,7 +307,11 @@ export const EaseKeyframe = defineCommand({
         if (!target?.keys || !list) continue;
         const at = list.findIndex((k) => k.t === time - clip.start);
         if (at < 0) continue;
-        target.keys[field] = applyEase(list, at, preset);
+        if (bezier && at === list.length - 1)
+          throw new CommandError("rejected", "The last keyframe has no span after it", "time");
+        target.keys[field] = bezier
+          ? applyBezier(list, at, bezier)
+          : applyEase(list, at, preset ?? "auto");
         changed++;
       }
     if (changed === 0) throw new CommandError("not-found", "No keyframe at that time", "time");

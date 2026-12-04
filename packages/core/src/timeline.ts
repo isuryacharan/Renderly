@@ -21,8 +21,17 @@ export const sourceSpan = (clip: Pick<Clip, "duration" | "speed">) =>
   Math.round(clip.duration * clip.speed);
 
 /** An adjustment layer: a clip with no source, on an effect track (version 6). */
-export const isAdjustment = (clip: Pick<Clip, "media" | "sequence">) =>
-  clip.media === undefined && clip.sequence === undefined;
+export const isAdjustment = (clip: Pick<Clip, "media" | "sequence"> & { sticker?: unknown }) =>
+  clip.media === undefined && clip.sequence === undefined && clip.sticker === undefined;
+
+/** A sticker clip (version 12): shows a pack's sticker item. */
+export const isSticker = (clip: { sticker?: unknown }) => clip.sticker !== undefined;
+
+/**
+ * How much source a sticker has: none ends (animated ones loop), so trims and new clips are held
+ * back only by this, a day of source time, far past any timeline.
+ */
+export const STICKER_SPAN = 24 * 3600 * 705_600_000;
 
 /** A clip's speed curve (its `speed` component's), when it has one. */
 export function speedCurveOf(clip: Pick<Clip, "components">): CurvePoint[] | undefined {
@@ -53,7 +62,11 @@ export function sequenceDuration(sequence: Sequence): number {
 }
 
 /** Length of what a clip plays from: a media item's duration, or a nested sequence's. */
-export function sourceDuration(project: Project, clip: Pick<Clip, "media" | "sequence">): number {
+export function sourceDuration(
+  project: Project,
+  clip: Pick<Clip, "media" | "sequence"> & { sticker?: unknown },
+): number {
+  if (clip.sticker !== undefined) return STICKER_SPAN;
   if (clip.media !== undefined) {
     const media = project.media.find((m) => m.id === clip.media);
     return media ? media.duration : 0;

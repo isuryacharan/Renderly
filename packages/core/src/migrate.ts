@@ -215,6 +215,14 @@ export function upgrade10to11(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 11 → 12 (S3.10, more item types): nothing stored changes. Clips may now be stickers (a
+ * `sticker` naming a pack item, on a video track); older projects have none.
+ */
+export function upgrade11to12(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -226,6 +234,7 @@ const UPGRADES: Record<number, Upgrade> = {
   8: upgrade8to9,
   9: upgrade9to10,
   10: upgrade10to11,
+  11: upgrade11to12,
 };
 
 export function migrate(raw: unknown): MigrateResult {
