@@ -9,7 +9,7 @@ import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 12;
+export const CURRENT_VERSION = 13;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -156,6 +156,11 @@ function trackSchema() {
     solo: z.boolean().default(false),
     /** Clips on a magnetic track stay contiguous (S1.3). */
     magnetic: z.boolean().default(false),
+    /**
+     * A caption track (version 13, S4.6): a text track whose clips are caption clips (captions.ts).
+     * Left out on every other track.
+     */
+    captions: z.literal(true).optional(),
     clips: z.array(clipSchema()).default([]),
   });
 }
@@ -267,6 +272,12 @@ function buildProjectSchema() {
         sequence.markers.forEach((marker, m) => claim(marker.id, ["sequences", s, "markers", m]));
         sequence.tracks.forEach((track, t) => {
           claim(track.id, ["sequences", s, "tracks", t]);
+          if (track.captions && track.kind !== "text")
+            ctx.addIssue({
+              code: "custom",
+              path: ["sequences", s, "tracks", t, "captions"],
+              message: "only a text track can be a caption track",
+            });
           track.clips.forEach((clip, c) => {
             const path = ["sequences", s, "tracks", t, "clips", c];
             claim(clip.id, path);
@@ -301,7 +312,18 @@ function buildProjectSchema() {
             }
             const adjustment =
               clip.media === undefined && clip.sequence === undefined && clip.sticker === undefined;
-            if (adjustment !== (track.kind === "effect")) {
+            const captions = (clip.components as { type: string }[]).some(
+              (c) => c.type === "captions",
+            );
+            if (captions !== (track.captions === true) || (track.captions && !adjustment)) {
+              ctx.addIssue({
+                code: "custom",
+                path,
+                message: track.captions
+                  ? "is on a caption track: only caption clips go there"
+                  : "is a caption clip: it goes on a caption track",
+              });
+            } else if (!track.captions && adjustment !== (track.kind === "effect")) {
               ctx.addIssue({
                 code: "custom",
                 path,

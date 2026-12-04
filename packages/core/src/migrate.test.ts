@@ -15,6 +15,7 @@ import {
   upgrade9to10,
   upgrade10to11,
   upgrade11to12,
+  upgrade12to13,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
@@ -120,12 +121,24 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 11 projects to exactly the current fixture", () => {
-    for (const old of [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11]) {
+  const v12 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v12.project.json"),
+    "utf8",
+  );
+
+  it("upgrade version 1 to 12 projects to exactly the current fixture", () => {
+    for (const old of [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
       expect(serialiseProject(result.project)).toBe(fixture);
     }
+  });
+
+  it("12 → 13 changes nothing stored, without touching the input", () => {
+    const document = JSON.parse(v12) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade12to13(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
   });
 
   it("11 → 12 changes nothing stored, without touching the input", () => {
@@ -361,10 +374,10 @@ describe("invalid documents fail with a path and a reason", () => {
   });
 
   it("refuses a project from a newer version instead of half-loading it", () => {
-    expect(migrate(changed("version", setTo(13)))).toEqual({
+    expect(migrate(changed("version", setTo(14)))).toEqual({
       ok: false,
       reason: "newer",
-      version: 13,
+      version: 14,
     });
   });
 

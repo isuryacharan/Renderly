@@ -38,6 +38,7 @@ import {
   speedCurveOf,
 } from "./timeline";
 import { flicksPerFrame } from "./time";
+import { isCaptionTrack } from "./captions";
 import {
   MAX_SPEED,
   MIN_SPEED,
@@ -480,6 +481,10 @@ export const AddClips = defineCommand({
             `${sticker.pack}@${sticker.version} is not in the project's packs (add it with sticker.add)`,
             `${where}.sticker`,
           );
+      } else if (input.sequence === undefined && isCaptionTrack(track)) {
+        // A caption clip (S4.6): no source, its words in a `captions` component.
+        if (!input.components.some((c) => c["type"] === "captions"))
+          throw new CommandError("rejected", "a caption track holds caption clips", `${where}`);
       } else if (input.sequence === undefined) {
         // An adjustment layer: no source, on an effect track.
         if (track.kind !== "effect")
