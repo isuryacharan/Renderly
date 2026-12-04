@@ -18,7 +18,8 @@ const sameStyle = (
  * Faces something in the project uses, by id. Nothing names a font yet: text clips (S4.3) add
  * their check here, so a face in use cannot be removed.
  */
-export function fontsInUse(_project: Project): Set<string> {
+export function fontsInUse(project: Project): Set<string> {
+  void project;
   return new Set();
 }
 
