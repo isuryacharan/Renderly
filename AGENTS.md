@@ -19,6 +19,7 @@ caption styles and templates are community-made **packs** distributed through a 
 | `docs/design-system/` | Design system rules, component guidelines and a live preview page. Committed. |
 | `packages/ui/` | Design system as code: `tokens/tokens.json` (source of truth), generated `tokens.css` and `tokens.ts`, base and component styles. Committed. |
 | `MEMORY.md` | Project memory: decisions made, open questions, current status. Committed. |
+| `registry/` | The pack registry, laid out as the separate repository it will become (drafts until the owner takes it live; `docs/decisions/0010-registry.md`). |
 | `apps/`, `packages/`, `packs/` | Code (layout in the spec, §13). `apps/spike` is the M0 test page; `packs/builtin/` holds the app's own packs (effects, transitions). |
 
 If `SPEC.md` or `docs/plans/` are missing in your checkout, ask the project owner for them. Do
