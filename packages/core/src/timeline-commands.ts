@@ -32,6 +32,7 @@ import {
   clipEnd,
   clipTiming,
   isSourceless,
+  isText,
   sourceAt,
   sourceDuration,
   sourceSpan,
@@ -725,9 +726,14 @@ export const SetSpeed = defineCommand({
   label: ({ clips }) => `Change the speed of ${plural(clips.length, "clip")}`,
   apply: (project, { clips, speed, curve, keepPitch, linked }) => {
     const all = linked ? withLinked(project, clips) : clips;
-    const found = locateClips(project, all).filter(({ clip }) => clip.speed > 0);
+    // Freeze frames and text clips (version 13: no source to play faster) are left as they are.
+    const found = locateClips(project, all).filter(({ clip }) => clip.speed > 0 && !isText(clip));
     if (found.length === 0)
-      throw new CommandError("rejected", "Freeze frames have no speed to change", "clips");
+      throw new CommandError(
+        "rejected",
+        "Freeze frames and texts have no speed to change",
+        "clips",
+      );
     // Right to left on each track, so a clip that grows pushes clips already done.
     found.sort((a, b) => b.clip.start - a.clip.start);
     for (const { sequence, track, clip } of found) {

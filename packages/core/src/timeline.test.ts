@@ -6,6 +6,7 @@ import "./basic-commands";
 import "./keyframe-commands";
 import "./audio-commands";
 import "./editing-commands";
+import "./text-commands";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
@@ -798,6 +799,10 @@ const editArb = fc.tuple(
     "join",
     "join",
     "mark",
+    // Text clips (S4.3) on the text track, then edited like any clip and by their own commands.
+    "text",
+    "textContent",
+    "textStyle",
     "undo",
   ),
   pickArb,
@@ -998,6 +1003,43 @@ function toCommand(
           ? { sequence: SEQ, in: t }
           : { sequence: SEQ, out: pick.c % 5 === 0 ? null : t },
       };
+    case "text":
+    case "textContent":
+    case "textStyle": {
+      const texts = sequence.tracks.filter((x) => x.kind === "text").flatMap((x) => x.clips);
+      // With no text to edit, an edit of one adds one first.
+      if (kind === "text" || texts.length === 0)
+        return {
+          type: "text.add",
+          payload: {
+            track: T1,
+            mode: flag ? "overwrite" : "insert",
+            id: id(`g${serial.toString(32).replace(/[ilou]/g, "x")}`),
+            start: t,
+            duration: 1 + ((pick.b * F) % s(5)),
+            content: "Hello שלום \u{1F600}".slice(0, 1 + (pick.c % 11)),
+            runs: [{ start: 0, end: 1 + (pick.a % 3), style: { size: 40 } }],
+          },
+        };
+      const target = texts[pick.b % texts.length] as Clip;
+      const text = target.components.find((c) => (c as { type: string }).type === "text") as {
+        content: string;
+      };
+      const content = text.content || "x";
+      const a = pick.a % content.length;
+      const b = a + 1 + (pick.c % (content.length - a));
+      if (kind === "textContent")
+        return {
+          type: "text.setContent",
+          payload: { clip: target.id, content: `${content.slice(0, a)}ab${content.slice(b)}` },
+        };
+      return {
+        type: "text.setStyle",
+        payload: flag
+          ? { clips: [target.id], range: [a, b], style: { font: { weight: 700 } } }
+          : { clips: [target.id], style: { fill: { color: "#ff0000" } } },
+      };
+    }
     case "lock":
       return {
         type: "track.set",
@@ -1054,8 +1096,11 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "clip.deleteSide",
     "clip.join",
     "sequence.mark",
+    "text.add",
+    "text.setContent",
+    "text.setStyle",
   ])
-    expect(counts.get(`${type} ok`) ?? 0).toBeGreaterThan(20);
+    expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
   // 1,500 runs take ~1.3 s alone and ~2.5 s beside the other test files; the default 5 s limit
   // was hit once on a busy machine (2026-11-30).
 }, 30_000);
