@@ -13,3 +13,15 @@ Third-party material bundled with Renderly:
 - The simplex noise in packs/scripted/transitions/particle-disintegrate/noise.glsl comes from
   webgl-noise (https://github.com/ashima/webgl-noise), Copyright (C) 2011 Ashima Arts and
   2011-2022 Stefan Gustavson, under the MIT License (LICENSE-webgl-noise.txt next to it).
+- Speech recognition (packages/ai) ships, in a chunk loaded only when something is transcribed:
+  Transformers.js (@huggingface/transformers, https://github.com/huggingface/transformers.js),
+  Copyright Hugging Face, under the Apache License 2.0, with @huggingface/tokenizers (Apache-2.0)
+  and @huggingface/jinja (MIT); ONNX Runtime Web (onnxruntime-web and onnxruntime-common,
+  https://github.com/microsoft/onnxruntime), Copyright (c) Microsoft Corporation, under the MIT
+  License, whose WebAssembly build includes the third-party components listed in ONNX Runtime's
+  ThirdPartyNotices.txt; flatbuffers (Apache-2.0), long (Apache-2.0), protobufjs (BSD-3-Clause),
+  guid-typescript (ISC) and platform (MIT).
+- Speech models are not bundled. They are downloaded on request, after consent, from the source
+  set in the app; the Whisper weights (https://github.com/openai/whisper), Copyright (c) 2022
+  OpenAI, are under the MIT License, converted to ONNX by the onnx-community organisation on
+  Hugging Face.
