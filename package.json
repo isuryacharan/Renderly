@@ -30,7 +30,8 @@
     "test:export": "node scripts/export-e2e.mjs",
     "test:app": "node scripts/app-e2e.mjs",
     "verify": "node scripts/verify.mjs",
-    "pack:cli": "node packages/cli/bin/renderly-pack.mjs"
+    "pack:cli": "node packages/cli/bin/renderly-pack.mjs",
+    "test:text": "node scripts/text-e2e.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

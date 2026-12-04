@@ -24,3 +24,6 @@ Thumbs.db
 test-media/
 bench-results/
 test-results/
+
+# Fonts fetched for the text engine tests (scripts/fetch-fonts.mjs)
+.cache/
