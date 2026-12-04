@@ -563,20 +563,22 @@ export function serveRenderer(scope: RendererScope): void {
     }
   }
 
-  /** Composites every layer that has a run at the playhead, with that run's transform. */
-  function composite(): void {
+  /**
+   * Composites every layer that has a run at the playhead, with that run's transform; `at` is the
+   * time the layers' frames were shown for, when that is not the playhead (an exact frame whose
+   * decode a later seek overtook: its picture must not take the newer playhead's time).
+   */
+  function composite(at: number = playhead): void {
     if (!gpu || contextLost) return;
     const draws = timeline.layers.flatMap(({ layer }, i) => {
       const state = layers[i];
       if (!state || state.currentRun < 0 || !state.shown) return [];
-      return [runDraw(layer, runOf(state.currentRun), playhead)];
+      return [runDraw(layer, runOf(state.currentRun), at)];
     });
     // One place builds a frame (adjustment layers, transitions); a hovered item from the
     // library rides on it (S3.4), never reaching export or the project.
-    gpu.compositor.composite(
-      withOverride(frameDraws(timeline, draws, playhead), override, playhead),
-    );
-    composedAt = playhead;
+    gpu.compositor.composite(withOverride(frameDraws(timeline, draws, at), override, at));
+    composedAt = at;
     display = null;
     dirty = true;
   }
@@ -612,7 +614,7 @@ export function serveRenderer(scope: RendererScope): void {
       state.heldFor = run.hold ? `${id}:${shownTime(run, t)}` : null;
       if (i === 0) bottom = time;
     }
-    composite();
+    composite(t);
     return bottom;
   }
 

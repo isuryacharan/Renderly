@@ -1503,6 +1503,28 @@ const scenarios = {
     const parity = await difference(await frame(T, true), withEffect);
     check(parity.max === 0, `preview and export agree: ${JSON.stringify(parity)}`);
 
+    // An exact frame is drawn at its own time: a seek that arrives while the frame at T is being
+    // decoded must not lend it its time (Retro VHS changes with time, so the frame would differ).
+    const raced = await page.evaluate(async (t) => {
+      const preview = window.renderlyViewer.preview;
+      const name = "raced";
+      for (let k = 0; k < 5; k++) {
+        const [pixels] = await Promise.all([
+          preview.readFrame(t),
+          preview.seek(t + 0.3 * 705_600_000),
+        ]);
+        window.effectFrames[`${name} ${k}`] = pixels;
+      }
+      return [0, 1, 2, 3, 4].map((k) => `${name} ${k}`);
+    }, T);
+    for (const name of raced) {
+      const d = await difference(name, withEffect);
+      check(
+        d.max === 0,
+        `a seek during an exact read leaves its frame alone: ${JSON.stringify(d)}`,
+      );
+    }
+
     // A parameter from its property row; then keyed: intensity 0 at 0 s, 100% at 1 s.
     const intensity = page.locator('.inspector__effect input[aria-label="Intensity value"]');
     await intensity.fill("0");
