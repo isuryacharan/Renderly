@@ -223,13 +223,18 @@ export function CaptionEditor({
   const startEdit = useCallback(
     (index: number) => {
       if (readOnly || !pages[index]) return;
+      closed.current = false;
       setEditing({ index, draft: texts[index] ?? "" });
     },
     [pages, texts, readOnly],
   );
 
+  // Set when an edit closes (saved or cancelled), so the field's blur that follows does not save
+  // it again; cleared when the next edit opens.
+  const closed = useRef(false);
   const commitEdit = useCallback(() => {
-    if (!editing) return;
+    if (!editing || closed.current) return;
+    closed.current = true;
     const p = pages[editing.index];
     const before = texts[editing.index];
     setEditing(null);
@@ -434,6 +439,7 @@ export function CaptionEditor({
                             } else if (event.key === "Escape") {
                               event.preventDefault();
                               event.stopPropagation();
+                              closed.current = true;
                               setEditing(null);
                               list.current?.focus();
                             }

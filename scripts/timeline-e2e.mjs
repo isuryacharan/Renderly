@@ -61,7 +61,7 @@
 /* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
 
 import { execSync, spawn } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -686,6 +686,438 @@ async function bothThemes(page, name) {
 }
 
 const scenarios = {
+  async "captions: import an SRT, edit, split, merge, retime by drag, jump, export WebVTT"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Captions");
+    const undoCount = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const captionClip = () =>
+      page.evaluate(() => {
+        const track = window.renderlyTimeline.sequence.tracks.find((t) => t.captions);
+        const clip = track?.clips[0];
+        const words = clip?.components.find((c) => c.type === "captions")?.words ?? [];
+        return clip
+          ? { id: clip.id, track: track.id, start: clip.start, duration: clip.duration, words }
+          : null;
+      });
+    const pageCount = (words) => 1 + words.filter((w, i) => i > 0 && w.br === "page").length;
+    const rows = () => page.locator(".captions__row");
+    const selected = () => page.evaluate(() => window.renderlyActions.ctx.captions?.selected());
+
+    await page
+      .getByRole("tablist", { name: "Library contents" })
+      .getByRole("tab", { name: "Captions" })
+      .click();
+    // An SRT with a multi-line cue, a bold word and a right-to-left line.
+    const srt = [
+      "1",
+      "00:00:00,500 --> 00:00:02,000",
+      "Hello there everyone",
+      "",
+      "2",
+      "00:00:02,200 --> 00:00:04,000",
+      "This is a <b>bold</b> line",
+      "and a second one",
+      "",
+      "3",
+      "00:00:04,500 --> 00:00:06,000",
+      "שלום עולם",
+      "",
+      "4",
+      "00:00:06,200 --> 00:00:07,800",
+      "The very last caption",
+      "",
+    ].join("\r\n");
+    const before = await undoCount();
+    await page.setInputFiles('input[aria-label="Subtitle file to import"]', {
+      name: "talk.srt",
+      mimeType: "application/x-subrip",
+      buffer: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(srt)]),
+    });
+    await until(page, () => document.querySelectorAll(".captions__row").length === 4);
+    let clip = await captionClip();
+    check(clip && pageCount(clip.words) === 4, `4 caption pages imported: ${JSON.stringify(clip)}`);
+    check(clip.words.length === 18, `18 words: ${clip.words.length}`);
+    check(
+      clip.words.find((w) => w.text === "bold")?.emphasis === true,
+      "the bold word carries emphasis",
+    );
+    check(
+      clip.start === 0.5 * SECOND && clip.start + clip.duration >= 7.8 * SECOND,
+      `the clip spans the cues: ${clip.start / SECOND}-${(clip.start + clip.duration) / SECOND} s`,
+    );
+    check((await undoCount()) === before + 1, "the import is one undo step");
+    // On the timeline: a clip with a box on screen.
+    const clipBox = await box(page, clip.id);
+    check(clipBox && clipBox.width > 100, `the caption clip is drawn: ${JSON.stringify(clipBox)}`);
+
+    // A click on the third caption jumps the playhead to its start and selects it.
+    await rows().nth(2).click();
+    await until(
+      page,
+      (S) => window.renderlyTimeline["options"].view.get().playhead === 4.5 * S,
+      SECOND,
+    );
+    check(
+      (await selected())?.from === 12,
+      `the third caption is selected: ${JSON.stringify(await selected())}`,
+    );
+    check(
+      (await rows().nth(2).getAttribute("aria-current")) === "time",
+      "the caption at the playhead is marked",
+    );
+
+    // Edit the second caption's text inline (Enter opens, Enter saves): one undo step, timings kept
+    // for the words that stay.
+    await rows().nth(1).click();
+    await page.keyboard.press("Enter");
+    const area = page.getByRole("textbox", { name: "Caption text" });
+    await area.waitFor();
+    await area.fill("This is a bold line\nand the second one");
+    let count = await undoCount();
+    await area.press("Enter");
+    await until(page, () =>
+      window.renderlyTimeline.sequence.tracks
+        .find((t) => t.captions)
+        ?.clips[0].components.find((c) => c.type === "captions")
+        .words.some((w) => w.text === "the"),
+    );
+    check((await undoCount()) === count + 1, "the text edit is one undo step");
+    clip = await captionClip();
+    const second = clip.words.slice(3, 12);
+    check(
+      second.map((w) => w.text).join(" ") === "This is a bold line and the second one",
+      `the edited words: ${second.map((w) => w.text).join(" ")}`,
+    );
+    check(
+      second.every((w, i) => w.start < w.end && (i === 0 || second[i - 1].end <= w.start)),
+      "the edited caption's timings stay in order",
+    );
+    check(second[3].emphasis === true, "emphasis stays on the kept word");
+
+    // Split the second caption before "and" (word 8): Right in the word strip selects words.
+    const strip = page.locator(".captions__strip");
+    await strip.focus();
+    for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+    await until(page, () => window.renderlyActions.ctx.captions.selected()?.word === 8);
+    count = await undoCount();
+    await page.getByRole("button", { name: "Split the caption before the selected word" }).click();
+    await until(page, () => document.querySelectorAll(".captions__row").length === 5);
+    check((await undoCount()) === count + 1, "the split is one undo step");
+
+    // Merge it back: select the new page and merge with the one before.
+    await rows().nth(2).click();
+    count = await undoCount();
+    await page.getByRole("button", { name: "Merge with the caption before" }).click();
+    await until(page, () => document.querySelectorAll(".captions__row").length === 4);
+    check((await undoCount()) === count + 1, "the merge is one undo step");
+
+    // Retime by drag: the edge between "Hello" and "there" in the first caption, 40 px right.
+    await rows().nth(0).click();
+    clip = await captionClip();
+    const [hello, there] = clip.words;
+    const shared = hello.end === there.start;
+    const rect = await strip.boundingBox();
+    const firstPage = clip.words.slice(0, 3);
+    const pStart = firstPage[0].start;
+    const pEnd = firstPage[2].end;
+    const span = Math.max(pEnd - pStart, SECOND / 10);
+    const pad = Math.max(span * 0.08, SECOND / 20);
+    const toX = (t) => rect.x + ((t - (pStart - pad)) / (pEnd + 2 * pad - pStart)) * rect.width;
+    const y = rect.y + rect.height / 2;
+    count = await undoCount();
+    await drag(page, toX(hello.end), y, toX(hello.end) + 40, y);
+    await until(
+      page,
+      (end) =>
+        window.renderlyTimeline.sequence.tracks
+          .find((t) => t.captions)
+          ?.clips[0].components.find((c) => c.type === "captions").words[0].end !== end,
+      hello.end,
+    );
+    clip = await captionClip();
+    check((await undoCount()) === count + 1, "the drag is one undo step");
+    check(
+      clip.words[0].end > hello.end && (!shared || clip.words[1].start === clip.words[0].end),
+      `the edge moved later, both words follow: ${hello.end} → ${clip.words[0].end}, next starts ${clip.words[1].start}`,
+    );
+    log(
+      `  retime: "Hello" ends ${(hello.end / SECOND).toFixed(3)} → ${(clip.words[0].end / SECOND).toFixed(3)} s`,
+    );
+
+    // During playback the caption on screen is marked.
+    await page.evaluate(
+      (S) => window.renderlyTimeline["options"].view.set({ playhead: 4.4 * S }),
+      SECOND,
+    );
+    await page.evaluate(() => window.renderlyActions.run("playback.play"));
+    await until(
+      page,
+      () =>
+        window.renderlyTimeline["options"].view.get().playing &&
+        document.querySelectorAll(".captions__row")[2]?.getAttribute("aria-current") === "time",
+      null,
+      { timeout: 10_000 },
+    );
+    await page.evaluate(() => window.renderlyActions.run("playback.pause"));
+
+    // Export WebVTT with word timing, through the save picker.
+    await page.evaluate(() => {
+      window.showSaveFilePicker = async (options) => ({
+        name: options.suggestedName,
+        createWritable: async () => ({
+          write: async (blob) => {
+            window.savedSubtitles = await blob.text();
+          },
+          close: async () => {},
+        }),
+      });
+    });
+    await page.getByRole("button", { name: "Export subtitles" }).click();
+    await choose(page, "#caption-export-format", "vtt");
+    await page.locator("dialog[open]").getByRole("checkbox").check();
+    await page.locator("dialog[open]").getByRole("button", { name: "Save", exact: true }).click();
+    await until(page, () => typeof window.savedSubtitles === "string");
+    const vtt = await page.evaluate(() => window.savedSubtitles);
+    check(vtt.startsWith("WEBVTT"), "the file is WebVTT");
+    check((vtt.match(/-->/g) ?? []).length === 4, `4 cues: ${vtt}`);
+    check(
+      vtt.replace(/<[0-9][^>]*>/g, "").includes("and the second one") &&
+        vtt.includes("<b>bold</b>"),
+      `edits and emphasis: ${vtt}`,
+    );
+    check(/<\d\d:\d\d:\d\d\.\d{3}>/.test(vtt), "word timing tags are written");
+    check(vtt.includes("שלום"), "the right-to-left line survives");
+    mkdirSync("test-results", { recursive: true });
+    writeFileSync("test-results/captions-export.vtt", vtt);
+
+    // Undo walks back every edit to before the import.
+    await page.evaluate(() => {
+      const store = window.renderlyTimeline["options"].store;
+      while (store.undoLabels[0] !== "Import subtitles") store.undo();
+      store.undo();
+    });
+    await until(page, () => !window.renderlyTimeline.sequence.tracks.some((t) => t.captions));
+
+    await page.evaluate(() => window.renderlyTimeline["options"].store.redo());
+    await rows().nth(1).click();
+    await bothThemes(page, "captions-editor");
+  },
+
+  async "captions: 2,000 captions scroll, edit, search and replace quickly"({ context }) {
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      const folder = await mediaLab.createProject("Many captions");
+      await mediaLab.open(folder);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page
+      .getByRole("tablist", { name: "Library contents" })
+      .getByRole("tab", { name: "Captions" })
+      .click();
+    // 2,000 cues of 1.6 s every 2 s, varied text.
+    const words = "the quick brown fox jumps over a lazy dog while seven bright stars watch".split(
+      " ",
+    );
+    const stamp = (ms) => {
+      const h = Math.floor(ms / 3_600_000);
+      const m = Math.floor(ms / 60_000) % 60;
+      const s = Math.floor(ms / 1000) % 60;
+      const pad = (n, w = 2) => String(n).padStart(w, "0");
+      return `${pad(h)}:${pad(m)}:${pad(s)},${pad(ms % 1000, 3)}`;
+    };
+    const cues = [];
+    for (let i = 0; i < 2000; i++) {
+      const n = 3 + (i % 6);
+      const text = Array.from({ length: n }, (_, k) => words[(i * 7 + k * 3) % words.length]);
+      if (i % 3 === 0) text.splice(Math.floor(n / 2), 0, "\n");
+      cues.push(
+        `${i + 1}\n${stamp(i * 2000)} --> ${stamp(i * 2000 + 1600)}\n${text.join(" ").replace(/ \n /, "\n")}\n`,
+      );
+    }
+    const t0 = Date.now();
+    await page.setInputFiles('input[aria-label="Subtitle file to import"]', {
+      name: "long.srt",
+      mimeType: "application/x-subrip",
+      buffer: Buffer.from(cues.join("\n")),
+    });
+    await until(
+      page,
+      () => /2,?000 captions/.test(document.querySelector(".captions__toolbar")?.textContent ?? ""),
+      null,
+      {
+        timeout: 30_000,
+      },
+    );
+    log(`  import of 2,000 cues to the panel: ${Date.now() - t0} ms (with the test's round trips)`);
+
+    const results = await page.evaluate(async () => {
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      const settle = () => new Promise((r) => setTimeout(r, 0));
+      const list = document.querySelector(".captions__list");
+      const store = window.renderlyTimeline["options"].store;
+      const actions = window.renderlyActions;
+      const stats = (raw) => {
+        const s = [...raw].sort((a, b) => a - b);
+        const at = (q) => s[Math.min(s.length - 1, Math.floor(q * s.length))];
+        return { n: s.length, median: at(0.5), p95: at(0.95), max: s[s.length - 1] };
+      };
+      /** Time from `act` to the end of the first frame in which `done()` holds. */
+      const timed = async (act, done) => {
+        const start = performance.now();
+        act();
+        for (let i = 0; i < 600 && !done(); i++) await frame();
+        await frame();
+        await settle();
+        return performance.now() - start;
+      };
+      const domRows = [];
+
+      // Scroll through the list, 120 px a frame for 400 frames, then jump to the end and back.
+      const frames = [];
+      let last = await frame();
+      for (let i = 0; i < 400; i++) {
+        list.scrollTop += 120;
+        const now = await frame();
+        frames.push(now - last);
+        last = now;
+        domRows.push(document.querySelectorAll(".captions__row").length);
+      }
+      const jumps = [];
+      for (const top of [list.scrollHeight, 0, list.scrollHeight / 2, list.scrollHeight, 0])
+        jumps.push(
+          await timed(
+            () => {
+              list.scrollTop = top;
+              list.dispatchEvent(new Event("scroll"));
+            },
+            () => true,
+          ),
+        );
+
+      // Clicks on rows: select and move the playhead.
+      const clicks = [];
+      for (let i = 0; i < 30; i++) {
+        list.scrollTop = (i * 997) % (list.scrollHeight - list.clientHeight);
+        // The scroll event renders the rows for the new place in the next frame or two.
+        await frame();
+        await frame();
+        const rowsNow = [...document.querySelectorAll(".captions__row")];
+        const row = rowsNow[Math.floor(rowsNow.length / 2)];
+        clicks.push(
+          await timed(
+            () => row.click(),
+            () => document.querySelector(".captions__row--selected")?.id === row.id,
+          ),
+        );
+      }
+
+      // Text edits through the editor's command (as the inline field commits them).
+      const clipOf = () => window.renderlyTimeline.sequence.tracks.find((t) => t.captions).clips[0];
+      const edits = [];
+      for (let i = 0; i < 30; i++) {
+        const sel = actions.ctx.captions.selected();
+        const text = `edited ${i} words here`;
+        edits.push(
+          await timed(
+            () =>
+              store.dispatch({
+                type: "captions.edit",
+                payload: { clip: sel.clip, from: sel.from, to: sel.to, text },
+              }),
+            () =>
+              document
+                .querySelector(".captions__row--selected")
+                ?.textContent.includes(`edited ${i} `),
+          ),
+        );
+        const rowsNow = [...document.querySelectorAll(".captions__row")];
+        rowsNow[(i * 5) % rowsNow.length].click();
+        await frame();
+      }
+
+      // Search: typing in the field, the match count updates.
+      const input = document.querySelector('input[aria-label="Search captions"]');
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      const searches = [];
+      for (const term of [
+        "f",
+        "fo",
+        "fox",
+        "fox j",
+        "lazy",
+        "seven",
+        "stars",
+        "brown",
+        "quick",
+        "dog",
+      ]) {
+        searches.push(
+          await timed(
+            () => {
+              setValue.call(input, term);
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+            },
+            () => true,
+          ),
+        );
+      }
+      const matchText = document.querySelector(".captions__search [role=status]").textContent;
+
+      // Replace all "dog" with "cat": one command over every page.
+      const replaceInput = document.querySelector('input[aria-label="Replace with"]');
+      setValue.call(replaceInput, "cat");
+      replaceInput.dispatchEvent(new Event("input", { bubbles: true }));
+      await frame();
+      const undoBefore = store.undoLabels.length;
+      const revision = store.revision;
+      const replace = await timed(
+        () => actions.run("captions.replaceAll"),
+        () => store.revision !== revision,
+      );
+      const words = clipOf().components.find((c) => c.type === "captions").words;
+      return {
+        frames: stats(frames),
+        jumps: stats(jumps),
+        clicks: stats(clicks),
+        edits: stats(edits),
+        searches: stats(searches),
+        replace,
+        matchText,
+        undoSteps: store.undoLabels.length - undoBefore,
+        dogs: words.filter((w) => /^dog/i.test(w.text)).length,
+        cats: words.filter((w) => /^cat/i.test(w.text)).length,
+        maxRows: Math.max(...domRows),
+        pages: document.querySelector(".captions__toolbar").textContent,
+      };
+    });
+    const f = (n) => n.toFixed(1);
+    const line = (name, s) =>
+      log(`  ${name} (${s.n}): median ${f(s.median)} ms, p95 ${f(s.p95)} ms, worst ${f(s.max)} ms`);
+    line("scroll frames", results.frames);
+    line("scroll jumps", results.jumps);
+    line("row clicks", results.clicks);
+    line("text edits", results.edits);
+    line("search keystrokes", results.searches);
+    log(
+      `  replace all (${results.matchText} for "dog"): ${f(results.replace)} ms; at most ${results.maxRows} rows in the DOM`,
+    );
+    check(results.maxRows < 120, `the list is virtualised: ${results.maxRows} rows in the DOM`);
+    check(results.undoSteps === 1, `replace all is one undo step: ${results.undoSteps}`);
+    check(
+      results.dogs === 0 && results.cats > 0,
+      `every "dog" replaced: ${results.dogs} left, ${results.cats} cats`,
+    );
+    await page
+      .locator('section[aria-label="Library"]')
+      .screenshot({ path: "test-results/captions-2000-dark.png" });
+  },
+
   async "audio: waveforms (cached for reopening), detach, volume, solo and meters"({ context }) {
     const page = await playbackProject(context, "Sound");
     const waveforms = () =>
