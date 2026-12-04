@@ -1,0 +1,12 @@
+{
+  "id": "smoke",
+  "name": "Smoke",
+  "description": "A fluid simulation sweeps the outgoing clip into swirling smoke made of its own colours, revealing the incoming clip.",
+  "category": "cinematic",
+  "tags": ["smoke", "fluid", "simulation"],
+  "script": "smoke.js",
+  "defaultDuration": 1.5,
+  "overlap": true,
+  "easing": "linear",
+  "temporal": { "mode": "simulated", "steps": 140 }
+}

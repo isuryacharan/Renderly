@@ -4,7 +4,7 @@
 // message once a second, and lets the audio output refresh its timing mapping.
 
 import type { LutData } from "./grade-shader";
-import type { EffectItemData } from "./effect-program";
+import type { PackItemData } from "./compositor";
 import type { StickerData } from "./sticker-runtime";
 import type { BackgroundSettings } from "@renderly/core";
 import {
@@ -68,7 +68,7 @@ export interface Preview {
   /** Shows `layer`'s matte (its alpha as grey) instead of the picture; null shows the picture. */
   setMatte(layer: number | null): void;
   /** Gives the renderer a pack effect clips name by `key` (pack/item@version), or takes it away. */
-  setEffectItem(key: string, item: EffectItemData | null): void;
+  setEffectItem(key: string, item: PackItemData | null): void;
   /** A sticker item sticker clips name by `key`, or null to forget it (S3.10). */
   setSticker(key: string, item: StickerData | null): void;
   /**

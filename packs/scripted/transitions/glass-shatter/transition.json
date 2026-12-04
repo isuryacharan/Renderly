@@ -1,0 +1,11 @@
+{
+  "id": "glass-shatter",
+  "name": "Glass Shatter",
+  "description": "An impact cracks the outgoing clip into glass shards that spin toward you with glints, revealing the incoming clip.",
+  "category": "cinematic",
+  "tags": ["glass", "shatter", "3d"],
+  "script": "shatter.js",
+  "defaultDuration": 1.5,
+  "overlap": true,
+  "easing": "linear"
+}

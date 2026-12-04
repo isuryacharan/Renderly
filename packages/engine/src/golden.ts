@@ -4,8 +4,7 @@
 
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
-import { Compositor } from "./compositor";
-import { effectDataKey, type EffectItemData } from "./effect-program";
+import { Compositor, type LayerDraw, type PackItemData } from "./compositor";
 import { Pass } from "./gpu";
 import { MemoryBudget } from "./memory";
 import { Presenter } from "./present";
@@ -22,7 +21,7 @@ void main() {
 
 export interface GoldenOptions {
   /** Pack effects the layers use. */
-  effects?: readonly EffectItemData[];
+  effects?: readonly PackItemData[];
   /** Effects that cannot run (each once), as the editor would show them. */
   onEffectError?: (key: string, message: string) => void;
   /** Sticker items the layers name (S3.10); `renderGoldenReady` waits until they are decoded. */
@@ -100,16 +99,28 @@ export class StillRenderer {
     await Promise.all([this.compositor.stickersReady(), this.compositor.effectsReady()]);
   }
 
-  setItem(item: EffectItemData): void {
-    this.compositor.setEffectItem(effectDataKey(item), item);
+  setItem(item: PackItemData): void {
+    this.compositor.setEffectItem(`${item.pack}/${item.item.id}@${item.version}`, item);
   }
 
   /** Composites `layers` (bottom first); 8-bit RGBA, rows bottom first. */
   render(layers: readonly ReferenceLayer[]): Uint8Array {
-    compositeFrame(this.renderer, this.compositor, this.copy, layers, this.kept);
-    const pixels = this.compositor.readPixels();
-    if (!pixels) throw new Error("Nothing composited");
-    return pixels;
+    return finish(this.compositor, this.upload(layers));
+  }
+
+  /** Loads `layers`' pictures and returns the frame's draws, for compositing again and again. */
+  upload(layers: readonly ReferenceLayer[]): LayerDraw[] {
+    return uploadFrame(this.renderer, this.compositor, this.copy, layers, this.kept);
+  }
+
+  /**
+   * The same, after asking an asynchronous script sandbox (S3.9's worker prototype) for what the
+   * frame needs; with QuickJS it is `render`.
+   */
+  async renderPrepared(layers: readonly ReferenceLayer[]): Promise<Uint8Array> {
+    const draws = this.upload(layers);
+    await this.compositor.prepare(draws);
+    return finish(this.compositor, draws);
   }
 
   /**
@@ -117,7 +128,7 @@ export class StillRenderer {
    * the same composite as `render`, shown instead of read back.
    */
   show(layers: readonly ReferenceLayer[]): void {
-    compositeFrame(this.renderer, this.compositor, this.copy, layers, this.kept);
+    this.compositor.composite(this.upload(layers));
     const texture = this.compositor.texture;
     if (!texture) return;
     this.presenter ??= new Presenter(this.renderer);
@@ -185,13 +196,21 @@ function uploadTexture(image: Image): THREE.DataTexture {
   return texture;
 }
 
-function compositeFrame(
+function finish(compositor: Compositor, draws: LayerDraw[]): Uint8Array {
+  compositor.composite(draws);
+  const pixels = compositor.readPixels();
+  if (!pixels) throw new Error("Nothing composited");
+  return pixels;
+}
+
+/** Loads the layers' pictures into the compositor and returns the frame's draws. */
+function uploadFrame(
   renderer: THREE.WebGLRenderer,
   compositor: Compositor,
   copy: Pass,
   layers: readonly ReferenceLayer[],
   kept: ReadonlyMap<Image, THREE.DataTexture>,
-): void {
+): LayerDraw[] {
   const upload = (
     layer: number,
     { image, box, adjustment, lut, transform, sticker }: ReferenceLayer,
@@ -224,19 +243,17 @@ function compositeFrame(
     upload(layer, l);
     if (l.transition) upload(PIECES + layer, l.transition.to);
   });
-  compositor.composite(
-    layers.map((l, layer) => {
-      const tr = l.transition;
-      if (!tr || l.adjustment) return draw(layer, l);
-      return {
-        ...draw(layer, l),
-        transition: {
-          from: draw(layer, l),
-          to: draw(PIECES + layer, tr.to),
-          pair: tr.pair,
-          t: tr.t,
-        },
-      };
-    }),
-  );
+  return layers.map((l, layer) => {
+    const tr = l.transition;
+    if (!tr || l.adjustment) return draw(layer, l);
+    return {
+      ...draw(layer, l),
+      transition: {
+        from: draw(layer, l),
+        to: draw(PIECES + layer, tr.to),
+        pair: tr.pair,
+        t: tr.t,
+      },
+    };
+  });
 }

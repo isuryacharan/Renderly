@@ -13,6 +13,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
+    "@types/three": "^0.187.0",
     "typescript": "^6.0.3",
     "vite": "^8.3.8"
   },
@@ -24,6 +25,7 @@
     "@renderly/packs": "workspace:*",
     "@renderly/storage": "workspace:*",
     "@renderly/ui": "workspace:*",
-    "mediabunny": "^1.66.4"
+    "mediabunny": "^1.66.4",
+    "three": "^0.187.0"
   }
 }

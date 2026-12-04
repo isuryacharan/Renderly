@@ -12,7 +12,6 @@
 // Jobs follow the shared job protocol (core `jobs.ts`): progress, pause, cancel, typed result.
 
 import type { LutData } from "./grade-shader";
-import type { EffectItemData } from "./effect-program";
 import type { StickerData } from "./sticker-runtime";
 import {
   cutEnd,
@@ -58,7 +57,7 @@ import {
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
 import { BLACK_BACKGROUND } from "./blend";
-import { Compositor } from "./compositor";
+import { Compositor, type PackItemData } from "./compositor";
 import { FrameQueue } from "./frame-queue";
 import { FrameUploader } from "./frame-upload";
 import { GifWriter, gifDelays } from "./gif";
@@ -112,7 +111,7 @@ export interface ExportSettings {
   /** Colour lookup tables the clips name, by id (S2.6). */
   luts?: Record<string, LutData>;
   /** Pack effects the clips name, by pack/item@version (S3.2). */
-  effects?: Record<string, EffectItemData>;
+  effects?: Record<string, PackItemData>;
   /** Sticker items the sticker clips name, by pack/item@version (S3.10). */
   stickers?: Record<string, StickerData>;
 }

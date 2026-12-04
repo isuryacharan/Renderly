@@ -1,7 +1,7 @@
 // Messages between the main thread and the render worker. Times are integer flicks.
 
 import type { LutData } from "./grade-shader";
-import type { EffectItemData } from "./effect-program";
+import type { PackItemData } from "./compositor";
 import type { EffectStatus } from "./effect-runtime";
 import type { StickerData } from "./sticker-runtime";
 import type { BackgroundSettings } from "@renderly/core";
@@ -155,7 +155,7 @@ export type ToRenderer =
   /** A colour lookup table clips refer to by `id`, or null to forget it (S2.6). */
   | { type: "lut"; id: string; lut: LutData | null }
   /** A pack effect clips name by `key` (pack/item@version), or null to forget it (S3.2). */
-  | { type: "effect-item"; key: string; item: EffectItemData | null }
+  | { type: "effect-item"; key: string; item: PackItemData | null }
   /** A sticker item sticker clips name by `key` (pack/item@version), or null to forget it (S3.10). */
   | { type: "sticker-item"; key: string; item: StickerData | null }
   /**
