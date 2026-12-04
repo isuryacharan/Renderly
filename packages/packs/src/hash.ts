@@ -9,7 +9,9 @@ const encoder = new TextEncoder();
 
 /** The SHA-256 of some bytes as "sha256-" and base64 (a pack archive's own hash in the index). */
 export async function sha256Of(bytes: Uint8Array): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.slice().buffer));
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new Uint8Array(bytes).buffer),
+  );
   let binary = "";
   for (const byte of digest) binary += String.fromCharCode(byte);
   return `sha256-${btoa(binary)}`;

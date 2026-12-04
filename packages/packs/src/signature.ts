@@ -53,7 +53,8 @@ export function fromBase64(text: string): Uint8Array | null {
 }
 
 /** A copy WebCrypto accepts as a BufferSource whatever the array's backing buffer. */
-const buffer = (bytes: Uint8Array): ArrayBuffer => bytes.slice().buffer;
+// A copy, so a Node Buffer (a view into a shared pool) gives exactly its own bytes.
+const buffer = (bytes: Uint8Array): ArrayBuffer => new Uint8Array(bytes).buffer;
 
 /** A public key's id: "ed25519:" and the first 16 hex digits of the SHA-256 of its raw bytes. */
 export async function keyIdOf(publicKey: string): Promise<string> {

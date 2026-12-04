@@ -4,7 +4,10 @@
 // Exit codes: 0 done (warnings allowed), 1 the pack has errors or a step failed, 2 bad usage.
 
 import { isAbsolute, resolve } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { generateSigningKeys } from "@renderly/packs";
 import { buildPack } from "./build";
+import { checkRegistry, commentMarkdown, publishRegistry } from "./registry";
 import { newPack, templateTypes } from "./new";
 import { previewPack } from "./preview";
 import { formatIssue, formatReport, validateTarget, type ValidateReport } from "./validate";
@@ -42,6 +45,16 @@ Usage:
       Renders each item's library preview (WebM and WebP) headlessly. Default --out: previews
   renderly-pack build <folder> [--out <dir>] [--builtin]
       Validates, then writes <id>@<version>.zip and <id>@<version>.json. Default --out: dist
+  renderly-pack check <registry> [--base <git ref>] [--published <dir|url|none>] [--out <dir>]
+      [--frame-time auto|skip|only] [--no-browser] [--preview-base <url>] [--browser ...] [--port <n>]
+      The registry's pull-request checks on the packs changed since --base (all without it).
+      Writes report.json, comment.md and previews/ into --out (default registry-check).
+  renderly-pack publish <registry> --cdn <dir> [--builtin-packs <dir,...>] [--previews-from <dir,...>]
+      [--no-previews] [--date YYYY-MM-DD] [--browser ...] [--port <n>]
+      Publishes every new version into the CDN folder (archives, previews, index, search index,
+      signature). The signing key comes from RENDERLY_INDEX_SIGNING_KEY (PKCS #8, base64).
+  renderly-pack keygen --out <dir>
+      Makes an Ed25519 key pair for signing the index (docs/decisions/0010-registry.md).
   renderly-pack help
 
 Guide: docs/packs/authoring.md. Format: docs/packs/format.md.`;
@@ -51,8 +64,22 @@ interface Parsed {
   flags: Map<string, string | true>;
 }
 
-const VALUED = new Set(["id", "name", "out", "browser", "port"]);
-const SWITCHES = new Set(["json", "builtin"]);
+const VALUED = new Set([
+  "id",
+  "name",
+  "out",
+  "browser",
+  "port",
+  "base",
+  "published",
+  "frame-time",
+  "preview-base",
+  "cdn",
+  "builtin-packs",
+  "previews-from",
+  "date",
+]);
+const SWITCHES = new Set(["json", "builtin", "no-browser", "no-previews"]);
 
 function parse(args: readonly string[]): Parsed | string {
   const positional: string[] = [];
@@ -167,6 +194,105 @@ export async function run(args: readonly string[], io: Io = defaultIo()): Promis
         else io.out(`${item.key}: ${item.webm}, ${item.webp} (${item.bytes} bytes)`);
       }
       return result.ok ? 0 : 1;
+    }
+    case "check": {
+      const [root] = positional;
+      if (!root || positional.length > 1) return usage("give the registry folder");
+      const frameTime = text("frame-time") ?? "auto";
+      if (!["auto", "skip", "only"].includes(frameTime))
+        return usage("--frame-time must be auto, skip or only");
+      const port = text("port") ?? process.env.PORT;
+      const browser = text("browser");
+      const base = text("base");
+      const published = text("published");
+      const out = at(text("out") ?? "registry-check");
+      const report = await checkRegistry({
+        root: at(root),
+        out,
+        frameTime: frameTime as "auto" | "skip" | "only",
+        browser: !flags.has("no-browser"),
+        ...(base !== undefined ? { base } : {}),
+        ...(published !== undefined
+          ? { published: /^https?:|^none$/.test(published) ? published : at(published) }
+          : {}),
+        ...(browser !== undefined ? { channel: browser } : {}),
+        ...(port !== undefined ? { port: Number(port) } : {}),
+        log: (line) => io.err(line),
+      });
+      const comment = commentMarkdown(report, text("preview-base"));
+      await writeFile(resolve(out, "comment.md"), comment);
+      for (const pack of report.packs) {
+        io.out(
+          `${pack.ok ? "PASS" : "FAIL"} ${pack.id ? `${pack.id}@${pack.version}` : pack.folder}`,
+        );
+        for (const c of pack.checks) io.out(`  ${c.status.padEnd(7)} ${c.check}: ${c.detail}`);
+      }
+      if (report.packs.length === 0) io.out("no pack changed");
+      io.out(`report: ${resolve(out, "report.json")}; comment: ${resolve(out, "comment.md")}`);
+      return report.ok ? 0 : 1;
+    }
+    case "publish": {
+      const [root] = positional;
+      const cdn = text("cdn");
+      if (!root || positional.length > 1 || !cdn)
+        return usage("give the registry folder and --cdn");
+      const list = (name: string) =>
+        (text(name) ?? "")
+          .split(",")
+          .filter(Boolean)
+          .map((d) => at(d));
+      const key = process.env.RENDERLY_INDEX_SIGNING_KEY?.trim();
+      const port = text("port") ?? process.env.PORT;
+      const browser = text("browser");
+      const date = text("date");
+      const summary = await publishRegistry({
+        root: at(root),
+        cdn: at(cdn),
+        builtin: list("builtin-packs"),
+        previewsFrom: list("previews-from"),
+        previews: !flags.has("no-previews"),
+        ...(key ? { signingKey: key } : {}),
+        ...(date !== undefined ? { date } : {}),
+        ...(browser !== undefined ? { channel: browser } : {}),
+        ...(port !== undefined ? { port: Number(port) } : {}),
+        log: (line) => io.err(line),
+      });
+      for (const problem of summary.problems) io.err(`refused: ${problem}`);
+      if (!summary.ok) {
+        io.err("nothing was published");
+        return 1;
+      }
+      io.out(`published: ${summary.added.join(", ") || "nothing new"}`);
+      io.out(`unchanged: ${summary.unchanged.length}`);
+      for (const file of summary.written) io.out(`  ${file}`);
+      if (!key) io.out("the index is not signed (no RENDERLY_INDEX_SIGNING_KEY)");
+      return 0;
+    }
+    case "keygen": {
+      const out = text("out");
+      if (!out || positional.length > 0) return usage("give --out <dir>");
+      const keys = await generateSigningKeys();
+      const dir = at(out);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        resolve(dir, "index-signing.public.txt"),
+        `${keys.publicKey}
+`,
+      );
+      await writeFile(
+        resolve(dir, "index-signing.private.txt"),
+        `${keys.privateKey}
+`,
+        {
+          mode: 0o600,
+        },
+      );
+      io.out(`public key (registry.json and the app's settings): ${keys.publicKey}`);
+      io.out(`private key written to ${resolve(dir, "index-signing.private.txt")}`);
+      io.out(
+        "Keep the private key secret: store it as the publish job's secret, then delete the file.",
+      );
+      return 0;
     }
     default:
       return usage(`unknown command "${command}"`);
