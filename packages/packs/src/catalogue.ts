@@ -9,7 +9,7 @@
 // the app. No DOM, no network here.
 
 import { z } from "zod";
-import { packContentHash } from "./hash";
+import { packContentHash, sha256Of } from "./hash";
 import { ITEM_TYPES, type ItemType } from "./manifest";
 import type { PackFiles, PackPin } from "./resolve";
 import { fileMapSource } from "./source";
@@ -53,6 +53,17 @@ const cataloguePack = z.object({
   archive: z.string(),
   /** The archive's size in bytes. */
   size: z.number(),
+  // Added for the registry (S3.7); optional, so indexes written before still read.
+  /** The archive's own SHA-256 ("sha256-", base64), checked before it is opened. */
+  sha256: z.string().optional(),
+  /** SPDX licence and author's name, from pack.json (the store shows them). */
+  license: z.string().optional(),
+  author: z.string().optional(),
+  /**
+   * Set when the version was yanked (for safety or licensing): it stays downloadable for the
+   * projects that pin it, but is not offered, and the app warns those projects.
+   */
+  yanked: z.object({ reason: z.string(), date: z.string() }).optional(),
 });
 
 const catalogueSchema = z.object({
@@ -84,9 +95,17 @@ export interface CatalogueSource {
   builtin: boolean;
 }
 
+export interface CatalogueOptions {
+  /**
+   * Where a pack's archive goes, relative to the index. Default `archiveName` (`<id>@<version>.zip`,
+   * the app's own catalogue); the registry's CDN uses `packs/<id>/<version>.zip`.
+   */
+  archivePath?: (id: string, version: string) => string;
+}
+
 export interface CatalogueBuild {
   index: PackCatalogue;
-  /** Archives by file name (`archiveName`). */
+  /** Archives by their path relative to the index (`archivePath`; `archiveName` by default). */
   archives: Map<string, Uint8Array>;
   /** Packs that did not validate, with their problems (left out of the index). */
   problems: string[];
@@ -107,7 +126,9 @@ export async function buildCatalogue(
     thumbnail?: string;
     preview?: string;
   } = () => ({}),
+  options: CatalogueOptions = {},
 ): Promise<CatalogueBuild> {
+  const archivePath = options.archivePath ?? archiveName;
   const index: PackCatalogue = {
     format: CATALOGUE_FORMAT,
     formatVersion: CATALOGUE_VERSION,
@@ -134,7 +155,7 @@ export async function buildCatalogue(
         .map((path) => [path, files[path] as Uint8Array]),
     );
     const archive = await writeZip(ordered);
-    const name = archiveName(manifest.id, manifest.version);
+    const name = archivePath(manifest.id, manifest.version);
     archives.set(name, archive);
     index.packs.push({
       id: manifest.id,
@@ -144,6 +165,9 @@ export async function buildCatalogue(
       builtin,
       archive: name,
       size: archive.byteLength,
+      sha256: await sha256Of(archive),
+      license: manifest.license,
+      author: manifest.author.name,
     });
     for (const loaded of items) {
       const def = loaded.def;
