@@ -27,6 +27,15 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
   {
+    // Scripted pack items (S3.9) are plain scripts run in a sandbox with no globals but the
+    // language's: their top-level setup, frame and step are what the host calls.
+    files: ["packs/scripted/**/*.js"],
+    languageOptions: { sourceType: "script", globals: {} },
+    rules: {
+      "@typescript-eslint/no-unused-vars": ["error", { varsIgnorePattern: "^(setup|frame|step)$" }],
+    },
+  },
+  {
     // The app's service worker (S2.11) runs in a service worker scope.
     files: ["apps/editor/pwa/sw.js"],
     languageOptions: { globals: globals.serviceworker },

@@ -1,0 +1,16 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "builtin.scripted",
+  "version": "1.0.0",
+  "name": "Scripted transitions",
+  "description": "First-party scripted transitions ported from the owner's transitions proof of concept: generated geometry, point sprites and a fluid simulation. Not offered to people until M7.",
+  "author": { "name": "Renderly contributors" },
+  "license": "Apache-2.0",
+  "firstParty": true,
+  "items": [
+    { "type": "scripted-transition", "path": "transitions/glass-shatter/transition.json" },
+    { "type": "scripted-transition", "path": "transitions/particle-disintegrate/transition.json" },
+    { "type": "scripted-transition", "path": "transitions/smoke/transition.json" }
+  ]
+}
