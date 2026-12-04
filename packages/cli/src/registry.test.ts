@@ -135,7 +135,8 @@ describe("static checks", () => {
     const big = await staticChecks("community.warm-pulse", pack, tight, null);
     const size = big.report.checks.find((c) => c.check === "Size limits");
     expect(size?.status).toBe("fail");
-    expect(size?.detail).toMatch(/over 0\.00 MB per file|files, over 2/);
+    expect(size?.detail).toMatch(/over 0\.4 KB per file/);
+    expect(size?.detail).toMatch(/3 files, over 2$/);
   });
 
   it("applies the version rules against the published index", async () => {

@@ -33,6 +33,12 @@
 // apply, "used in this project", update (clips unchanged), uninstall (the project still renders),
 // attributions copied as text; offline from the kept index; sideloads marked unreviewed; the web
 // store's build and its "Open in Renderly" link.
+// S3.7: the pack registry end to end. A test pack goes from a pull request (in a git copy of
+// registry/) through the checks (the bot comment written; a pack breaking determinism and one
+// with URLs rejected) to the CDN folder (signed with a key made for the run), which the web store
+// serves; the editor, given the public key, verifies the signature, installs the pack from the
+// store in one click and applies it. A tampered archive, a tampered index, a bad signature and
+// no signature are each refused. The checks' previews page runs on PORT + 2.
 // Owner's requests of 2026-11-30: a library transition dropped near a cut goes on it (one undo
 // step, replacing one there); off a cut it is refused with a message; clips with effects show a
 // mark (faint when all are off, hidden when narrow); keys of every property (mask, effect
@@ -61,6 +67,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { chromium } from "playwright-core";
+import { runRegistryFlow } from "./registry-flow.mjs";
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -435,9 +442,17 @@ async function playbackProject(context, name) {
 const STORE_PORT = Number(process.env.STORE_PORT ?? PORT + 1);
 const STORE = `http://localhost:${STORE_PORT}`;
 let storeServer = null;
+/** The published store folder the running store serves (STORE_INDEX_DIR), or null for packs. */
+let storeIndexDir = null;
 
-async function startStore() {
-  if (storeServer) return;
+/**
+ * Starts the test store. With `indexDir`, it serves that published store (the registry's CDN
+ * folder, S3.7) as it is; a store already running with other settings is restarted.
+ */
+async function startStore(indexDir = null) {
+  if (storeServer && storeIndexDir === indexDir) return;
+  if (storeServer) await stopStore();
+  storeIndexDir = indexDir;
   if (
     await fetch(`${STORE}/`).then(
       () => true,
@@ -461,6 +476,7 @@ async function startStore() {
           fileURLToPath(new URL("docs/packs/examples/retro-vhs", root)),
         ].join(sep),
         RENDERLY_APP_URL: `${BASE}/?store=${encodeURIComponent(`${STORE}/`)}`,
+        ...(indexDir ? { STORE_INDEX_DIR: indexDir } : {}),
       },
     },
   );
@@ -480,6 +496,7 @@ async function stopStore() {
   if (!storeServer) return;
   const server = storeServer;
   storeServer = null;
+  storeIndexDir = null;
   if (process.platform === "win32") {
     try {
       execSync(`taskkill /pid ${server.pid} /T /F`, { stdio: "ignore" });
@@ -492,6 +509,15 @@ async function stopStore() {
     } catch {
       server.kill();
     }
+  }
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const alive = await fetch(`${STORE}/`).then(
+      () => true,
+      () => false,
+    );
+    if (!alive) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
   }
 }
 
@@ -6866,6 +6892,171 @@ const scenarios = {
     await bothThemes(site, "store-screen");
     await site.close();
     return `offline: ${failed.length} store requests failed, the kept index listed 2 packs; 2 sideloads unreviewed; web store built and its link opens the pack page`;
+  },
+
+  async "pack registry: a pull request to the CDN; the store verifies the signature, installs and applies the pack; tampering refused"({
+    context,
+  }) {
+    // 1. The registry's flow, as its workflows run it (scripts/registry-flow.mjs).
+    const flow = await runRegistryFlow({ port: PORT + 2, browser: channel, log });
+    const pack = (report, id) => report.packs.find((p) => p.id === id);
+    const line = (report, id, name) => pack(report, id)?.checks.find((c) => c.check === name);
+    check(
+      line(flow.brokenReport, "community.ghost-trails", "Determinism")?.status === "fail" &&
+        /differs from the same frame after playing from 0/.test(
+          line(flow.brokenReport, "community.ghost-trails", "Determinism").detail,
+        ),
+      "the checks reject the pack that breaks determinism, saying why",
+    );
+    check(
+      line(flow.brokenReport, "community.remote-grain", "No external URLs")?.status === "fail" &&
+        flow.brokenComment.includes("remote-grain.frag:1: http://cdn.example.net/grain-demo"),
+      "the checks reject the pack that names an external URL, saying where",
+    );
+    check(
+      flow.report.ok && flow.comment.includes("**All checks passed.**"),
+      "the test pack passes every check and the bot comment says so",
+    );
+    const timed = line(flow.report, "community.warm-pulse", "Frame time");
+    check(
+      timed?.status === "pass" || (timed?.status === "skipped" && /no GPU/.test(timed.detail)),
+      `frame time: ${timed?.status} (${timed?.detail})`,
+    );
+    const KEY = "community.warm-pulse/warm-pulse@1.0.0";
+    const ARCHIVE = `${STORE}/community.warm-pulse@1.0.0.zip`;
+    const INDEX = `${STORE}/index.json`;
+    const SIG = `${STORE}/index.json.sig`;
+
+    // 2. The web store serves the CDN folder as published; the editor is given the TEST key.
+    await startStore(flow.cdn);
+    const served = new Uint8Array(await (await fetch(INDEX)).arrayBuffer());
+    check(
+      Buffer.compare(Buffer.from(served), readFileSync(join(flow.cdn, "index.json"))) === 0,
+      "the store serves the index byte for byte",
+    );
+    const page = await playbackProject(context, "Registry");
+    const url = new URL(page.url());
+    url.search = `?store=${encodeURIComponent(`${STORE}/`)}&store-key=${encodeURIComponent(flow.publicKey)}`;
+    await page.goto(url.href);
+    await until(page, () => window.renderlyViewer?.updates > 0, null, { timeout: 20_000 });
+    await until(page, () => window.renderlyStore !== undefined);
+    await page.evaluate(() => window.renderlyStore.ready);
+    const state = () =>
+      page.evaluate(() => ({
+        problem: window.renderlyStore.problem,
+        packs: window.renderlyStore.index?.packs.map((p) => `${p.id}@${p.version}`) ?? [],
+      }));
+    const first = await state();
+    check(
+      first.problem === null && first.packs.includes("community.warm-pulse@1.0.0"),
+      `the signed index is accepted: ${JSON.stringify(first)}`,
+    );
+    check(
+      first.packs.includes("builtin.effects@1.0.0"),
+      "the app's own packs were published through the same pipeline",
+    );
+    const plain = await storeDigest(page);
+    const bottom = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+    );
+
+    // 3. A tampered archive is refused: nothing installed or kept.
+    const real = readFileSync(join(flow.cdn, "community.warm-pulse@1.0.0.zip"));
+    const changed = Buffer.from(real);
+    changed[changed.length - 30] ^= 0xff;
+    const headers = {
+      "access-control-allow-origin": "*",
+      "cross-origin-resource-policy": "cross-origin",
+    };
+    await context.route(ARCHIVE, (route) =>
+      route.fulfill({
+        status: 200,
+        headers: { ...headers, "content-type": "application/zip" },
+        body: changed,
+      }),
+    );
+    await page.getByRole("button", { name: "Pack store" }).click();
+    const dialog = page.getByRole("dialog", { name: "Pack store" });
+    await dialog.waitFor();
+    const card = dialog.locator('.r-store__card[data-pack="community.warm-pulse"]');
+    await card.waitFor();
+    await card.locator(".r-store__open").click();
+    await dialog.getByRole("button", { name: "Install 1.0.0" }).click();
+    const refused = await toastSaying(page, /does not match its content hash/);
+    check(
+      !(await cachedPacks(page)).some((c) => c.startsWith("community.warm-pulse")),
+      `a tampered archive is refused and nothing is kept (${refused})`,
+    );
+    await context.unroute(ARCHIVE);
+
+    // 4. Installed from the store in one click, applied to a clip: it renders.
+    await dialog.getByRole("button", { name: "Install 1.0.0" }).click();
+    await toastSaying(page, /Warm pulse installed/);
+    check(
+      (await cachedPacks(page)).includes("community.warm-pulse/1.0.0"),
+      "the published pack is installed into the pack cache",
+    );
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page
+      .getByRole("tablist", { name: "Library contents" })
+      .getByRole("tab", { name: "Effects" })
+      .click();
+    const tile = page.locator(`.r-library__item[data-key="${KEY}"]`);
+    await tile.waitFor();
+    await page.evaluate(
+      ({ id, t }) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: t }),
+      { id: bottom, t: 0.5 * SECOND },
+    );
+    await tile.locator(".r-library__apply").click();
+    await until(page, () =>
+      window.renderlyTimeline["project"].packs.some((p) => p.id === "community.warm-pulse"),
+    );
+    const applied = await storeDigest(page);
+    check(applied !== plain, "the published effect changes the picture");
+
+    // 5. The index: changed after signing, a broken signature, and none at all are each refused
+    // (the store then offers nothing, and says why); the real one is accepted again.
+    const refresh = () => page.evaluate(() => window.renderlyStore.refresh());
+    const tamperedIndex = served.toString().replace("Warm pulse", "Warm pulsE");
+    const realIndex = Buffer.from(served);
+    const realSig = readFileSync(join(flow.cdn, "index.json.sig"));
+    const json = (body) => ({
+      status: 200,
+      headers: { ...headers, "content-type": "application/json" },
+      body,
+    });
+    const cases = [
+      ["a changed index", tamperedIndex, realSig, /the signature does not match the index/],
+      [
+        "a broken signature",
+        realIndex,
+        Buffer.from(
+          realSig
+            .toString()
+            .replace(/"signature": "(.)/, (_, c) => `"signature": "${c === "A" ? "B" : "A"}`),
+        ),
+        /the signature does not match the index/,
+      ],
+      ["no signature", realIndex, null, /the index is not signed/],
+    ];
+    for (const [name, index, sig, reason] of cases) {
+      await context.route(INDEX, (route) => route.fulfill(json(index)));
+      await context.route(SIG, (route) =>
+        sig ? route.fulfill(json(sig)) : route.fulfill({ status: 404, headers, body: "" }),
+      );
+      await refresh();
+      const now = await state();
+      check(
+        now.packs.length === 0 && reason.test(now.problem ?? ""),
+        `${name} is refused: ${now.problem}`,
+      );
+      await context.unroute(INDEX);
+      await context.unroute(SIG);
+    }
+    await refresh();
+    check((await state()).problem === null, "the real index is accepted again");
+    check((await storeDigest(page)) === applied, "the clip still renders the installed pack");
+    return `checks: ${flow.report.packs[0].checks.length} for the test pack (frame time ${timed?.detail}); CDN: ${flow.cdn}`;
   },
 };
 
