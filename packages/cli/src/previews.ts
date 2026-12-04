@@ -19,6 +19,20 @@ export interface PreviewOptions {
   log?: (line: string) => void;
 }
 
+/** What the previews page reports for one item (apps/spike/src/previews-page.ts, `checkItem`). */
+export interface ItemCheck {
+  key: string;
+  kind: string;
+  /** Compile or runtime errors (the engine skips the item when there are any). */
+  errors: string[];
+  /** Frame `frame` rendered cold against the same frame after playing from 0. */
+  determinism: { frame: number; identical: boolean; differing: number; largest: number } | null;
+  /** Transitions: largest 8-bit difference from the outgoing clip at 0 and the incoming at 1. */
+  endpoints: { start: number; end: number } | null;
+  /** Milliseconds the item adds to a 1920×1080 frame, or why it was not timed. */
+  frameTime: { ms: number; renderer: string } | { skipped: string } | null;
+}
+
 export interface RenderedPreview {
   webm: Uint8Array;
   webp: Uint8Array;
@@ -32,6 +46,8 @@ export interface PreviewSession {
   /** Adds a pack from its files; the keys (`pack/item@version`) of its items. */
   add(files: Readonly<Record<string, Uint8Array>>, builtin?: boolean): Promise<string[]>;
   render(key: string): Promise<RenderedPreview>;
+  /** The registry's browser checks for one item (compile, determinism, endpoints, frame time). */
+  check(key: string, timeFrames?: boolean): Promise<ItemCheck>;
   /** Errors thrown in the page since it opened. */
   pageErrors(): string[];
   close(): Promise<void>;
@@ -113,6 +129,7 @@ interface PageApi {
     keys(): string[];
     add(files: Record<string, string>, builtin?: boolean): Promise<string[]>;
     render(key: string): Promise<{ webm: string; webp: string; errors: string[] }>;
+    check(key: string, timeFrames?: boolean): Promise<ItemCheck>;
   };
   previewsError?: string;
 }
@@ -165,6 +182,14 @@ export async function openPreviews(options: PreviewOptions = {}): Promise<Previe
           webp: new Uint8Array(Buffer.from(result.webp, "base64")),
           errors: result.errors,
         };
+      },
+      check: async (key, timeFrames = true) => {
+        const result = await page.evaluate(
+          ([k, t]) => (window as unknown as PageApi).renderlyPreviews?.check(k, t),
+          [key, timeFrames] as const,
+        );
+        if (!result) throw new Error("the previews page is gone");
+        return result;
       },
       pageErrors: () => [...errors],
       close: async () => {
