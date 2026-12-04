@@ -12,6 +12,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@renderly/ai": "workspace:*",
     "@renderly/core": "workspace:*",
     "@renderly/engine": "workspace:*",
     "@renderly/media": "workspace:*",
