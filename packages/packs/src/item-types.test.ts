@@ -59,7 +59,7 @@ describe("built-in packs of the new item types", () => {
 });
 
 describe("CLI templates (packages/cli/templates)", () => {
-  it.each(NEW_TYPES)("has a %s template", (type) => {
+  it.each([...NEW_TYPES, "textAnimation"])("has a %s template", (type) => {
     expect(existsSync(join(TEMPLATES, type, "pack.json"))).toBe(true);
   });
 

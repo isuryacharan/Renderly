@@ -20,9 +20,25 @@ export const clipEnd = (clip: Pick<Clip, "start" | "duration">) => clip.start + 
 export const sourceSpan = (clip: Pick<Clip, "duration" | "speed">) =>
   Math.round(clip.duration * clip.speed);
 
-/** An adjustment layer: a clip with no source, on an effect track (version 6). */
-export const isAdjustment = (clip: Pick<Clip, "media" | "sequence"> & { sticker?: unknown }) =>
+type SourceFields = Pick<Clip, "media" | "sequence"> & {
+  sticker?: unknown;
+  components?: readonly unknown[];
+};
+
+/**
+ * A clip that reads no source: an adjustment layer or a text clip. Nothing limits how far it is
+ * trimmed or how long it lasts.
+ */
+export const isSourceless = (clip: SourceFields) =>
   clip.media === undefined && clip.sequence === undefined && clip.sticker === undefined;
+
+/** A text clip (version 13): no source, a `text` component, on a text track. */
+export const isText = (clip: SourceFields) =>
+  isSourceless(clip) &&
+  (clip.components ?? []).some((c) => (c as { type?: unknown }).type === "text");
+
+/** An adjustment layer: a clip with no source and no text, on an effect track (version 6). */
+export const isAdjustment = (clip: SourceFields) => isSourceless(clip) && !isText(clip);
 
 /** A sticker clip (version 12): shows a pack's sticker item. */
 export const isSticker = (clip: { sticker?: unknown }) => clip.sticker !== undefined;

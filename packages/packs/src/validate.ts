@@ -21,11 +21,13 @@ import {
   type EffectItem,
   type FilterItem,
   type StickerItem,
+  type TextAnimationItem,
   itemSchemas,
   type ItemType,
   type PackManifest,
   packSchema,
   type ShaderItem,
+  type TextAnimatorProperty,
   type TransitionItem,
 } from "./manifest";
 import { EXPRESSION_TYPES, type Param } from "./params";
@@ -81,6 +83,7 @@ export type LoadedItem =
   | (ItemBase & { type: "animation"; def: AnimationItem })
   | (ItemBase & { type: "curve"; def: CurveItem })
   | (ItemBase & { type: "adjustment"; def: AdjustmentItem })
+  | (ItemBase & { type: "textAnimation"; def: TextAnimationItem })
   /** `file`: the sticker's picture, from the pack root. */
   | (ItemBase & { type: "sticker"; def: StickerItem; file: string });
 
@@ -132,6 +135,27 @@ export function isAnimatedPng(bytes: Uint8Array): boolean {
     at += 12 + length;
   }
   return false;
+}
+
+/** What leaves a glyph as it was set, per text animator property (in words, for messages). */
+const TEXT_NEUTRAL: Record<TextAnimatorProperty, string> = {
+  position: "[0, 0]",
+  scale: "1",
+  rotation: "0",
+  opacity: "1",
+  fill: "a colour of alpha 00",
+  stroke: "a colour of alpha 00",
+  shadow: "a colour of alpha 00",
+  box: "a colour of alpha 00",
+  blur: "0",
+};
+function isTextNeutral(property: string, v: unknown): boolean {
+  if (typeof v === "string") return v.length === 9 && v.endsWith("00");
+  if (property === "scale")
+    return v === 1 || (Array.isArray(v) && v.length === 2 && v[0] === 1 && v[1] === 1);
+  if (property === "opacity") return v === 1;
+  if (property === "position") return Array.isArray(v) && v[0] === 0 && v[1] === 0;
+  return v === 0;
 }
 
 /** The neutral value of an animation preset's property (the clip as it is set). */
@@ -456,6 +480,10 @@ export async function validatePack(
     }
     if (type === "adjustment")
       return failed() ? null : { type, path: file, dir, def: def as AdjustmentItem };
+    if (type === "textAnimation") {
+      checkTextAnimation(file, def as TextAnimationItem);
+      return failed() ? null : { type, path: file, dir, def: def as TextAnimationItem };
+    }
     if (type === "sticker") {
       const sticker = def as StickerItem;
       const picture = await checkSticker(file, dir, sticker);
@@ -693,6 +721,53 @@ export async function validatePack(
           `should start at t 0 with ${JSON.stringify(NEUTRAL[property])}, so the clip is as it was set until the animation`,
         );
     }
+  }
+
+  function checkTextAnimation(file: string, item: TextAnimationItem): void {
+    item.animators.forEach((animator, a) => {
+      const at = (...rest: PropertyKey[]) => jsonPath(["animators", a, ...rest]);
+      if (!(animator.start < animator.end))
+        c.error(file, at("end"), "must be after `start`: the range needs time to pass the units");
+      if (animator.seed !== 0 && animator.order !== "random")
+        c.warn(file, at("seed"), 'only shuffles a "random" order');
+      if (animator.spread > 0 && animator.unit === "all")
+        c.warn(file, at("spread"), 'does nothing with the unit "all": there is one unit');
+      for (const [property, value] of Object.entries(animator.properties)) {
+        if (!value) continue;
+        const keys = value as readonly { t: number; v: unknown }[];
+        for (let i = 1; i < keys.length; i++)
+          if (nth(keys, i).t < nth(keys, i - 1).t)
+            c.error(
+              file,
+              at("properties", property, i, "t"),
+              "must not come before the key before it (times run from 0 to 1)",
+            );
+        const head = nth(keys, 0);
+        const tail = nth(keys, keys.length - 1);
+        const neutral = TEXT_NEUTRAL[property as TextAnimatorProperty];
+        if (item.kind === "in" && !(tail.t === 1 && isTextNeutral(property, tail.v)))
+          c.warn(
+            file,
+            at("properties", property, keys.length - 1),
+            `should end at t 1 with ${neutral}, so the text is as it was set after the animation`,
+          );
+        if (item.kind === "out" && !(head.t === 0 && isTextNeutral(property, head.v)))
+          c.warn(
+            file,
+            at("properties", property, 0),
+            `should start at t 0 with ${neutral}, so the text is as it was set until the animation`,
+          );
+        if (
+          item.kind === "loop" &&
+          (head.t !== 0 || tail.t !== 1 || JSON.stringify(head.v) !== JSON.stringify(tail.v))
+        )
+          c.warn(
+            file,
+            at("properties", property),
+            "should end at t 1 where it starts at t 0, or the loop jumps every cycle",
+          );
+      }
+    });
   }
 
   function checkCurve(file: string, item: CurveItem): void {

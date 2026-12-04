@@ -84,6 +84,33 @@ function basePack(): Files {
         { type: "sticker", path: "s/star.json" },
         { type: "sticker", path: "s/spin.json" },
         { type: "adjustment", path: "d/warm.json" },
+        { type: "textAnimation", path: "x/rise.json" },
+      ],
+    }),
+    "x/rise.json": JSON.stringify({
+      id: "rise",
+      name: "Rise",
+      kind: "in",
+      duration: 0.6,
+      animators: [
+        {
+          unit: "character",
+          spread: 0.6,
+          properties: {
+            opacity: [
+              { t: 0, v: 0 },
+              { t: 1, v: 1 },
+            ],
+            position: [
+              { t: 0, v: [0, 0.5], ease: "easeOut" },
+              { t: 1, v: [0, 0] },
+            ],
+            fill: [
+              { t: 0, v: "#ffd23f" },
+              { t: 1, v: "#ffd23f00" },
+            ],
+          },
+        },
       ],
     }),
     "a/pop.json": JSON.stringify({
@@ -184,6 +211,8 @@ const sticker = (change: (s: any) => void) => json("s/star.json", change as neve
 const lottieSticker = (change: (s: any) => void) => json("s/spin.json", change as never);
 const lottie = (change: (l: any) => void) => json("s/spin.lottie.json", change as never);
 const adjustment = (change: (a: any) => void) => json("d/warm.json", change as never);
+const textAnimation = (change: (a: any) => void) => json("x/rise.json", change as never);
+const animator = (change: (a: any) => void) => textAnimation((x) => change(x.animators[0]));
 /* eslint-enable @typescript-eslint/no-explicit-any */
 const text =
   (file: string, content: string | Uint8Array): Mutation =>
@@ -353,7 +382,8 @@ const INVALID: Case[] = [
     change: pack((p) => (p.items[0].type = "font")),
     file: "pack.json",
     path: "$.items[0].type",
-    message: "must be one of effect, transition, filter, animation, curve, sticker, adjustment",
+    message:
+      "must be one of effect, transition, filter, animation, curve, sticker, adjustment, textAnimation",
   },
   {
     name: "item file missing",
@@ -387,7 +417,7 @@ const INVALID: Case[] = [
     name: "item listed twice",
     change: pack((p) => p.items.push({ type: "effect", path: "e/effect.json" })),
     file: "pack.json",
-    path: "$.items[8].path",
+    path: "$.items[9].path",
     message: "a second time",
   },
   // ---- animation presets (S3.10) ----
@@ -678,6 +708,126 @@ const INVALID: Case[] = [
     file: "s/spin.lottie.json",
     path: "$.layers[0].sr",
     message: "stretches time",
+  },
+  // ---- text animations (S4.5) ----
+  {
+    name: "text animation of an unknown kind",
+    change: textAnimation((x) => (x.kind = "combo")),
+    file: "x/rise.json",
+    path: "$.kind",
+    message: 'must be one of "in", "out", "loop"',
+  },
+  {
+    name: "text animation without animators",
+    change: textAnimation((x) => (x.animators = [])),
+    file: "x/rise.json",
+    path: "$.animators",
+    message: "must have at least one animator",
+  },
+  {
+    name: "text animation running too long",
+    change: textAnimation((x) => (x.duration = 60)),
+    file: "x/rise.json",
+    path: "$.duration",
+    message: "must be at most 30",
+  },
+  {
+    name: "animator of an unknown unit",
+    change: animator((a) => (a.unit = "sentence")),
+    file: "x/rise.json",
+    path: "$.animators[0].unit",
+    message: 'must be one of "character", "word", "line", "all"',
+  },
+  {
+    name: "animator of an unknown order",
+    change: animator((a) => (a.order = "sideways")),
+    file: "x/rise.json",
+    path: "$.animators[0].order",
+    message: "must be one of",
+  },
+  {
+    name: "animator with no properties",
+    change: animator((a) => (a.properties = {})),
+    file: "x/rise.json",
+    path: "$.animators[0].properties",
+    message: "must animate at least one property",
+  },
+  {
+    name: "animator of an unknown property",
+    change: animator((a) => (a.properties.glow = [{ t: 0, v: 1 }])),
+    file: "x/rise.json",
+    path: "$.animators[0].properties",
+    message: 'unknown field "glow"',
+  },
+  {
+    name: "animator range ending before it starts",
+    change: animator((a) => ((a.start = 0.8), (a.end = 0.2))),
+    file: "x/rise.json",
+    path: "$.animators[0].end",
+    message: "must be after `start`",
+  },
+  {
+    name: "animator spread above 1",
+    change: animator((a) => (a.spread = 2)),
+    file: "x/rise.json",
+    path: "$.animators[0].spread",
+    message: "must be at most 1",
+  },
+  {
+    name: "animator seed not a whole number",
+    change: animator((a) => ((a.order = "random"), (a.seed = 1.5))),
+    file: "x/rise.json",
+    path: "$.animators[0].seed",
+    message: "whole number",
+  },
+  {
+    name: "animator keys out of order",
+    change: animator(
+      (a) =>
+        (a.properties.opacity = [
+          { t: 0.6, v: 0 },
+          { t: 0.3, v: 0.5 },
+          { t: 1, v: 1 },
+        ]),
+    ),
+    file: "x/rise.json",
+    path: "$.animators[0].properties.opacity[1].t",
+    message: "must not come before the key before it",
+  },
+  {
+    name: "animator opacity above 1",
+    change: animator((a) => (a.properties.opacity[0].v = 1.5)),
+    file: "x/rise.json",
+    path: "$.animators[0].properties.opacity[0].v",
+    message: "must be at most 1",
+  },
+  {
+    name: "animator colour not in #rrggbb form",
+    change: animator((a) => (a.properties.fill[0].v = "gold")),
+    file: "x/rise.json",
+    path: "$.animators[0].properties.fill[0].v",
+    message: "must be a colour",
+  },
+  {
+    name: "animator position not a pair",
+    change: animator((a) => (a.properties.position[1].v = 0)),
+    file: "x/rise.json",
+    path: "$.animators[0].properties.position[1].v",
+    message: "must be a list",
+  },
+  {
+    name: "animator with an unknown easing",
+    change: animator((a) => (a.properties.position[0].ease = "bounce")),
+    file: "x/rise.json",
+    path: "$.animators[0].properties.position[0].ease",
+    message: "is not any of the allowed shapes",
+  },
+  {
+    name: "animator key past its unit's progress",
+    change: animator((a) => (a.properties.opacity[1].t = 2)),
+    file: "x/rise.json",
+    path: "$.animators[0].properties.opacity[1].t",
+    message: "must be at most 1",
   },
   // ---- adjustment presets ----
   {
@@ -1531,6 +1681,39 @@ describe("validatePack", () => {
     const files = basePack();
     pack((p) => (p.id = "builtin.color"))(files);
     expect((await loadPackFromFiles(files, { allowBuiltin: true })).ok).toBe(true);
+  });
+
+  it("warns about text animations that do not end as the text was set", async () => {
+    const files = basePack();
+    textAnimation((x) => {
+      x.animators[0].properties.opacity[1].v = 0.5;
+      x.animators[0].seed = 3;
+    })(files);
+    let result = await loadPackFromFiles(files);
+    expect(result.ok).toBe(true);
+    expect(result.issues.map((i) => [i.severity, i.path])).toEqual([
+      ["warning", "$.animators[0].seed"],
+      ["warning", "$.animators[0].properties.opacity[1]"],
+    ]);
+    const loop = basePack();
+    textAnimation((x) => {
+      x.kind = "loop";
+      x.animators[0].properties = {
+        position: [
+          { t: 0, v: [0, 0] },
+          { t: 0.5, v: [0, -0.3] },
+          { t: 1, v: [0, 0] },
+        ],
+        rotation: [
+          { t: 0, v: 0 },
+          { t: 1, v: 10 },
+        ],
+      };
+    })(loop);
+    result = await loadPackFromFiles(loop);
+    expect(result.issues.map((i) => [i.severity, i.path])).toEqual([
+      ["warning", "$.animators[0].properties.rotation"],
+    ]);
   });
 
   it("warns about declared AI inputs no item reads and targets never written", async () => {

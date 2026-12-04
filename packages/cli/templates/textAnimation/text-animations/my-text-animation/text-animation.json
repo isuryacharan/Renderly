@@ -1,0 +1,38 @@
+{
+  "id": "my-text-animation",
+  "name": "My text animation",
+  "category": "in",
+  "kind": "in",
+  "duration": 0.8,
+  "animators": [
+    {
+      "unit": "character",
+      "order": "forward",
+      "spread": 0.7,
+      "properties": {
+        "opacity": [
+          {
+            "t": 0,
+            "v": 0,
+            "ease": "easeOut"
+          },
+          {
+            "t": 1,
+            "v": 1
+          }
+        ],
+        "position": [
+          {
+            "t": 0,
+            "v": [0, 0.4],
+            "ease": [0.34, 1.56, 0.64, 1]
+          },
+          {
+            "t": 1,
+            "v": [0, 0]
+          }
+        ]
+      }
+    }
+  ]
+}

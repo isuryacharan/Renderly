@@ -77,7 +77,7 @@ retro-vhs/                     the pack's root folder (or the root of a .zip)
 | `homepage` | no | An `https://` address. |
 | `requires.renderly` | no | Versions of Renderly the pack works with, such as `">=1.0"` (see [versions](#versions-and-licences)). |
 | `requires.inputs` | no | Every AI input any item reads (`personMask`, `depth`, `face`, `pose`). |
-| `items` | yes | 1 to 500 entries of `{ "type", "path": "….json" }`; `type` is one of `effect`, `transition`, `filter`, `animation`, `curve`, `sticker`, `adjustment`. |
+| `items` | yes | 1 to 500 entries of `{ "type", "path": "….json" }`; `type` is one of `effect`, `transition`, `filter`, `animation`, `curve`, `sticker`, `adjustment`, `textAnimation`. |
 
 Unknown fields are errors in every file of the format, so a misspelt field never goes unnoticed.
 
@@ -413,6 +413,68 @@ Item type `adjustment`: values for the basic colour tools.
 | `values` | yes | At least one of `temperature`, `tint`, `exposure`, `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `saturation`, `vibrance`, `vignette` (each -1 to 1) and `sharpen`, `fade`, `grain` (each 0 to 1). |
 
 Applying one sets every colour field of the clips at once (fields left out to 0) as one undo step.
+
+### Text animations
+
+Item type `textAnimation`: how a text clip's letters, words or lines come in, go out or move in a
+loop. A text clip has three slots, `in`, `out` and `loop`; each holds either animators written
+into the project or a pinned text animation item. The engine evaluates them as a pure function of
+time over the laid-out glyphs, so preview and export agree and frame N is the same however it was
+reached.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `kind` | yes | `"in"`: runs over the clip's first `duration` seconds. `"out"`: over its last. `"loop"`: repeats every `duration` seconds over the whole clip. |
+| `duration` | no | Seconds, 0.05 to 30 (default 0.5 for `in` and `out`, 1 for `loop`). The person can change it per clip. When `in` and `out` together are longer than the clip, both shrink in proportion. |
+| `animators` | yes | 1 to 16 animators, applied in order. |
+
+An animator cuts the text into units and passes a range over them:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `unit` | `"character"` | `"character"` (a grapheme cluster), `"word"`, `"line"` or `"all"` (the whole text as one unit). |
+| `order` | `"forward"` | The order the range reaches the units in: `"forward"` (reading order, so right to left in Hebrew or Arabic), `"backward"`, `"center"` (middle first), `"edges"` (both ends first) or `"random"`. |
+| `seed` | `0` | A whole number that shuffles a `"random"` order. The same seed always gives the same order. |
+| `start`, `end` | `0`, `1` | The share of the slot's time the range takes to pass the units; `start` must be before `end`. |
+| `spread` | `0` | 0: every unit animates together. 1: one unit after another. Between: they overlap. |
+| `properties` | | At least one property (below), each a list of 1 to 64 keys over the unit's own progress. |
+
+Keys are written like an animation preset's: `{ "t": 0..1, "v": value, "ease": easing }`, with
+`t` the share of the unit's own progress. Times may repeat (a jump) but not go back.
+
+| Property | Value | Applied as |
+|---|---|---|
+| `position` | `[x, y]` in em (x right, y down) | moves the unit |
+| `scale` | a factor, or `[x, y]` factors, 0 to 100 | scales the unit about its centre |
+| `rotation` | degrees clockwise | turns the unit about its centre |
+| `opacity` | 0 to 1 | multiplies the unit's opacity |
+| `fill`, `stroke`, `shadow`, `box` | `"#rrggbb"` or `"#rrggbbaa"` | mixes the colour over the style's, by its alpha (`00` leaves the style as it is) |
+| `blur` | 0 to 10 em | blurs the unit |
+
+Several animators on one unit combine: moves, scales and turns compose, opacities multiply, blurs
+add and colours are mixed over one another in order. The validator warns when an `in` animation
+does not end, or an `out` animation does not start, as the text was set (position `[0, 0]`,
+scale 1, rotation 0, opacity 1, blur 0, colours of alpha `00`), when a `loop` property does not
+end where it starts, and about a seed on an order that is not random.
+
+```json
+{
+  "id": "rise",
+  "name": "Rise",
+  "kind": "in",
+  "duration": 0.8,
+  "animators": [
+    {
+      "unit": "character",
+      "spread": 0.7,
+      "properties": {
+        "opacity": [{ "t": 0, "v": 0, "ease": "easeOut" }, { "t": 1, "v": 1 }],
+        "position": [{ "t": 0, "v": [0, 0.4], "ease": [0.34, 1.56, 0.64, 1] }, { "t": 1, "v": [0, 0] }]
+      }
+    }
+  ]
+}
+```
 
 ### Templates and built-in examples
 

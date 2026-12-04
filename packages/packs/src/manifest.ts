@@ -269,6 +269,98 @@ export const adjustmentSchema = z.strictObject({
     .refine((values) => Object.keys(values).length > 0, "must set at least one value"),
 });
 
+/** A text animator's selector unit, order and properties (S4.5; core's text-schema.ts). */
+export const TEXT_ANIMATOR_UNITS = ["character", "word", "line", "all"] as const;
+export const TEXT_ANIMATOR_ORDERS = ["forward", "backward", "center", "edges", "random"] as const;
+export const TEXT_ANIMATOR_PROPERTIES = [
+  "position",
+  "scale",
+  "rotation",
+  "opacity",
+  "fill",
+  "stroke",
+  "shadow",
+  "box",
+  "blur",
+] as const;
+export type TextAnimatorProperty = (typeof TEXT_ANIMATOR_PROPERTIES)[number];
+
+/** "#rrggbb" or "#rrggbbaa", lowercase. */
+const TextColour = z
+  .string()
+  .regex(/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/, 'must be a colour like "#1a2b3c" or "#1a2b3c80"');
+const Em = z.number().min(-100).max(100);
+const TextFactor = z.number().min(0).max(100);
+
+/** Keys over a unit's progress: like an animation preset's, eased by a named easing or Bézier. */
+function textAnimatorKeys<V extends z.ZodType>(value: V) {
+  return z
+    .array(
+      z.strictObject({
+        /** When, over the unit's own progress: 0 its start, 1 its end. */
+        t: z.number().min(0).max(1),
+        v: value,
+        ease: z
+          .union([
+            z.enum(["linear", "hold", ...EASINGS.filter((e) => e !== "linear")]),
+            z.tuple([
+              z.number().min(0).max(1),
+              z.number().min(-2).max(3),
+              z.number().min(0).max(1),
+              z.number().min(-2).max(3),
+            ]),
+          ])
+          .default("linear"),
+      }),
+    )
+    .min(1, "must have at least one key")
+    .max(64, "must have at most 64 keys");
+}
+
+/**
+ * One text animator (core's `Animator`, text-animation.ts evaluates it): the text cut into
+ * `unit`s, ordered by `order`; a range passes over them during [`start`, `end`) of the slot's
+ * time, each unit running `properties` over its own progress; `spread` 0 runs them together, 1
+ * one after another.
+ */
+export const textAnimatorSchema = z.strictObject({
+  unit: z.enum(TEXT_ANIMATOR_UNITS).default("character"),
+  order: z.enum(TEXT_ANIMATOR_ORDERS).default("forward"),
+  /** Shuffles a "random" order. */
+  seed: z.int().min(0).max(0xffffffff).default(0),
+  start: z.number().min(0).max(1).default(0),
+  end: z.number().min(0).max(1).default(1),
+  spread: z.number().min(0).max(1).default(0),
+  properties: z
+    .strictObject({
+      position: textAnimatorKeys(z.tuple([Em, Em])).optional(),
+      scale: textAnimatorKeys(z.union([TextFactor, z.tuple([TextFactor, TextFactor])])).optional(),
+      rotation: textAnimatorKeys(z.number().min(-36_000).max(36_000)).optional(),
+      opacity: textAnimatorKeys(z.number().min(0).max(1)).optional(),
+      fill: textAnimatorKeys(TextColour).optional(),
+      stroke: textAnimatorKeys(TextColour).optional(),
+      shadow: textAnimatorKeys(TextColour).optional(),
+      box: textAnimatorKeys(TextColour).optional(),
+      blur: textAnimatorKeys(z.number().min(0).max(10)).optional(),
+    })
+    .refine((p) => Object.keys(p).length > 0, "must animate at least one property"),
+});
+
+/**
+ * A text animation (S4.5, spec §9.5): animators for a text clip's in, out or loop slot. `duration`
+ * is seconds: how long an in or out animation runs, or one cycle of a loop (default 0.5 for in
+ * and out, 1 for a loop).
+ */
+export const textAnimationSchema = z.strictObject({
+  ...itemCommon,
+  kind: z.enum(["in", "out", "loop"]),
+  duration: z.number().min(0.05).max(30).optional(),
+  animators: z
+    .array(textAnimatorSchema)
+    .min(1, "must have at least one animator")
+    .max(16, "must have at most 16 animators"),
+});
+
 export const ITEM_TYPES = [
   "effect",
   "transition",
@@ -277,6 +369,7 @@ export const ITEM_TYPES = [
   "curve",
   "sticker",
   "adjustment",
+  "textAnimation",
 ] as const;
 export type ItemType = (typeof ITEM_TYPES)[number];
 
@@ -288,6 +381,7 @@ export const itemSchemas = {
   curve: curveSchema,
   sticker: stickerSchema,
   adjustment: adjustmentSchema,
+  textAnimation: textAnimationSchema,
 } as const;
 
 export const packSchema = z.strictObject({
@@ -333,6 +427,8 @@ export type AnimationItem = z.output<typeof animationSchema>;
 export type CurveItem = z.output<typeof curveSchema>;
 export type StickerItem = z.output<typeof stickerSchema>;
 export type AdjustmentItem = z.output<typeof adjustmentSchema>;
+export type TextAnimationItem = z.output<typeof textAnimationSchema>;
+export type TextAnimatorDef = z.output<typeof textAnimatorSchema>;
 export type ShaderItem = EffectItem | TransitionItem;
 export type Target = EffectItem["targets"][number];
 export type Pass = EffectItem["passes"][number];

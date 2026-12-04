@@ -58,7 +58,7 @@ const media = (mediaId: string) => ({
 function fixture(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 12,
+    version: 13,
     id: id("pj"),
     name: "Evaluate",
     revision: 0,
@@ -101,9 +101,14 @@ function fixture(): Project {
 }
 
 describe("evaluateSequence", () => {
-  it("lowers visible video tracks to layers, bottom first", () => {
+  it("lowers visible video and text tracks to layers, bottom first", () => {
     const graph = evaluateSequence(fixture(), SEQ);
-    expect(graph.layers.map((l) => l.track)).toEqual([id("tv1"), id("tv2")]);
+    // The text track draws nothing yet (no text clips), but keeps its place.
+    expect(graph.layers.map((l) => [l.track, l.kind])).toEqual([
+      [id("tv1"), "video"],
+      [id("tv2"), "video"],
+      [id("tt1"), "text"],
+    ]);
     expect(graph.layers[0]?.clips.map((c) => [c.clip, c.media, c.in, c.out, c.start])).toEqual([
       [id("ca"), AV, 0, s(2), 0],
       [id("cb"), B, s(10), s(13), s(2)],

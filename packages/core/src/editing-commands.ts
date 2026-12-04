@@ -18,7 +18,7 @@ import {
 } from "./schema";
 import {
   clipEnd,
-  isAdjustment,
+  isSourceless,
   sequenceDuration,
   sourceAt,
   sourceDuration,
@@ -283,7 +283,7 @@ function joinProblem(project: DProject, left: DClip, right: DClip): string | nul
   if (left.speed !== right.speed) return "The clips play at different speeds";
   if (speedCurveOf(left) || speedCurveOf(right))
     return "Clips with speed curves cannot be rejoined";
-  if (!isAdjustment(left)) {
+  if (!isSourceless(left)) {
     const expected = left.in + (left.speed === 0 ? 0 : sourceAt(left, left.duration));
     if (right.in !== expected) return "The clips are not continuous footage";
     const span = Math.round((left.duration + right.duration) * left.speed);

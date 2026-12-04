@@ -116,7 +116,9 @@ export {
   snapTo,
   clipTiming,
   isAdjustment,
+  isSourceless,
   isSticker,
+  isText,
   STICKER_SPAN,
   sourceAt,
   sourceDuration,
@@ -203,6 +205,7 @@ export {
   evaluateSequence,
   hasEffectKeys,
   frameAt,
+  frameTextAt,
   graphHash,
   IDENTITY_TRANSFORM,
   NO_GRADE_VALUES,
@@ -212,6 +215,8 @@ export {
   type EvaluateOptions,
   type FrameGraph,
   type FrameLayer,
+  type FrameText,
+  type GraphText,
   type GradeValues,
   type GraphClip,
   type GraphLayer,
@@ -247,3 +252,42 @@ export {
   type JobTask,
 } from "./jobs";
 export { sourcePreview } from "./source-preview";
+export { getPath, hasPath, pathParts, setPath } from "./paths";
+export * from "./text-schema";
+export {
+  applyEdit,
+  diffText,
+  editRuns,
+  isAnimatable,
+  keyedStyle,
+  mergeStyle,
+  normaliseRuns,
+  patchPaths,
+  baseStyleAt,
+  resolveSpans,
+  runsProblem,
+  sameStyle,
+  splitsPair,
+  styleRange,
+  styleWhole,
+  textComponentProblems,
+  type TextComponent,
+  type TextEdit,
+  type TextSpan,
+} from "./text";
+export {
+  activeTextAnimations,
+  animatorValue,
+  IDENTITY_MATRIX,
+  textGlyphStates,
+  unitOrder,
+  unitProgress,
+  type ActiveTextAnimation,
+  type GlyphState,
+  type GlyphUnit,
+  type Matrix,
+  type TextAnimationSlots,
+  type TextUnits,
+} from "./text-animation";
+export { AddText, SetTextAnimation, SetTextContent, SetTextStyle } from "./text-commands";
+export { TEXT_STYLE_PRESETS, type TextStylePreset } from "./text-presets";

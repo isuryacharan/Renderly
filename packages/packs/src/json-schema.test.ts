@@ -14,6 +14,7 @@ import {
   FORMAT_VERSION,
   packSchema,
   stickerSchema,
+  textAnimationSchema,
   transitionSchema,
 } from "./index";
 
@@ -28,6 +29,7 @@ const SCHEMAS = {
   curve: { schema: curveSchema, title: "Renderly pack curve preset item" },
   sticker: { schema: stickerSchema, title: "Renderly pack sticker item" },
   adjustment: { schema: adjustmentSchema, title: "Renderly pack adjustment preset item" },
+  textAnimation: { schema: textAnimationSchema, title: "Renderly pack text animation item" },
 };
 
 function generate(name: keyof typeof SCHEMAS): string {
