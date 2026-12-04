@@ -25,3 +25,4 @@ record.
 | [0012](0012-text-engine.md) | Text engine: HarfBuzz shaping, our own layout, bitmap and distance-field glyph atlases | Proposed |
 | [0014](0014-text-model.md) | The text model: style runs, keyed styles that win over runs, staggered animators | Proposed |
 | [0015](0015-captions.md) | Captions: word-timed caption clips that follow their source | Proposed |
+| [0013](0013-fonts.md) | Fonts: a catalogue snapshot, WOFF2 decoded to sfnt per script, saved in the project | Proposed |

@@ -39,7 +39,7 @@ const FADE = { pack: "builtin.transitions", item: "crossfade", version: "1.0.0" 
 function project(magnetic = false): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 14,
+    version: 15,
     id: id("pj"),
     name: "Transitions",
     revision: 0,

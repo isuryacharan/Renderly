@@ -17,6 +17,7 @@ import {
   upgrade11to12,
   upgrade12to13,
   upgrade13to14,
+  upgrade14to15,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
@@ -133,12 +134,28 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 13 projects to exactly the current fixture", () => {
-    for (const old of [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13]) {
+  const v14 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v14.project.json"),
+    "utf8",
+  );
+
+  it("upgrade version 1 to 14 projects to exactly the current fixture", () => {
+    for (const old of [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
       expect(serialiseProject(result.project)).toBe(fixture);
     }
+  });
+
+  it("14 → 15 adds an empty fonts list, without touching the input", () => {
+    const document = JSON.parse(v14) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    const upgraded = upgrade14to15(document);
+    expect(upgraded).toEqual({ ...document, fonts: [] });
+    expect(JSON.stringify(document)).toBe(before);
+    // A document that already lists fonts keeps them.
+    const withFonts = { ...document, fonts: [{ id: "x" }] };
+    expect(upgrade14to15(withFonts)).toEqual(withFonts);
   });
 
   it("13 → 14 changes nothing stored, without touching the input", () => {

@@ -143,6 +143,7 @@ export const size = {
   trackAudio: 48,
   trackAux: 40,
   curveEditor: 120,
+  fontRow: 44,
 } as const;
 
 export const fonts = {
@@ -158,6 +159,7 @@ export const textStyles = {
   title: { family: "sans", fontSize: 15, lineHeight: 20, fontWeight: 600 },
   heading: { family: "sans", fontSize: 20, lineHeight: 26, fontWeight: 600 },
   display: { family: "sans", fontSize: 28, lineHeight: 34, fontWeight: 600 },
+  fontSample: { family: "sans", fontSize: 20, lineHeight: 26, fontWeight: 400 },
   timecode: { family: "mono", fontSize: 12, lineHeight: 16, fontWeight: 500 },
   timecodeLarge: { family: "mono", fontSize: 20, lineHeight: 24, fontWeight: 500 },
 } as const;

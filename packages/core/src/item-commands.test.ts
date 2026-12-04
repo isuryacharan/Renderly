@@ -39,7 +39,7 @@ const HEART = { pack: "someone.hearts", item: "heart", version: "1.2.0", hash: H
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 14,
+    version: 15,
     id: id("pj"),
     name: "Items",
     revision: 0,

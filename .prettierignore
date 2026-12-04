@@ -19,3 +19,6 @@ packages/core/fixtures/
 
 # Agent worktrees are checkouts of their own
 .claude/
+
+# The font catalogue snapshot: one family per line, written by scripts/make-font-catalogue.mjs
+packages/fonts/catalogue/

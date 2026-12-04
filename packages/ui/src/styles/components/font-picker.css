@@ -1,0 +1,142 @@
+/* The font picker (S4.2): search and filters, a virtualised list of every catalogue family drawn
+   in itself, the chosen family's styles and axes, and the project's fonts.
+   Guidelines: docs/design-system/components/font-picker.md */
+
+.r-font-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.r-font-picker__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+.r-font-picker__search {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.r-font-picker__filter {
+  flex: 0 1 160px;
+  min-width: 0;
+}
+.r-font-picker__count,
+.r-font-picker__empty,
+.r-font-picker__hint {
+  margin: 0;
+  color: var(--text-tertiary);
+}
+
+/* The list scrolls through the whole catalogue: only the rows on screen exist, placed absolutely
+   inside a spacer as tall as every row together. Containment keeps a scroll from laying out
+   anything outside it. */
+.r-font-picker__list {
+  position: relative;
+  height: calc(var(--font-row) * 8);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  contain: strict;
+  border-radius: var(--radius-md);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.r-font-picker__rows {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.r-font-picker__row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: var(--font-row);
+  padding: 0 var(--space-8) 0 0;
+}
+.r-font-picker__row:hover {
+  background: var(--surface-hover);
+}
+.r-font-picker__row--chosen,
+.r-font-picker__row--chosen:hover {
+  background: var(--accent-subtle);
+}
+.r-font-picker__choose {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: default;
+}
+.r-font-picker__choose:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+/* The family's name in the family itself; the interface typeface while its preview loads. */
+.r-font-picker__sample {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-font-picker__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  overflow: hidden;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.r-font-picker__favourite--on {
+  color: var(--accent-text);
+}
+
+/* The chosen family: its name, licence and scripts, then a property row per axis. */
+.r-font-picker__details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--space-8) 0 0;
+  border-top: 1px solid var(--border);
+}
+.r-font-picker__details-title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The project's fonts: one line each, with its status in words and an icon. */
+.r-font-picker__project {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-8) 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+.r-font-picker__face {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--control-sm);
+}
+.r-font-picker__face-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

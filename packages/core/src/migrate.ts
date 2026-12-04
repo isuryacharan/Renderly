@@ -240,6 +240,14 @@ export function upgrade13to14(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 14 → 15 (S4.2, fonts): projects gain a `fonts` list, the faces kept in the project's fonts/
+ * folder. Older projects have none.
+ */
+export function upgrade14to15(document: Record<string, unknown>): Record<string, unknown> {
+  return "fonts" in document ? { ...document } : { ...document, fonts: [] };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -254,6 +262,7 @@ const UPGRADES: Record<number, Upgrade> = {
   11: upgrade11to12,
   12: upgrade12to13,
   13: upgrade13to14,
+  14: upgrade14to15,
 };
 
 export function migrate(raw: unknown): MigrateResult {

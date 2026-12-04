@@ -11,7 +11,7 @@ import { textComponentProblems } from "./text";
 import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 14;
+export const CURRENT_VERSION = 15;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -192,6 +192,49 @@ export const Lut = z.strictObject({
   file: z.string().regex(/^luts\/[^/]+\.cube$/, "must be luts/<name>.cube"),
 });
 
+/** Font categories of the catalogue; substitution keeps a missing font's category (S4.2). */
+export const FONT_CATEGORIES = [
+  "Display",
+  "Handwriting",
+  "Monospace",
+  "Sans Serif",
+  "Serif",
+] as const;
+
+/**
+ * One file of a project font (version 13): sfnt bytes (TrueType or OpenType) kept in the project
+ * folder at `file`. A catalogue font is split by script, so one face may have several files, each
+ * covering the characters in `unicodeRange` (CSS syntax); a local font is one file, `subset` "all".
+ */
+export const FontFile = z.strictObject({
+  /** Which part of the font: a catalogue subset ("latin", "arabic", "japanese-12") or "all". */
+  subset: z.string().regex(/^[a-z0-9-]+$/, "must be lowercase letters, digits and hyphens"),
+  unicodeRange: z.string().optional(),
+  file: z.string().regex(/^fonts\/[^/]+\.(ttf|otf)$/, "must be fonts/<name>.ttf or .otf"),
+  /** SHA-256 of the file, so a copy from anywhere else can be checked against the saved one. */
+  hash: z.string().regex(/^sha256-[0-9a-f]{64}$/, "must be sha256-<64 hex digits>"),
+});
+
+/**
+ * A font face the project uses (version 13): a family in one style, saved in the project folder
+ * so the project renders the same offline and years later. A variable face lists its axes'
+ * ranges; `weight` is then its default instance.
+ */
+export const ProjectFontFace = z.strictObject({
+  id: Id,
+  family: z.string().min(1),
+  /** "google": from the font catalogue (its own or a mirror); "local": a file the user added. */
+  source: z.enum(["google", "local"]),
+  weight: z.int().min(1).max(1000),
+  italic: z.boolean(),
+  axes: z
+    .record(z.string().regex(/^[A-Za-z0-9]{4}$/), z.tuple([z.number(), z.number()]))
+    .optional(),
+  /** The catalogue's category, which a substitute keeps when the font is missing. */
+  category: z.enum(FONT_CATEGORIES).optional(),
+  files: z.array(FontFile).min(1),
+});
+
 export const Marker = z.strictObject({
   id: Id,
   t: Flicks,
@@ -239,6 +282,8 @@ function buildProjectSchema() {
       packs: z.array(PackRef).default([]),
       media: z.array(Media).default([]),
       luts: z.array(Lut).default([]),
+      /** Fonts the project uses (version 13), kept in its fonts/ folder. */
+      fonts: z.array(ProjectFontFace).default([]),
       sequences: z.array(sequenceSchema()).min(1),
     })
     .superRefine((project, ctx) => {
@@ -267,6 +312,30 @@ function buildProjectSchema() {
         packKeys.add(packKey(pack));
       });
       project.luts.forEach((l, i) => claim(l.id, ["luts", i]));
+      const faces = new Map<string, number>();
+      const fontFiles = new Set<string>();
+      project.fonts.forEach((face, i) => {
+        claim(face.id, ["fonts", i]);
+        const style = `${face.family.toLowerCase()}/${face.weight}/${face.italic}`;
+        if (faces.has(style))
+          ctx.addIssue({
+            code: "custom",
+            path: ["fonts", i],
+            message: `repeats the face at fonts[${faces.get(style)}]`,
+          });
+        else faces.set(style, i);
+        const subsets = new Set<string>();
+        face.files.forEach((file, f) => {
+          if (subsets.has(file.subset) || fontFiles.has(file.file))
+            ctx.addIssue({
+              code: "custom",
+              path: ["fonts", i, "files", f],
+              message: "repeats a subset or file",
+            });
+          subsets.add(file.subset);
+          fontFiles.add(file.file);
+        });
+      });
       const sequenceIds = new Set(project.sequences.map((s) => s.id));
       project.media.forEach((m, i) => claim(m.id, ["media", i]));
       project.sequences.forEach((sequence, s) => {
@@ -436,6 +505,9 @@ export type Clip = Track["clips"][number];
 export type MediaItem = z.infer<typeof Media>;
 export type BackgroundSettings = z.infer<typeof Background>;
 export type ProjectLut = z.infer<typeof Lut>;
+export type ProjectFont = z.infer<typeof ProjectFontFace>;
+export type ProjectFontFile = z.infer<typeof FontFile>;
+export type FontCategory = (typeof FONT_CATEGORIES)[number];
 export type ProjectPack = z.infer<typeof PackRef>;
 export type StickerRefValue = z.infer<typeof StickerRef>;
 export type SequenceMarker = z.infer<typeof Marker>;

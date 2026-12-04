@@ -140,6 +140,8 @@ export interface ActionContext {
   storeUi?: StoreUiApi | null;
   /** The caption editor (S4.6); attached by the library's Captions tab. */
   captions?: CaptionsApi | null;
+  /** The project's fonts and the font picker (S4.2); attached by the editor frame. */
+  fonts?: FontsApi | null;
 }
 
 /** The caption editor (S4.6): its selection, search fields and file dialogs. */
@@ -156,6 +158,30 @@ export interface CaptionsApi {
   search(): { find: string; replace: string };
   /** The page layout fields: characters per line and lines per page. */
   paging(): { maxChars: number; maxLines: number };
+}
+
+/** A font as the picker chooses it: a family, a style and variable axes' values. */
+export interface FontChoice {
+  family: string;
+  weight: number;
+  italic: boolean;
+  axes: Readonly<Record<string, number>>;
+}
+
+/** The project's fonts (S4.2). */
+export interface FontsApi {
+  /** Opens the font picker. */
+  open(): void;
+  /** The font chosen in the picker, if any: what `fonts.add` adds. */
+  chosen: FontChoice | null;
+  /** Saves a catalogue font's style into the project; why not, or null. */
+  add(choice: FontChoice): Promise<string | null>;
+  /** Asks for font files on the computer and adds them to the project. */
+  addLocal(): void;
+  /** Removes a face from the project; why not, or null. */
+  remove(id: string): string | null;
+  /** Looks for missing fonts again (after going online, say). */
+  retry(): void;
 }
 
 /** Pack Studio's panel: whether it shows (in the inspector's place). */

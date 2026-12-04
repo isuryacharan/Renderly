@@ -44,6 +44,12 @@ export {
   type SequenceMarker,
   type SequenceRange,
   type ProjectLut,
+  FONT_CATEGORIES,
+  FontFile,
+  ProjectFontFace,
+  type FontCategory,
+  type ProjectFont,
+  type ProjectFontFile,
   Media,
   PackRef,
   StickerRef,
@@ -182,6 +188,7 @@ export {
 } from "./item-commands";
 export { ImportMedia, RemoveMedia } from "./media-commands";
 export { AddLut, RemoveLuts } from "./colour-commands";
+export { AddFont, AddFontFiles, fontsInUse, RemoveFonts } from "./font-commands";
 export { AddEffect, MoveEffect, RemoveEffect, SetEffect, UpdateEffect } from "./effect-commands";
 export {
   AddTransition,
