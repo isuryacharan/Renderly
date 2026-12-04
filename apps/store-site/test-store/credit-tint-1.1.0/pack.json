@@ -1,0 +1,12 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "test.credits",
+  "version": "1.1.0",
+  "name": "Credit Tint",
+  "description": "A warm tint for the store checks. Licensed CC BY 4.0, so it asks for credit.",
+  "author": { "name": "Store Test Author" },
+  "license": "CC-BY-4.0",
+  "attribution": "Credit Tint by Store Test Author, CC BY 4.0",
+  "items": [{ "type": "effect", "path": "effects/warm/effect.json" }]
+}

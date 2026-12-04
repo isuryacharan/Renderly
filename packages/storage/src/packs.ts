@@ -138,6 +138,13 @@ function folderShelf(
       await remove(parent, last);
       await writeAll(await subdir(parent, last), files);
     },
+    async remove(pin) {
+      if (!pinFitsFolder(pin)) return;
+      const base = await root(false);
+      const path = layout.path(pin);
+      const parent = base && (await folderAt(base, path.slice(0, -1), false));
+      if (parent) await remove(parent, path.at(-1) ?? "");
+    },
     async list() {
       const base = await root(false);
       return base ? layout.list(base) : [];

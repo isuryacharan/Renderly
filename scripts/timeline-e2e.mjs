@@ -28,6 +28,11 @@
 // reaches export; apply by click, "+" and a drop on a clip or an effect track; favourites,
 // recents, search, thumbnails) and a generated control for every parameter type (each edit lands
 // as a command and changes the picture; colours keyframed).
+// S3.8: the pack store against a test store served on its own port (PORT + 1, or STORE_PORT):
+// browse, search, a pack page, install with the hash checked, the library's download state, hover,
+// apply, "used in this project", update (clips unchanged), uninstall (the project still renders),
+// attributions copied as text; offline from the kept index; sideloads marked unreviewed; the web
+// store's build and its "Open in Renderly" link.
 // Owner's requests of 2026-11-30: a library transition dropped near a cut goes on it (one undo
 // step, replacing one there); off a cut it is refused with a message; clips with effects show a
 // mark (faint when all are off, hidden when narrow); keys of every property (mask, effect
@@ -51,7 +56,10 @@
 
 import { execSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 import { chromium } from "playwright-core";
 
 const arg = (name, fallback) => {
@@ -413,6 +421,204 @@ async function playbackProject(context, name) {
   );
   await page.waitForTimeout(500);
   return page;
+}
+
+// --- The pack store (S3.8) ---
+
+/**
+ * A pack store for the store checks, served by the web store's dev server (apps/store-site) on its
+ * own port, so the app reads it from another origin as it would a CDN. Its packs: the test pack
+ * `test.credits` (CC BY 4.0, versions 1.0.0 and 1.1.0, built from apps/store-site/test-store with
+ * `buildCatalogue` and `writeZip`) and the example Retro VHS pack with its still and preview.
+ * The same shape as a store the registry publishes (S3.7): point `STORE_INDEX_DIR` at its output.
+ */
+const STORE_PORT = Number(process.env.STORE_PORT ?? PORT + 1);
+const STORE = `http://localhost:${STORE_PORT}`;
+let storeServer = null;
+
+async function startStore() {
+  if (storeServer) return;
+  if (
+    await fetch(`${STORE}/`).then(
+      () => true,
+      () => false,
+    )
+  )
+    throw new Error(`Port ${STORE_PORT} is already in use. Stop whatever is there and try again.`);
+  const root = new URL("..", import.meta.url);
+  const sep = process.platform === "win32" ? ";" : ":";
+  storeServer = spawn(
+    `pnpm --filter @renderly/store-site exec vite --port ${STORE_PORT} --strictPort`,
+    {
+      detached: process.platform !== "win32",
+      cwd: root,
+      shell: true,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        STORE_PACKS: [
+          fileURLToPath(new URL("apps/store-site/test-store", root)),
+          fileURLToPath(new URL("docs/packs/examples/retro-vhs", root)),
+        ].join(sep),
+        RENDERLY_APP_URL: `${BASE}/?store=${encodeURIComponent(`${STORE}/`)}`,
+      },
+    },
+  );
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    try {
+      if ((await fetch(`${STORE}/index.json`)).ok) return;
+    } catch {
+      // not up yet
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  throw new Error("The test store did not start");
+}
+
+async function stopStore() {
+  if (!storeServer) return;
+  const server = storeServer;
+  storeServer = null;
+  if (process.platform === "win32") {
+    try {
+      execSync(`taskkill /pid ${server.pid} /T /F`, { stdio: "ignore" });
+    } catch {
+      // already gone
+    }
+  } else {
+    try {
+      process.kill(-server.pid, "SIGTERM");
+    } catch {
+      server.kill();
+    }
+  }
+}
+
+/** The editor page on the same project with the test store set (a dev-only page parameter). */
+async function withStore(page) {
+  const url = new URL(page.url());
+  url.search = `?store=${encodeURIComponent(`${STORE}/`)}`;
+  await page.goto(url.href);
+  await until(page, () => window.renderlyViewer?.updates > 0, null, { timeout: 20_000 });
+  await until(page, () => window.renderlyStore !== undefined);
+  await page.evaluate(() => window.renderlyStore.ready);
+}
+
+/** The pack cache's copies, as `id/version`. */
+const cachedPacks = (page) =>
+  page.evaluate(async () => {
+    const out = [];
+    const root = await (
+      await navigator.storage.getDirectory()
+    )
+      .getDirectoryHandle("pack-cache")
+      .catch(() => null);
+    if (!root) return out;
+    for await (const id of root.values())
+      for await (const version of id.values()) {
+        // An uninstalled version leaves its empty folder: only copies count.
+        const copies = await version.values().next();
+        if (!copies.done) out.push(`${id.name}/${version.name}`);
+      }
+    return out.sort();
+  });
+
+/** The composite at 0.5 s once the engine and the project's packs are settled: its SHA-256. */
+const storeDigest = (page) =>
+  page.evaluate(async (t) => {
+    await window.renderlyProjectPacks?.settled();
+    await window.renderlyViewer.settled();
+    const data = await window.renderlyViewer.preview.readFrame(t);
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    return `${data.length}:${[...hash].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }, 0.5 * SECOND);
+
+/** Waits for a toast whose text matches `pattern`; returns its text. */
+async function toastSaying(page, pattern) {
+  const handle = await until(
+    page,
+    (source) =>
+      [...document.querySelectorAll(".r-toast")]
+        .map((t) => t.textContent ?? "")
+        .find((text) => new RegExp(source).test(text)) ?? false,
+    pattern.source,
+  );
+  return handle.jsonValue();
+}
+
+/** A zip of `files` (stored, no compression), written here so the check needs no TypeScript. */
+function zipOf(files) {
+  const local = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const data = Buffer.from(text);
+    const path = Buffer.from(name);
+    const crc = zlib.crc32(data);
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0);
+    head.writeUInt16LE(20, 4);
+    head.writeUInt32LE(crc, 14);
+    head.writeUInt32LE(data.length, 18);
+    head.writeUInt32LE(data.length, 22);
+    head.writeUInt16LE(path.length, 26);
+    local.push(head, path, data);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(20, 4);
+    entry.writeUInt16LE(20, 6);
+    entry.writeUInt32LE(crc, 16);
+    entry.writeUInt32LE(data.length, 20);
+    entry.writeUInt32LE(data.length, 24);
+    entry.writeUInt16LE(path.length, 28);
+    entry.writeUInt32LE(offset, 42);
+    central.push(entry, path);
+    offset += head.length + path.length + data.length;
+  }
+  const directory = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(files).length, 8);
+  end.writeUInt16LE(Object.keys(files).length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, directory, end]);
+}
+
+/** A small valid pack only the sideload check knows. */
+const sideloadPack = (id, name) => ({
+  "pack.json": JSON.stringify({
+    format: "renderly-pack",
+    formatVersion: 1,
+    id,
+    version: "1.0.0",
+    name,
+    author: { name: "Tests" },
+    license: "MIT",
+    items: [{ type: "effect", path: "fx/effect.json" }],
+  }),
+  "fx/effect.json": JSON.stringify({
+    id: "swap",
+    name: `${name} swap`,
+    category: "looks",
+    shader: "glsl300es",
+    params: [],
+    passes: [{ frag: "swap.frag", inputs: ["source"], target: "out" }],
+  }),
+  "fx/swap.frag": "void main() {\n  vec4 c = texture(u_source, v_uv);\n  o_color = c.bgra;\n}\n",
+});
+
+/** Screenshots of the page in both themes (checked by eye). */
+async function bothThemes(page, name) {
+  // The design system drops its transitions for reduced motion: the colours switch at once.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+    await page.screenshot({ path: `test-results/${name}-${theme}.png` });
+  }
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
 }
 
 const scenarios = {
@@ -6304,6 +6510,363 @@ const scenarios = {
     await context.unroute(catalogueUrl);
     return `${stills} stills on opening the library; packs fetched: ${zips().join(", ")}; offline requests that failed: ${failed.length} (${[...new Set(failed.map((p) => p.split("/").pop()))].join(", ")})`;
   },
+
+  async "pack store: browse, search, a pack page, install (hash checked), library, hover, apply, used in this project, update, uninstall, attributions"({
+    context,
+  }) {
+    await startStore();
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE });
+    const V1 = "test.credits/warm@1.0.0";
+    const V11 = "test.credits/warm@1.1.0";
+    const page = await playbackProject(context, "Store");
+    await withStore(page);
+    const plain = await storeDigest(page);
+    const bottom = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+    );
+
+    // 1. The library lists the store's item with its download state, not installed.
+    await page
+      .getByRole("tablist", { name: "Library contents" })
+      .getByRole("tab", { name: "Effects" })
+      .click();
+    const storeTile = page.locator(`.r-library__item[data-key="${V11}"]`);
+    await storeTile.waitFor();
+    check(
+      (await storeTile.locator('[data-download="available"]').textContent()) === "In the store",
+      "the store's item shows in the library as in the store",
+    );
+
+    // 2. The store: browse, search, a pack page with previews, author, licence and versions.
+    await page.getByRole("button", { name: "Pack store" }).click();
+    const dialog = page.getByRole("dialog", { name: "Pack store" });
+    await dialog.waitFor();
+    const cards = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll("dialog[open] .r-store__card")].map((c) => c.dataset.pack),
+      );
+    await until(page, () => document.querySelectorAll("dialog[open] .r-store__card").length === 2);
+    check(
+      JSON.stringify(await cards()) === '["test.credits","example.retro-vhs"]',
+      `browse lists both packs: ${await cards()}`,
+    );
+    await dialog.getByRole("searchbox", { name: "Search the store" }).fill("warm");
+    await until(page, () => document.querySelectorAll("dialog[open] .r-store__card").length === 1);
+    check(JSON.stringify(await cards()) === '["test.credits"]', "search finds the warm tint");
+    await dialog.getByRole("searchbox", { name: "Search the store" }).fill("");
+    await bothThemes(page, "store-browse");
+    // Retro VHS: the app's own copy, with its still and its preview on hover.
+    await dialog.locator('.r-store__card[data-pack="example.retro-vhs"] .r-store__open').click();
+    await until(page, () =>
+      [...document.querySelectorAll("dialog[open] .r-store__item img")].some(
+        (i) => i.naturalWidth > 0,
+      ),
+    );
+    await dialog.locator(".r-store__item").first().hover();
+    await until(
+      page,
+      () => (document.querySelector("dialog[open] .r-store__item video")?.readyState ?? 0) >= 2,
+    );
+    check(
+      (await dialog.locator('[data-state="included"]').count()) === 1,
+      "Retro VHS is included with the app",
+    );
+    await dialog.getByRole("button", { name: "Back to the store" }).click();
+    await dialog.locator('.r-store__card[data-pack="test.credits"] .r-store__open').click();
+    const pageText = await dialog.locator(".r-store__page").textContent();
+    for (const words of [
+      "Credit Tint",
+      "by Store Test Author",
+      "CC-BY-4.0",
+      "Credit Tint by Store Test Author, CC BY 4.0",
+      "1.1.0",
+      "1.0.0",
+    ])
+      check(pageText.includes(words), `the pack page says ${words}`);
+    await bothThemes(page, "store-pack");
+
+    // 3. A copy that does not hash to the index is refused: nothing is installed or kept.
+    const v11Archive = await (await fetch(`${STORE}/test.credits@1.1.0.zip`)).arrayBuffer();
+    const archive10 = `${STORE}/test.credits@1.0.0.zip`;
+    await context.route(archive10, (route) =>
+      route.fulfill({
+        status: 200,
+        headers: {
+          "content-type": "application/zip",
+          "access-control-allow-origin": "*",
+          "cross-origin-resource-policy": "cross-origin",
+        },
+        body: Buffer.from(v11Archive),
+      }),
+    );
+    await dialog.getByRole("button", { name: "Install 1.0.0" }).click();
+    const refused = await toastSaying(page, /does not match its content hash/);
+    check(
+      !(await cachedPacks(page)).some((c) => c.startsWith("test.credits")),
+      `nothing kept from the bad copy (${refused})`,
+    );
+    await context.unroute(archive10);
+
+    // 4. Install 1.0.0 for real: kept in the cache, listed as installed.
+    await dialog.getByRole("button", { name: "Install 1.0.0" }).click();
+    await toastSaying(page, /Credit Tint installed/);
+    check(
+      JSON.stringify(await cachedPacks(page)) === '["test.credits/1.0.0"]',
+      `kept in the pack cache: ${await cachedPacks(page)}`,
+    );
+    await until(page, () =>
+      /Version 1\.0\.0 installed/.test(
+        document.querySelector("dialog[open] [data-state=installed]")?.textContent ?? "",
+      ),
+    );
+    await dialog.getByRole("button", { name: "Close" }).click();
+
+    // 5. In the library: installed (no store badge), hover previews it live on the clip.
+    const tile = page.locator(`.r-library__item[data-key="${V1}"]`);
+    await tile.waitFor();
+    check(
+      (await page.locator(`.r-library__item[data-key="${V11}"]`).count()) === 0,
+      "the store's 1.1.0 is not offered while 1.0.0 is installed",
+    );
+    check((await tile.locator("[data-download]").count()) === 0, "installed: no store badge");
+    await page.evaluate(
+      ({ id, t }) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: t }),
+      { id: bottom, t: 0.5 * SECOND },
+    );
+    await tile.hover();
+    await until(page, (key) => window.renderlyActions.ctx.link?.previewing?.key === key, V1);
+    await until(page, (key) => window.renderlyEffects.get(key) !== undefined, V1);
+    await page.mouse.move(5, 5);
+    await until(page, () => !window.renderlyActions.ctx.link?.previewing);
+
+    // 6. Apply it to the clip: pinned in the project, the picture changes.
+    await tile.locator(".r-library__apply").click();
+    await until(page, () =>
+      window.renderlyTimeline["project"].packs.some((p) => p.id === "test.credits"),
+    );
+    const applied = await storeDigest(page);
+    check(applied !== plain, "the store's effect changes the picture");
+    await page.getByRole("button", { name: "Pack store" }).click();
+    await dialog.locator('.r-store__card[data-pack="test.credits"]').waitFor();
+    check(
+      (await dialog
+        .locator('.r-store__card[data-pack="test.credits"]')
+        .getByText("Used in this project")
+        .count()) === 1,
+      "the card says it is used in this project",
+    );
+
+    // 7. Update to 1.1.0: the clip keeps 1.0.0 (same picture) until "Update this clip".
+    await dialog.locator('.r-store__card[data-pack="test.credits"] .r-store__open').click();
+    await dialog.getByRole("button", { name: "Update to 1.1.0" }).click();
+    await toastSaying(page, /Credit Tint updated/);
+    check(
+      JSON.stringify(await cachedPacks(page)) === '["test.credits/1.1.0"]',
+      `1.1.0 replaces 1.0.0 in the cache: ${await cachedPacks(page)}`,
+    );
+    const version = () =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks[0].clips
+            .find((c) => c.id === id)
+            .components.find((c) => c.type === "effect").version,
+        bottom,
+      );
+    check((await version()) === "1.0.0", "the clip keeps 1.0.0");
+    check((await storeDigest(page)) === applied, "the picture is unchanged by the update");
+    check(
+      await page.evaluate(
+        () => window.renderlyEffects.newer("test.credits", "warm", "1.0.0") !== undefined,
+      ),
+      "the inspector can offer Update this clip",
+    );
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await inspectorTab(page, "Effects");
+    await until(page, () => document.querySelector(".inspector__effect-update") !== null);
+    check((await version()) === "1.0.0", "update this clip stays explicit");
+
+    // 8. Uninstall: out of the cache; the open project still renders from its own folder.
+    await page.getByRole("button", { name: "Pack store" }).click();
+    await dialog.getByRole("tab", { name: "Installed" }).click();
+    await dialog.getByRole("button", { name: "Uninstall Credit Tint" }).click();
+    await toastSaying(page, /Credit Tint uninstalled/);
+    check(
+      !(await cachedPacks(page)).some((c) => c.startsWith("test.credits")),
+      "uninstalled from the cache",
+    );
+    check((await storeDigest(page)) === applied, "the open project still renders the effect");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.reload();
+    await until(page, () => window.renderlyViewer?.updates > 0, null, { timeout: 20_000 });
+    check((await storeDigest(page)) === applied, "after a reload, from the project folder");
+    const from = await page.evaluate(() =>
+      window.renderlyProjectPacks.stateOf("test.credits", "1.0.0"),
+    );
+    check(from?.from === "project", `found in the project folder: ${JSON.stringify(from)}`);
+
+    // 9. Attributions: the CC BY pack the project uses, copied as text.
+    await page.getByRole("button", { name: "Attributions" }).click();
+    const credits = page.getByRole("dialog", { name: "Attributions" });
+    await credits.waitFor();
+    await until(page, () =>
+      [...document.querySelectorAll("dialog[open] .r-store__credit")].some(
+        (c) => c.dataset.pack === "test.credits",
+      ),
+    );
+    await bothThemes(page, "store-attributions");
+    await credits.getByRole("button", { name: "Copy as text" }).click();
+    await toastSaying(page, /Credits copied/);
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    check(
+      copied.includes("Credit Tint by Store Test Author, CC BY 4.0") &&
+        copied.includes("CC-BY-4.0"),
+      `the credits text: ${JSON.stringify(copied)}`,
+    );
+    await credits.getByRole("button", { name: "Close" }).click();
+    return `refused a bad copy (${refused.slice(0, 60)}…); installed, applied, updated, uninstalled; credits copied`;
+  },
+
+  async "pack store: offline from the kept index, sideloads marked unreviewed, the web store and its deep link"({
+    context,
+  }) {
+    await startStore();
+    const page = await playbackProject(context, "Store offline");
+    await withStore(page);
+
+    // 1. Installed from the store while online (the index is kept for later).
+    await page.evaluate(() => window.renderlyStore.install("test.credits"));
+    await until(page, () => window.renderlyStore.installedPacks().length === 1);
+
+    // 2. Offline: every request to the store fails. The store lists what it saw last.
+    const failed = [];
+    const offline = (url) => url.origin === STORE;
+    await context.route(offline, (route) => {
+      failed.push(route.request().url());
+      return route.abort("internetdisconnected");
+    });
+    await page.reload();
+    await until(page, () => window.renderlyViewer?.updates > 0, null, { timeout: 20_000 });
+    await page.evaluate(() => window.renderlyStore.ready);
+    check(
+      failed.some((u) => u.endsWith("/index.json")),
+      "the store was asked and failed",
+    );
+    await page.getByRole("button", { name: "Pack store" }).click();
+    const dialog = page.getByRole("dialog", { name: "Pack store" });
+    await until(page, () =>
+      /cannot be reached/.test(document.querySelector("dialog[open] .r-banner")?.textContent ?? ""),
+    );
+    await until(page, () => document.querySelectorAll("dialog[open] .r-store__card").length === 2);
+    await dialog.getByRole("tab", { name: "Installed" }).click();
+    await until(page, () =>
+      [...document.querySelectorAll("dialog[open] .r-store__row")].some(
+        (r) => r.dataset.pack === "test.credits",
+      ),
+    );
+    await bothThemes(page, "store-offline");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await context.unroute(offline);
+
+    // 3. Sideload from a folder (a real directory handle: OPFS) and from a zip (the file picker).
+    const folderPack = sideloadPack("test.sideload-folder", "Folder pack");
+    const folderResult = await page.evaluate(async (files) => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle("sideload-test", { create: true });
+      for (const [path, text] of Object.entries(files)) {
+        const parts = path.split("/");
+        let at = dir;
+        for (const part of parts.slice(0, -1))
+          at = await at.getDirectoryHandle(part, { create: true });
+        const w = await (await at.getFileHandle(parts.at(-1), { create: true })).createWritable();
+        await w.write(text);
+        await w.close();
+      }
+      return window.renderlyStore.sideloadFolder(dir);
+    }, folderPack);
+    check(folderResult.ok, `the folder pack installs: ${JSON.stringify(folderResult)}`);
+    const chooser = page.waitForEvent("filechooser");
+    await page.evaluate(() => window.renderlyActions.run("store.sideloadZip"));
+    await (
+      await chooser
+    ).setFiles({
+      name: "zip-pack.zip",
+      mimeType: "application/zip",
+      buffer: zipOf(sideloadPack("test.sideload-zip", "Zip pack")),
+    });
+    await toastSaying(page, /Zip pack installed\. It is marked unreviewed/);
+    // Marked unreviewed in the store's installed list and on their library tiles.
+    await page.getByRole("button", { name: "Pack store" }).click();
+    await dialog.getByRole("tab", { name: "Installed" }).click();
+    const marks = await page.evaluate(() =>
+      Object.fromEntries(
+        [...document.querySelectorAll("dialog[open] .r-store__row")].map((r) => [
+          r.dataset.pack,
+          /Unreviewed/.test(r.textContent ?? ""),
+        ]),
+      ),
+    );
+    check(
+      marks["test.sideload-folder"] && marks["test.sideload-zip"] && !marks["test.credits"],
+      `sideloaded packs are marked unreviewed, the store's is not: ${JSON.stringify(marks)}`,
+    );
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page
+      .getByRole("tablist", { name: "Library contents" })
+      .getByRole("tab", { name: "Effects" })
+      .click();
+    for (const key of ["test.sideload-folder/swap@1.0.0", "test.sideload-zip/swap@1.0.0"]) {
+      const tile = page.locator(`.r-library__item[data-key="${key}"]`);
+      await tile.waitFor();
+      check(
+        (await tile.locator(".r-badge--warning").textContent()) === "Unreviewed",
+        `${key} is marked unreviewed in the library`,
+      );
+    }
+    await page
+      .locator('.r-library__item[data-key="test.sideload-zip/swap@1.0.0"]')
+      .scrollIntoViewIfNeeded();
+    await bothThemes(page, "store-library");
+
+    // 4. The web store builds: a page per pack with a link into the app.
+    const env = {
+      ...process.env,
+      STORE_PACKS: [
+        fileURLToPath(new URL("../apps/store-site/test-store", import.meta.url)),
+        fileURLToPath(new URL("../docs/packs/examples/retro-vhs", import.meta.url)),
+      ].join(process.platform === "win32" ? ";" : ":"),
+      RENDERLY_APP_URL: "https://app.example/",
+    };
+    // Built outside the repository, so lint and format never see the output.
+    const out = join(tmpdir(), `renderly-store-site-${STORE_PORT}`);
+    execSync(`pnpm --filter @renderly/store-site exec vite build --outDir "${out}" --emptyOutDir`, {
+      cwd: new URL("..", import.meta.url),
+      env,
+      stdio: "ignore",
+    });
+    const built = (path) => readFileSync(join(out, path), "utf8");
+    for (const id of ["test.credits", "example.retro-vhs"]) {
+      const html = built(`packs/${id}/index.html`);
+      check(
+        html.includes(`href="https://app.example/#/store/${id}"`),
+        `the built page of ${id} links into the app`,
+      );
+    }
+    check(JSON.parse(built("index.json")).packs.length === 3, "the built store has its index");
+
+    // 5. The deep link: the web store's page opens the app on the pack's page.
+    const site = await context.newPage();
+    await site.goto(`${STORE}/packs/test.credits/`);
+    await site.waitForSelector("[data-open-in-app]");
+    await bothThemes(site, "store-site");
+    await site.click("[data-open-in-app]");
+    await until(site, () => location.hash === "#/store/test.credits");
+    await until(site, () =>
+      /Credit Tint/.test(document.querySelector("#store-page-title")?.textContent ?? ""),
+    );
+    await bothThemes(site, "store-screen");
+    await site.close();
+    return `offline: ${failed.length} store requests failed, the kept index listed 2 packs; 2 sideloads unreviewed; web store built and its link opens the pack page`;
+  },
 };
 
 async function main() {
@@ -6337,6 +6900,7 @@ async function main() {
     }
   } finally {
     await browser.close();
+    await stopStore();
     await stop(server);
   }
   log(failed === 0 ? "all checks passed" : `${failed} check(s) failed`);

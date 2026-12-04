@@ -122,7 +122,7 @@ export interface ActionContext {
   layout?: LayoutApi | null;
   dialogs?: DialogsApi | null;
   /** Tells the person why an action did nothing (a toast). */
-  notify?: ((message: string) => void) | undefined;
+  notify?: ((message: string, kind?: "info" | "danger") => void) | undefined;
   navigateHome: () => void;
   /** Preview quality and the performance HUD; attached by the viewer (S2.11). */
   preview?: PreviewApi | null;
@@ -134,12 +134,22 @@ export interface ActionContext {
   luts?: LutsApi | null;
   /** Pack Studio's panel (S3.6); attached by the editor frame. */
   studio?: StudioApi | null;
+  /** The pack store's dialogs (S3.8); attached by the editor frame. */
+  storeUi?: StoreUiApi | null;
 }
 
 /** Pack Studio's panel: whether it shows (in the inspector's place). */
 export interface StudioApi {
   open: boolean;
   setOpen(on: boolean): void;
+}
+
+/** The pack store's windows (S3.8). */
+export interface StoreUiApi {
+  /** Opens the store, on a pack's page when given. */
+  open(pack?: string): void;
+  /** Opens the attributions panel. */
+  openAttributions(): void;
 }
 
 /** The library's LUTs tab: applying a LUT and importing one. */

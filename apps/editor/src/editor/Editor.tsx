@@ -19,6 +19,8 @@ import { navigate } from "../route";
 import { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
 import { ProjectPacks } from "../effects/project-packs";
+import { packStore } from "../store/store";
+import { AttributionsDialog, StoreDialog } from "../store/StoreWindows";
 import { ExportCentre } from "../export/ExportCentre";
 import { Exports } from "../export/exports";
 import { EditingDialogs } from "./EditingDialogs";
@@ -164,7 +166,13 @@ function Frame({
   // folder when first used; the inspector, the engine and export run the copies it pins.
   const packs = useMemo(
     () =>
-      new ProjectPacks(session.dir, session.store, effectLibrary, () => session.role === "writer"),
+      new ProjectPacks(
+        session.dir,
+        session.store,
+        effectLibrary,
+        () => session.role === "writer",
+        packStore.shelf,
+      ),
     [session],
   );
   useEffect(() => {
@@ -192,6 +200,10 @@ function Frame({
   const [saveLayoutOpen, setSaveLayoutOpen] = useState(false);
   // Pack Studio (S3.6): a developer mode in the inspector's place.
   const [studioOpen, setStudioOpen] = useState(false);
+  // The pack store and the attributions panel (S3.8): the page shown, null for the list.
+  const [storeOpen, setStoreOpen] = useState(false);
+  const [storePack, setStorePack] = useState<string | null>(null);
+  const [creditsOpen, setCreditsOpen] = useState(false);
   // The person's keymap and panel layouts: this browser's, for every project (S2.10).
   const keymap = useMemo(() => new KeymapStore(), []);
   const layouts = useMemo(() => new LayoutStore(), []);
@@ -229,6 +241,22 @@ function Frame({
     actions.attach({ packs });
     return () => actions.attach({ packs: null });
   }, [actions, packs]);
+  useEffect(() => {
+    actions.attach({
+      storeUi: {
+        open: (pack) => {
+          setStorePack(pack ?? null);
+          setStoreOpen(true);
+        },
+        openAttributions: () => setCreditsOpen(true),
+      },
+    });
+    return () => actions.attach({ storeUi: null });
+  }, [actions]);
+  // Packs the project uses (pinned) and their credits, for the store and the attributions panel.
+  const [, setPacksSeen] = useState(0);
+  useEffect(() => packs.subscribe(() => setPacksSeen((n) => n + 1)), [packs]);
+  const usedPacks = useMemo(() => new Set(project.packs.map((p) => p.id)), [project.packs]);
 
   // The key handler and every shortcut shown read the keymap in use; another tab saving one
   // reaches this one through the storage event.
@@ -337,6 +365,8 @@ function Frame({
             projectName={project.name}
           />
           <ActionTextButton id="export.open" />
+          <ActionButton id="store.open" />
+          <ActionButton id="store.attributions" />
           <LayoutMenu layouts={layouts} />
           <ActionButton id="studio.toggle" />
           <ActionButton id="help.palette" />
@@ -399,6 +429,20 @@ function Frame({
           layouts={layouts}
         />
         <Tour open={tourOpen} onClose={() => setTourOpen(false)} />
+        <StoreDialog
+          open={storeOpen}
+          pack={storePack}
+          onPack={setStorePack}
+          onClose={() => setStoreOpen(false)}
+          used={usedPacks}
+        />
+        {creditsOpen && (
+          <AttributionsDialog
+            open
+            onClose={() => setCreditsOpen(false)}
+            project={packStore.credits(project.packs, packs.credits())}
+          />
+        )}
         <EditingDialogs store={session.store} project={project} view={view} />
       </div>
     </ActionsProvider>
