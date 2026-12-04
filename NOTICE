@@ -13,3 +13,12 @@ Third-party material bundled with Renderly:
 - The simplex noise in packs/scripted/transitions/particle-disintegrate/noise.glsl comes from
   webgl-noise (https://github.com/ashima/webgl-noise), Copyright (C) 2011 Ashima Arts and
   2011-2022 Stefan Gustavson, under the MIT License (LICENSE-webgl-noise.txt next to it).
+- The text engine (packages/text) bundles HarfBuzz (https://harfbuzz.github.io), Copyright the
+  HarfBuzz authors, under the "Old MIT" licence, through harfbuzzjs
+  (https://github.com/harfbuzz/harfbuzzjs), Copyright (c) 2019-2026 The harfbuzzjs project
+  authors, under the MIT License; bidi-js (https://github.com/lojjic/bidi-js), Copyright (c) 2021
+  Jason Johnston, under the MIT License; linebreak (https://github.com/foliojs/linebreak) and
+  unicode-trie (https://github.com/foliojs/unicode-trie), Copyright (c) Devon Govett, under the
+  MIT License; and fflate (https://github.com/101arrowz/fflate), Copyright (c) 2023 Arjun
+  Barrett, under the MIT License. The Noto fonts used by its tests are fetched at test time under
+  the SIL Open Font License 1.1 and are not bundled.
