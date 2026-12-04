@@ -57,9 +57,19 @@ function setup() {
     return { height: SIM_HEIGHT, pingPong: true, state: true, initial: initial };
   };
   var pass = function (fragment) {
-    return { fragment: ["header.glsl", fragment] };
+    return { vertex: "quad.vert", fragment: ["header.glsl", fragment] };
   };
   return {
+    geometries: {
+      // Two triangles over the target, laid out as the proof of concept's plane was.
+      quad: {
+        attributes: {
+          position: { data: new Float32Array([-1, 1, 0, 1, 1, 0, -1, -1, 0, 1, -1, 0]), size: 3 },
+          uv: { data: new Float32Array([0, 1, 1, 1, 0, 0, 1, 0]), size: 2 },
+        },
+        index: new Uint16Array([0, 2, 1, 2, 3, 1]),
+      },
+    },
     targets: {
       velocity: state([0, 0, 0, 1]),
       pressure: state([0, 0, 0, 1]),
@@ -77,13 +87,13 @@ function setup() {
       scale: pass("scale.frag"),
       pressure: pass("pressure.frag"),
       gradient: pass("gradient.frag"),
-      display: { fragment: "display.frag" },
+      display: { vertex: "quad.vert", fragment: ["header.glsl", "display.frag"] },
     },
   };
 }
 
 function run(target, program, uniforms) {
-  return { target: target, draws: [{ program: program, uniforms: uniforms }] };
+  return { target: target, draws: [{ program: program, geometry: "quad", uniforms: uniforms }] };
 }
 
 /** One step of the simulation: step n of STEPS. */
@@ -181,7 +191,9 @@ function frame() {
       {
         target: "out",
         clear: [0, 0, 0, 0],
-        draws: [{ program: "display", uniforms: { tField: { texture: "field" } } }],
+        draws: [
+          { program: "display", geometry: "quad", uniforms: { tField: { texture: "field" } } },
+        ],
       },
     ],
   };

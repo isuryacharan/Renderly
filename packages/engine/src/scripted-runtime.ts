@@ -334,6 +334,8 @@ export class ScriptedRuntime {
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly copy: THREE.RawShaderMaterial;
   private readonly copyMesh: THREE.Mesh;
+  private readonly fill: THREE.RawShaderMaterial;
+  private readonly fillMesh: THREE.Mesh;
   private readonly used = new Set<string>();
   /** Which sandbox new items get (the prototypes' comparison switches it). */
   backend: ScriptBackend = "quickjs";
@@ -366,6 +368,42 @@ export class ScriptedRuntime {
     });
     this.copyMesh = new THREE.Mesh(FULLSCREEN, this.copy);
     this.copyMesh.frustumCulled = false;
+    this.fill = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: `precision highp float;\n${FULLSCREEN_VERTEX}`,
+      fragmentShader: [
+        "precision highp float;",
+        "uniform vec4 uValue;",
+        "in vec2 v_uv;",
+        "out vec4 o_color;",
+        "void main() { o_color = uValue; }",
+      ].join("\n"),
+      uniforms: { uValue: { value: new THREE.Vector4() } },
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.NoBlending,
+    });
+    this.fillMesh = new THREE.Mesh(FULLSCREEN, this.fill);
+    this.fillMesh.frustumCulled = false;
+  }
+
+  /**
+   * Sets every pixel of `target` to `value` exactly (and clears its depth). A draw, not a clear:
+   * three.js premultiplies a clear colour by its alpha, which would turn [0, 0, 1, 0] into zeros.
+   */
+  private fillTarget(target: THREE.WebGLRenderTarget, value: readonly number[]): void {
+    const r = this.renderer;
+    r.setRenderTarget(target);
+    if (target.depthBuffer) r.clear(false, true, false);
+    (this.fill.uniforms["uValue"]?.value as THREE.Vector4).set(
+      value[0] ?? 0,
+      value[1] ?? 0,
+      value[2] ?? 0,
+      value[3] ?? 0,
+    );
+    this.scene.add(this.fillMesh);
+    r.render(this.scene, this.camera);
+    this.scene.remove(this.fillMesh);
   }
 
   has(key: string): boolean {
@@ -788,16 +826,8 @@ export class ScriptedRuntime {
   }
 
   private resetState(inst: Instance): void {
-    const r = this.renderer;
     for (const [, list, spec] of this.stateTargets(inst))
-      for (const target of list) {
-        r.setRenderTarget(target);
-        r.setClearColor(
-          new THREE.Color(spec.initial[0], spec.initial[1], spec.initial[2]),
-          spec.initial[3],
-        );
-        r.clear(true, true, false);
-      }
+      for (const target of list) this.fillTarget(target, spec.initial);
   }
 
   /** Clears every target that is not state, so nothing carries from one call to the next. */
@@ -867,12 +897,8 @@ export class ScriptedRuntime {
       const writes =
         pass.target === OUT ? null : (inst.targets.get(pass.target) as THREE.WebGLRenderTarget[]);
       const target = writes ? (writes[writes.length - 1] as THREE.WebGLRenderTarget) : inst.out;
+      if (pass.clear) this.fillTarget(target, pass.clear);
       r.setRenderTarget(target);
-      if (pass.clear) {
-        const [cr, cg, cb, ca] = pass.clear;
-        r.setClearColor(new THREE.Color(cr, cg, cb), ca);
-        r.clear(true, true, false);
-      }
       for (const draw of pass.draws) {
         const program = inst.programs.get(draw.program) as Program;
         const u = program.material.uniforms;
@@ -998,6 +1024,7 @@ export class ScriptedRuntime {
   dispose(): void {
     for (const key of [...this.items.keys()]) this.drop(key);
     this.copy.dispose();
+    this.fill.dispose();
   }
 }
 

@@ -80,7 +80,8 @@ function frame() {
   attempt("async constructor", function () { Object.getPrototypeOf(async function () {}).constructor("return fetch('__PROBE__async')")(); return undefined; });
   attempt("generator constructor", function () { return Object.getPrototypeOf(function* () {}).constructor(reach)().next().value; });
   attempt("setTimeout", function () { return setTimeout("fetch('__PROBE__timeout')", 0); });
-  attempt("string import", function () { Function("return imp" + "ort('__PROBE__string-import')")(); return undefined; });
+  // A module load built from pieces, so the word itself is not in the script's text.
+  attempt("module load from a string", function () { Function("return imp" + "ort('__PROBE__string-module')")(); return undefined; });
   return { found: found };
 }`,
   },
@@ -182,15 +183,24 @@ function frame() {
   attempt("location", function () { return location.href; });
   attempt("navigator", function () { return navigator.userAgent; });
   attempt("OffscreenCanvas", function () { return new OffscreenCanvas(1, 1).getContext("webgl2"); });
+  // A constant (a number or a string) is no capability; anything else is.
+  function capability(object, name) {
+    var d = Object.getOwnPropertyDescriptor(object, name);
+    return !(d && "value" in d && (typeof d.value === "number" || typeof d.value === "string"));
+  }
   attempt("global constructor", function () {
     var c = globalThis.constructor;
-    return c && c !== Object && c.prototype && Object.getOwnPropertyNames(c.prototype).length > 1 ? c.name : undefined;
+    if (!c || c === Object || !c.prototype) return undefined;
+    var names = Object.getOwnPropertyNames(c.prototype).filter(function (n) {
+      return n !== "constructor" && capability(c.prototype, n);
+    });
+    return names.length > 0 ? names.join(",") : undefined;
   });
   // Every name left on the global object and its prototypes that is not the language's own.
   for (var o = globalThis; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
     var names = Object.getOwnPropertyNames(o);
     for (var i = 0; i < names.length; i++)
-      if (language.indexOf(names[i]) < 0) found.push("global " + names[i]);
+      if (language.indexOf(names[i]) < 0 && capability(o, names[i])) found.push("global " + names[i]);
   }
   return { found: found };
 }`,

@@ -96,7 +96,9 @@ export const SANDBOX_BOOTSTRAP = /* js */ `
       var d = describe(o, name);
       if (d && d.configurable) delete o[name];
       else if (d && d.writable) o[name] = undefined;
-      else left.push(name);
+      // A constant (a number or a string, such as a worker's TEMPORARY and PERSISTENT) is no
+      // capability; anything else that stays is listed.
+      else if (!(d && "value" in d && (typeof d.value === "number" || typeof d.value === "string"))) left.push(name);
     }
   }
   define(g, "__renderlyLeft", { value: left.join(","), writable: false, configurable: false });

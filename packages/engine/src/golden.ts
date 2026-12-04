@@ -95,6 +95,11 @@ export class StillRenderer {
     return finish(this.compositor, uploadFrame(this.renderer, this.compositor, this.copy, layers));
   }
 
+  /** Loads `layers`' pictures and returns the frame's draws, for compositing again and again. */
+  upload(layers: readonly ReferenceLayer[]): LayerDraw[] {
+    return uploadFrame(this.renderer, this.compositor, this.copy, layers);
+  }
+
   /**
    * The same, after asking an asynchronous script sandbox (S3.9's worker prototype) for what the
    * frame needs; with QuickJS it is `render`.

@@ -20,6 +20,7 @@ export default tseslint.config(
       "scripts/media-e2e.mjs",
       "scripts/timeline-e2e.mjs",
       "scripts/golden-e2e.mjs",
+      "scripts/scripted-e2e.mjs",
       "scripts/export-e2e.mjs",
       "scripts/app-e2e.mjs",
       "scripts/make-pack-previews.mjs",

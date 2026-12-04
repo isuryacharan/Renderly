@@ -45,7 +45,7 @@ export {
 } from "./effect-program";
 export { EFFECT_BUDGET_MS, type EffectStatus } from "./effect-runtime";
 export { ScriptedRuntime, type ScriptBackend, type ScriptedDraw } from "./scripted-runtime";
-export type { PackItemData } from "./compositor";
+export type { LayerDraw, PackItemData } from "./compositor";
 export { BUILTIN_COLOR, BUILTIN_COLOR_KEY } from "./builtin-color";
 export { NO_GRADE, planGrade, toneCurve, balanceMatrix, type Grade, type GradePlan } from "./grade";
 export type { LutData } from "./grade-shader";
