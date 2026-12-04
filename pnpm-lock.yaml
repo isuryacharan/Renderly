@@ -44,6 +44,9 @@ importers:
       '@renderly/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@renderly/fonts':
+        specifier: workspace:*
+        version: link:../../packages/fonts
       '@renderly/media':
         specifier: workspace:*
         version: link:../../packages/media
@@ -276,6 +279,9 @@ importers:
       '@renderly/core':
         specifier: workspace:*
         version: link:../core
+      '@renderly/fonts':
+        specifier: workspace:*
+        version: link:../fonts
       '@renderly/media':
         specifier: workspace:*
         version: link:../media

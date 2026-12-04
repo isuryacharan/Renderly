@@ -14,6 +14,7 @@
   "dependencies": {
     "@renderly/core": "workspace:*",
     "@renderly/engine": "workspace:*",
+    "@renderly/fonts": "workspace:*",
     "@renderly/media": "workspace:*",
     "@renderly/packs": "workspace:*",
     "@renderly/storage": "workspace:*",

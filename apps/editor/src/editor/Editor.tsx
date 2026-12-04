@@ -7,6 +7,11 @@ import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { APP_ACTIONS } from "../actions/app-actions";
 import { STUDIO_ACTIONS } from "../actions/studio-actions";
+import { FONT_ACTIONS } from "../actions/font-actions";
+import type { FontChoice } from "../actions/registry";
+import { faceStates, FontsDialog } from "../fonts/FontsDialog";
+import { pickFontFiles } from "../fonts/pick";
+import { ProjectFonts } from "../fonts/project-fonts";
 import { studio } from "../studio/studio";
 import { EDITOR_ACTIONS } from "../actions/editor-actions";
 import { ActionButton, ActionsProvider, ActionTextButton, ShortcutsDialog } from "../actions/react";
@@ -183,6 +188,19 @@ function Frame({
       if (window.renderlyProjectPacks === packs) delete window.renderlyProjectPacks;
     };
   }, [packs]);
+  // The project's fonts (S4.2): read from its fonts/ folder, the font cache or the source; the
+  // text engine's provider. Copies found elsewhere are written into the folder by the writer.
+  const fonts = useMemo(
+    () => new ProjectFonts(session.dir, session.store, () => session.role === "writer"),
+    [session],
+  );
+  useEffect(() => {
+    if (import.meta.env.DEV) window.renderlyFonts = fonts;
+    return () => {
+      fonts.dispose();
+      if (window.renderlyFonts === fonts) delete window.renderlyFonts;
+    };
+  }, [fonts]);
   // Exports run in the background from a snapshot; leaving the project cancels them.
   const exports = useMemo(
     () => new Exports(session.store, view, status, luts),
@@ -205,6 +223,9 @@ function Frame({
   const [storeOpen, setStoreOpen] = useState(false);
   const [storePack, setStorePack] = useState<string | null>(null);
   const [creditsOpen, setCreditsOpen] = useState(false);
+  // The fonts dialog and the font chosen in it (S4.2).
+  const [fontsOpen, setFontsOpen] = useState(false);
+  const [fontChoice, setFontChoice] = useState<FontChoice | null>(null);
   // The person's keymap and panel layouts: this browser's, for every project (S2.10).
   const keymap = useMemo(() => new KeymapStore(), []);
   const layouts = useMemo(() => new LayoutStore(), []);
@@ -231,6 +252,7 @@ function Frame({
     created.register(EDITOR_ACTIONS);
     created.register(APP_ACTIONS);
     created.register(STUDIO_ACTIONS);
+    created.register(FONT_ACTIONS);
     if (import.meta.env.DEV) window.renderlyActions = created;
     return created;
   }, [session, view]);
@@ -254,6 +276,62 @@ function Frame({
     });
     return () => actions.attach({ storeUi: null });
   }, [actions]);
+  // Fonts: the picker, adding and removing project fonts, looking for missing ones again.
+  useEffect(() => {
+    actions.attach({
+      fonts: {
+        open: () => setFontsOpen(true),
+        chosen: fontChoice,
+        add: async (choice) => {
+          const result = await fonts.addCatalogueFace(choice.family, choice);
+          if (!result.ok) return t("fonts.addFailed", { problem: result.reason });
+          toast(t("fonts.added", { family: choice.family }));
+          return null;
+        },
+        addLocal: () =>
+          void pickFontFiles().then(async (files) => {
+            for (const file of files) {
+              const result = await fonts.addLocalFile(file);
+              if (result.ok) toast(t("fonts.added", { family: file.name }));
+              else toast(t("fonts.addFailed", { problem: result.reason }), { kind: "danger" });
+            }
+          }),
+        remove: (id) => {
+          const result = fonts.remove([id]);
+          return result.ok ? null : result.reason;
+        },
+        retry: () => {
+          fonts.library.retry();
+          toast(t("fonts.retried"));
+        },
+      },
+    });
+    return () => actions.attach({ fonts: null });
+  }, [actions, fonts, fontChoice, toast]);
+  // A font the project names that cannot be loaded: say so once per face and session, with the
+  // font shown in its place.
+  const [warnedFonts] = useState(() => new Set<string>());
+  useEffect(() => {
+    let cancelled = false;
+    void fonts.ready().then(async () => {
+      const states = await faceStates(fonts, project.fonts);
+      if (cancelled) return;
+      for (const face of project.fonts) {
+        const state = states.get(face.id);
+        if (state?.status !== "missing" || warnedFonts.has(face.id)) continue;
+        warnedFonts.add(face.id);
+        toast(
+          state.substitute
+            ? t("fonts.missingNotice", { family: face.family, substitute: state.substitute })
+            : t("fonts.missingNoticeNone", { family: face.family }),
+          { kind: "danger" },
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fonts, project.fonts, toast, warnedFonts]);
   // Packs the project uses (pinned) and their credits, for the store and the attributions panel.
   const [, setPacksSeen] = useState(0);
   useEffect(() => packs.subscribe(() => setPacksSeen((n) => n + 1)), [packs]);
@@ -388,6 +466,7 @@ function Frame({
             projectName={project.name}
           />
           <ActionTextButton id="export.open" />
+          <ActionButton id="fonts.open" />
           <ActionButton id="store.open" />
           <ActionButton id="store.attributions" />
           <LayoutMenu layouts={layouts} />
@@ -466,6 +545,14 @@ function Frame({
             project={packStore.credits(project.packs, packs.credits())}
           />
         )}
+        <FontsDialog
+          open={fontsOpen}
+          onClose={() => setFontsOpen(false)}
+          fonts={fonts}
+          faces={project.fonts}
+          choice={fontChoice}
+          onChoice={setFontChoice}
+        />
         <EditingDialogs store={session.store} project={project} view={view} />
       </div>
     </ActionsProvider>

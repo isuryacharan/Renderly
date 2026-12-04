@@ -6,6 +6,7 @@ import { bin } from "./bin";
 import { dialogs } from "./dialogs";
 import { editor } from "./editor";
 import { exports } from "./export";
+import { fonts } from "./fonts";
 import { home } from "./home";
 import { inspector } from "./inspector";
 import { library } from "./library";
@@ -25,6 +26,7 @@ export const areas = {
   library,
   studio,
   store,
+  fonts,
 };
 
 export const en = {
@@ -39,4 +41,5 @@ export const en = {
   ...library,
   ...studio,
   ...store,
+  ...fonts,
 } as const;
