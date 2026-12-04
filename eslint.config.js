@@ -15,6 +15,8 @@ export default tseslint.config(
     // The benchmark and storage runners send functions into the page; they run with browser globals.
     files: [
       "scripts/bench.mjs",
+      "scripts/bench-speech.mjs",
+      "scripts/ai-e2e.mjs",
       "scripts/storage-e2e.mjs",
       "scripts/editor-e2e.mjs",
       "scripts/media-e2e.mjs",

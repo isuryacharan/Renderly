@@ -44,17 +44,13 @@ export function manifest(): string {
   );
 }
 
-/** Whether a bundle item belongs to the speech recognition runtime (S4.7), loaded on demand. */
-function speechRuntime(
-  item: { type: string; fileName: string; moduleIds?: readonly string[] } | undefined,
-): boolean {
-  if (!item) return false;
-  if (/(^|\/)ort-wasm[^/]*\.(wasm|mjs)$/.test(item.fileName)) return true;
+/**
+ * Whether a bundle item belongs to the speech recognition runtime (S4.7), loaded on demand. Worker
+ * chunks come from their own build and reach this bundle as assets, so they are told by name.
+ */
+function speechRuntime(item: { fileName: string } | undefined): boolean {
   return (
-    item.type === "chunk" &&
-    (item.moduleIds ?? []).some((id) =>
-      /[\\/](@huggingface[\\/]transformers|onnxruntime-web)[\\/]/.test(id),
-    )
+    !!item && /(^|\/)(ort-wasm[^/]*\.(wasm|mjs)|transformers\.web-[^/]*\.js)$/.test(item.fileName)
   );
 }
 

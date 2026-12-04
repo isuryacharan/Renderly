@@ -274,9 +274,6 @@ async function editorWith(context, wav) {
 }
 
 const modelRow = (page, id) => page.locator(`.r-model[data-model="${id}"]`);
-const rowState = (page, id) =>
-  modelRow(page, id).locator(".r-model__state").getAttribute("data-state");
-
 async function waitState(page, id, state, timeout = 30_000) {
   await until(
     page,
@@ -476,7 +473,7 @@ const scenarios = {
       }),
     );
     check(third.result.words?.length > 100, "a transcription after the cancel works");
-    return `${webgpu ? "WebGPU" : "WASM"}: ${first.result.words.length} words in ${(first.ms / 1000).toFixed(1)} s, WER ${(score.rate * 100).toFixed(1)}%, cache ${again.ms.toFixed(1)} ms, cancelled after 40 s of 655 with ${after.length} cache files kept`;
+    return `${webgpu ? "WebGPU" : "WASM"}: ${first.result.words.length} words in ${(first.ms / 1000).toFixed(1)} s, WER ${(score.rate * 100).toFixed(1)}%, cache ${again.ms.toFixed(1)} ms, cancelled after 40 s of 655 with no new cache file (${after.length} before and after)`;
   },
 
   async "transcribe window: in the editor, in dark and light"({ context }) {
