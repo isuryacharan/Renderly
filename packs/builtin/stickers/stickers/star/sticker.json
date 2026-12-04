@@ -1,0 +1,10 @@
+{
+  "id": "star",
+  "name": "Star",
+  "description": "A gold star.",
+  "category": "shapes",
+  "tags": ["star", "still"],
+  "kind": "image",
+  "file": "star.png",
+  "duration": 3
+}

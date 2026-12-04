@@ -1,0 +1,8 @@
+{
+  "id": "my-sticker",
+  "name": "My sticker",
+  "category": "shapes",
+  "kind": "image",
+  "file": "sticker.png",
+  "duration": 3
+}

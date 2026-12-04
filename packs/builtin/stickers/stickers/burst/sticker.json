@@ -1,0 +1,10 @@
+{
+  "id": "burst",
+  "name": "Burst",
+  "description": "Rays that burst out and back around a dot (Lottie).",
+  "category": "animated",
+  "tags": ["rays", "loop", "lottie"],
+  "kind": "lottie",
+  "file": "burst.json",
+  "duration": 3
+}

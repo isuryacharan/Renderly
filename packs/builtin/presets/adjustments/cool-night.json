@@ -1,0 +1,12 @@
+{
+  "id": "cool-night",
+  "name": "Cool night",
+  "category": "cool",
+  "values": {
+    "temperature": -0.4,
+    "exposure": -0.15,
+    "contrast": 0.15,
+    "saturation": -0.2,
+    "blacks": -0.1
+  }
+}

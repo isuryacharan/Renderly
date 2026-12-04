@@ -1,0 +1,8 @@
+{
+  "id": "snap",
+  "name": "Snap",
+  "description": "Almost all of the move happens at the start.",
+  "category": "easing",
+  "kind": "easing",
+  "bezier": [0.1, 0.9, 0.2, 1]
+}

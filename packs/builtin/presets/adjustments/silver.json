@@ -1,0 +1,11 @@
+{
+  "id": "silver",
+  "name": "Silver",
+  "category": "mono",
+  "values": {
+    "saturation": -1,
+    "contrast": 0.25,
+    "whites": 0.1,
+    "grain": 0.1
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "id": "punchy",
+  "name": "Punchy",
+  "category": "vivid",
+  "values": {
+    "contrast": 0.3,
+    "vibrance": 0.35,
+    "highlights": -0.15,
+    "shadows": 0.1,
+    "sharpen": 0.2
+  }
+}

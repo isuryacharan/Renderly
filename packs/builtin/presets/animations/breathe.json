@@ -1,0 +1,26 @@
+{
+  "id": "breathe",
+  "name": "Breathe",
+  "description": "Swells gently and settles back over the whole clip.",
+  "category": "combo",
+  "tags": ["scale", "loop"],
+  "kind": "combo",
+  "keys": {
+    "scale": [
+      {
+        "t": 0,
+        "v": 1,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 0.5,
+        "v": 1.08,
+        "ease": "easeInOut"
+      },
+      {
+        "t": 1,
+        "v": 1
+      }
+    ]
+  }
+}

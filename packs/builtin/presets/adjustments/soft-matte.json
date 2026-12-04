@@ -1,0 +1,11 @@
+{
+  "id": "soft-matte",
+  "name": "Soft matte",
+  "category": "film",
+  "values": {
+    "contrast": -0.15,
+    "fade": 0.35,
+    "saturation": -0.1,
+    "grain": 0.15
+  }
+}

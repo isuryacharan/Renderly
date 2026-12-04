@@ -1,0 +1,12 @@
+{
+  "id": "warm-sunset",
+  "name": "Warm sunset",
+  "category": "warm",
+  "values": {
+    "temperature": 0.35,
+    "tint": 0.08,
+    "contrast": 0.1,
+    "saturation": 0.12,
+    "vignette": 0.2
+  }
+}
