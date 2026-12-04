@@ -24,6 +24,12 @@ jobs:
       - run: pnpm format:check
       - run: pnpm check:tokens
       - run: pnpm check:icons
+      # The text engine's test fonts (Noto, pinned by commit and SHA-256), fetched by
+      # `scripts/fetch-fonts.mjs` on a miss; with them the unit tests also lay text out.
+      - uses: actions/cache@v4
+        with:
+          path: .cache/fonts
+          key: text-fonts-${{ hashFiles('scripts/fetch-fonts.mjs') }}
       - run: pnpm test
       # Storage scenarios in a real browser (OPFS, Web Locks, BroadcastChannel); the runner has Chrome.
       - run: pnpm test:storage --browser chrome
@@ -31,6 +37,8 @@ jobs:
       - run: pnpm test:media --browser chrome
       - run: pnpm test:golden --browser chrome
       - run: pnpm test:app --browser chrome --only accessibility
+      # Text drawn by the text engine against the browser's own, on SwiftShader (speed not gated).
+      - run: pnpm test:text --browser chrome --software
       - run: pnpm build
       # CI keeps the checks that give the same answer on any machine. Playback, sync, redraw
       # times and encoding (test:timeline, test:export, the rest of test:app) depend on the GPU,
