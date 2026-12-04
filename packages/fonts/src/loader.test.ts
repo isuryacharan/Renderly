@@ -372,8 +372,11 @@ describe("project fonts by shelf", async () => {
         reason: expect.stringMatching(/not in the project folder/),
       }),
     ]);
-    expect(changes.length).toBeGreaterThan(0);
+    expect(changes.length).toBe(1);
     expect(await library.load({ family: "Lato", weight: 700, italic: false })).toEqual(latin);
+    // Asking again changes nothing, so listeners are not told again.
+    await library.resolve({ family: "Lato", weight: 700, italic: false });
+    expect(changes.length).toBe(1);
     // A family the project does not have at all, with no stand-in fetcher: Noto by name, no bytes.
     const noto = await library.resolve({ family: "Not A Font", weight: 400, italic: false });
     expect(noto).toMatchObject({ status: "substituted", rule: "project" });
@@ -382,18 +385,47 @@ describe("project fonts by shelf", async () => {
       shelves: () => [],
       catalogue: () => catalogue,
     });
+    // Noto stands in only when it can be fetched: with no fetcher (offline) and no project
+    // face, nothing does.
     expect(
       await empty.resolve({ family: "Noto Serif Devanagari X", weight: 400, italic: false }),
-    ).toMatchObject({
-      status: "substituted",
-      rule: "noto",
-      key: { family: "Noto Sans" },
+    ).toMatchObject({ status: "missing" });
+    const online = new FontLibrary({
+      faces: () => [],
+      shelves: () => [],
+      catalogue: () => catalogue,
+      fetchFamily: async () => [{ subset: "latin", unicodeRange: null, bytes: latin, hash: "" }],
     });
+    expect(
+      await online.resolve({ family: "Noto Serif Devanagari X", weight: 400, italic: false }),
+    ).toMatchObject({ status: "substituted", rule: "noto", key: { family: "Noto Sans" } });
     expect(await empty.load({ family: "Lato", weight: 400, italic: false })).toBeNull();
     const offline = new FontLibrary({ faces: () => [], shelves: () => [], catalogue: () => null });
     expect(await offline.resolve({ family: "Lato", weight: 400, italic: false })).toMatchObject({
       status: "missing",
     });
+  });
+
+  it("offline, stands in with any face of the project rather than an unreachable Noto", async () => {
+    const lost = await face("Lato", [{ subset: "latin", bytes: cyrillic }]);
+    const serif = await face("Merriweather", [{ subset: "latin", bytes: latin }], {
+      category: "Serif",
+    });
+    const project = memoryShelf("project", { [serif.files[0]!.file]: latin });
+    const library = new FontLibrary({
+      faces: () => [lost, serif],
+      shelves: () => [project],
+      catalogue: () => catalogue,
+      fetchFamily: async () => {
+        throw new Error("offline");
+      },
+    });
+    expect(await library.resolve({ family: "Lato", weight: 400, italic: false })).toMatchObject({
+      status: "substituted",
+      rule: "project",
+      key: { family: "Merriweather" },
+    });
+    expect(await library.load({ family: "Lato", weight: 400, italic: false })).toEqual(latin);
   });
 
   it("fetches a Noto stand-in through the family fetcher, once", async () => {

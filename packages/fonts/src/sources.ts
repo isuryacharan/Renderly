@@ -130,7 +130,9 @@ export function parseFontFaceCss(
       .split(/\s+/)
       .map((w) => (w === "normal" ? 400 : w === "bold" ? 700 : Number(w)))
       .filter((w) => Number.isFinite(w));
-    const slice = /^\[(\d+)\]$/.exec(label);
+    // A slice of a large script: "/* [12] */" before it in older stylesheets; no comment and a
+    // file named "….12.woff2" in the ones served to current browsers.
+    const slice = /^\[(\d+)\]$/.exec(label) ?? (label ? null : /\.(\d+)\.woff2?$/.exec(url));
     rules.push({
       subset: slice
         ? `${primarySubset}-${slice[1]}`
@@ -145,6 +147,9 @@ export function parseFontFaceCss(
       unicodeRange: prop("unicode-range"),
     });
   }
+  // Rules no comment or file name tells apart still need names of their own.
+  const unnamed = rules.filter((r) => r.subset === "all");
+  if (unnamed.length > 1) unnamed.forEach((r, i) => (r.subset = `${primarySubset}-${i}`));
   return rules;
 }
 

@@ -234,6 +234,22 @@ describe("font sources", () => {
     expect(rules[1]?.url).toBe("http://localhost:5411/fonts/roboto/files/b.woff2");
     expect(rules[1]?.weight).toEqual([400, 400]);
     expect(rules[3]).toMatchObject({ format: "truetype", unicodeRange: null, italic: false });
+    // Current browsers are served slices with no comment, numbered in the file's name.
+    const sliced = `@font-face { font-family: 'Kosugi Maru'; src: url(https://x/k.2.woff2) format('woff2'); unicode-range: U+ffd7; }
+@font-face { font-family: 'Kosugi Maru'; src: url(https://x/k.3.woff2) format('woff2'); unicode-range: U+ff00; }
+/* latin */
+@font-face { font-family: 'Kosugi Maru'; src: url(https://x/k.woff2) format('woff2'); }`;
+    expect(parseFontFaceCss(sliced, "https://x/", "japanese").map((r) => r.subset)).toEqual([
+      "japanese-2",
+      "japanese-3",
+      "latin",
+    ]);
+    // Several rules nothing tells apart get numbers.
+    const plain = `@font-face { src: url(a.ttf); } @font-face { src: url(b.ttf); }`;
+    expect(parseFontFaceCss(plain, "https://x/", "latin").map((r) => r.subset)).toEqual([
+      "latin-0",
+      "latin-1",
+    ]);
   });
 
   it("read unicode ranges, wildcards included", () => {

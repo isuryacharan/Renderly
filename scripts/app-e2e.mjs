@@ -10,6 +10,10 @@
 // - Pack Studio (S3.6): a pack folder opened, hot reload on save, compile and validation errors
 //   with their file and line while the last good version draws, the determinism check passing
 //   and failing, a transition's ends, the frame time, and no revision or cached pack;
+// - fonts (S4.2): fonts added from the picker (a local mirror on the next port up) and from a file
+//   are saved in the project folder and load from it, byte for byte, in a fresh profile with the
+//   network blocked, drawing the same canvas; a missing font is named and stood in for; the
+//   picker scrolls the whole catalogue (frame times); with --network, ten families from Google;
 // - offline: a production build served by `vite preview`, loaded once, then with the network off
 //   it reloads (still cross-origin isolated), every built file comes from the service worker, and
 //   a project is created and edited and the edit survives another offline reload.
@@ -18,7 +22,8 @@
 //   pnpm test:app                    installed Edge
 //   pnpm test:app --browser chrome   installed Chrome
 //   pnpm test:app --only offline     scenarios whose name contains "offline"
-//   PORT=5350 pnpm test:app          on another port
+//   PORT=5350 pnpm test:app          on another port (the fonts mirror takes PORT + 1)
+//   pnpm test:app --only fonts --network   also the ten families fetched from Google
 
 /* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
 
@@ -120,8 +125,15 @@ function check(condition, message) {
   if (!condition) throw new Failure(message);
 }
 
-const setTheme = (page, theme) =>
-  page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+/** Sets the theme and waits for its colour transitions to end, so a picture shows the theme. */
+const setTheme = async (page, theme) => {
+  await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+  await until(page, () =>
+    document
+      .getAnimations()
+      .every((a) => !(a instanceof CSSTransition) || a.playState !== "running"),
+  );
+};
 
 /** A screenshot of `target` in dark and in light. */
 async function shots(page, target, name) {
@@ -412,6 +424,284 @@ async function accessibility(page) {
   for (const what of missed) problems.push(`not reached with Tab: ${what}`);
   for (const what of noRing.keys()) problems.push(`no visible focus: ${what}`);
   return { problems, controls: total };
+}
+
+// --- Fonts (S4.2) ---
+
+/** `--network`: also run the fonts scenario that fetches ten families from Google (not in CI). */
+const NETWORK = process.argv.includes("--network");
+/** The local font mirror: the next port up, so a run stays inside its own port range. */
+const MIRROR_PORT = PORT + 1;
+const MIRROR = `http://localhost:${MIRROR_PORT}/fonts/`;
+const FONTSOURCE = new URL("../packages/ui/node_modules/@fontsource-variable/", import.meta.url);
+const GEIST_MONO_FILE = new URL("geist-mono/files/geist-mono-latin-wght-normal.woff2", FONTSOURCE);
+/** The ten-family scenario: nine catalogue styles ([family, style, scripts]) and one local file. */
+const TEN_FAMILIES = [
+  ["Roboto", { weight: 400, italic: false }],
+  ["Inter", { weight: 700, italic: false }, ["latin", "cyrillic", "greek"]],
+  ["Merriweather", { weight: 400, italic: true }],
+  ["Playfair Display", { weight: 400, italic: false }],
+  ["Noto Sans Devanagari", { weight: 400, italic: false }],
+  ["Noto Naskh Arabic", { weight: 400, italic: false }],
+  ["Noto Sans Hebrew", { weight: 400, italic: false }],
+  ["Noto Sans Thai", { weight: 400, italic: false }],
+  ["Kosugi Maru", { weight: 400, italic: false }],
+];
+
+/**
+ * The local mirror's files, laid out as the Renderly mirror is (`<slug>/<variant>.css` and
+ * `<slug>/preview.css`, stylesheets in the catalogue servers' own form): Geist, made from the
+ * fontsource copy the design system already installs, so nothing is fetched from outside.
+ */
+function buildMirror() {
+  const files = new Map();
+  const dir = new URL("geist/", FONTSOURCE);
+  const rules = (italic) => {
+    const css = readFileSync(new URL(italic ? "wght-italic.css" : "wght.css", dir), "utf8");
+    const out = [];
+    for (const [, name, range] of css.matchAll(
+      /\/\* geist-([a-z-]+)-wght-(?:normal|italic) \*\/[\s\S]*?unicode-range: ([^;]+);/g,
+    )) {
+      const file = `geist/${name}-${italic ? "italic" : "normal"}.woff2`;
+      files.set(
+        file,
+        readFileSync(
+          new URL(`files/geist-${name}-wght-${italic ? "italic" : "normal"}.woff2`, dir),
+        ),
+      );
+      out.push(
+        `/* ${name} */\n@font-face {\n  font-family: 'Geist';\n  font-style: ${italic ? "italic" : "normal"};\n  font-weight: 100 900;\n  font-display: swap;\n  src: url(${MIRROR}${file}) format('woff2');\n  unicode-range: ${range};\n}\n`,
+      );
+    }
+    return out;
+  };
+  const upright = rules(false);
+  files.set("geist/variable.css", upright.join(""));
+  files.set("geist/variable-italic.css", rules(true).join(""));
+  files.set("geist/preview.css", upright.filter((r) => r.startsWith("/* latin */")).join(""));
+  return files;
+}
+
+/** Serves the mirror's files (CORS and CORP, as a font server must for this page); logs requests. */
+async function startMirror(files) {
+  const { createServer } = await import("node:http");
+  const requests = [];
+  const server = createServer((request, response) => {
+    const path = decodeURIComponent(new URL(request.url, MIRROR).pathname).replace(
+      /^\/fonts\//,
+      "",
+    );
+    requests.push(path);
+    const body = files.get(path);
+    const headers = {
+      "access-control-allow-origin": "*",
+      "cross-origin-resource-policy": "cross-origin",
+    };
+    if (body === undefined) {
+      response.writeHead(404, headers).end();
+      return;
+    }
+    const type = path.endsWith(".css") ? "text/css" : "font/woff2";
+    response.writeHead(200, { ...headers, "content-type": type }).end(body);
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(MIRROR_PORT, "localhost", resolve);
+  });
+  return {
+    requests,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+/** Opens a project with the font source set (and the local mirror's address on the page). */
+async function openWithFonts(context, folder, source) {
+  const page = watch(await context.newPage());
+  await page.addInitScript((source) => {
+    const key = "renderly:fonts:v1";
+    if (!localStorage.getItem(key))
+      localStorage.setItem(key, JSON.stringify({ version: 1, source, favourites: [], recent: [] }));
+  }, source);
+  await page.goto(`${BASE}/?font-mirror=${encodeURIComponent(MIRROR)}#/project/browser/${folder}`);
+  await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+    timeout: 20_000,
+  });
+  await until(page, () => !window.renderlyTimeline["options"].readOnly(), null, {
+    timeout: 10_000,
+  });
+  await until(page, () => window.renderlyFonts !== undefined);
+  await page.evaluate(() => window.renderlyFonts.ready());
+  return page;
+}
+
+/**
+ * Every project font file as loaded (where from, its SHA-256 against the recorded one) and a
+ * canvas drawn with every face through `FontFace`: a row per file in its script, the picture's
+ * SHA-256, and whether each row differs from the same text in the browser's fallback font.
+ */
+function fontSnapshot(page) {
+  return page.evaluate(async () => {
+    const SAMPLES = {
+      latin: "Hamburgefonstiv 0123",
+      "latin-ext": "ĄĘŁŃŚŹŻ őű",
+      cyrillic: "Съешь же ещё",
+      "cyrillic-ext": "Ґґ Ѣѣ Ѳѳ",
+      greek: "Ξεσκεπάζω ψυχή",
+      vietnamese: "Tiếng Việt ở đây",
+      devanagari: "नमस्ते दुनिया",
+      arabic: "مرحبا بالعالم",
+      hebrew: "שלום עולם",
+      thai: "สวัสดีชาวโลก",
+      japanese: "こんにちは世界",
+      all: "Hamburgefonstiv 0123",
+    };
+    const hex = async (bytes) =>
+      [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    const fonts = window.renderlyFonts;
+    const faces = fonts["store"].project.fonts;
+    const files = [];
+    const rows = [];
+    for (const face of faces) {
+      const loaded = await fonts.files(face);
+      for (const file of face.files) {
+        const got = loaded.find((l) => l.file.hash === file.hash);
+        files.push({
+          face: face.family,
+          subset: file.subset,
+          file: file.file,
+          from: got?.from ?? null,
+          recorded: file.hash,
+          hash: got ? `sha256-${await hex(got.bytes)}` : null,
+          size: got?.bytes.length ?? 0,
+        });
+      }
+      const name = await fonts.cssFamily(face);
+      const subsets = [...new Set(face.files.map((f) => f.subset.replace(/-\d+$/, "")))];
+      for (const subset of subsets)
+        rows.push({ face, name, text: SAMPLES[subset] ?? SAMPLES.latin, subset });
+    }
+    await document.fonts.ready;
+    const height = 44;
+    const canvas = new OffscreenCanvas(900, Math.max(1, rows.length) * height);
+    const g = canvas.getContext("2d", { willReadFrequently: true });
+    const drawRow = (row, family, y) => {
+      g.font = `${row.face.italic ? "italic " : ""}${row.face.weight} 30px "${family}"`;
+      g.fillStyle = "#000";
+      g.textBaseline = "middle";
+      g.fillText(row.text, 8, y + height / 2);
+    };
+    const rowPixels = (y) => g.getImageData(0, y, canvas.width, height).data;
+    const differs = [];
+    rows.forEach((row, i) => {
+      const y = i * height;
+      g.fillStyle = "#fff";
+      g.fillRect(0, y, canvas.width, height);
+      drawRow(row, "renderly-no-such-font", y);
+      const fallback = rowPixels(y);
+      g.fillStyle = "#fff";
+      g.fillRect(0, y, canvas.width, height);
+      drawRow(row, row.name, y);
+      const drawn = rowPixels(y);
+      let changed = 0;
+      for (let p = 0; p < drawn.length; p += 4) if (drawn[p] !== fallback[p]) changed++;
+      differs.push({ face: row.face.family, subset: row.subset, changed });
+    });
+    const picture = g.getImageData(0, 0, canvas.width, canvas.height).data;
+    return {
+      faces: faces.map((f) => ({ family: f.family, variable: Boolean(f.axes) })),
+      files,
+      rows: differs,
+      canvas: await hex(picture),
+    };
+  });
+}
+
+/** The offline snapshot must equal the online one: the same files, bytes and picture. */
+function compareSnapshots(online, offline) {
+  check(
+    offline.files.length === online.files.length,
+    `offline ${offline.files.length} files, online ${online.files.length}`,
+  );
+  for (const file of online.files) {
+    const away = offline.files.find((f) => f.file === file.file);
+    check(away !== undefined, `offline, ${file.file} is not in the project`);
+    check(away.from === "project", `offline, ${file.file} came from ${away.from}`);
+    check(
+      away.hash === file.hash && away.hash === file.recorded,
+      `offline, ${file.file} has ${away.hash}, online ${file.hash}, recorded ${file.recorded}`,
+    );
+  }
+  const plain = online.rows.filter((r) => r.changed === 0);
+  check(
+    plain.length === 0,
+    `rows drawn in the fallback font: ${plain.map((r) => `${r.face} ${r.subset}`).join(", ")}`,
+  );
+  check(offline.canvas === online.canvas, "the canvas drawn offline differs from the online one");
+}
+
+/** A project folder's files (base64 by path), read from browser storage. */
+function readFolder(page, folder) {
+  return page.evaluate(async (folder) => {
+    const opfs = await navigator.storage.getDirectory();
+    const projects = await opfs.getDirectoryHandle("projects");
+    const out = {};
+    const walk = async (dir, prefix) => {
+      for await (const entry of dir.values()) {
+        if (entry.kind === "directory") await walk(entry, `${prefix}${entry.name}/`);
+        else {
+          const file = await entry.getFile().catch(() => null);
+          if (!file || entry.name.endsWith(".crswap")) continue;
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          let text = "";
+          for (let i = 0; i < bytes.length; i += 0x8000)
+            text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          out[prefix + entry.name] = btoa(text);
+        }
+      }
+    };
+    await walk(await projects.getDirectoryHandle(folder), "");
+    return out;
+  }, folder);
+}
+
+/** Writes a project folder into another profile's browser storage. */
+function writeFolder(page, folder, files) {
+  return page.evaluate(
+    async ({ folder, files }) => {
+      const opfs = await navigator.storage.getDirectory();
+      const projects = await opfs.getDirectoryHandle("projects", { create: true });
+      const root = await projects.getDirectoryHandle(folder, { create: true });
+      for (const [path, base64] of Object.entries(files)) {
+        const parts = path.split("/");
+        let dir = root;
+        for (const part of parts.slice(0, -1))
+          dir = await dir.getDirectoryHandle(part, { create: true });
+        const text = atob(base64);
+        const bytes = new Uint8Array(text.length);
+        for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+        const writable = await (
+          await dir.getFileHandle(parts.at(-1), { create: true })
+        ).createWritable();
+        await writable.write(bytes);
+        await writable.close();
+      }
+    },
+    { folder, files },
+  );
+}
+
+/** A fresh profile: empty storage, and no network but the app's own server (blocked URLs kept). */
+async function cleanProfile(context, blocked) {
+  const fresh = await context.browser().newContext({ viewport: { width: 1600, height: 900 } });
+  await fresh.route("**/*", (route) => {
+    const url = route.request().url();
+    if (url.startsWith(BASE)) return route.continue();
+    blocked.push(url);
+    return route.abort();
+  });
+  return fresh;
 }
 
 const scenarios = {
@@ -1242,6 +1532,274 @@ const scenarios = {
     const pixels = /: (\d+) pixels, by up to (\d+) steps/.exec(leak);
     const ms = /([\d.]+) ms per frame/.exec(time)?.[1];
     return `open → effect on the sample ${onScreenMs} ms (Studio's own clock ${Math.round(studioMs)} ms); a saved shader on screen ${hotMs} ms after the write (${watching}), ${pollMs} ms when polling; the folder back after a page reload; compile and validation errors named with file and line while the last good version drew; Retro VHS and Soft Wipe pass determinism, the leaky pack fails it (${pixels?.[1]} pixels, up to ${pixels?.[2]} steps); Soft Wipe ends pass; frame time ${ms} ms on the sample; ${a11y.controls} controls with Studio open, no accessibility problem; revision unchanged; nothing cached`;
+  },
+  async "fonts: a project's fonts load from its folder offline, byte for byte; a missing one is stood in for"({
+    context,
+  }) {
+    const mirror = await startMirror(buildMirror());
+    try {
+      const lab = await openLab(context);
+      const folder = await lab.evaluate(() => mediaLab.createProject("Fonts offline"));
+      await lab.close();
+      const page = await openWithFonts(context, folder, "mirror");
+      // The picker: search, choose Geist (from the mirror), add it.
+      await page.getByRole("button", { name: "Fonts", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Fonts" });
+      await dialog.getByRole("searchbox", { name: "Search fonts" }).fill("geist");
+      await dialog.locator('[data-family="Geist"] .r-font-picker__choose').click();
+      await dialog.getByRole("button", { name: "Add to the project" }).click();
+      await until(page, () => window.renderlyFonts["store"].project.fonts.length === 1, null, {
+        timeout: 20_000,
+      });
+      // Another script of the same face (font.addFiles), and a local file (WOFF2 → sfnt).
+      const more = await page.evaluate(() =>
+        window.renderlyFonts.addCatalogueFace(
+          "Geist",
+          { weight: 400, italic: false },
+          { subsets: ["cyrillic"] },
+        ),
+      );
+      check(more.ok, `adding Cyrillic failed: ${more.reason}`);
+      const chooser = page.waitForEvent("filechooser");
+      await dialog.getByRole("button", { name: "Add a font file" }).click();
+      await (await chooser).setFiles(fileURLToPath(GEIST_MONO_FILE));
+      await until(page, () => window.renderlyFonts["store"].project.fonts.length === 2, null, {
+        timeout: 10_000,
+      });
+      await until(page, () => document.querySelectorAll('[data-font-state="ok"]').length === 2);
+      await shots(page, dialog, "fonts-dialog");
+      const a11y = await accessibility(page);
+      check(a11y.problems.length === 0, `accessibility: ${a11y.problems.join("; ")}`);
+      await until(page, () => document.querySelector(".r-status")?.textContent === "Saved", null, {
+        timeout: 10_000,
+      });
+      const online = await fontSnapshot(page);
+      check(
+        online.files.every((f) => f.from === "project" && f.hash === f.recorded),
+        `online, fonts did not load from the project: ${JSON.stringify(online.files)}`,
+      );
+      const files = await readFolder(page, folder);
+      const fontFiles = Object.keys(files).filter((p) => p.startsWith("fonts/"));
+      check(fontFiles.length === 3, `the folder has ${fontFiles.join(", ")}`);
+      const mirrorRequests = mirror.requests.length;
+
+      // A fresh profile with no network but the app's own server: everything from the folder.
+      const blocked = [];
+      const fresh = await cleanProfile(context, blocked);
+      try {
+        const writer = await openLab(fresh);
+        await writeFolder(writer, folder, files);
+        await writer.close();
+        const away = await openWithFonts(fresh, folder, "mirror");
+        const offline = await fontSnapshot(away);
+        compareSnapshots(online, offline);
+        check(
+          !blocked.some((url) => url.startsWith(MIRROR)),
+          `the offline project asked the font source: ${blocked.filter((u) => u.startsWith(MIRROR)).join(", ")}`,
+        );
+      } finally {
+        await fresh.close();
+      }
+
+      // Without Geist's Cyrillic file: Geist is missing, said once, and stood in for by the
+      // project's other face (the source cannot be reached).
+      const missingFile = fontFiles.find((p) => p.includes(".cyrillic."));
+      const withoutOne = Object.fromEntries(
+        Object.entries(files).filter(([path]) => path !== missingFile),
+      );
+      const fresh2 = await cleanProfile(context, []);
+      try {
+        const writer = await openLab(fresh2);
+        await writeFolder(writer, folder, withoutOne);
+        await writer.close();
+        const away = await openWithFonts(fresh2, folder, "mirror");
+        await until(
+          away,
+          () => document.body.textContent.includes("Geist is missing from this project"),
+          null,
+          { timeout: 10_000 },
+        );
+        const notice = await away.evaluate(
+          () =>
+            [...document.querySelectorAll(".r-toast")]
+              .map((t) => t.textContent)
+              .find((t) => t.includes("missing")) ?? "",
+        );
+        check(/shown in Geist Mono/.test(notice), `the notice says: ${notice}`);
+        const resolution = await away.evaluate(() =>
+          window.renderlyFonts.library.resolve({ family: "Geist", weight: 700, italic: false }),
+        );
+        check(
+          resolution.status === "substituted" && resolution.key.family === "Geist Mono",
+          `Geist resolves to ${JSON.stringify(resolution)}`,
+        );
+        await away.getByRole("button", { name: "Fonts", exact: true }).click();
+        const missing = away.getByRole("dialog", { name: "Fonts" });
+        await until(away, () => document.querySelector('[data-font-state="missing"]') !== null);
+        const badge = await missing.locator('[data-font-state="missing"]').textContent();
+        check(/Missing: shown in Geist Mono/.test(badge), `the dialog says: ${badge}`);
+        await shots(away, missing, "fonts-missing");
+      } finally {
+        await fresh2.close();
+      }
+      return `Geist (variable; Latin from the picker, Cyrillic added) from the local mirror (${mirrorRequests} requests) and Geist Mono from a WOFF2 file: ${online.files.length} files, ${online.files.reduce((n, f) => n + f.size, 0)} bytes; in a fresh profile with the network blocked every file loaded from the project folder with the same SHA-256 and the canvas render was identical (${online.canvas.slice(0, 12)}…, each row differs from the fallback font); without one file, "Geist is missing" with Geist Mono shown in its place`;
+    } finally {
+      await mirror.close();
+    }
+  },
+
+  async "fonts: ten families from Google load offline from the project folder (network)"({
+    context,
+  }) {
+    if (!NETWORK) return "skipped: needs the network (run with --network)";
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(() => mediaLab.createProject("Ten families"));
+    await lab.close();
+    const page = await openWithFonts(context, folder, "google");
+    const added = [];
+    for (const [family, style, subsets] of TEN_FAMILIES) {
+      const result = await page.evaluate(
+        ([family, style, subsets]) =>
+          window.renderlyFonts.addCatalogueFace(family, style, subsets ? { subsets } : {}),
+        [family, style, subsets],
+      );
+      check(result.ok, `${family}: ${result.reason}`);
+      added.push(family);
+    }
+    const chooser = page.waitForEvent("filechooser");
+    await page.evaluate(() => window.renderlyActions.run("fonts.addLocal"));
+    await (await chooser).setFiles(fileURLToPath(GEIST_MONO_FILE));
+    await until(page, () => window.renderlyFonts["store"].project.fonts.length === 10, null, {
+      timeout: 10_000,
+    });
+    await until(page, () => document.querySelector(".r-status")?.textContent === "Saved", null, {
+      timeout: 10_000,
+    });
+    const online = await fontSnapshot(page);
+    const families = new Set(online.files.map((f) => f.face));
+    check(families.size === 10, `${families.size} families loaded`);
+    const files = await readFolder(page, folder);
+    const blocked = [];
+    const fresh = await cleanProfile(context, blocked);
+    try {
+      const writer = await openLab(fresh);
+      await writeFolder(writer, folder, files);
+      await writer.close();
+      const away = await openWithFonts(fresh, folder, "google");
+      const offline = await fontSnapshot(away);
+      compareSnapshots(online, offline);
+      const fontRequests = blocked.filter((u) => /fonts\.(googleapis|gstatic)\.com/.test(u));
+      check(fontRequests.length === 0, `asked Google offline: ${fontRequests.join(", ")}`);
+    } finally {
+      await fresh.close();
+    }
+    const scripts = [
+      ...new Set(online.files.map((f) => f.subset.replace(/-\d+$/, " (slices)"))),
+    ].join(", ");
+    const variable = online.faces.filter((f) => f.variable).map((f) => f.family);
+    return `${families.size} families (${online.files.length} files, ${online.files.reduce((n, f) => n + f.size, 0)} bytes; scripts ${scripts}; variable: ${variable.join(", ")}; one local file) saved from Google; a fresh profile with the network blocked loaded every file from the project folder with the same SHA-256 and drew the same canvas (${online.canvas.slice(0, 12)}…)`;
+  },
+
+  async "fonts: the picker scrolls the whole catalogue without jank"({ context }) {
+    const mirror = await startMirror(buildMirror());
+    try {
+      const lab = await openLab(context);
+      const folder = await lab.evaluate(() => mediaLab.createProject("Font scroll"));
+      await lab.close();
+      const page = await openWithFonts(context, folder, NETWORK ? "google" : "mirror");
+      await page.getByRole("button", { name: "Fonts", exact: true }).click();
+      await until(page, () => document.querySelector("[data-font-list] li") !== null, null, {
+        timeout: 20_000,
+      });
+      // The editor has only just opened: its own start (the effects library's thumbnails, for
+      // one) still renders now and then. Measure the picker once the page has been quiet for half
+      // a second (no frame over 20 ms), up to ten seconds.
+      const settled = await page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            const start = performance.now();
+            let quietSince = start;
+            let last = start;
+            const step = (now) => {
+              if (now - last > 20) quietSince = now;
+              last = now;
+              if (now - quietSince > 500) return resolve(Math.round(now - start));
+              if (now - start > 10_000) return resolve(null);
+              requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          }),
+      );
+      check(settled !== null, "the page never went quiet for half a second");
+      const result = await page.evaluate(async () => {
+        const list = document.querySelector("[data-font-list]");
+        const total = Number(
+          document.querySelector("[data-font-list] li").getAttribute("aria-setsize"),
+        );
+        const longTasks = [];
+        const observer = new PerformanceObserver((entries) => {
+          for (const entry of entries.getEntries()) longTasks.push(entry.duration);
+        });
+        observer.observe({ type: "longtask", buffered: false });
+        const frames = [];
+        let rendered = 0;
+        await new Promise((resolve) => {
+          let last = performance.now();
+          const step = (now) => {
+            frames.push(now - last);
+            last = now;
+            // The rows on screen must be the ones for this scroll position.
+            const top = Math.floor(list.scrollTop / 44);
+            if (list.querySelector(`li[data-index="${top}"]`)) rendered++;
+            if (list.scrollTop + list.clientHeight >= list.scrollHeight - 1) return resolve();
+            list.scrollTop += 260;
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        });
+        observer.disconnect();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const lastRow = list.querySelector(`li[data-index="${total - 1}"]`);
+        const worstAt = frames.indexOf(Math.max(...frames.slice(1)));
+        const sorted = frames.slice(1).sort((a, b) => a - b);
+        const at = (q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+        return {
+          total,
+          frames: sorted.length,
+          median: at(0.5),
+          p95: at(0.95),
+          worst: sorted.at(-1),
+          worstAt,
+          longTasks,
+          rendered,
+          lastRow: lastRow?.getAttribute("data-family") ?? null,
+          rows: list.querySelectorAll("li").length,
+        };
+      });
+      check(result.total > 1700, `the list has ${result.total} families`);
+      check(result.lastRow !== null, "the last family was not rendered at the bottom");
+      check(result.rows < 40, `${result.rows} rows rendered at once (not virtualised)`);
+      check(result.p95 < 25, `p95 frame ${result.p95.toFixed(1)} ms`);
+      check(
+        result.worst < 60,
+        `worst frame ${result.worst.toFixed(1)} ms (frame ${result.worstAt})`,
+      );
+      // Previews load for the rows on screen once scrolling rests.
+      await page.evaluate(() => {
+        const list = document.querySelector("[data-font-list]");
+        list.scrollTop = 0;
+      });
+      await page.getByRole("dialog", { name: "Fonts" }).getByRole("searchbox").fill("geist");
+      await until(
+        page,
+        () => document.querySelector('[data-family="Geist"] [data-preview="ready"]') !== null,
+        null,
+        { timeout: 10_000 },
+      );
+      return `after the page was quiet (${settled} ms), ${result.total} families top to bottom in ${result.frames} frames, 260 px a frame: median ${result.median.toFixed(1)} ms, p95 ${result.p95.toFixed(1)} ms, worst ${result.worst.toFixed(1)} ms (frame ${result.worstAt}); ${result.longTasks.length} long tasks${result.longTasks.length ? ` (up to ${Math.max(...result.longTasks).toFixed(0)} ms)` : ""}; at most ${result.rows} rows in the page; previews from ${NETWORK ? "Google" : "the local mirror"}, Geist's drawn in itself after the search`;
+    } finally {
+      await mirror.close();
+    }
   },
 };
 

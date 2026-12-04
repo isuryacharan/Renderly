@@ -122,6 +122,24 @@ export function FontPicker({
         .sort((a, b) => subsetLabel(a).localeCompare(subsetLabel(b))),
     [catalogue],
   );
+  // The script filter lists every script the catalogue has (about 180): made again only when
+  // its value changes, so the picker's other updates (project fonts, previews) stay cheap.
+  const scriptSelect = useMemo(
+    () => (
+      <Select
+        className="r-font-picker__filter"
+        size="sm"
+        aria-label={t("fonts.script")}
+        value={script}
+        options={[
+          { value: "", label: t("fonts.script.all") },
+          ...scripts.map((s) => ({ value: s, label: subsetLabel(s) })),
+        ]}
+        onChange={setScript}
+      />
+    ),
+    [script, scripts],
+  );
   const chosen = value ? catalogue.find(value.family) : undefined;
   const empty =
     families.length > 0
@@ -162,17 +180,7 @@ export function FontPicker({
           ]}
           onChange={setCategory}
         />
-        <Select
-          className="r-font-picker__filter"
-          size="sm"
-          aria-label={t("fonts.script")}
-          value={script}
-          options={[
-            { value: "", label: t("fonts.script.all") },
-            ...scripts.map((s) => ({ value: s, label: subsetLabel(s) })),
-          ]}
-          onChange={setScript}
-        />
+        {scriptSelect}
         <Select<Show>
           className="r-font-picker__filter"
           size="sm"

@@ -282,9 +282,22 @@ export class FontLibrary implements FontProvider {
       subset: catalogue?.find(key.family)?.primarySubset,
     };
     const stand = substitute(key, missing, usable.map(asAvailable), catalogue);
-    if (!stand) return { status: "missing", reason };
-    const standFace = stand.rule === "noto" ? null : (this.match(stand.key) ?? null);
-    return { status: "substituted", key: stand.key, face: standFace, rule: stand.rule, reason };
+    if (stand && stand.rule !== "noto")
+      return {
+        status: "substituted",
+        key: stand.key,
+        face: this.match(stand.key) ?? null,
+        rule: stand.rule,
+        reason,
+      };
+    // A Noto stand-in only when it can be fetched (offline it cannot): else any face of the
+    // project that loads, nearest in weight, so the text still shows in a font the project has.
+    if (stand && ((await this.fetchStandIn(stand.key))?.length ?? 0) > 0)
+      return { status: "substituted", key: stand.key, face: null, rule: "noto", reason };
+    const any = nearestFace(usable.map(asAvailable), key.weight, key.italic);
+    if (!any) return { status: "missing", reason };
+    const anyKey = { family: any.family, weight: any.weight, italic: any.italic };
+    return { status: "substituted", key: anyKey, face: any.face, rule: "project", reason };
   }
 
   /**
@@ -360,6 +373,10 @@ export class FontLibrary implements FontProvider {
   }
 
   private setProblem(notice: FontNotice) {
+    // Listeners hear of a change only: one that works out every face's state on a change would
+    // otherwise run for ever.
+    const known = this.problems.get(notice.faceId);
+    if (known?.reason === notice.reason && known.family === notice.family) return;
     this.problems.set(notice.faceId, notice);
     this.changed();
   }
