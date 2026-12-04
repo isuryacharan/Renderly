@@ -138,6 +138,24 @@ export interface ActionContext {
   studio?: StudioApi | null;
   /** The pack store's dialogs (S3.8); attached by the editor frame. */
   storeUi?: StoreUiApi | null;
+  /** The caption editor (S4.6); attached by the library's Captions tab. */
+  captions?: CaptionsApi | null;
+}
+
+/** The caption editor (S4.6): its selection, search fields and file dialogs. */
+export interface CaptionsApi {
+  /** Opens the file picker for a subtitle file, imported onto a caption track. */
+  importFile(): void;
+  /** Opens the export dialog (format, word timing, then where to save). */
+  exportFile(): void;
+  /** The selected caption page (its clip and words [from, to)) and selected word, if any. */
+  selected(): { clip: string; from: number; to: number; word: number | null } | null;
+  /** Starts editing the selected page's text in place. */
+  edit(): void;
+  /** What the search and replace fields hold. */
+  search(): { find: string; replace: string };
+  /** The page layout fields: characters per line and lines per page. */
+  paging(): { maxChars: number; maxLines: number };
 }
 
 /** Pack Studio's panel: whether it shows (in the inspector's place). */

@@ -884,3 +884,138 @@ body {
   min-height: var(--control-sm);
   font-size: 12px;
 }
+
+/* --- caption editor (S4.6) --- */
+
+.captions {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: var(--space-8);
+}
+.captions__toolbar,
+.captions__search,
+.captions__paging,
+.captions__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+.captions__search > .r-field {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.captions__count {
+  margin-left: auto;
+  color: var(--text-secondary);
+}
+.captions__empty {
+  margin: 0;
+}
+/* The list: rows placed absolutely at their offsets; only those in view are in the DOM. */
+.captions__list {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 120px;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.captions__list:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.captions__rows {
+  position: relative;
+}
+.captions__row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-8) var(--space-6) var(--space-12);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+  cursor: default;
+}
+.captions__row:hover {
+  background: var(--surface-hover);
+}
+.captions__row--selected,
+.captions__row--selected:hover {
+  background: var(--accent-subtle);
+}
+/* The page on screen during playback: an accent bar at the left edge. */
+.captions__row--current::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: var(--space-4);
+  bottom: var(--space-4);
+  width: 3px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+.captions__row--match .captions__time {
+  color: var(--accent-text);
+}
+.captions__time {
+  color: var(--text-secondary);
+}
+.captions__text {
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+}
+.captions__line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+}
+.captions__em {
+  color: var(--accent-text);
+}
+.captions__textarea {
+  width: 100%;
+  resize: none;
+  padding: var(--space-4) var(--space-6);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--focus);
+  color: var(--text);
+  font: inherit;
+  unicode-bidi: plaintext;
+}
+.captions__textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.captions__hint,
+.captions__note {
+  color: var(--text-tertiary);
+}
+.captions__selected {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.captions__strip {
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+.captions__strip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.captions__paging .r-field {
+  width: 56px;
+}

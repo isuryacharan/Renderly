@@ -21,6 +21,7 @@ import { LIBRARY_ACTIONS } from "./library-actions";
 import { STORE_ACTIONS } from "./store-actions";
 import { ITEM_ACTIONS } from "./item-actions";
 import { TRANSITION_ACTIONS } from "./transition-actions";
+import { CAPTION_ACTIONS } from "./caption-actions";
 import type { Action, ActionContext } from "./registry";
 
 const writable = (ctx: ActionContext) => !ctx.readOnly;
@@ -948,6 +949,7 @@ export const EDITOR_ACTIONS: Action[] = [
   ...LIBRARY_ACTIONS,
   ...ITEM_ACTIONS,
   ...TRANSITION_ACTIONS,
+  ...CAPTION_ACTIONS,
   ...STORE_ACTIONS,
 ];
 

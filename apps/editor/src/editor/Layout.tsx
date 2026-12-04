@@ -20,6 +20,7 @@ import type { MediaStatus } from "./media-status";
 import { t } from "../i18n";
 import { ActionButton } from "../actions/react";
 import { PackStudio } from "../studio/PackStudio";
+import { CaptionEditor } from "../captions/CaptionEditor";
 
 export function Layout({
   session,
@@ -55,7 +56,7 @@ export function Layout({
   // 2026-11-30). The LUTs tab always shows: it is where a `.cube` file is imported.
   const kinds = LIBRARY_KINDS;
   const [tab, setTab] = useState("media");
-  const current = tab === "media" || kinds.includes(tab) ? tab : "media";
+  const current = tab === "media" || tab === "captions" || kinds.includes(tab) ? tab : "media";
 
   return (
     <div className="editor">
@@ -72,6 +73,7 @@ export function Layout({
               tabs={[
                 { id: "media", label: t("library.tab.media") },
                 ...kinds.map((kind) => ({ id: kind, label: kindLabel(kind) })),
+                { id: "captions", label: t("captions.tab") },
               ]}
               value={current}
               onChange={setTab}
@@ -122,6 +124,20 @@ export function Layout({
               )}
             </div>
           ))}
+          {/* Captions (S4.6): the caption editor; mounted like the others, so its actions work from anywhere. */}
+          <div
+            className="r-panel__body"
+            role="tabpanel"
+            aria-label={t("captions.tab")}
+            hidden={current !== "captions"}
+          >
+            <CaptionEditor
+              store={session.store}
+              view={view}
+              readOnly={readOnly}
+              projectName={project.name}
+            />
+          </div>
         </section>
         {sizes.showLibrary && (
           <Splitter

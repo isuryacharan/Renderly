@@ -12,6 +12,11 @@ import {
   flicksPerFrame,
   FLICKS_PER_SECOND,
   isAdjustment,
+  captionsOf,
+  captionTimeOf,
+  pagesOf,
+  pageText,
+  visiblePages,
   effectItemKey,
   sequenceDuration,
   snapTargets,
@@ -2100,6 +2105,52 @@ export class TimelineView {
     return image;
   }
 
+  /**
+   * A caption clip's pages (S4.6) between `top` and `bottom`: one block per page that shows,
+   * starting at its first word and ending at its last, its text clipped to the block. Only pages
+   * on screen are drawn.
+   */
+  private drawCaptionPages(
+    clip: Clip,
+    view: View,
+    x0: number,
+    x1: number,
+    top: number,
+    bottom: number,
+  ): void {
+    const { ctx, width } = this;
+    const c = colors[this.theme];
+    const captions = captionsOf(clip);
+    if (!captions) return;
+    const h = bottom - top - 2;
+    const font = this.font("caption");
+    ctx.save();
+    ctx.textBaseline = "middle";
+    for (const page of visiblePages(clip)) {
+      const px0 = Math.max(x0, timeToX(view, captionTimeOf(clip, page.start)));
+      if (px0 > width) break;
+      const px1 = Math.min(x1, timeToX(view, captionTimeOf(clip, page.end)));
+      if (px1 < 0) continue;
+      const w = Math.max(1, px1 - px0 - 1);
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = c.onClip;
+      ctx.fillRect(px0, top + 1, w, h);
+      ctx.globalAlpha = 0.8;
+      ctx.fillRect(px0, top + 1, 1, h);
+      const room = Math.min(px1, width) - Math.max(px0, 0) - spacing.space6;
+      if (room > 12 && h >= textStyles.caption.lineHeight) {
+        ctx.globalAlpha = 1;
+        ctx.font = font;
+        ctx.fillText(
+          this.ellipsize(pageText(captions.words, page).replace(/\n/g, " "), room, font),
+          Math.max(px0, 0) + spacing.space4,
+          top + 1 + h / 2,
+        );
+      }
+    }
+    ctx.restore();
+  }
+
   private drawClip(
     row: Row,
     clip: Clip,
@@ -2159,6 +2210,10 @@ export class TimelineView {
     }
     ctx.globalAlpha = dim ? 0.5 : 1;
 
+    // Captions (S4.6): each page as a block below the name row, with its text where it fits.
+    if (captionsOf(clip) && stripBottom - stripTop > 6)
+      this.drawCaptionPages(clip, view, x0, x1, stripTop, stripBottom);
+
     // Name, kept in view when the clip starts off screen.
     let textX = Math.max(x0, 0) + spacing.space6;
     const room = Math.min(x1, width) - textX - spacing.space6;
@@ -2179,11 +2234,14 @@ export class TimelineView {
         drawIcon(ctx, "image", textX, y + 3, 12, c.onClip);
         textX += 15;
       }
-      const base = isAdjustment(clip)
-        ? "Adjustment layer"
-        : clip.sticker
-          ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
-          : (media?.name ?? this.sequenceName(clip) ?? "");
+      const captions = captionsOf(clip);
+      const base = captions
+        ? `Captions · ${pagesOf(captions.words).length}`
+        : isAdjustment(clip)
+          ? "Adjustment layer"
+          : clip.sticker
+            ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
+            : (media?.name ?? this.sequenceName(clip) ?? "");
       // Clips at another speed say so after their name.
       const pace =
         clip.speed === 0

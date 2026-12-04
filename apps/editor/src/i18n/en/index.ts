@@ -3,6 +3,7 @@
 
 import { app } from "./app";
 import { bin } from "./bin";
+import { captions } from "./captions";
 import { dialogs } from "./dialogs";
 import { editor } from "./editor";
 import { exports } from "./export";
@@ -25,6 +26,7 @@ export const areas = {
   library,
   studio,
   store,
+  captions,
 };
 
 export const en = {
@@ -39,4 +41,5 @@ export const en = {
   ...library,
   ...studio,
   ...store,
+  ...captions,
 } as const;
