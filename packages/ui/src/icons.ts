@@ -207,6 +207,16 @@ export const ICONS = {
   "performance": [["path",{"d":"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"}],["path",{"d":"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M13.41 10.59l2.59 -2.59"}],["path",{"d":"M7 12a5 5 0 0 1 5 -5"}]],
   /** Show the first-run tour again. Tabler: help-circle. */
   "tour": [["path",{"d":"M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"}],["path",{"d":"M12 16v.01"}],["path",{"d":"M12 13a2 2 0 0 0 .914 -3.782a1.98 1.98 0 0 0 -2.414 .483"}]],
+  /** The pack store: find and install effects, transitions and LUTs. Tabler: building-store. */
+  "store": [["path",{"d":"M3 21l18 0"}],["path",{"d":"M3 7v1a3 3 0 0 0 6 0v-1m0 1a3 3 0 0 0 6 0v-1m0 1a3 3 0 0 0 6 0v-1h-18l2 -4h14l2 4"}],["path",{"d":"M5 21l0 -10.15"}],["path",{"d":"M19 21l0 -10.15"}],["path",{"d":"M9 21v-4a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v4"}]],
+  /** Install something from the store, or a download that is waiting or running. Tabler: download. */
+  "download": [["path",{"d":"M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"}],["path",{"d":"M7 11l5 5l5 -5"}],["path",{"d":"M12 4l0 12"}]],
+  /** Attributions: the credits packs ask for. Tabler: license. */
+  "credits": [["path",{"d":"M15 21h-9a3 3 0 0 1 -3 -3v-1h10v2a2 2 0 0 0 4 0v-14a2 2 0 1 1 2 2h-2m2 -4h-11a3 3 0 0 0 -3 3v11"}],["path",{"d":"M9 7l4 0"}],["path",{"d":"M9 11l4 0"}]],
+  /** A pack the store did not review (sideloaded); always with the word. Tabler: shield-question. */
+  "unreviewed": [["path",{"d":"M15.065 19.732c-.95 .557 -1.98 .986 -3.065 1.268a12 12 0 0 1 -8.5 -15a12 12 0 0 0 8.5 -3a12 12 0 0 0 8.5 3c.51 1.738 .617 3.55 .333 5.303"}],["path",{"d":"M19 22v.01"}],["path",{"d":"M19 19a2.003 2.003 0 0 0 .914 -3.782a1.98 1.98 0 0 0 -2.414 .483"}]],
+  /** A pack: sideloading one from a folder or a file. Tabler: package. */
+  "pack": [["path",{"d":"M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5"}],["path",{"d":"M12 12l8 -4.5"}],["path",{"d":"M12 12l0 9"}],["path",{"d":"M12 12l-8 -4.5"}],["path",{"d":"M16 5.25l-8 4.5"}]],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

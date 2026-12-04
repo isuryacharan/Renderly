@@ -39,6 +39,9 @@ const catalogueItem = z.object({
   thumbnail: z.string().optional(),
   /** A short looping video of the item (URL relative to the index), fetched on hover only. */
   preview: z.string().optional(),
+  /** The item's own licence and credit line, when it overrides its pack's (store field, S3.8). */
+  license: z.string().optional(),
+  attribution: z.string().optional(),
 });
 
 const cataloguePack = z.object({
@@ -53,6 +56,27 @@ const cataloguePack = z.object({
   archive: z.string(),
   /** The archive's size in bytes. */
   size: z.number(),
+  // Store fields (S3.8): optional, so an index without them (the app's own, an older one) still
+  // reads. A store index fills them from each pack's `pack.json`; the registry (S3.7) adds the
+  // rest.
+  description: z.string().optional(),
+  author: z.object({ name: z.string(), url: z.string().optional() }).optional(),
+  /** SPDX licence of the pack (`pack.json`). */
+  license: z.string().optional(),
+  /** The credit line the licence asks for (CC-BY-4.0). */
+  attribution: z.string().optional(),
+  homepage: z.string().optional(),
+  /** Categories and tags for the pack as a whole (the registry may set them; items have theirs). */
+  categories: z.array(z.string()).optional(),
+  tags: z.array(z.string()).optional(),
+  /** When this version was published (ISO 8601 date), set by the registry. */
+  published: z.string().optional(),
+  /**
+   * Withdrawn for safety or licensing reasons (spec §8.1): never offered for install or update;
+   * projects that pin it still open (their copy is in their folder) and are warned.
+   */
+  yanked: z.boolean().optional(),
+  yankedReason: z.string().optional(),
 });
 
 const catalogueSchema = z.object({
@@ -107,7 +131,17 @@ export async function buildCatalogue(
     thumbnail?: string;
     preview?: string;
   } = () => ({}),
+  store: {
+    /**
+     * Fill the store fields (author, licence, credit line, description) from each pack's manifest
+     * and items: a store's index has them; the app's own index stays small without them.
+     */
+    fields?: boolean;
+    /** More fields for a pack's entry (a publish date, a yanked flag). */
+    extra?: (id: string, version: string) => Partial<CataloguePack>;
+  } = {},
 ): Promise<CatalogueBuild> {
+  const extra = store.extra ?? (() => ({}));
   const index: PackCatalogue = {
     format: CATALOGUE_FORMAT,
     formatVersion: CATALOGUE_VERSION,
@@ -144,6 +178,16 @@ export async function buildCatalogue(
       builtin,
       archive: name,
       size: archive.byteLength,
+      ...(!store.fields || builtin
+        ? {}
+        : {
+            ...(manifest.description ? { description: manifest.description } : {}),
+            author: { ...manifest.author },
+            license: manifest.license,
+            ...(manifest.attribution ? { attribution: manifest.attribution } : {}),
+            ...(manifest.homepage ? { homepage: manifest.homepage } : {}),
+          }),
+      ...extra(manifest.id, manifest.version),
     });
     for (const loaded of items) {
       const def = loaded.def;
@@ -166,6 +210,8 @@ export async function buildCatalogue(
               },
             }
           : {}),
+        ...(store.fields && def.license ? { license: def.license } : {}),
+        ...(store.fields && def.attribution ? { attribution: def.attribution } : {}),
         ...media(manifest.id, manifest.version, def.id),
       });
     }
