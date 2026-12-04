@@ -18,6 +18,10 @@
 import type { ProjectStore } from "@renderly/core";
 import { effectDataKey, loadEffectPack, type EffectItemData } from "@renderly/engine";
 import {
+  creditFromManifest,
+  fileMapSource,
+  validatePack,
+  type Credit,
   mapEffectValues,
   pinKey,
   resolvePack,
@@ -75,6 +79,8 @@ declare global {
 export class ProjectPacks {
   private readonly states = new Map<string, PinState>();
   private readonly items = new Map<string, EffectItemData[]>();
+  /** What each resolved pack asks to be credited with (the attributions panel, S3.8). */
+  private readonly creditsByPin = new Map<string, Credit>();
   /** Packs found elsewhere that still need copying into the project folder (read-only tabs). */
   private readonly uncopied = new Map<string, { pin: PackPin; files: PackFiles }>();
   private readonly running = new Set<Promise<void>>();
@@ -173,6 +179,12 @@ export class ProjectPacks {
           } else {
             this.items.set(key, loaded.items);
             this.states.set(key, { state: "ok", from: found.from });
+            const validated = await validatePack(fileMapSource(found.files));
+            if (validated.ok)
+              this.creditsByPin.set(
+                key,
+                creditFromManifest(validated.pack.manifest, validated.pack.items),
+              );
             // Its transitions too (an example transition pack the project pins).
             await transitionLibrary.install(found.files);
             if (found.from === "app") await this.library.keep(pin, found.files);
@@ -213,6 +225,11 @@ export class ProjectPacks {
   whyMissing(pack: string, version: string): readonly string[] | undefined {
     const state = this.stateOf(pack, version);
     return state?.state === "missing" ? state.reasons : undefined;
+  }
+
+  /** The credits of the pinned packs found (from their own files). */
+  credits(): Credit[] {
+    return this.pins.flatMap((pin) => this.creditsByPin.get(pinKey(pin)) ?? []);
   }
 
   /** Pinned packs found nowhere. */

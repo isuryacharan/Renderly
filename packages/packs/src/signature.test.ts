@@ -11,9 +11,9 @@ import {
   publicKeyOf,
   signIndex,
   toBase64,
-  verifyIndex,
   verifyIndexSignature,
 } from "./signature";
+import { readStoreIndex as verifyIndex, verifyIndex as storeVerify } from "./store";
 
 const encoder = new TextEncoder();
 const index = encoder.encode(
@@ -93,5 +93,19 @@ describe("index signatures", () => {
       TEST.publicKey,
     ]);
     expect(read).toEqual({ ok: false, reason: "it is not a pack index" });
+  });
+
+  it("the store's hook: with a key configured, unsigned and badly signed are refused", async () => {
+    const TEST = await generateSigningKeys();
+    const signature = await signIndex(index, TEST.privateKey);
+    expect(await storeVerify(index, signature, [TEST.publicKey])).toEqual({ ok: true });
+    expect(await storeVerify(index, null, [TEST.publicKey])).toEqual({
+      ok: false,
+      reason: "the index is not signed",
+    });
+    const changed = encoder.encode(new TextDecoder().decode(index).replace("[]", "[ ]"));
+    expect((await storeVerify(changed, signature, [TEST.publicKey])).ok).toBe(false);
+    // No key configured (a build without one): the archive hashes are the only check.
+    expect(await storeVerify(index, null)).toEqual({ ok: true });
   });
 });

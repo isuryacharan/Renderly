@@ -8,7 +8,8 @@ import { Compositor } from "./compositor";
 import { effectDataKey, type EffectItemData } from "./effect-program";
 import { Pass } from "./gpu";
 import { MemoryBudget } from "./memory";
-import type { ReferenceLayer } from "./reference";
+import { Presenter } from "./present";
+import type { Image, ReferenceLayer } from "./reference";
 
 const COPY = /* glsl */ `
 uniform sampler2D tImage;
@@ -67,6 +68,9 @@ export class StillRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly compositor: Compositor;
   private readonly copy = new Pass(COPY, { tImage: { value: null } });
+  /** Pictures kept uploaded (`keep`): drawn again each frame without another upload. */
+  private readonly kept = new Map<Image, THREE.DataTexture>();
+  private presenter: Presenter | null = null;
 
   constructor(
     canvas: HTMLCanvasElement | OffscreenCanvas,
@@ -93,10 +97,34 @@ export class StillRenderer {
 
   /** Composites `layers` (bottom first); 8-bit RGBA, rows bottom first. */
   render(layers: readonly ReferenceLayer[]): Uint8Array {
-    return drawFrame(this.renderer, this.compositor, this.copy, layers);
+    compositeFrame(this.renderer, this.compositor, this.copy, layers, this.kept);
+    const pixels = this.compositor.readPixels();
+    if (!pixels) throw new Error("Nothing composited");
+    return pixels;
+  }
+
+  /**
+   * Composites `layers` and draws the result over the whole canvas (Pack Studio's sample view):
+   * the same composite as `render`, shown instead of read back.
+   */
+  show(layers: readonly ReferenceLayer[]): void {
+    compositeFrame(this.renderer, this.compositor, this.copy, layers, this.kept);
+    const texture = this.compositor.texture;
+    if (!texture) return;
+    this.presenter ??= new Presenter(this.renderer);
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.presenter.present(texture, { x: 0, y: 0, width: size.x, height: size.y });
+  }
+
+  /** Keeps `image` uploaded from now on (a picture drawn every frame), until `dispose`. */
+  keep(image: Image): void {
+    if (!this.kept.has(image)) this.kept.set(image, uploadTexture(image));
   }
 
   dispose(): void {
+    for (const texture of this.kept.values()) texture.dispose();
+    this.kept.clear();
+    this.presenter?.dispose();
     this.copy.dispose();
     this.compositor.dispose();
     this.renderer.dispose();
@@ -106,12 +134,33 @@ export class StillRenderer {
 /** A transition's incoming clip goes on layer PIECES + i, out of the way of the real layers. */
 const PIECES = 1000;
 
-function drawFrame(
+/** A picture as a float texture, its rows flipped into GL's bottom-first order. */
+function uploadTexture(image: Image): THREE.DataTexture {
+  const rows = new Float32Array(image.data.length);
+  const stride = image.width * 4;
+  for (let y = 0; y < image.height; y++)
+    rows.set(image.data.subarray(y * stride, (y + 1) * stride), (image.height - 1 - y) * stride);
+  const texture = new THREE.DataTexture(
+    rows,
+    image.width,
+    image.height,
+    THREE.RGBAFormat,
+    THREE.FloatType,
+  );
+  texture.minFilter = THREE.NearestFilter;
+  texture.magFilter = THREE.NearestFilter;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function compositeFrame(
   renderer: THREE.WebGLRenderer,
   compositor: Compositor,
   copy: Pass,
   layers: readonly ReferenceLayer[],
-): Uint8Array {
+  kept: ReadonlyMap<Image, THREE.DataTexture>,
+): void {
   const upload = (
     layer: number,
     { image, box, adjustment, lut, transform }: ReferenceLayer,
@@ -121,25 +170,12 @@ function drawFrame(
     if (box) compositor.setPictureBox(layer, box);
     const target = compositor.layerTarget(layer);
     if (!target) throw new Error("No layer target");
-    // GL rows go bottom first: flip the picture's rows on the way in.
-    const rows = new Float32Array(image.data.length);
-    const stride = image.width * 4;
-    for (let y = 0; y < image.height; y++)
-      rows.set(image.data.subarray(y * stride, (y + 1) * stride), (image.height - 1 - y) * stride);
-    const texture = new THREE.DataTexture(
-      rows,
-      image.width,
-      image.height,
-      THREE.RGBAFormat,
-      THREE.FloatType,
-    );
-    texture.minFilter = THREE.NearestFilter;
-    texture.magFilter = THREE.NearestFilter;
-    texture.colorSpace = THREE.NoColorSpace;
-    texture.needsUpdate = true;
+    // GL rows go bottom first: the picture's rows are flipped on the way in.
+    const held = kept.get(image);
+    const texture = held ?? uploadTexture(image);
     (copy.uniforms["tImage"] as THREE.IUniform).value = texture;
     copy.run(renderer, target);
-    texture.dispose();
+    if (!held) texture.dispose();
   };
   const draw = (layer: number, { transform, adjustment, seed, clipTime }: ReferenceLayer) => ({
     layer,
@@ -167,7 +203,4 @@ function drawFrame(
       };
     }),
   );
-  const pixels = compositor.readPixels();
-  if (!pixels) throw new Error("Nothing composited");
-  return pixels;
 }

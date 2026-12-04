@@ -6,6 +6,7 @@ import { Home } from "./home/Home";
 import { t } from "./i18n";
 import type { Missing } from "./probe";
 import { useRoute } from "./route";
+import { StoreScreen } from "./store/StoreWindows";
 
 declare global {
   interface Window {
@@ -29,9 +30,9 @@ function Routes() {
   const [crash, setCrash] = useState(false);
   if (import.meta.env.DEV) window.renderlyCrash = () => setCrash(true);
   if (crash) throw new Error("A test asked the interface to fail");
-  return route.name === "home" ? (
-    <Home />
-  ) : (
+  if (route.name === "home") return <Home />;
+  if (route.name === "store") return <StoreScreen pack={route.pack} />;
+  return (
     <Editor key={`${route.place}/${route.folder}`} place={route.place} folder={route.folder} />
   );
 }

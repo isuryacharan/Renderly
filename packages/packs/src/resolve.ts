@@ -33,6 +33,8 @@ export interface PackShelf {
   read(pin: PackPin): Promise<PackFiles | null>;
   /** Keeps a copy (callers check its hash first: `savePack`). Absent on read-only shelves. */
   write?(pin: PackPin, files: PackFiles): Promise<void>;
+  /** Removes the copy kept for `pin` (uninstalling from the cache); absent on read-only shelves. */
+  remove?(pin: PackPin): Promise<void>;
   /** Every pin with a copy here (the cache lists what is installed). */
   list?(): Promise<PackPin[]>;
   /** Set when nothing can come from this shelf at all, with the reason (the store, for now). */
@@ -150,6 +152,7 @@ export function memoryShelf(name: string): PackShelf & { entries: Map<string, Pa
     entries,
     read: async (pin) => entries.get(pinKey(pin)) ?? null,
     write: async (pin, files) => void entries.set(pinKey(pin), { ...files }),
+    remove: async (pin) => void entries.delete(pinKey(pin)),
     list: async () =>
       [...entries.keys()].map((key) => {
         const m = /^(.+)@(\d+\.\d+\.\d+)#(.+)$/.exec(key);

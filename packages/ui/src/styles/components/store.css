@@ -1,0 +1,243 @@
+/* The pack store (in the editor's wide dialog and on its own screen), the attributions panel and
+   the web store's pages. Guidelines: docs/design-system/components/store.md */
+
+.r-store {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-width: 0;
+}
+.r-store__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+.r-store__spacer {
+  flex: 1;
+}
+.r-store__sideload {
+  color: var(--text-tertiary);
+}
+.r-store__search {
+  flex: 1;
+  min-width: 160px;
+}
+.r-store__empty {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.r-store__meta {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-store__marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.r-store__heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: var(--space-8) 0 var(--space-4);
+}
+
+/* Pack cards: the first item's still on viewer, the name, author and kinds. */
+.r-store__grid,
+.r-store__items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: var(--space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.r-store__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding-bottom: var(--space-8);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.r-store__card:hover {
+  background: var(--surface-hover);
+}
+.r-store__open {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+.r-store__open:focus-visible,
+.r-store__item:focus-visible,
+.r-store__rowname:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.r-store__open > :not(.r-store__cover),
+.r-store__card > .r-store__marks {
+  padding: 0 var(--space-8);
+}
+/* A still is the item on the preview footage: never stretched, tinted or dimmed. */
+.r-store__cover {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--viewer);
+  color: var(--text-tertiary);
+}
+.r-store__item .r-store__cover {
+  border-radius: var(--radius-md);
+}
+.r-store__cover img,
+.r-store__cover video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.r-store__cover video {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.r-store__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-store__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  border-radius: var(--radius-md);
+}
+
+/* Rows: the installed list and a pack's versions. */
+.r-store__rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.r-store__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--control-md);
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--border);
+}
+.r-store__rowname {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: default;
+}
+.r-store__rowname:hover {
+  text-decoration: underline;
+}
+
+/* A pack's page. */
+.r-store__page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-width: 0;
+}
+.r-store__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+.r-store__head h3,
+.r-store__head h1 {
+  margin: 0;
+}
+.r-store__description {
+  max-width: 64ch;
+  margin: 0;
+}
+.r-store__facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-4) var(--space-16);
+  margin: 0;
+}
+.r-store__facts dt {
+  color: var(--text-secondary);
+}
+.r-store__facts dd {
+  margin: 0;
+}
+
+/* Attributions. */
+.r-store__credits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.r-store__credit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.r-store__creditsText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-8);
+}
+.r-store__creditsText textarea {
+  width: 100%;
+  min-height: 0;
+  padding: var(--space-4) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+}
+.r-store__creditsText textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* The store on its own screen (`#/store`), and the web store's pages. */
+.r-store-screen {
+  flex: 1;
+  overflow: auto;
+  padding: var(--space-16) var(--space-24);
+  background: var(--bg);
+}

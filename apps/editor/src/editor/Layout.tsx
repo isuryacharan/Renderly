@@ -16,6 +16,8 @@ import { EffectsLibrary, effectSource, transitionSource } from "../effects/Effec
 import { LutLibrary } from "../luts/LutLibrary";
 import type { MediaStatus } from "./media-status";
 import { t } from "../i18n";
+import { ActionButton } from "../actions/react";
+import { PackStudio } from "../studio/PackStudio";
 
 export function Layout({
   session,
@@ -25,6 +27,7 @@ export function Layout({
   status,
   luts,
   layouts,
+  studioOpen = false,
 }: {
   session: ProjectSession;
   project: Project;
@@ -35,6 +38,8 @@ export function Layout({
   luts: ProjectLuts;
   /** Panel sizes and visibility, kept in this browser (S2.10). */
   layouts: LayoutStore;
+  /** Pack Studio (S3.6) shows in the inspector's place while it is open. */
+  studioOpen?: boolean;
 }) {
   const sizes = useSyncExternalStore(
     (listener) => layouts.subscribe(listener),
@@ -111,7 +116,7 @@ export function Layout({
           />
         )}
         <Viewer store={session.store} project={project} view={view} status={status} luts={luts} />
-        {sizes.showInspector && (
+        {(sizes.showInspector || studioOpen) && (
           <Splitter
             orientation="vertical"
             label={t("editor.resize.inspector")}
@@ -124,7 +129,7 @@ export function Layout({
         )}
         <section
           className="r-panel"
-          style={{ width: sizes.inspector, ...shown(sizes.showInspector) }}
+          style={{ width: sizes.inspector, ...shown(sizes.showInspector && !studioOpen) }}
           aria-label={t("editor.panel.inspector")}
         >
           <h2 className="r-panel__header text-body-strong">{t("editor.panel.inspector")}</h2>
@@ -138,6 +143,21 @@ export function Layout({
             />
           </div>
         </section>
+        {studioOpen && (
+          <section
+            className="r-panel"
+            style={{ width: sizes.inspector }}
+            aria-label={t("studio.title")}
+          >
+            <div className="r-panel__header studio__header">
+              <h2 className="text-body-strong">{t("studio.title")}</h2>
+              <ActionButton id="studio.toggle" />
+            </div>
+            <div className="r-panel__body">
+              <PackStudio store={session.store} view={view} />
+            </div>
+          </section>
+        )}
       </div>
       <Splitter
         orientation="horizontal"

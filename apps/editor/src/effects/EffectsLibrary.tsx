@@ -32,6 +32,7 @@ import {
   thumbnailsVersion,
 } from "./thumbnails";
 import { transitionLibrary } from "./transitions";
+import { storeRevision, subscribeWithStore, withStore } from "../store/library-entries";
 import {
   itemThumbnailUrl,
   itemThumbnailsVersion,
@@ -105,9 +106,14 @@ export interface LibrarySource {
 
 export const effectSource: LibrarySource = {
   kind: "effect",
-  entries: () => effectLibrary.entries().filter((e) => e.kind === "effect"),
-  subscribe: (l) => effectLibrary.subscribe(l),
-  revision: () => effectLibrary.revision,
+  // Installed effects, then the store's not installed yet (S3.8).
+  entries: () =>
+    withStore(
+      "effect",
+      effectLibrary.entries().filter((e) => e.kind === "effect"),
+    ),
+  subscribe: (l) => subscribeWithStore((m) => effectLibrary.subscribe(m), l),
+  revision: () => effectLibrary.revision + storeRevision(),
   thumbnailUrl,
   requestThumbnail: (key) => void requestThumbnail(key),
   subscribeThumbnails,
@@ -122,9 +128,9 @@ export const effectSource: LibrarySource = {
 
 export const transitionSource: LibrarySource = {
   kind: "transition",
-  entries: () => transitionLibrary.entries(),
-  subscribe: (l) => transitionLibrary.subscribe(l),
-  revision: () => transitionLibrary.revision,
+  entries: () => withStore("transition", transitionLibrary.entries()),
+  subscribe: (l) => subscribeWithStore((m) => transitionLibrary.subscribe(m), l),
+  revision: () => transitionLibrary.revision + storeRevision(),
   thumbnailUrl: itemThumbnailUrl,
   requestThumbnail: (key) => void requestTransitionThumbnail(key),
   subscribeThumbnails: subscribeItemThumbnails,
@@ -319,6 +325,8 @@ function Tile({
   const url = entry.thumbnail ?? source.thumbnailUrl(entry.key);
   const playing = shown && entry.preview ? previewUrl(entry.preview) : undefined;
   const problem = source.problem?.(entry.key);
+  // A store item not installed yet (S3.8): a click installs its pack; no live preview, no drag.
+  const inStore = entry.download === "available" || entry.download === "downloading";
 
   // The thumbnail is made when the tile first comes into view.
   useEffect(() => {
@@ -339,10 +347,10 @@ function Tile({
     if (on) {
       if (entry.preview) void requestPreview(entry.preview);
       // The live preview on the clip needs the item's pack (fetched once, then cached).
-      if (source.hoverPreview) void effectLibrary.load(entry.key);
+      if (source.hoverPreview && !inStore) void effectLibrary.load(entry.key);
     }
     const link = actions.ctx.link;
-    if (!source.hoverPreview || !link) return;
+    if (!source.hoverPreview || inStore || !link) return;
     if (!on) {
       if (hovering.current && link.previewing?.key === entry.key) link.previewEffect(null);
       hovering.current = false;
@@ -370,15 +378,19 @@ function Tile({
       <button
         type="button"
         className="r-library__apply"
-        aria-label={t("library.apply", { name })}
+        aria-label={inStore ? t("store.library.install", { name }) : t("library.apply", { name })}
         title={entry.description}
-        disabled={readOnly}
-        draggable={!readOnly && source.draggable}
+        disabled={inStore ? entry.download === "downloading" : readOnly}
+        draggable={!readOnly && !inStore && source.draggable}
         onFocus={() => preview(true)}
         onBlur={() => preview(false)}
-        onClick={() => actions.run(source.applyAction, { key: entry.key })}
+        onClick={() =>
+          inStore
+            ? actions.run("store.install", { id: entry.pack })
+            : actions.run(source.applyAction, { key: entry.key })
+        }
         onDragStart={(event) => {
-          if (!source.draggable) return;
+          if (!source.draggable || inStore) return;
           preview(false);
           startEffectDrag(event.nativeEvent, entry.key);
         }}
@@ -399,6 +411,20 @@ function Tile({
             {problem}
           </span>
         )}
+        {inStore && (
+          <span className="r-badge" data-download={entry.download}>
+            <Icon name="download" />
+            {entry.download === "downloading"
+              ? t("store.library.downloading")
+              : t("store.library.available")}
+          </span>
+        )}
+        {entry.unreviewed && (
+          <span className="r-badge r-badge--warning" title={t("store.unreviewed.why")}>
+            <Icon name="unreviewed" />
+            {t("store.unreviewed")}
+          </span>
+        )}
       </button>
       <span className="r-library__actions">
         <IconButton
@@ -409,13 +435,15 @@ function Tile({
           className={favourite ? "r-library__favourite--on" : undefined}
           onClick={() => actions.run("effects.favourite", { key: entry.key })}
         />
-        <IconButton
-          icon="add"
-          label={t("library.addAtPlayhead", { name })}
-          size="sm"
-          disabled={readOnly}
-          onClick={() => actions.run(source.addAction, { key: entry.key })}
-        />
+        {!inStore && (
+          <IconButton
+            icon="add"
+            label={t("library.addAtPlayhead", { name })}
+            size="sm"
+            disabled={readOnly}
+            onClick={() => actions.run(source.addAction, { key: entry.key })}
+          />
+        )}
       </span>
     </li>
   );

@@ -21,7 +21,6 @@ import {
   CATALOGUE_FORMAT,
   CATALOGUE_VERSION,
   type CatalogueItem,
-  type CatalogueOptions,
   type CataloguePack,
   type CatalogueSource,
   filesFromArchive,
@@ -52,8 +51,15 @@ export interface SearchIndex {
   items: { key: string; words: string[] }[];
 }
 
-export interface PublishInput extends CatalogueOptions {
+export interface PublishInput {
   sources: readonly CatalogueSource[];
+  /**
+   * Fill the store fields (author, licence, credit line, description; S3.8) and stamp new
+   * versions with `published`: a store index. The app's own catalogue leaves them out.
+   */
+  store?: boolean;
+  /** The publish date of new versions (YYYY-MM-DD); today by default. */
+  date?: string;
   /** The index already published (null or absent for the first publish, or the app's own). */
   previous?: PackCatalogue | null;
   yanked?: readonly YankEntry[];
@@ -112,7 +118,7 @@ export function buildSearchIndex(index: PackCatalogue): SearchIndex {
         ...(item.tags ?? []),
         item.kind,
         pack?.name ?? "",
-        pack?.author ?? "",
+        pack?.author?.name ?? "",
       ].join(" ");
       return { key: item.key, words: searchWords(text) };
     }),
@@ -150,11 +156,9 @@ async function itemsFromArchive(
   if (!archive) return null;
   const files = await filesFromArchive(archive).catch(() => null);
   if (!files || !(await matchesPin(pack, files))) return null;
-  const built = await buildCatalogue(
-    [{ files, builtin: pack.builtin }],
-    input.media,
-    input.archivePath ? { archivePath: input.archivePath } : {},
-  );
+  const built = await buildCatalogue([{ files, builtin: pack.builtin }], input.media, {
+    fields: input.store === true,
+  });
   return built.index.items;
 }
 
@@ -167,11 +171,11 @@ const byIdThenVersion = (a: CataloguePack, b: CataloguePack) =>
  * applied), the search index, the signature and the new archives.
  */
 export async function publishCatalogue(input: PublishInput): Promise<PublishOutput> {
-  const built = await buildCatalogue(
-    input.sources,
-    input.media,
-    input.archivePath ? { archivePath: input.archivePath } : {},
-  );
+  const date = input.date ?? new Date().toISOString().slice(0, 10);
+  const built = await buildCatalogue(input.sources, input.media, {
+    fields: input.store === true,
+    ...(input.store ? { extra: () => ({ published: date }) } : {}),
+  });
   const problems = [...built.problems];
   const previous = input.previous ?? null;
   const published = new Map((previous?.packs ?? []).map((p) => [versionKey(p), p]));
@@ -215,8 +219,12 @@ export async function publishCatalogue(input: PublishInput): Promise<PublishOutp
   for (const [key, pack] of packs) {
     const rest = { ...pack };
     delete rest.yanked;
+    delete rest.yankedReason;
     const yank = yanks.get(key);
-    packs.set(key, yank ? { ...rest, yanked: { reason: yank.reason, date: yank.date } } : rest);
+    packs.set(
+      key,
+      yank ? { ...rest, yanked: true, yankedReason: `${yank.reason} (yanked ${yank.date})` } : rest,
+    );
   }
   for (const key of yanks.keys())
     if (!packs.has(key)) problems.push(`yanked.json names ${key}, which is not published`);
@@ -256,6 +264,3 @@ export async function publishCatalogue(input: PublishInput): Promise<PublishOutp
   if (input.signingKey) files.set(SIGNATURE_FILE, await signIndex(indexBytes, input.signingKey));
   return { index, search, files, added, unchanged, problems };
 }
-
-/** The registry CDN's archive layout: `packs/<id>/<version>.zip`. */
-export const registryArchivePath = (id: string, version: string) => `packs/${id}/${version}.zip`;

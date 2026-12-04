@@ -11,8 +11,6 @@
 // Keys travel as base64: the public key as its 32 raw bytes, the private key as PKCS #8. No DOM,
 // no network here; the app and the CLI both use it.
 
-import { parseCatalogue, type PackCatalogue } from "./catalogue";
-
 export const SIGNATURE_FORMAT = "renderly-index-signature";
 export const SIGNATURE_FORMAT_VERSION = 1;
 export const SIGNATURE_ALGORITHM = "Ed25519";
@@ -38,9 +36,6 @@ export interface SigningKeys {
 }
 
 export type SignatureCheck = { ok: true; keyId: string } | { ok: false; reason: string };
-
-export type IndexCheck =
-  { ok: true; index: PackCatalogue; keyId: string } | { ok: false; reason: string };
 
 export function toBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -183,26 +178,4 @@ export async function verifyIndexSignature(
       ? "the signature does not match the index (it was changed after signing)"
       : `the index was signed by a key that is not trusted (${parsed.keyId})`,
   };
-}
-
-/**
- * The one check before a store index is used: the signature over the exact bytes, then the
- * index's format. What the store (S3.8) and the catalogue call. Never throws.
- */
-export async function verifyIndex(
-  indexBytes: Uint8Array,
-  signature: Uint8Array | null,
-  trustedKeys: readonly string[],
-): Promise<IndexCheck> {
-  const signed = await verifyIndexSignature(indexBytes, signature, trustedKeys);
-  if (!signed.ok) return signed;
-  let json: unknown;
-  try {
-    json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(indexBytes));
-  } catch {
-    return { ok: false, reason: "the index is not JSON" };
-  }
-  const index = parseCatalogue(json);
-  if (!index) return { ok: false, reason: "it is not a pack index" };
-  return { ok: true, index, keyId: signed.keyId };
 }
