@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   MAX_SPEED,
+  MIN_GAP,
   MIN_SPEED,
   SPEED_PRESETS,
   clipOffset,
@@ -166,7 +167,12 @@ describe("the time map", () => {
             duration: width * 1e9 * curveLength(part),
             curve: part,
           };
-          expect(Math.abs(clipOffset(sliced, (x - x0) * 1e9) - (tx - t0))).toBeLessThan(1e9 * 1e-6);
+          // A point closer than MIN_GAP (of the slice) to the slice's start or end is dropped, so
+          // up to MIN_GAP × width of the source moves at a slightly different speed: at worst
+          // MIN_GAP × width × 1e9 flicks of source read at MIN_SPEED (seed -1296497689 found
+          // 1,000 flicks against the old fixed 1e-6 bound).
+          const allowed = Math.max(1e9 * 1e-6, (MIN_GAP * width * 1e9) / MIN_SPEED);
+          expect(Math.abs(clipOffset(sliced, (x - x0) * 1e9) - (tx - t0))).toBeLessThan(allowed);
         },
       ),
       { numRuns: 2_000 },
