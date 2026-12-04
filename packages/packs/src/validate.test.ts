@@ -25,6 +25,45 @@ const CUBE2 = [
 
 type Files = Record<string, string | Uint8Array>;
 
+/** A small Lottie in the supported subset: a red square turning once over 30 frames. */
+const LOTTIE = {
+  v: "5.7.0",
+  fr: 30,
+  ip: 0,
+  op: 30,
+  w: 100,
+  h: 100,
+  layers: [
+    {
+      ty: 4,
+      ind: 1,
+      ip: 0,
+      op: 30,
+      st: 0,
+      ks: {
+        p: { a: 0, k: [50, 50] },
+        r: {
+          a: 1,
+          k: [
+            { t: 0, s: [0], o: { x: [0.4], y: [0] }, i: { x: [0.6], y: [1] } },
+            { t: 30, s: [360] },
+          ],
+        },
+      },
+      shapes: [
+        {
+          ty: "gr",
+          it: [
+            { ty: "rc", p: { a: 0, k: [0, 0] }, s: { a: 0, k: [40, 40] }, r: { a: 0, k: 4 } },
+            { ty: "fl", c: { a: 0, k: [1, 0, 0, 1] }, o: { a: 0, k: 100 } },
+            { ty: "tr", p: { a: 0, k: [0, 0] } },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
 function basePack(): Files {
   return {
     "pack.json": JSON.stringify({
@@ -40,7 +79,51 @@ function basePack(): Files {
         { type: "effect", path: "e/effect.json" },
         { type: "transition", path: "t/transition.json" },
         { type: "filter", path: "f/filter.json" },
+        { type: "animation", path: "a/pop.json" },
+        { type: "curve", path: "c/ramp.json" },
+        { type: "sticker", path: "s/star.json" },
+        { type: "sticker", path: "s/spin.json" },
+        { type: "adjustment", path: "d/warm.json" },
       ],
+    }),
+    "a/pop.json": JSON.stringify({
+      id: "pop",
+      name: "Pop",
+      kind: "in",
+      duration: 0.5,
+      keys: {
+        opacity: [
+          { t: 0, v: 0 },
+          { t: 1, v: 1 },
+        ],
+        scale: [
+          { t: 0, v: 0.2, ease: [0.34, 1.56, 0.64, 1] },
+          { t: 1, v: 1 },
+        ],
+      },
+    }),
+    "c/ramp.json": JSON.stringify({
+      id: "ramp",
+      name: "Ramp",
+      kind: "speed",
+      points: [
+        { x: 0, v: 1 },
+        { x: 1, v: 4 },
+      ],
+    }),
+    "s/star.json": JSON.stringify({ id: "star", name: "Star", kind: "image", file: "star.png" }),
+    "s/star.png": png(16, 16),
+    "s/spin.json": JSON.stringify({
+      id: "spin",
+      name: "Spin",
+      kind: "lottie",
+      file: "spin.lottie.json",
+    }),
+    "s/spin.lottie.json": JSON.stringify(LOTTIE),
+    "d/warm.json": JSON.stringify({
+      id: "warm",
+      name: "Warm",
+      values: { temperature: 0.3, saturation: 0.1 },
     }),
     "e/effect.json": JSON.stringify({
       id: "glow",
@@ -95,6 +178,12 @@ const transition = (change: (t: any) => void) => json("t/transition.json", chang
 const filter = (change: (f: any) => void) => json("f/filter.json", change as never);
 const param = (index: number, change: (p: any) => void) => effect((e) => change(e.params[index]));
 const addParam = (p: unknown) => effect((e) => e.params.push(p));
+const animation = (change: (a: any) => void) => json("a/pop.json", change as never);
+const curve = (change: (c: any) => void) => json("c/ramp.json", change as never);
+const sticker = (change: (s: any) => void) => json("s/star.json", change as never);
+const lottieSticker = (change: (s: any) => void) => json("s/spin.json", change as never);
+const lottie = (change: (l: any) => void) => json("s/spin.lottie.json", change as never);
+const adjustment = (change: (a: any) => void) => json("d/warm.json", change as never);
 /* eslint-enable @typescript-eslint/no-explicit-any */
 const text =
   (file: string, content: string | Uint8Array): Mutation =>
@@ -261,10 +350,10 @@ const INVALID: Case[] = [
   },
   {
     name: "unknown item type",
-    change: pack((p) => (p.items[0].type = "sticker")),
+    change: pack((p) => (p.items[0].type = "font")),
     file: "pack.json",
     path: "$.items[0].type",
-    message: "must be one of effect, transition, filter",
+    message: "must be one of effect, transition, filter, animation, curve, sticker, adjustment",
   },
   {
     name: "item file missing",
@@ -298,8 +387,319 @@ const INVALID: Case[] = [
     name: "item listed twice",
     change: pack((p) => p.items.push({ type: "effect", path: "e/effect.json" })),
     file: "pack.json",
-    path: "$.items[3].path",
+    path: "$.items[8].path",
     message: "a second time",
+  },
+  // ---- animation presets (S3.10) ----
+  {
+    name: "animation of an unknown kind",
+    change: animation((a) => (a.kind = "loop")),
+    file: "a/pop.json",
+    path: "$.kind",
+    message: 'must be one of "in", "out", "combo"',
+  },
+  {
+    name: "animation with no properties",
+    change: animation((a) => (a.keys = {})),
+    file: "a/pop.json",
+    path: "$.keys",
+    message: "must animate at least one property",
+  },
+  {
+    name: "animation of an unknown property",
+    change: animation((a) => (a.keys.blur = [{ t: 0, v: 1 }])),
+    file: "a/pop.json",
+    path: "$.keys",
+    message: 'unknown field "blur"',
+  },
+  {
+    name: "animation keys out of order",
+    change: animation(
+      (a) =>
+        (a.keys.opacity = [
+          { t: 0.5, v: 0 },
+          { t: 0.2, v: 0.5 },
+          { t: 1, v: 1 },
+        ]),
+    ),
+    file: "a/pop.json",
+    path: "$.keys.opacity[1].t",
+    message: "must come after the key before it",
+  },
+  {
+    name: "animation key past its span",
+    change: animation((a) => (a.keys.opacity[1].t = 1.5)),
+    file: "a/pop.json",
+    path: "$.keys.opacity[1].t",
+    message: "must be at most 1",
+  },
+  {
+    name: "animation opacity above 1",
+    change: animation((a) => (a.keys.opacity[0].v = 2)),
+    file: "a/pop.json",
+    path: "$.keys.opacity[0].v",
+    message: "must be at most 1",
+  },
+  {
+    name: "animation position not a pair",
+    change: animation(
+      (a) =>
+        (a.keys.position = [
+          { t: 0, v: 0.5 },
+          { t: 1, v: [0, 0] },
+        ]),
+    ),
+    file: "a/pop.json",
+    path: "$.keys.position[0].v",
+    message: "must be a list",
+  },
+  {
+    name: "animation with an unknown easing",
+    change: animation((a) => (a.keys.opacity[0].ease = "bounce")),
+    file: "a/pop.json",
+    path: "$.keys.opacity[0].ease",
+    message: "is not any of the allowed shapes",
+  },
+  {
+    name: "combo with a duration",
+    change: animation((a) => (a.kind = "combo")),
+    file: "a/pop.json",
+    path: "$.duration",
+    message: 'applies to "in" and "out" presets only',
+  },
+  // ---- curve presets ----
+  {
+    name: "speed curve without points",
+    change: curve((c) => delete c.points),
+    file: "c/ramp.json",
+    path: "$.points",
+    message: "is required for a speed curve",
+  },
+  {
+    name: "speed curve not starting at 0",
+    change: curve((c) => (c.points[0].x = 0.1)),
+    file: "c/ramp.json",
+    path: "$.points[0].x",
+    message: "must be 0",
+  },
+  {
+    name: "speed curve not ending at 1",
+    change: curve((c) => (c.points[1].x = 0.9)),
+    file: "c/ramp.json",
+    path: "$.points[1].x",
+    message: "must be 1",
+  },
+  {
+    name: "speed curve points out of order",
+    change: curve((c) => c.points.splice(1, 0, { x: 0.6, v: 2 }, { x: 0.4, v: 2 })),
+    file: "c/ramp.json",
+    path: "$.points[2].x",
+    message: "must be after the point before it",
+  },
+  {
+    name: "speed too fast",
+    change: curve((c) => (c.points[1].v = 20)),
+    file: "c/ramp.json",
+    path: "$.points[1].v",
+    message: "must be at most 10",
+  },
+  {
+    name: "easing without a bezier",
+    change: curve((c) => ((c.kind = "easing"), delete c.points)),
+    file: "c/ramp.json",
+    path: "$.bezier",
+    message: "is required for an easing",
+  },
+  {
+    name: "easing with points",
+    change: curve((c) => ((c.kind = "easing"), (c.bezier = [0.4, 0, 0.2, 1]))),
+    file: "c/ramp.json",
+    path: "$.points",
+    message: "is for speed curves",
+  },
+  {
+    name: "easing x outside 0..1",
+    change: curve((c) => ((c.kind = "easing"), delete c.points, (c.bezier = [1.4, 0, 0.2, 1]))),
+    file: "c/ramp.json",
+    path: "$.bezier[0]",
+    message: "must be at most 1",
+  },
+  // ---- stickers ----
+  {
+    name: "sticker of an unknown kind",
+    change: sticker((s) => (s.kind = "video")),
+    file: "s/star.json",
+    path: "$.kind",
+    message: 'must be one of "image", "animated", "lottie"',
+  },
+  {
+    name: "sticker file missing",
+    change: remove("s/star.png"),
+    file: "s/star.json",
+    path: "$.file",
+    message: 'names the sticker file "s/star.png", which is missing',
+  },
+  {
+    name: "sticker file of the wrong type for its kind",
+    change: sticker((s) => (s.file = "star.gif")),
+    file: "s/star.json",
+    path: "$.file",
+    message: 'must be a ".png", ".jpg" or ".webp" file for a sticker of kind "image"',
+  },
+  {
+    name: "sticker file that is not a picture",
+    change: text("s/star.png", "not a picture"),
+    file: "s/star.png",
+    path: "",
+    message: "is not a PNG, JPEG, GIF or WebP picture",
+  },
+  {
+    name: "sticker file named for another type",
+    change: (f) => (sticker((s) => (s.file = "star.webp"))(f), (f["s/star.webp"] = png(4, 4))),
+    file: "s/star.webp",
+    path: "",
+    message: 'is a PNG picture, but its name ends in ".webp"',
+  },
+  {
+    name: "animated sticker that is a still PNG",
+    change: sticker((s) => (s.kind = "animated")),
+    file: "s/star.png",
+    path: "",
+    message: "is a still PNG",
+  },
+  {
+    name: "sticker lasting no time",
+    change: sticker((s) => (s.duration = 0)),
+    file: "s/star.json",
+    path: "$.duration",
+    message: "must be at least 0.05",
+  },
+  {
+    name: "Lottie sticker that is not a .json file",
+    change: lottieSticker((s) => (s.file = "spin.png")),
+    file: "s/spin.json",
+    path: "$.file",
+    message: 'must be a ".json" (Lottie) file',
+  },
+  {
+    name: "Lottie that is not JSON",
+    change: text("s/spin.lottie.json", "{ nope"),
+    file: "s/spin.lottie.json",
+    path: "",
+    message: "is not valid JSON",
+  },
+  {
+    name: "Lottie without a frame rate",
+    change: lottie((l) => delete l.fr),
+    file: "s/spin.lottie.json",
+    path: "$.fr",
+    message: "must be a frame rate",
+  },
+  {
+    name: "Lottie ending before it starts",
+    change: lottie((l) => (l.op = 0)),
+    file: "s/spin.lottie.json",
+    path: "$.op",
+    message: "must come after ip",
+  },
+  {
+    name: "Lottie with images",
+    change: lottie((l) => (l.assets = [{ id: "a", p: "x.png" }])),
+    file: "s/spin.lottie.json",
+    path: "$.assets",
+    message: "precompositions or images",
+  },
+  {
+    name: "Lottie text layer",
+    change: lottie((l) => (l.layers[0].ty = 5)),
+    file: "s/spin.lottie.json",
+    path: "$.layers[0].ty",
+    message: "layer type that is not supported (5)",
+  },
+  {
+    name: "Lottie mask",
+    change: lottie((l) => (l.layers[0].hasMask = true)),
+    file: "s/spin.lottie.json",
+    path: "$.layers[0].hasMask",
+    message: "uses masks",
+  },
+  {
+    name: "Lottie track matte",
+    change: lottie((l) => (l.layers[0].tt = 1)),
+    file: "s/spin.lottie.json",
+    path: "$.layers[0].tt",
+    message: "uses track mattes",
+  },
+  {
+    name: "Lottie gradient fill",
+    change: lottie((l) => (l.layers[0].shapes[0].it[1].ty = "gf")),
+    file: "s/spin.lottie.json",
+    path: "$.layers[0].shapes[0].it[1].ty",
+    message: 'uses gradient fills ("gf")',
+  },
+  {
+    name: "Lottie trim paths",
+    change: lottie((l) => l.layers[0].shapes.push({ ty: "tm" })),
+    file: "s/spin.lottie.json",
+    path: "$.layers[0].shapes[1].ty",
+    message: "uses trim paths",
+  },
+  {
+    name: "Lottie colour out of range",
+    change: lottie((l) => (l.layers[0].shapes[0].it[1].c.k = [255, 0, 0])),
+    file: "s/spin.lottie.json",
+    path: "$.layers[0].shapes[0].it[1].c.k",
+    message: "must be a colour [r, g, b] from 0 to 1",
+  },
+  {
+    name: "Lottie keyframes out of order",
+    change: lottie((l) => (l.layers[0].ks.r.k[1].t = -5)),
+    file: "s/spin.lottie.json",
+    path: "$.layers[0].ks.r.k[1].t",
+    message: "must not come before the keyframe before it",
+  },
+  {
+    name: "Lottie parent that is not there",
+    change: lottie((l) => (l.layers[0].parent = 9)),
+    file: "s/spin.lottie.json",
+    path: "$.layers[0].parent",
+    message: "names no layer",
+  },
+  {
+    name: "Lottie parent loop",
+    change: lottie((l) => (l.layers[0].parent = 1)),
+    file: "s/spin.lottie.json",
+    path: "$.layers[0].parent",
+    message: "makes a loop of parents",
+  },
+  {
+    name: "Lottie time stretch",
+    change: lottie((l) => (l.layers[0].sr = 2)),
+    file: "s/spin.lottie.json",
+    path: "$.layers[0].sr",
+    message: "stretches time",
+  },
+  // ---- adjustment presets ----
+  {
+    name: "adjustment with an unknown field",
+    change: adjustment((a) => (a.values.hue = 0.2)),
+    file: "d/warm.json",
+    path: "$.values",
+    message: 'unknown field "hue"',
+  },
+  {
+    name: "adjustment value out of range",
+    change: adjustment((a) => (a.values.grain = -0.5)),
+    file: "d/warm.json",
+    path: "$.values.grain",
+    message: "must be at least 0",
+  },
+  {
+    name: "adjustment with no values",
+    change: adjustment((a) => (a.values = {})),
+    file: "d/warm.json",
+    path: "$.values",
+    message: "must set at least one value",
   },
   // ---- items in general ----
   {

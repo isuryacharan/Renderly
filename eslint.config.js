@@ -20,11 +20,21 @@ export default tseslint.config(
       "scripts/media-e2e.mjs",
       "scripts/timeline-e2e.mjs",
       "scripts/golden-e2e.mjs",
+      "scripts/scripted-e2e.mjs",
       "scripts/export-e2e.mjs",
       "scripts/app-e2e.mjs",
       "scripts/make-pack-previews.mjs",
     ],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
+  },
+  {
+    // Scripted pack items (S3.9) are plain scripts run in a sandbox with no globals but the
+    // language's: their top-level setup, frame and step are what the host calls.
+    files: ["packs/scripted/**/*.js"],
+    languageOptions: { sourceType: "script", globals: {} },
+    rules: {
+      "@typescript-eslint/no-unused-vars": ["error", { varsIgnorePattern: "^(setup|frame|step)$" }],
+    },
   },
   {
     // The app's service worker (S2.11) runs in a service worker scope.

@@ -9,7 +9,7 @@ import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 11;
+export const CURRENT_VERSION = 12;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -107,6 +107,11 @@ function clipSchema() {
        */
       media: Id.optional(),
       sequence: Id.optional(),
+      /**
+       * A sticker (version 12): the clip shows a pack's sticker item instead of media. Its source
+       * time runs from `in` as a media clip's does, with no end: an animated sticker loops.
+       */
+      sticker: StickerRef.optional(),
       start: Flicks,
       duration: Duration,
       /** Source time at the clip's start. */
@@ -123,8 +128,21 @@ function clipSchema() {
     })
     .refine((clip) => clip.media === undefined || clip.sequence === undefined, {
       message: "cannot have both `media` and `sequence`",
+    })
+    .refine((clip) => clip.sticker === undefined || (!clip.media && !clip.sequence), {
+      message: "a sticker has no `media` or `sequence`",
     });
 }
+
+/**
+ * A sticker clip's picture (version 12, S3.10): a `sticker` item of a pack, named as an effect's
+ * item is. A pack other than the app's own (`builtin.`) is pinned in the project's `packs`.
+ */
+export const StickerRef = z.strictObject({
+  pack: z.string().min(1).max(64),
+  item: z.string().min(1).max(64),
+  version: z.string().regex(/^\d+\.\d+\.\d+$/, "must be a semantic version"),
+});
 
 function trackSchema() {
   return z.strictObject({
@@ -266,7 +284,23 @@ function buildProjectSchema() {
                 message: "refers to no sequence",
               });
             }
-            const adjustment = clip.media === undefined && clip.sequence === undefined;
+            if (clip.sticker !== undefined) {
+              const sticker = clip.sticker;
+              if (track.kind !== "video")
+                ctx.addIssue({
+                  code: "custom",
+                  path: [...path, "sticker"],
+                  message: "is a sticker: it goes on a video track",
+                });
+              if (!sticker.pack.startsWith("builtin.") && !packKeys.has(packKey(sticker)))
+                ctx.addIssue({
+                  code: "custom",
+                  path: [...path, "sticker", "pack"],
+                  message: `refers to ${sticker.pack}@${sticker.version}, which is not in the project's packs`,
+                });
+            }
+            const adjustment =
+              clip.media === undefined && clip.sequence === undefined && clip.sticker === undefined;
             if (adjustment !== (track.kind === "effect")) {
               ctx.addIssue({
                 code: "custom",
@@ -346,6 +380,7 @@ export type MediaItem = z.infer<typeof Media>;
 export type BackgroundSettings = z.infer<typeof Background>;
 export type ProjectLut = z.infer<typeof Lut>;
 export type ProjectPack = z.infer<typeof PackRef>;
+export type StickerRefValue = z.infer<typeof StickerRef>;
 export type SequenceMarker = z.infer<typeof Marker>;
 export type SequenceRange = z.infer<typeof Range>;
 

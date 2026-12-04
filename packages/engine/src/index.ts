@@ -4,6 +4,7 @@ export type { LoadedTimeline, OpenedMedia, Preview } from "./preview";
 export {
   IDENTITY,
   frameDraws,
+  stickerDraws,
   runTransformAt,
   toTimeline,
   toTransform,
@@ -21,9 +22,31 @@ export type { ExportJob, Exporter, ExportProgress } from "./export";
 export type { ExportContainer, ExportQuality, ExportResult, ExportSettings } from "./exporter";
 export { GifWriter, gifDelays, lzwEncode, quantise } from "./gif";
 export { cutsFromGraph } from "./project";
-export { renderGolden, renderGoldenFrames, StillRenderer, type GoldenOptions } from "./golden";
+export {
+  drawLottie,
+  frameIndexAt,
+  stickerMicros,
+  stickerMime,
+  StickerRuntime,
+  type StickerData,
+} from "./sticker-runtime";
+export {
+  renderGolden,
+  renderGoldenFrames,
+  renderGoldenReady,
+  StillRenderer,
+  type GoldenOptions,
+} from "./golden";
 export { samplePicture, samplePictureTo } from "./sample-picture";
 export { createThumbnailer, type Thumbnailer } from "./thumbnails";
+export {
+  createStudioRenderer,
+  DETERMINISM_FRAME,
+  STUDIO_CHECK,
+  STUDIO_VIEW,
+  type StudioChecks,
+  type StudioRenderer,
+} from "./studio";
 export {
   buildProgram,
   bloomAmount,
@@ -44,6 +67,8 @@ export {
   type EffectProgram,
 } from "./effect-program";
 export { EFFECT_BUDGET_MS, type EffectStatus } from "./effect-runtime";
+export type { ScriptedRuntime, ScriptBackend, ScriptedDraw } from "./scripted-runtime";
+export type { LayerDraw, PackItemData } from "./compositor";
 export { BUILTIN_COLOR, BUILTIN_COLOR_KEY } from "./builtin-color";
 export { NO_GRADE, planGrade, toneCurve, balanceMatrix, type Grade, type GradePlan } from "./grade";
 export type { LutData } from "./grade-shader";

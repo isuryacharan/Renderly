@@ -1,0 +1,11 @@
+{
+  "id": "particle-disintegrate",
+  "name": "Particle Disintegrate",
+  "description": "The outgoing clip breaks into glowing particles that swirl through a vortex and land as the incoming clip.",
+  "category": "cinematic",
+  "tags": ["particles", "dissolve"],
+  "script": "particles.js",
+  "defaultDuration": 1.5,
+  "overlap": true,
+  "easing": "linear"
+}

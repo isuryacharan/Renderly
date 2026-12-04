@@ -1,0 +1,97 @@
+{
+  "$id": "https://renderly.dev/schema/packs/sticker.v1.schema.json",
+  "title": "Renderly pack sticker item, format version 1",
+  "description": "Generated from packages/packs/src/manifest.ts; do not edit. Rules that involve other fields or files (passes and targets, expressions, shader text, files that must exist) are checked by the validator, not by this schema. See docs/packs/format.md.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 48,
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "category": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "tags": {
+      "maxItems": 16,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 32,
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+      }
+    },
+    "preview": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\\\:*?\"<>|]+$"
+    },
+    "thumbnail": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\\\:*?\"<>|]+$"
+    },
+    "license": {
+      "type": "string",
+      "enum": [
+        "MIT",
+        "Apache-2.0",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "CC0-1.0",
+        "CC-BY-4.0",
+        "OFL-1.1"
+      ]
+    },
+    "attribution": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "image",
+        "animated",
+        "lottie"
+      ]
+    },
+    "file": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\\\:*?\"<>|]+$"
+    },
+    "duration": {
+      "default": 3,
+      "type": "number",
+      "minimum": 0.05,
+      "maximum": 600
+    },
+    "loop": {
+      "default": true,
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "kind",
+    "file"
+  ],
+  "additionalProperties": false
+}

@@ -13,9 +13,14 @@ import {
   RESERVED_KEYS,
 } from "./host";
 import { FONT_ONLY_LICENCES, requiresAttribution } from "./licences";
+import { lottieProblems } from "./lottie";
 import {
+  type AdjustmentItem,
+  type AnimationItem,
+  type CurveItem,
   type EffectItem,
   type FilterItem,
+  type StickerItem,
   itemSchemas,
   type ItemType,
   type PackManifest,
@@ -72,7 +77,12 @@ export interface CompiledShaderItem {
 export type LoadedItem =
   | (ItemBase & { type: "effect"; def: EffectItem; compiled: CompiledShaderItem })
   | (ItemBase & { type: "transition"; def: TransitionItem; compiled: CompiledShaderItem })
-  | (ItemBase & { type: "filter"; def: FilterItem; lutFile: string });
+  | (ItemBase & { type: "filter"; def: FilterItem; lutFile: string })
+  | (ItemBase & { type: "animation"; def: AnimationItem })
+  | (ItemBase & { type: "curve"; def: CurveItem })
+  | (ItemBase & { type: "adjustment"; def: AdjustmentItem })
+  /** `file`: the sticker's picture, from the pack root. */
+  | (ItemBase & { type: "sticker"; def: StickerItem; file: string });
 
 export interface LoadedPack {
   manifest: PackManifest;
@@ -90,7 +100,45 @@ export const LIMITS = {
   jsonBytes: 1024 * 1024,
   shaderBytes: 64 * 1024,
   lutBytes: 8 * 1024 * 1024,
+  /** A sticker's picture or Lottie file. */
+  stickerBytes: 8 * 1024 * 1024,
 };
+
+/** The file types each sticker kind takes. */
+const STICKER_FILES = {
+  image: { pattern: /\.(png|jpe?g|webp)$/i, words: '".png", ".jpg" or ".webp"' },
+  animated: { pattern: /\.(png|gif|webp)$/i, words: '".png" (animated PNG), ".gif" or ".webp"' },
+  lottie: { pattern: /\.json$/i, words: '".json" (Lottie)' },
+} as const;
+
+/** What a picture's first bytes say it is, or null. */
+export function pictureType(head: Uint8Array): "png" | "jpeg" | "gif" | "webp" | null {
+  const at = (i: number, ...bytes: number[]) => bytes.every((b, k) => head[i + k] === b);
+  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "png";
+  if (at(0, 0xff, 0xd8, 0xff)) return "jpeg";
+  if (at(0, 0x47, 0x49, 0x46, 0x38)) return "gif";
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return "webp";
+  return null;
+}
+
+/** True when a PNG has an animation control chunk (acTL) before its image data: an APNG. */
+export function isAnimatedPng(bytes: Uint8Array): boolean {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let at = 8; at + 8 <= bytes.byteLength;) {
+    const length = view.getUint32(at);
+    const type = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
+    if (type === "acTL") return true;
+    if (type === "IDAT" || type === "IEND") return false;
+    at += 12 + length;
+  }
+  return false;
+}
+
+/** The neutral value of an animation preset's property (the clip as it is set). */
+const NEUTRAL: Record<string, unknown> = { opacity: 1, scale: 1, position: [0, 0], rotation: 0 };
+const isNeutral = (property: string, v: unknown) =>
+  JSON.stringify(v) === JSON.stringify(NEUTRAL[property]) ||
+  (property === "scale" && JSON.stringify(v) === "[1,1]");
 
 const PREVIEW_TYPES = /\.(webm|mp4)$/i;
 const IMAGE_TYPES = /\.(png|jpe?g|webp)$/i;
@@ -397,6 +445,25 @@ export async function validatePack(
       else exists(file, "$.thumbnail", resolvePath(dir, def.thumbnail), "the thumbnail");
     }
 
+    const failed = () => c.issues.slice(before).some((x) => x.severity === "error");
+    if (type === "animation") {
+      checkAnimation(file, def as AnimationItem);
+      return failed() ? null : { type, path: file, dir, def: def as AnimationItem };
+    }
+    if (type === "curve") {
+      checkCurve(file, def as CurveItem);
+      return failed() ? null : { type, path: file, dir, def: def as CurveItem };
+    }
+    if (type === "adjustment")
+      return failed() ? null : { type, path: file, dir, def: def as AdjustmentItem };
+    if (type === "sticker") {
+      const sticker = def as StickerItem;
+      const picture = await checkSticker(file, dir, sticker);
+      return failed() || picture === null
+        ? null
+        : { type, path: file, dir, def: sticker, file: picture };
+    }
+
     if (type === "filter") {
       const filter = def as FilterItem;
       const lutFile = resolvePath(dir, filter.lut);
@@ -593,6 +660,119 @@ export async function validatePack(
       `${result.error.message} (at character ${result.error.offset + 1} of ${JSON.stringify(source)})`,
     );
     return null;
+  }
+
+  function checkAnimation(file: string, item: AnimationItem): void {
+    if (item.kind === "combo" && item.duration !== undefined)
+      c.error(
+        file,
+        "$.duration",
+        'applies to "in" and "out" presets only: a combo runs the whole clip',
+      );
+    for (const [property, keys] of Object.entries(item.keys)) {
+      if (!keys) continue;
+      for (let i = 1; i < keys.length; i++)
+        if (!(nth(keys, i).t > nth(keys, i - 1).t))
+          c.error(
+            file,
+            jsonPath(["keys", property, i, "t"]),
+            "must come after the key before it (times increase from 0 to 1)",
+          );
+      const head = nth(keys, 0);
+      const tail = nth(keys, keys.length - 1);
+      if (item.kind === "in" && !(tail.t === 1 && isNeutral(property, tail.v)))
+        c.warn(
+          file,
+          jsonPath(["keys", property, keys.length - 1]),
+          `should end at t 1 with ${JSON.stringify(NEUTRAL[property])}, so the clip is as it was set after the animation`,
+        );
+      if (item.kind === "out" && !(head.t === 0 && isNeutral(property, head.v)))
+        c.warn(
+          file,
+          jsonPath(["keys", property, 0]),
+          `should start at t 0 with ${JSON.stringify(NEUTRAL[property])}, so the clip is as it was set until the animation`,
+        );
+    }
+  }
+
+  function checkCurve(file: string, item: CurveItem): void {
+    if (item.kind === "speed") {
+      if (item.bezier !== undefined)
+        c.error(file, "$.bezier", "is for easing curves; a speed curve has points");
+      const points = item.points;
+      if (!points) {
+        c.error(file, "$.points", "is required for a speed curve");
+        return;
+      }
+      if (nth(points, 0).x !== 0)
+        c.error(file, "$.points[0].x", "must be 0: a speed curve starts at the clip's start");
+      if (nth(points, points.length - 1).x !== 1)
+        c.error(
+          file,
+          jsonPath(["points", points.length - 1, "x"]),
+          "must be 1: a speed curve ends at the clip's end",
+        );
+      for (let i = 1; i < points.length; i++)
+        if (!(nth(points, i).x - nth(points, i - 1).x >= 1e-6))
+          c.error(
+            file,
+            jsonPath(["points", i, "x"]),
+            "must be after the point before it (by at least 0.000001)",
+          );
+      return;
+    }
+    if (item.points !== undefined)
+      c.error(file, "$.points", "is for speed curves; an easing has a bezier");
+    if (item.bezier === undefined)
+      c.error(file, "$.bezier", "is required for an easing: [x1, y1, x2, y2]");
+  }
+
+  /** Checks a sticker's picture; its path from the pack root, or null. */
+  async function checkSticker(
+    file: string,
+    dir: string,
+    item: StickerItem,
+  ): Promise<string | null> {
+    const kind = STICKER_FILES[item.kind];
+    if (!kind.pattern.test(item.file)) {
+      c.error(file, "$.file", `must be a ${kind.words} file for a sticker of kind "${item.kind}"`);
+      return null;
+    }
+    const picture = resolvePath(dir, item.file);
+    if (!exists(file, "$.file", picture, "the sticker file")) return null;
+    const size = files.get(picture) ?? 0;
+    if (size > LIMITS.stickerBytes) {
+      c.error(picture, "", `is ${size} bytes; a sticker may be at most ${LIMITS.stickerBytes}`);
+      return null;
+    }
+    if (item.kind === "lottie") {
+      const text = await readText(picture, LIMITS.stickerBytes);
+      if (text === null) return null;
+      let json: unknown;
+      try {
+        json = JSON.parse(text);
+      } catch (error) {
+        c.error(picture, "", `is not valid JSON: ${(error as Error).message}`);
+        return null;
+      }
+      for (const problem of lottieProblems(json)) c.error(picture, problem.path, problem.message);
+      return picture;
+    }
+    const bytes = await source.read(picture);
+    const found = pictureType(bytes);
+    const extension = /\.([a-z]+)$/i.exec(item.file)?.[1]?.toLowerCase().replace("jpg", "jpeg");
+    if (found === null) c.error(picture, "", "is not a PNG, JPEG, GIF or WebP picture");
+    else if (found !== extension)
+      c.error(
+        picture,
+        "",
+        `is a ${found.toUpperCase()} picture, but its name ends in ".${extension}"`,
+      );
+    else if (found === "png" && item.kind === "animated" && !isAnimatedPng(bytes))
+      c.error(picture, "", 'is a still PNG: use kind "image", or an animated PNG (APNG)');
+    else if (found === "png" && item.kind === "image" && isAnimatedPng(bytes))
+      c.warn(picture, "", 'is an animated PNG: with kind "image" only its first frame shows');
+    return picture;
   }
 
   async function checkLut(file: string, filter: FilterItem, lutFile: string): Promise<void> {

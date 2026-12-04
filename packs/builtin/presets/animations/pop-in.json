@@ -1,0 +1,37 @@
+{
+  "id": "pop-in",
+  "name": "Pop in",
+  "description": "Grows from small with a little overshoot.",
+  "category": "in",
+  "tags": ["scale", "bounce"],
+  "kind": "in",
+  "duration": 0.5,
+  "keys": {
+    "scale": [
+      {
+        "t": 0,
+        "v": 0.2,
+        "ease": [0.34, 1.56, 0.64, 1]
+      },
+      {
+        "t": 1,
+        "v": 1
+      }
+    ],
+    "opacity": [
+      {
+        "t": 0,
+        "v": 0,
+        "ease": "easeOut"
+      },
+      {
+        "t": 0.4,
+        "v": 1
+      },
+      {
+        "t": 1,
+        "v": 1
+      }
+    ]
+  }
+}

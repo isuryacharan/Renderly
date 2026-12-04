@@ -1,0 +1,33 @@
+# Posts the pack checks' comment (draft). Runs after "Pack checks" in the base repository's
+# context, so it may write to the pull request even when the pull request comes from a fork. It
+# reads only the comment file the checks wrote; it runs nothing from the pull request.
+
+name: Post pack checks comment
+
+on:
+  workflow_run:
+    workflows: ["Pack checks"]
+    types: [completed]
+
+permissions:
+  pull-requests: write
+  actions: read
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pack-checks
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: out
+      - name: Post or update the comment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pr=$(tr -dc '0-9' < out/pr-number)
+          # One comment per pull request, edited on each run (it starts with a marker line).
+          gh pr comment "$pr" --repo "${{ github.repository }}" --body-file out/comment.md --edit-last \
+            || gh pr comment "$pr" --repo "${{ github.repository }}" --body-file out/comment.md

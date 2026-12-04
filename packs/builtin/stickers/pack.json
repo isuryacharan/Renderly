@@ -1,0 +1,30 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "builtin.stickers",
+  "version": "1.0.0",
+  "name": "Renderly stickers",
+  "description": "Stickers that ship with Renderly: a still picture, an animated picture and a Lottie animation.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "Apache-2.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "sticker",
+      "path": "stickers/star/sticker.json"
+    },
+    {
+      "type": "sticker",
+      "path": "stickers/pulse/sticker.json"
+    },
+    {
+      "type": "sticker",
+      "path": "stickers/burst/sticker.json"
+    }
+  ]
+}

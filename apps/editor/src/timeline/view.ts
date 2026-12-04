@@ -4,6 +4,7 @@
 //
 // Track headers and the toolbar are React (see Timeline.tsx); this class owns the canvas.
 
+import { itemLibrary } from "../items/library";
 import {
   clipEnd,
   createId,
@@ -11,6 +12,7 @@ import {
   flicksPerFrame,
   FLICKS_PER_SECOND,
   isAdjustment,
+  effectItemKey,
   sequenceDuration,
   snapTargets,
   sourceOffset,
@@ -1341,7 +1343,7 @@ export class TimelineView {
     const clip = hit?.clip;
     if (clip) {
       const takes =
-        (row.track.kind === "video" && clip.media !== undefined) ||
+        (row.track.kind === "video" && (clip.media !== undefined || clip.sticker !== undefined)) ||
         (row.track.kind === "effect" && clip.media === undefined && clip.sequence === undefined);
       if (!takes) return null;
       return {
@@ -2172,9 +2174,16 @@ export class TimelineView {
         // Sound that cannot play (codec, rate, a decode failure): said on the clip, not silence.
         textX = this.drawSoundProblem(media.id, textX, y);
       }
+      if (clip.sticker && room > 24) {
+        // A sticker (S3.10): its kind's icon, then its item's name.
+        drawIcon(ctx, "image", textX, y + 3, 12, c.onClip);
+        textX += 15;
+      }
       const base = isAdjustment(clip)
         ? "Adjustment layer"
-        : (media?.name ?? this.sequenceName(clip) ?? "");
+        : clip.sticker
+          ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
+          : (media?.name ?? this.sequenceName(clip) ?? "");
       // Clips at another speed say so after their name.
       const pace =
         clip.speed === 0

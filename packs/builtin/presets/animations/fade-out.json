@@ -1,0 +1,22 @@
+{
+  "id": "fade-out",
+  "name": "Fade out",
+  "description": "Fades the clip down to transparent.",
+  "category": "out",
+  "tags": ["fade", "opacity"],
+  "kind": "out",
+  "duration": 0.5,
+  "keys": {
+    "opacity": [
+      {
+        "t": 0,
+        "v": 1,
+        "ease": "easeIn"
+      },
+      {
+        "t": 1,
+        "v": 0
+      }
+    ]
+  }
+}

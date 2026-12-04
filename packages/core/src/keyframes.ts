@@ -365,3 +365,31 @@ export function applyEase(input: readonly Key[], i: number, preset: EasePreset):
   }
   return stored(keys);
 }
+
+/** A cubic Bézier easing [x1, y1, x2, y2] (as CSS writes one): x in 0..1, y may overshoot. */
+export type BezierCurve = readonly [number, number, number, number];
+
+/** The named easings of pack items (transitions, animation presets) as Bézier curves. */
+export const NAMED_EASINGS: Readonly<Record<string, BezierCurve>> = {
+  easeIn: [0.42, 0, 1, 1],
+  easeOut: [0, 0, 0.58, 1],
+  easeInOut: [0.42, 0, 0.58, 1],
+};
+
+/**
+ * Shapes the span after key `i` with a Bézier easing (a curve preset, S3.10): the key eases
+ * "bezier" with an `out` handle and the next key gets the matching `in` handle, so progress over
+ * the span follows the curve. The last key has no span after it: nothing changes.
+ */
+export function applyBezier(input: readonly Key[], i: number, curve: BezierCurve): Key[] {
+  const keys = sorted(input).map((k) => ({ ...k }));
+  const key = keys[i];
+  const after = keys[i + 1];
+  if (!key || !after) return keys;
+  const span = after.t - key.t;
+  const [x1, y1, x2, y2] = curve;
+  key.ease = "bezier";
+  key.out = [x1 * span, y1];
+  after.in = [-(1 - x2) * span, y2 - 1];
+  return stored(keys);
+}

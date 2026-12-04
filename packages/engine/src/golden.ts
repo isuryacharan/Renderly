@@ -4,11 +4,12 @@
 
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
-import { Compositor } from "./compositor";
-import { effectDataKey, type EffectItemData } from "./effect-program";
+import { Compositor, type LayerDraw, type PackItemData } from "./compositor";
 import { Pass } from "./gpu";
 import { MemoryBudget } from "./memory";
-import type { ReferenceLayer } from "./reference";
+import { Presenter } from "./present";
+import type { Image, ReferenceLayer } from "./reference";
+import type { StickerData } from "./sticker-runtime";
 
 const COPY = /* glsl */ `
 uniform sampler2D tImage;
@@ -20,9 +21,11 @@ void main() {
 
 export interface GoldenOptions {
   /** Pack effects the layers use. */
-  effects?: readonly EffectItemData[];
+  effects?: readonly PackItemData[];
   /** Effects that cannot run (each once), as the editor would show them. */
   onEffectError?: (key: string, message: string) => void;
+  /** Sticker items the layers name (S3.10); `renderGoldenReady` waits until they are decoded. */
+  stickers?: readonly StickerData[];
 }
 
 /** Renders `layers` (bottom first) over `background` at `width` × `height` with the compositor. */
@@ -67,6 +70,9 @@ export class StillRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly compositor: Compositor;
   private readonly copy = new Pass(COPY, { tImage: { value: null } });
+  /** Pictures kept uploaded (`keep`): drawn again each frame without another upload. */
+  private readonly kept = new Map<Image, THREE.DataTexture>();
+  private presenter: Presenter | null = null;
 
   constructor(
     canvas: HTMLCanvasElement | OffscreenCanvas,
@@ -85,66 +91,151 @@ export class StillRenderer {
     );
     this.compositor.resize({ width, height });
     for (const item of options.effects ?? []) this.setItem(item);
+    for (const sticker of options.stickers ?? []) this.compositor.setSticker(sticker.key, sticker);
   }
 
-  setItem(item: EffectItemData): void {
-    this.compositor.setEffectItem(effectDataKey(item), item);
+  /** Resolves once every sticker and effect image given so far is decoded. */
+  async ready(): Promise<void> {
+    await Promise.all([this.compositor.stickersReady(), this.compositor.effectsReady()]);
+  }
+
+  setItem(item: PackItemData): void {
+    this.compositor.setEffectItem(`${item.pack}/${item.item.id}@${item.version}`, item);
   }
 
   /** Composites `layers` (bottom first); 8-bit RGBA, rows bottom first. */
   render(layers: readonly ReferenceLayer[]): Uint8Array {
-    return drawFrame(this.renderer, this.compositor, this.copy, layers);
+    return finish(this.compositor, this.upload(layers));
+  }
+
+  /** Loads `layers`' pictures and returns the frame's draws, for compositing again and again. */
+  upload(layers: readonly ReferenceLayer[]): LayerDraw[] {
+    return uploadFrame(this.renderer, this.compositor, this.copy, layers, this.kept);
+  }
+
+  /**
+   * The same, after asking an asynchronous script sandbox (S3.9's worker prototype) for what the
+   * frame needs; with QuickJS it is `render`.
+   */
+  async renderPrepared(layers: readonly ReferenceLayer[]): Promise<Uint8Array> {
+    const draws = this.upload(layers);
+    await this.compositor.prepare(draws);
+    return finish(this.compositor, draws);
+  }
+
+  /**
+   * Composites `layers` and draws the result over the whole canvas (Pack Studio's sample view):
+   * the same composite as `render`, shown instead of read back.
+   */
+  show(layers: readonly ReferenceLayer[]): void {
+    this.compositor.composite(this.upload(layers));
+    const texture = this.compositor.texture;
+    if (!texture) return;
+    this.presenter ??= new Presenter(this.renderer);
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.presenter.present(texture, { x: 0, y: 0, width: size.x, height: size.y });
+  }
+
+  /** Keeps `image` uploaded from now on (a picture drawn every frame), until `dispose`. */
+  keep(image: Image): void {
+    if (!this.kept.has(image)) this.kept.set(image, uploadTexture(image));
   }
 
   dispose(): void {
+    for (const texture of this.kept.values()) texture.dispose();
+    this.kept.clear();
+    this.presenter?.dispose();
     this.copy.dispose();
     this.compositor.dispose();
     this.renderer.dispose();
   }
 }
 
+/**
+ * `renderGoldenFrames` for layers with stickers (S3.10): waits until the stickers are decoded,
+ * then renders the frames in turn with one compositor.
+ */
+export async function renderGoldenReady(
+  canvas: HTMLCanvasElement | OffscreenCanvas,
+  width: number,
+  height: number,
+  frames: readonly (readonly ReferenceLayer[])[],
+  background?: BackgroundSettings,
+  options: GoldenOptions = {},
+): Promise<Uint8Array[]> {
+  const still = new StillRenderer(canvas, width, height, options);
+  try {
+    if (background) still.compositor.setBackground(background);
+    await still.ready();
+    return frames.map((layers) => still.render(layers));
+  } finally {
+    still.dispose();
+  }
+}
+
 /** A transition's incoming clip goes on layer PIECES + i, out of the way of the real layers. */
 const PIECES = 1000;
 
-function drawFrame(
+/** A picture as a float texture, its rows flipped into GL's bottom-first order. */
+function uploadTexture(image: Image): THREE.DataTexture {
+  const rows = new Float32Array(image.data.length);
+  const stride = image.width * 4;
+  for (let y = 0; y < image.height; y++)
+    rows.set(image.data.subarray(y * stride, (y + 1) * stride), (image.height - 1 - y) * stride);
+  const texture = new THREE.DataTexture(
+    rows,
+    image.width,
+    image.height,
+    THREE.RGBAFormat,
+    THREE.FloatType,
+  );
+  texture.minFilter = THREE.NearestFilter;
+  texture.magFilter = THREE.NearestFilter;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function finish(compositor: Compositor, draws: LayerDraw[]): Uint8Array {
+  compositor.composite(draws);
+  const pixels = compositor.readPixels();
+  if (!pixels) throw new Error("Nothing composited");
+  return pixels;
+}
+
+/** Loads the layers' pictures into the compositor and returns the frame's draws. */
+function uploadFrame(
   renderer: THREE.WebGLRenderer,
   compositor: Compositor,
   copy: Pass,
   layers: readonly ReferenceLayer[],
-): Uint8Array {
+  kept: ReadonlyMap<Image, THREE.DataTexture>,
+): LayerDraw[] {
   const upload = (
     layer: number,
-    { image, box, adjustment, lut, transform }: ReferenceLayer,
+    { image, box, adjustment, lut, transform, sticker }: ReferenceLayer,
   ): void => {
     if (lut && transform.lut) compositor.setLut(transform.lut, lut);
-    if (adjustment) return;
+    // A sticker's picture is drawn by the compositor itself, from its item.
+    if (adjustment || sticker) return;
     if (box) compositor.setPictureBox(layer, box);
     const target = compositor.layerTarget(layer);
     if (!target) throw new Error("No layer target");
-    // GL rows go bottom first: flip the picture's rows on the way in.
-    const rows = new Float32Array(image.data.length);
-    const stride = image.width * 4;
-    for (let y = 0; y < image.height; y++)
-      rows.set(image.data.subarray(y * stride, (y + 1) * stride), (image.height - 1 - y) * stride);
-    const texture = new THREE.DataTexture(
-      rows,
-      image.width,
-      image.height,
-      THREE.RGBAFormat,
-      THREE.FloatType,
-    );
-    texture.minFilter = THREE.NearestFilter;
-    texture.magFilter = THREE.NearestFilter;
-    texture.colorSpace = THREE.NoColorSpace;
-    texture.needsUpdate = true;
+    // GL rows go bottom first: the picture's rows are flipped on the way in.
+    const held = kept.get(image);
+    const texture = held ?? uploadTexture(image);
     (copy.uniforms["tImage"] as THREE.IUniform).value = texture;
     copy.run(renderer, target);
-    texture.dispose();
+    if (!held) texture.dispose();
   };
-  const draw = (layer: number, { transform, adjustment, seed, clipTime }: ReferenceLayer) => ({
+  const draw = (
+    layer: number,
+    { transform, adjustment, seed, clipTime, sticker }: ReferenceLayer,
+  ) => ({
     layer,
     transform,
     ...(adjustment ? { adjustment } : {}),
+    ...(sticker ? { sticker } : {}),
     ...(seed === undefined ? {} : { seed }),
     ...(clipTime === undefined ? {} : { clipTime }),
   });
@@ -152,22 +243,17 @@ function drawFrame(
     upload(layer, l);
     if (l.transition) upload(PIECES + layer, l.transition.to);
   });
-  compositor.composite(
-    layers.map((l, layer) => {
-      const tr = l.transition;
-      if (!tr || l.adjustment) return draw(layer, l);
-      return {
-        ...draw(layer, l),
-        transition: {
-          from: draw(layer, l),
-          to: draw(PIECES + layer, tr.to),
-          pair: tr.pair,
-          t: tr.t,
-        },
-      };
-    }),
-  );
-  const pixels = compositor.readPixels();
-  if (!pixels) throw new Error("Nothing composited");
-  return pixels;
+  return layers.map((l, layer) => {
+    const tr = l.transition;
+    if (!tr || l.adjustment) return draw(layer, l);
+    return {
+      ...draw(layer, l),
+      transition: {
+        from: draw(layer, l),
+        to: draw(PIECES + layer, tr.to),
+        pair: tr.pair,
+        t: tr.t,
+      },
+    };
+  });
 }

@@ -1,0 +1,8 @@
+{
+  "id": "my-look",
+  "name": "My look",
+  "description": "Warm highlights, slightly lifted shadows. Replace my-look.cube with your own LUT.",
+  "category": "warm",
+  "lut": "my-look.cube",
+  "intensity": 1
+}

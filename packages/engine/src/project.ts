@@ -31,6 +31,23 @@ export function cutsFromGraph(
         });
         continue;
       }
+      if (clip.sticker) {
+        // A sticker (S3.10): nothing to decode; the compositor draws it from its item.
+        cuts.push({
+          source: -1,
+          in: clip.in,
+          out: clip.out,
+          start: clip.start,
+          layer: index,
+          transform: clip.transform,
+          muted: true,
+          sticker: clip.sticker,
+          ...(clip.keys ? { keys: clip.keys } : {}),
+          ...(clip.freeze ? { freeze: true } : {}),
+          ...(clip.timing ? { timing: clip.timing } : {}),
+        });
+        continue;
+      }
       const i = source(clip.media);
       if (i === null) continue;
       cuts.push({

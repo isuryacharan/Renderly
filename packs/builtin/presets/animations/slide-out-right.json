@@ -1,0 +1,22 @@
+{
+  "id": "slide-out-right",
+  "name": "Slide out to the right",
+  "description": "Slides out past the right edge of the frame.",
+  "category": "out",
+  "tags": ["slide", "position"],
+  "kind": "out",
+  "duration": 0.6,
+  "keys": {
+    "position": [
+      {
+        "t": 0,
+        "v": [0, 0],
+        "ease": [0.7, 0, 0.84, 0]
+      },
+      {
+        "t": 1,
+        "v": [1, 0]
+      }
+    ]
+  }
+}

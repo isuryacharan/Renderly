@@ -29,6 +29,8 @@ export interface KeyframeState {
   onNext?: (() => void) | undefined;
   /** Sets the easing of the key at the playhead (only offered when on one). */
   onEase: (preset: EasePreset) => void;
+  /** More easings for the span after the key (curve presets from packs), by name. */
+  curves?: readonly { label: string; onSelect: () => void }[] | undefined;
 }
 
 /** Previous key, add/remove (right-click: easing), next key. */
@@ -81,10 +83,13 @@ export function KeyframeControl({
         disabled={disabled}
         items={
           state === "on"
-            ? EASES.map(([preset, name]) => ({
-                label: name,
-                onSelect: () => keyframe.onEase(preset),
-              }))
+            ? [
+                ...EASES.map(([preset, name]) => ({
+                  label: name,
+                  onSelect: () => keyframe.onEase(preset),
+                })),
+                ...(keyframe.curves ?? []),
+              ]
             : [{ label: "Add a keyframe first", onSelect: () => {}, disabled: true }]
         }
       />

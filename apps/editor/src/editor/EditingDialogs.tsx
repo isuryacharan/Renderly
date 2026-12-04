@@ -48,7 +48,8 @@ export function EditingDialogs({
 
   useEffect(() => {
     actions.attach({
-      notify: (message) => toast(message, { kind: "danger" }),
+      notify: (message, kind = "danger") => toast(message, { kind }),
+      inform: (message) => toast(message),
       dialogs: {
         pasteAttributes: () => setPasting(pastableAttributes(clipboard.get())),
         editMarker: (id) => setMarker(id),
@@ -57,7 +58,10 @@ export function EditingDialogs({
       },
     });
   }, [actions, toast, history]);
-  useEffect(() => () => actions.attach({ dialogs: null, notify: undefined }), [actions]);
+  useEffect(
+    () => () => actions.attach({ dialogs: null, notify: undefined, inform: undefined }),
+    [actions],
+  );
   // The clipboard is not project state: buttons re-read paste's enabled state when it changes.
   useEffect(() => clipboard.subscribe(() => actions.changed()), [actions]);
 

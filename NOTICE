@@ -10,3 +10,6 @@ Third-party material bundled with Renderly:
 - The preview footage of the app's own packs, and the previews made from it, in packs/previews/,
   come from Pixabay under the Pixabay Content License, not Apache-2.0; sources and authors are in
   packs/previews/CREDITS.md.
+- The simplex noise in packs/scripted/transitions/particle-disintegrate/noise.glsl comes from
+  webgl-noise (https://github.com/ashima/webgl-noise), Copyright (C) 2011 Ashima Arts and
+  2011-2022 Stefan Gustavson, under the MIT License (LICENSE-webgl-noise.txt next to it).

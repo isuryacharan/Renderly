@@ -273,7 +273,11 @@ function comparable(clip: Clip | DClip): string {
 /** Why `right` cannot continue `left`, or null when it can. */
 function joinProblem(project: DProject, left: DClip, right: DClip): string | null {
   if (right.start !== clipEnd(left)) return "The clips do not meet";
-  if (left.media !== right.media || left.sequence !== right.sequence)
+  if (
+    left.media !== right.media ||
+    left.sequence !== right.sequence ||
+    JSON.stringify(left.sticker) !== JSON.stringify(right.sticker)
+  )
     return "The clips play different sources";
   if (left.enabled !== right.enabled) return "One clip is turned off";
   if (left.speed !== right.speed) return "The clips play at different speeds";

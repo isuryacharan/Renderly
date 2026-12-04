@@ -6,6 +6,8 @@ import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/sto
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { APP_ACTIONS } from "../actions/app-actions";
+import { STUDIO_ACTIONS } from "../actions/studio-actions";
+import { studio } from "../studio/studio";
 import { EDITOR_ACTIONS } from "../actions/editor-actions";
 import { ActionButton, ActionsProvider, ActionTextButton, ShortcutsDialog } from "../actions/react";
 import { KeymapDialog } from "../actions/KeymapDialog";
@@ -17,6 +19,9 @@ import { navigate } from "../route";
 import { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
 import { ProjectPacks } from "../effects/project-packs";
+import { packStore } from "../store/store";
+import { useStoreRevision } from "../store/StoreBrowser";
+import { AttributionsDialog, StoreDialog } from "../store/StoreWindows";
 import { ExportCentre } from "../export/ExportCentre";
 import { Exports } from "../export/exports";
 import { EditingDialogs } from "./EditingDialogs";
@@ -162,7 +167,13 @@ function Frame({
   // folder when first used; the inspector, the engine and export run the copies it pins.
   const packs = useMemo(
     () =>
-      new ProjectPacks(session.dir, session.store, effectLibrary, () => session.role === "writer"),
+      new ProjectPacks(
+        session.dir,
+        session.store,
+        effectLibrary,
+        () => session.role === "writer",
+        packStore.shelf,
+      ),
     [session],
   );
   useEffect(() => {
@@ -188,6 +199,12 @@ function Frame({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [keymapOpen, setKeymapOpen] = useState(false);
   const [saveLayoutOpen, setSaveLayoutOpen] = useState(false);
+  // Pack Studio (S3.6): a developer mode in the inspector's place.
+  const [studioOpen, setStudioOpen] = useState(false);
+  // The pack store and the attributions panel (S3.8): the page shown, null for the list.
+  const [storeOpen, setStoreOpen] = useState(false);
+  const [storePack, setStorePack] = useState<string | null>(null);
+  const [creditsOpen, setCreditsOpen] = useState(false);
   // The person's keymap and panel layouts: this browser's, for every project (S2.10).
   const keymap = useMemo(() => new KeymapStore(), []);
   const layouts = useMemo(() => new LayoutStore(), []);
@@ -213,6 +230,7 @@ function Frame({
     });
     created.register(EDITOR_ACTIONS);
     created.register(APP_ACTIONS);
+    created.register(STUDIO_ACTIONS);
     if (import.meta.env.DEV) window.renderlyActions = created;
     return created;
   }, [session, view]);
@@ -224,6 +242,44 @@ function Frame({
     actions.attach({ packs });
     return () => actions.attach({ packs: null });
   }, [actions, packs]);
+  useEffect(() => {
+    actions.attach({
+      storeUi: {
+        open: (pack) => {
+          setStorePack(pack ?? null);
+          setStoreOpen(true);
+        },
+        openAttributions: () => setCreditsOpen(true),
+      },
+    });
+    return () => actions.attach({ storeUi: null });
+  }, [actions]);
+  // Packs the project uses (pinned) and their credits, for the store and the attributions panel.
+  const [, setPacksSeen] = useState(0);
+  useEffect(() => packs.subscribe(() => setPacksSeen((n) => n + 1)), [packs]);
+  const usedPacks = useMemo(() => new Set(project.packs.map((p) => p.id)), [project.packs]);
+  // A pinned version the store has yanked (spec §8.1): say so once per version and session. The
+  // project keeps rendering with its own copy; the store page offers the other versions.
+  const storeRevision = useStoreRevision();
+  const [warnedYanked] = useState(() => new Set<string>());
+  useEffect(() => {
+    for (const pin of project.packs) {
+      const pack = packStore.index?.packs.find(
+        (p) => p.id === pin.id && p.version === pin.version && p.hash === pin.hash,
+      );
+      const key = `${pin.id}@${pin.version}`;
+      if (!pack?.yanked || warnedYanked.has(key)) continue;
+      warnedYanked.add(key);
+      toast(
+        t("store.yanked.project", {
+          name: pack.name,
+          version: pack.version,
+          reason: pack.yankedReason ?? t("store.yanked.noReason"),
+        }),
+        { kind: "danger" },
+      );
+    }
+  }, [project.packs, storeRevision, toast, warnedYanked]);
 
   // The key handler and every shortcut shown read the keymap in use; another tab saving one
   // reaches this one through the storage event.
@@ -240,6 +296,13 @@ function Frame({
       removeEventListener("storage", onStorage);
     };
   }, [actions, keymap]);
+
+  // Pack Studio's panel, and its state for the Studio actions' enabled and pressed states.
+  useEffect(() => {
+    actions.attach({ studio: { open: studioOpen, setOpen: setStudioOpen } });
+    return () => actions.attach({ studio: null });
+  }, [actions, studioOpen]);
+  useEffect(() => studio.subscribe(() => actions.changed()), [actions]);
 
   // Layouts, for the layout actions.
   useEffect(() => {
@@ -325,7 +388,10 @@ function Frame({
             projectName={project.name}
           />
           <ActionTextButton id="export.open" />
+          <ActionButton id="store.open" />
+          <ActionButton id="store.attributions" />
           <LayoutMenu layouts={layouts} />
+          <ActionButton id="studio.toggle" />
           <ActionButton id="help.palette" />
           <ActionButton id="help.tour" />
           <ActionButton id="help.shortcuts" />
@@ -375,6 +441,7 @@ function Frame({
           status={status}
           luts={luts}
           layouts={layouts}
+          studioOpen={studioOpen}
         />
         <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
@@ -385,6 +452,20 @@ function Frame({
           layouts={layouts}
         />
         <Tour open={tourOpen} onClose={() => setTourOpen(false)} />
+        <StoreDialog
+          open={storeOpen}
+          pack={storePack}
+          onPack={setStorePack}
+          onClose={() => setStoreOpen(false)}
+          used={usedPacks}
+        />
+        {creditsOpen && (
+          <AttributionsDialog
+            open
+            onClose={() => setCreditsOpen(false)}
+            project={packStore.credits(project.packs, packs.credits())}
+          />
+        )}
         <EditingDialogs store={session.store} project={project} view={view} />
       </div>
     </ActionsProvider>

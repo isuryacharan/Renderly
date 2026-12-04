@@ -18,6 +18,8 @@ import { EDITING_ACTIONS } from "./editing-actions";
 import { EFFECT_ACTIONS } from "./effect-actions";
 import { LAYOUT_ACTIONS } from "./layout-actions";
 import { LIBRARY_ACTIONS } from "./library-actions";
+import { STORE_ACTIONS } from "./store-actions";
+import { ITEM_ACTIONS } from "./item-actions";
 import { TRANSITION_ACTIONS } from "./transition-actions";
 import type { Action, ActionContext } from "./registry";
 
@@ -944,7 +946,9 @@ export const EDITOR_ACTIONS: Action[] = [
   ...EFFECT_ACTIONS,
   ...LAYOUT_ACTIONS,
   ...LIBRARY_ACTIONS,
+  ...ITEM_ACTIONS,
   ...TRANSITION_ACTIONS,
+  ...STORE_ACTIONS,
 ];
 
 /** The job a jobs action is for (its id, given by the jobs list). */

@@ -14,8 +14,12 @@ import { LIMITS, type LayoutStore } from "./layouts";
 import { MediaBin } from "./MediaBin";
 import { EffectsLibrary, effectSource, transitionSource } from "../effects/EffectsLibrary";
 import { LutLibrary } from "../luts/LutLibrary";
+import { presetSource, stickerSource } from "../items/sources";
+import { ActionTextButton } from "../actions/react";
 import type { MediaStatus } from "./media-status";
 import { t } from "../i18n";
+import { ActionButton } from "../actions/react";
+import { PackStudio } from "../studio/PackStudio";
 
 export function Layout({
   session,
@@ -25,6 +29,7 @@ export function Layout({
   status,
   luts,
   layouts,
+  studioOpen = false,
 }: {
   session: ProjectSession;
   project: Project;
@@ -35,6 +40,8 @@ export function Layout({
   luts: ProjectLuts;
   /** Panel sizes and visibility, kept in this browser (S2.10). */
   layouts: LayoutStore;
+  /** Pack Studio (S3.6) shows in the inspector's place while it is open. */
+  studioOpen?: boolean;
 }) {
   const sizes = useSyncExternalStore(
     (listener) => layouts.subscribe(listener),
@@ -89,6 +96,22 @@ export function Layout({
             >
               {kind === "lut" ? (
                 <LutLibrary store={session.store} view={view} readOnly={readOnly} luts={luts} />
+              ) : kind === "preset" || kind === "sticker" ? (
+                <EffectsLibrary
+                  store={session.store}
+                  view={view}
+                  readOnly={readOnly}
+                  source={kind === "preset" ? presetSource : stickerSource}
+                  {...(kind === "preset"
+                    ? {
+                        toolbar: (
+                          <ActionTextButton id="items.exportPersonalPack">
+                            {t("library.exportPersonal")}
+                          </ActionTextButton>
+                        ),
+                      }
+                    : {})}
+                />
               ) : (
                 <EffectsLibrary
                   store={session.store}
@@ -111,7 +134,7 @@ export function Layout({
           />
         )}
         <Viewer store={session.store} project={project} view={view} status={status} luts={luts} />
-        {sizes.showInspector && (
+        {(sizes.showInspector || studioOpen) && (
           <Splitter
             orientation="vertical"
             label={t("editor.resize.inspector")}
@@ -124,7 +147,7 @@ export function Layout({
         )}
         <section
           className="r-panel"
-          style={{ width: sizes.inspector, ...shown(sizes.showInspector) }}
+          style={{ width: sizes.inspector, ...shown(sizes.showInspector && !studioOpen) }}
           aria-label={t("editor.panel.inspector")}
         >
           <h2 className="r-panel__header text-body-strong">{t("editor.panel.inspector")}</h2>
@@ -138,6 +161,21 @@ export function Layout({
             />
           </div>
         </section>
+        {studioOpen && (
+          <section
+            className="r-panel"
+            style={{ width: sizes.inspector }}
+            aria-label={t("studio.title")}
+          >
+            <div className="r-panel__header studio__header">
+              <h2 className="text-body-strong">{t("studio.title")}</h2>
+              <ActionButton id="studio.toggle" />
+            </div>
+            <div className="r-panel__body">
+              <PackStudio store={session.store} view={view} />
+            </div>
+          </section>
+        )}
       </div>
       <Splitter
         orientation="horizontal"
@@ -162,7 +200,7 @@ export function Layout({
 }
 
 /** The kinds of library item that get a tab, in tab order. */
-const LIBRARY_KINDS = ["effect", "transition", "lut"];
+const LIBRARY_KINDS = ["effect", "transition", "lut", "preset", "sticker"];
 
 function kindLabel(kind: string): string {
   return kind === "effect"
@@ -171,5 +209,9 @@ function kindLabel(kind: string): string {
       ? t("library.tab.transition")
       : kind === "lut"
         ? t("library.tab.lut")
-        : kind;
+        : kind === "preset"
+          ? t("library.tab.preset")
+          : kind === "sticker"
+            ? t("library.tab.sticker")
+            : kind;
 }

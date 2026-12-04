@@ -1,0 +1,21 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "example.my-pack",
+  "version": "1.0.0",
+  "name": "My pack",
+  "author": {
+    "name": "Your name"
+  },
+  "license": "MIT",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "animation",
+      "path": "animations/my-animation/animation.json"
+    }
+  ]
+}

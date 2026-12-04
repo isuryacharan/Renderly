@@ -27,6 +27,10 @@ panel.
   plays its looping preview over the still, without sound) and its name in `small`, one button that applies
   the item to the selected clips. Its description is the tooltip. An item that cannot run shows
   **Cannot run** (`danger` icon and word).
+- **Store items** (S3.8): items of store packs that are not installed follow the installed ones
+  with an **In the store** badge (download icon and word); clicking installs the pack, and they
+  have no "+", no drag and no live preview until then. Items of packs no index lists (sideloaded)
+  carry **Unreviewed** (`warning`, icon and word). See `store.md`.
 - **Tile buttons:** **Favourite** (star, pressed when it is one, `accent-text`) and **Add at the
   playhead** ("+"), icon-only with tooltips, on `surface-raised` with `shadow-popover` in the
   picture's top-right corner. They show on hover and focus; a favourite's always shows.

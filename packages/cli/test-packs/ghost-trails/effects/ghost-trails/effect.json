@@ -1,0 +1,10 @@
+{
+  "id": "ghost-trails",
+  "name": "Ghost trails",
+  "description": "Dark parts of the picture keep what was there before (this breaks the seek rule).",
+  "category": "stylize",
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [{ "key": "threshold", "type": "range", "min": 0, "max": 1, "default": 0.45 }],
+  "passes": [{ "frag": "ghost-trails.frag", "inputs": ["source"], "target": "out" }]
+}

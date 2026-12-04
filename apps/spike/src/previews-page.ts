@@ -2,7 +2,9 @@
 // example packs rendered over the preview footage (packs/previews/footage) by the real compositor
 // and pack runtime (StillRenderer, as golden frames and export use), as a short looping WebM and a
 // still WebP. Driven by `scripts/make-pack-previews.mjs`, which writes the files into
-// packs/previews/items/ for the pack catalogue to list.
+// packs/previews/items/ for the pack catalogue to list, and by `renderly-pack preview`
+// (packages/cli), which sends an author's pack in through `add`. Both share packages/cli's
+// `previews.ts`.
 //
 // - Effects: 2.5 s of a clip with the item at its defaults, timed by the clip (they animate).
 // - Transitions: 0.5 s of one clip, the item over 1.5 s into a second clip, 0.5 s of it.
@@ -52,13 +54,15 @@ const WINDOW = FRAMES - 2 * LEAD;
 const MAX_BYTES = 100 * 1024;
 const BITRATE = 180_000;
 
+// Pack files by URL, fetched as bytes: packs hold pictures (stickers, PNG LUTs), which `?raw`
+// would read as text and spoil.
 const BUILTIN = import.meta.glob("../../../packs/builtin/*/**/*", {
-  query: "?raw",
+  query: "?url",
   import: "default",
   eager: true,
 }) as Record<string, string>;
 const EXAMPLES = import.meta.glob("../../../docs/packs/examples/*/**/*", {
-  query: "?raw",
+  query: "?url",
   import: "default",
   eager: true,
 }) as Record<string, string>;
@@ -68,14 +72,18 @@ const FOOTAGE = import.meta.glob("../../../packs/previews/footage/*.mp4", {
   eager: true,
 }) as Record<string, string>;
 
-function packsIn(files: Record<string, string>, root: RegExp) {
-  const packs: Record<string, Record<string, string>> = {};
-  for (const [path, text] of Object.entries(files)) {
-    const m = root.exec(path);
-    if (!m) continue;
-    const [, folder = "", file = ""] = m;
-    (packs[folder] ??= {})[file] = text;
-  }
+/** The packs under `root`, each a map of its files' bytes. */
+async function packsIn(urls: Record<string, string>, root: RegExp) {
+  const packs: Record<string, Record<string, Uint8Array>> = {};
+  await Promise.all(
+    Object.entries(urls).map(async ([path, url]) => {
+      const m = root.exec(path);
+      if (!m) return;
+      const [, folder = "", file = ""] = m;
+      const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+      (packs[folder] ??= {})[file] = bytes;
+    }),
+  );
   return Object.values(packs);
 }
 
@@ -89,42 +97,63 @@ interface Entry {
 
 const items = new Map<string, Entry>();
 
-async function loadItems(): Promise<void> {
+type PackFileMap = Record<string, string | Uint8Array>;
+
+/** Loads one pack's items (effects, transitions, .cube filters); the keys it added. */
+async function addPack(files: PackFileMap, builtin: boolean): Promise<string[]> {
+  const keys: string[] = [];
   const add = (list: EffectItemData[]) =>
-    list.forEach((data, index) => items.set(effectDataKey(data), { data, index }));
+    list.forEach((data, index) => {
+      const key = effectDataKey(data);
+      items.set(key, { data, index });
+      keys.push(key);
+    });
+  const effects = await loadEffectPack(files, { builtin });
+  if (effects.ok) add(effects.items);
+  else throw new Error(effects.problems.join("; "));
+  const transitions = await loadTransitionPack(files, { builtin });
+  if (transitions.ok) add(transitions.items);
+  // Filters (LUT packs): .cube tables only (a PNG LUT keeps its engine thumbnail).
+  const pack = await loadPackFromFiles(files, { allowBuiltin: builtin });
+  if (!pack.ok) return keys;
+  const { id, version } = pack.pack.manifest;
+  pack.pack.items.forEach((item, index) => {
+    if (item.type !== "filter" || !/.cube$/i.test(item.lutFile)) return;
+    const file = files[item.lutFile] ?? "";
+    const parsed = parseCube(typeof file === "string" ? file : new TextDecoder().decode(file));
+    if (!parsed.ok) return;
+    const key = `${id}/${item.def.id}@${version}`;
+    const data = { pack: id, version, hash: "", item: item.def, passFiles: [], shaders: {} };
+    items.set(key, {
+      data: data as unknown as EffectItemData,
+      filter: { lut: parsed.lut, intensity: item.def.intensity },
+      index,
+    });
+    keys.push(key);
+  });
+  return keys;
+}
+
+/** A pack sent by the pack tooling (`renderly-pack preview`): its files as base64. */
+async function addFromTool(files: Record<string, string>, builtin = false): Promise<string[]> {
+  const bytes: PackFileMap = {};
+  for (const [path, data] of Object.entries(files))
+    bytes[path] = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  return addPack(bytes, builtin);
+}
+
+async function loadItems(): Promise<void> {
   const sources = [
-    ...packsIn(BUILTIN, /packs\/builtin\/([^/]+)\/(.+)$/).map((files) => ({
+    ...(await packsIn(BUILTIN, /packs\/builtin\/([^/]+)\/(.+)$/)).map((files) => ({
       files,
       builtin: true,
     })),
-    ...packsIn(EXAMPLES, /docs\/packs\/examples\/([^/]+)\/(.+)$/).map((files) => ({
+    ...(await packsIn(EXAMPLES, /docs\/packs\/examples\/([^/]+)\/(.+)$/)).map((files) => ({
       files,
       builtin: false,
     })),
   ];
-  for (const { files, builtin } of sources) {
-    const effects = await loadEffectPack(files, { builtin });
-    if (effects.ok) add(effects.items);
-    else throw new Error(effects.problems.join("; "));
-    const transitions = await loadTransitionPack(files, { builtin });
-    if (transitions.ok) add(transitions.items);
-    // Filters (LUT packs): .cube tables only (a PNG LUT keeps its engine thumbnail).
-    const pack = await loadPackFromFiles(files, { allowBuiltin: builtin });
-    if (!pack.ok) continue;
-    const { id, version } = pack.pack.manifest;
-    pack.pack.items.forEach((item, index) => {
-      if (item.type !== "filter" || !/.cube$/i.test(item.lutFile)) return;
-      const parsed = parseCube(files[item.lutFile] ?? "");
-      if (!parsed.ok) return;
-      const key = `${id}/${item.def.id}@${version}`;
-      const data = { pack: id, version, hash: "", item: item.def, passFiles: [], shaders: {} };
-      items.set(key, {
-        data: data as unknown as EffectItemData,
-        filter: { lut: parsed.lut, intensity: item.def.intensity },
-        index,
-      });
-    });
-  }
+  for (const { files, builtin } of sources) await addPack(files, builtin);
 }
 
 /** The footage clips, in name order, each decoded once into pictures at the preview size. */
@@ -286,10 +315,153 @@ async function encode(
   return { webm: new Blob([buffer], { type: "video/webm" }), webp, errors };
 }
 
+// ---- registry checks (S3.7) ----
+// The pack registry's pull-request checks that need a browser, run by `renderly-pack check` on the
+// same footage and renderer as the previews:
+// - the shaders compile (the runtime's own compile-and-link, as the editor does);
+// - determinism: frame N rendered by a fresh renderer equals frame N after rendering frames 0 to
+//   N in turn with one renderer, byte for byte (AGENTS rule 4);
+// - transitions: progress 0 renders the outgoing clip and progress 1 the incoming one (within one
+//   8-bit step, as the golden frames allow);
+// - frame time at 1920×1080: the median time of a frame with the item less the median without
+//   it, read back each time so the GPU has finished; only on a real GPU (a software renderer
+//   reports "skipped: no GPU", never a pass).
+
+export interface ItemCheck {
+  key: string;
+  kind: string;
+  /** Compile or runtime errors (the item is skipped by the engine when there are any). */
+  errors: string[];
+  determinism: { frame: number; identical: boolean; differing: number; largest: number } | null;
+  endpoints: { start: number; end: number } | null;
+  frameTime: { ms: number; renderer: string } | { skipped: string } | null;
+}
+
+/** Bytes that differ and the largest difference, between two 8-bit pictures. */
+function compare(x: Uint8Array, y: Uint8Array): { differing: number; largest: number } {
+  let differing = 0;
+  let largest = 0;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = Math.abs((x[i] ?? 0) - (y[i] ?? 0));
+    if (d > 0) differing++;
+    if (d > largest) largest = d;
+  }
+  return { differing, largest };
+}
+
+/** The GL renderer's name, or null when it is a software one (no GPU to time on). */
+function gpuName(still: StillRenderer): string | null {
+  const gl = still.renderer.getContext();
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const name = String(
+    info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+  );
+  return /swiftshader|llvmpipe|software|basic render/i.test(name) ? null : name;
+}
+
+const median = (list: number[]) => {
+  const sorted = [...list].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 0;
+};
+
+async function checkItem(key: string, timeFrames = true): Promise<ItemCheck> {
+  const entry = items.get(key);
+  if (!entry) throw new Error(`No item ${key}`);
+  const kind: string = entry.filter ? "filter" : (entry.data.kind ?? "effect");
+  const errors: string[] = [];
+  const make = (width = WIDTH, height = HEIGHT) =>
+    new StillRenderer(new OffscreenCanvas(width, height), width, height, {
+      effects: entry.filter ? [] : [entry.data],
+      onEffectError: (_key, message) => {
+        if (!errors.includes(message)) errors.push(message);
+      },
+    });
+  const transition = kind === "transition";
+  // An odd frame inside the clip (inside the transition's window for a transition).
+  const n = transition ? LEAD + Math.floor(WINDOW / 2) + 1 : 13;
+
+  const cold = make();
+  let alone: Uint8Array;
+  try {
+    await cold.compositor.effectsReady();
+    alone = cold.render(frameLayers(entry, n));
+  } finally {
+    cold.dispose();
+  }
+  const played = make();
+  let last: Uint8Array = new Uint8Array();
+  let start: Uint8Array | null = null;
+  let end: Uint8Array | null = null;
+  try {
+    await played.compositor.effectsReady();
+    for (let i = 0; i <= n; i++) last = played.render(frameLayers(entry, i));
+    if (transition) {
+      start = played.render(frameLayers(entry, LEAD));
+      end = played.render(frameLayers(entry, LEAD + WINDOW));
+    }
+  } finally {
+    played.dispose();
+  }
+  const diff = compare(alone, last);
+  const result: ItemCheck = {
+    key,
+    kind,
+    errors,
+    determinism: { frame: n, identical: diff.differing === 0, ...diff },
+    endpoints: null,
+    frameTime: null,
+  };
+  if (transition && start && end) {
+    const plainRenderer = make();
+    try {
+      const a = footage[entry.index % footage.length] as Image[];
+      const b = footage[(entry.index + 2) % footage.length] as Image[];
+      const from = plainRenderer.render([plain(a[LEAD] as Image)]);
+      const to = plainRenderer.render([plain(b[LEAD + WINDOW] as Image)]);
+      result.endpoints = { start: compare(start, from).largest, end: compare(end, to).largest };
+    } finally {
+      plainRenderer.dispose();
+    }
+  }
+  if (!timeFrames || entry.filter || errors.length > 0) return result;
+
+  const big = make(1920, 1080);
+  try {
+    const name = gpuName(big);
+    if (!name) {
+      result.frameTime = { skipped: "no GPU (software renderer)" };
+      return result;
+    }
+    await big.compositor.effectsReady();
+    const at = transition ? LEAD + Math.floor(WINDOW / 2) : Math.round(FRAMES / 2);
+    const a = footage[entry.index % footage.length] as Image[];
+    const without = () => [plain(a[at] as Image)];
+    const time = (layers: () => ReferenceLayer[]) => {
+      const samples: number[] = [];
+      for (let i = 0; i < 25; i++) {
+        const started = performance.now();
+        big.render(layers());
+        if (i >= 5) samples.push(performance.now() - started); // the first ones warm up
+      }
+      return median(samples);
+    };
+    const base = time(without);
+    const withItem = time(() => frameLayers(entry, at));
+    result.frameTime = { ms: Math.max(0, withItem - base), renderer: name };
+  } finally {
+    big.dispose();
+  }
+  return result;
+}
+
 declare global {
   interface Window {
     renderlyPreviews?: {
+      /** The registry's browser checks for one item (S3.7). */
+      check(key: string, timeFrames?: boolean): Promise<ItemCheck>;
       keys(): string[];
+      /** Adds a pack sent by `renderly-pack preview` (files as base64); its items' keys. */
+      add(files: Record<string, string>, builtin?: boolean): Promise<string[]>;
       render(key: string): Promise<{ webm: string; webp: string; errors: string[] }>;
     };
     previewsError?: string;
@@ -299,7 +471,12 @@ declare global {
 try {
   await loadItems();
   await loadFootage();
-  window.renderlyPreviews = { keys: () => [...items.keys()], render };
+  window.renderlyPreviews = {
+    keys: () => [...items.keys()],
+    add: addFromTool,
+    render,
+    check: checkItem,
+  };
 } catch (error) {
   window.previewsError = error instanceof Error ? error.message : String(error);
 }

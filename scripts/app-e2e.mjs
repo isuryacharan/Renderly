@@ -7,6 +7,9 @@
 // - the error screen saves a copy of the project and reloads;
 // - the M2 exit: several clips, picture-in-picture, a colour adjustment, music under speech and a
 //   speed change, exported from the dialog, and the file decoded back (frames and duration);
+// - Pack Studio (S3.6): a pack folder opened, hot reload on save, compile and validation errors
+//   with their file and line while the last good version draws, the determinism check passing
+//   and failing, a transition's ends, the frame time, and no revision or cached pack;
 // - offline: a production build served by `vite preview`, loaded once, then with the network off
 //   it reloads (still cross-origin isolated), every built file comes from the service worker, and
 //   a project is created and edited and the edit survives another offline reload.
@@ -20,7 +23,8 @@
 /* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
 
 import { execSync, spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
@@ -470,9 +474,21 @@ const scenarios = {
     const l = await accessibility(page);
     results.push(`effects library and an effect ${l.controls}`);
     check(l.problems.length === 0, `effects library:\n  ${l.problems.join("\n  ")}`);
+    // The Presets and Stickers tabs (S3.10).
+    for (const name of ["Presets", "Stickers"]) {
+      await page.getByRole("tab", { name, exact: true }).click();
+      await until(
+        page,
+        (kind) => document.querySelector(`[data-library="${kind}"] .r-library__item`) !== null,
+        name === "Presets" ? "preset" : "sticker",
+      );
+      const p = await accessibility(page);
+      results.push(`${name} tab ${p.controls}`);
+      check(p.problems.length === 0, `${name} tab:\n  ${p.problems.join("\n  ")}`);
+    }
     await page.getByRole("tab", { name: "Media" }).click();
     // Every other tab of the inspector, each on its own (only the shown tab's sections exist).
-    for (const tab of ["Colour", "Transition", "Audio", "Speed", "Video"]) {
+    for (const tab of ["Animation", "Colour", "Transition", "Audio", "Speed", "Video"]) {
       if ((await inspectorTabs(page)).includes(tab)) {
         await inspectorTab(page, tab);
         const i = await accessibility(page);
@@ -861,6 +877,371 @@ const scenarios = {
       `the inset is not a small picture on the right: ${JSON.stringify(inset)}`,
     );
     return `${r.video.frames} frames, video ${r.video.duration.toFixed(3)} s, audio ${r.audio.duration.toFixed(3)} s (${r.audio.codec}); inset at scale ${pip.scale.map((v) => v.toFixed(2))} covers ${inset.length} of 144 thumbnail pixels at 2 s; b-roll colour spread ${grey} vs speech ${colour}; beeps at ${beeps.join(", ")} s under the music; export ${(job.ms / 1000).toFixed(1)} s`;
+  },
+
+  async "pack studio: hot reload, readable errors, the last good version, checks and frame time"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Studio", [["a.webm", 3, "a", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    const clipId = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      const id = t.sequence.tracks[0].clips[0].id;
+      t["options"].view.set({ selection: [] });
+      return id;
+    });
+    await until(page, () => window.renderlyViewer.updates > 0);
+    const revision = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.project.revision);
+    const before = await revision();
+
+    // The test packs go into browser storage, as a folder the person would pick on disk.
+    const packFiles = (dir) => {
+      const out = {};
+      const walk = (sub) => {
+        for (const name of readdirSync(join(dir, sub))) {
+          const path = sub ? `${sub}/${name}` : name;
+          if (statSync(join(dir, path)).isDirectory()) walk(path);
+          else out[path] = readFileSync(join(dir, path), "utf8");
+        }
+      };
+      walk("");
+      return out;
+    };
+    const examples = fileURLToPath(new URL("../docs/packs/examples/", import.meta.url));
+    const leaky = {
+      "pack.json": JSON.stringify({
+        format: "renderly-pack",
+        formatVersion: 1,
+        id: "test.leaky",
+        version: "1.0.0",
+        name: "Leaky",
+        description: "Leaves half the picture unwritten after its first frame.",
+        author: { name: "Renderly contributors" },
+        license: "MIT",
+        requires: { renderly: ">=1.0", inputs: [] },
+        items: [{ type: "effect", path: "effects/leaky/effect.json" }],
+      }),
+      "effects/leaky/effect.json": JSON.stringify({
+        id: "leaky",
+        name: "Leaky",
+        description: "Writes nothing on the left half after frame 0.",
+        category: "retro",
+        tags: [],
+        slot: "stylize",
+        shader: "glsl300es",
+        params: [{ key: "intensity", type: "range", min: 0, max: 1, default: 0.5 }],
+        passes: [{ frag: "leak.frag", inputs: ["source"], target: "out" }],
+      }),
+      // A real mistake: a fragment discarded keeps whatever the working picture held before, so
+      // what shows depends on the frames drawn earlier.
+      "effects/leaky/leak.frag": `void main() {
+  if (u_frame > 0 && v_uv.x < 0.5) discard;
+  vec4 c = texture(u_source, v_uv);
+  o_color = vec4(c.rgb * (1.0 - p_intensity), c.a);
+}
+`,
+    };
+    await page.evaluate(
+      async (packs) => {
+        const root = await navigator.storage.getDirectory();
+        const base = await root.getDirectoryHandle("studio-test", { create: true });
+        for (const [name, files] of Object.entries(packs)) {
+          await base.removeEntry(name, { recursive: true }).catch(() => undefined);
+          const pack = await base.getDirectoryHandle(name, { create: true });
+          for (const [path, text] of Object.entries(files)) {
+            const parts = path.split("/");
+            let dir = pack;
+            for (const part of parts.slice(0, -1))
+              dir = await dir.getDirectoryHandle(part, { create: true });
+            const file = await dir.getFileHandle(parts.at(-1), { create: true });
+            const writable = await file.createWritable();
+            await writable.write(text);
+            await writable.close();
+          }
+        }
+      },
+      {
+        "retro-vhs": packFiles(join(examples, "retro-vhs")),
+        "soft-wipe": packFiles(join(examples, "soft-wipe")),
+        leaky,
+      },
+    );
+    const openPack = (name) =>
+      page.evaluate(async (name) => {
+        const root = await navigator.storage.getDirectory();
+        const base = await root.getDirectoryHandle("studio-test");
+        await window.renderlyStudio.open(await base.getDirectoryHandle(name));
+      }, name);
+    const write = (pack, path, text) =>
+      page.evaluate(
+        async ({ pack, path, text }) => {
+          const root = await navigator.storage.getDirectory();
+          let dir = await (await root.getDirectoryHandle("studio-test")).getDirectoryHandle(pack);
+          const parts = path.split("/");
+          for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
+          const writable = await (await dir.getFileHandle(parts.at(-1))).createWritable();
+          await writable.write(text);
+          await writable.close();
+        },
+        { pack, path, text },
+      );
+    /** Frame 12 of the item shown on the sample: a hash and the mean colour. */
+    const frame = () =>
+      page.evaluate(async () => {
+        const pixels = await window.renderlyStudio.read(12);
+        if (!pixels) return null;
+        let hash = 0x811c9dc5;
+        const sum = [0, 0, 0];
+        for (let i = 0; i < pixels.length; i++) {
+          hash = Math.imul(hash ^ pixels[i], 0x01000193) >>> 0;
+          if (i % 4 < 3) sum[i % 4] += pixels[i];
+        }
+        const n = pixels.length / 4;
+        return { hash, mean: sum.map((v) => Math.round(v / n)) };
+      });
+    const panel = page.getByRole("region", { name: "Pack Studio" });
+    const status = (name) =>
+      page.evaluate(
+        (name) => document.querySelector(`[data-studio="${name}"]`)?.textContent ?? "",
+        name,
+      );
+
+    // Open Studio from the toolbar, then the folder; time until the effect is on the sample.
+    await page.getByRole("button", { name: "Pack Studio", exact: true }).click();
+    await panel.waitFor({ timeout: 5000 });
+    const opened = Date.now();
+    await openPack("retro-vhs");
+    await until(page, () => window.renderlyStudio.current.shown !== null, null, {
+      timeout: 20_000,
+    });
+    const onScreenMs = Date.now() - opened;
+    const studioMs = await page.evaluate(
+      () => window.renderlyStudio.current.firstShownAt - window.renderlyStudio.current.openedAt,
+    );
+    const shownKey = await page.evaluate(() => window.renderlyStudio.current.selected);
+    check(
+      shownKey === "example.retro-vhs/retro-vhs@1.0.0+studio",
+      `the item in development has the key ${shownKey}`,
+    );
+    const first = await frame();
+    check(first !== null, "the sample shows nothing");
+
+    // The parameter panel is the inspector's: intensity typed in its field changes the picture.
+    const field = panel.locator('input[aria-label="Intensity value"]');
+    await field.fill("1");
+    await field.press("Enter");
+    await until(page, () => window.renderlyStudio.current.params.intensity === 1, null, {
+      timeout: 5000,
+    });
+    const stronger = await frame();
+    check(stronger.hash !== first.hash, "intensity 1 left the picture as it was");
+
+    // The determinism check passes on the example; its frame time shows.
+    await until(
+      page,
+      () => window.renderlyStudio.current.checks?.key.startsWith("example.retro-vhs/"),
+      null,
+      { timeout: 20_000 },
+    );
+    const determinism = await status("determinism");
+    check(determinism.startsWith("Passes"), `determinism on Retro VHS: ${determinism}`);
+    await until(
+      page,
+      () => document.querySelector('[data-studio="time"]')?.textContent.includes("ms per frame"),
+      null,
+      { timeout: 10_000 },
+    );
+    const time = await status("time");
+    await shots(page, panel, "studio-effect");
+    // The panel passes the same accessibility check as the rest of the editor.
+    const a11y = await accessibility(page);
+    check(a11y.problems.length === 0, `Pack Studio:\n  ${a11y.problems.join("\n  ")}`);
+
+    // Saved on disk: the picture changes without a reload of the page.
+    const shader = packFiles(join(examples, "retro-vhs"))["effects/retro-vhs/vhs.frag"];
+    const magenta = shader.replace(
+      "o_color = rl_premultiply(vec4(clamp(rgb, 0.0, 1.0), sharp.a));",
+      "o_color = vec4(1.0, 0.0, 1.0, 1.0);",
+    );
+    check(magenta !== shader, "the test could not edit the shader");
+    const reloads = await page.evaluate(() => window.renderlyStudio.current.reloads);
+    const saved = Date.now();
+    await write("retro-vhs", "effects/retro-vhs/vhs.frag", magenta);
+    await until(
+      page,
+      async () => {
+        const pixels = await window.renderlyStudio.read(12);
+        return pixels !== null && pixels[0] === 255 && pixels[1] === 0 && pixels[2] === 255;
+      },
+      null,
+      { timeout: 10_000 },
+    );
+    const hotMs = Date.now() - saved;
+    const edited = await frame();
+    const watching = await page.evaluate(() => window.renderlyStudio.current.watching);
+    check(
+      (await page.evaluate(() => window.renderlyStudio.current.reloads)) > reloads,
+      "the folder was not read again",
+    );
+
+    // A shader that does not compile: its file, line and message; the last good one still draws.
+    await write(
+      "retro-vhs",
+      "effects/retro-vhs/vhs.frag",
+      magenta.replace("o_color = vec4(1.0, 0.0, 1.0, 1.0);", "o_color = vec4(notDeclared, 1.0);"),
+    );
+    await until(page, () => window.renderlyStudio.current.compile !== null, null, {
+      timeout: 10_000,
+    });
+    const problems = await status("problems");
+    check(
+      /Does not compile.*effects\/retro-vhs\/vhs\.frag line \d+:.*notDeclared/.test(problems),
+      `the compile error does not name the file and line: ${problems}`,
+    );
+    check(
+      problems.includes("Showing the last version that worked."),
+      `no word about the last good version: ${problems}`,
+    );
+    const stillGood = await frame();
+    check(stillGood.hash === edited.hash, "the last good version stopped drawing");
+    await shots(page, panel, "studio-compile-error");
+    // A manifest that does not validate: the validator's file and path; still the last good one.
+    const manifest = packFiles(join(examples, "retro-vhs"))["effects/retro-vhs/effect.json"];
+    await write(
+      "retro-vhs",
+      "effects/retro-vhs/effect.json",
+      manifest.replace('"default": 0.6', '"default": 7'),
+    );
+    await until(
+      page,
+      () => window.renderlyStudio.current.issues.some((i) => i.severity === "error"),
+      null,
+      { timeout: 10_000 },
+    );
+    const invalid = await status("problems");
+    check(
+      /Error.*effects\/retro-vhs\/effect\.json \$\.params\[0\]\.default/.test(invalid),
+      `the validation error does not name the file and path: ${invalid}`,
+    );
+    check((await frame()).hash === edited.hash, "an invalid manifest replaced the picture");
+    // Put right again: the problems go and it draws as saved.
+    await write("retro-vhs", "effects/retro-vhs/effect.json", manifest);
+    await write("retro-vhs", "effects/retro-vhs/vhs.frag", shader);
+    await until(
+      page,
+      () =>
+        window.renderlyStudio.current.issues.length === 0 &&
+        window.renderlyStudio.current.compile === null &&
+        document.querySelector('[data-studio="problems"]') === null,
+      null,
+      { timeout: 10_000 },
+    );
+    await until(
+      page,
+      async () => {
+        const pixels = await window.renderlyStudio.read(12);
+        return pixels !== null && !(pixels[0] === 255 && pixels[1] === 0 && pixels[2] === 255);
+      },
+      null,
+      { timeout: 10_000 },
+    );
+
+    // On the selected clip: the viewer shows it through the override channel; no revision.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id] }),
+      clipId,
+    );
+    await page.getByRole("button", { name: "Show on the selected clip" }).click();
+    await until(page, () => window.renderlyViewer.previewing?.key?.endsWith("+studio"), null, {
+      timeout: 5000,
+    });
+    await page.getByRole("button", { name: "Show on the sample picture" }).click();
+    await until(page, () => window.renderlyViewer.previewing === null, null, { timeout: 5000 });
+
+    // A pack that keeps something from frame to frame fails the determinism check.
+    await openPack("leaky");
+    await until(
+      page,
+      () => window.renderlyStudio.current.checks?.key.startsWith("test.leaky/"),
+      null,
+      { timeout: 20_000 },
+    );
+    const leak = await status("determinism");
+    check(leak.startsWith("Fails"), `determinism on the leaky pack: ${leak}`);
+    await shots(page, panel, "studio-determinism-fails");
+
+    // A transition: both sample pictures, and its ends are the two pictures.
+    await openPack("soft-wipe");
+    await until(
+      page,
+      () => window.renderlyStudio.current.checks?.key.startsWith("example.soft-wipe/"),
+      null,
+      { timeout: 20_000 },
+    );
+    const ends = await status("endpoints");
+    const wipeDeterminism = await status("determinism");
+    check(ends.startsWith("Passes"), `transition ends: ${ends}`);
+    check(wipeDeterminism.startsWith("Passes"), `determinism on Soft Wipe: ${wipeDeterminism}`);
+    await shots(page, panel, "studio-transition");
+
+    // A browser without FileSystemObserver: the folder is polled, and a save still shows.
+    await page.evaluate(() => (window.FileSystemObserver = undefined));
+    await openPack("retro-vhs");
+    await until(page, () => window.renderlyStudio.current.watching === "polling", null, {
+      timeout: 5000,
+    });
+    await until(page, () => window.renderlyStudio.current.shown !== null, null, {
+      timeout: 20_000,
+    });
+    const polled = Date.now();
+    await write("retro-vhs", "effects/retro-vhs/vhs.frag", magenta);
+    await until(
+      page,
+      async () => {
+        const pixels = await window.renderlyStudio.read(12);
+        return pixels !== null && pixels[0] === 255 && pixels[1] === 0 && pixels[2] === 255;
+      },
+      null,
+      { timeout: 10_000 },
+    );
+    const pollMs = Date.now() - polled;
+
+    // After a reload the folder comes back by itself (browser storage needs no permission; a
+    // disk folder asks for one click, "Reconnect the pack folder").
+    await page.reload();
+    await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+      timeout: 20_000,
+    });
+    await page.getByRole("button", { name: "Pack Studio", exact: true }).click();
+    await until(
+      page,
+      () =>
+        window.renderlyStudio.current.folder === "retro-vhs" &&
+        window.renderlyStudio.current.shown !== null,
+      null,
+      { timeout: 20_000 },
+    );
+
+    const after = await revision();
+    check(after === before, `Studio changed the project: revision ${before} → ${after}`);
+    const cached = await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const names = [];
+      try {
+        const cache = await root.getDirectoryHandle("pack-cache");
+        for await (const name of cache.keys()) names.push(name);
+      } catch {
+        // no cache yet
+      }
+      return names.filter((n) => n.startsWith("example.") || n.startsWith("test."));
+    });
+    check(cached.length === 0, `Studio kept packs in the cache: ${cached.join(", ")}`);
+    const pixels = /: (\d+) pixels, by up to (\d+) steps/.exec(leak);
+    const ms = /([\d.]+) ms per frame/.exec(time)?.[1];
+    return `open → effect on the sample ${onScreenMs} ms (Studio's own clock ${Math.round(studioMs)} ms); a saved shader on screen ${hotMs} ms after the write (${watching}), ${pollMs} ms when polling; the folder back after a page reload; compile and validation errors named with file and line while the last good version drew; Retro VHS and Soft Wipe pass determinism, the leaky pack fails it (${pixels?.[1]} pixels, up to ${pixels?.[2]} steps); Soft Wipe ends pass; frame time ${ms} ms on the sample; ${a11y.controls} controls with Studio open, no accessibility problem; revision unchanged; nothing cached`;
   },
 };
 

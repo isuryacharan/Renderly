@@ -26,9 +26,11 @@
     "test:media": "node scripts/media-e2e.mjs",
     "test:timeline": "node scripts/timeline-e2e.mjs",
     "test:golden": "node scripts/golden-e2e.mjs",
+    "test:scripted": "node scripts/scripted-e2e.mjs",
     "test:export": "node scripts/export-e2e.mjs",
     "test:app": "node scripts/app-e2e.mjs",
-    "verify": "node scripts/verify.mjs"
+    "verify": "node scripts/verify.mjs",
+    "pack:cli": "node packages/cli/bin/renderly-pack.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

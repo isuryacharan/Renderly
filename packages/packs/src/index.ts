@@ -18,3 +18,7 @@ export * from "./zip";
 export * from "./expr";
 export * from "./catalogue";
 export * from "./zip-write";
+export * from "./publish";
+export * from "./signature";
+export * from "./store";
+export * from "./lottie";

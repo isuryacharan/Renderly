@@ -29,6 +29,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useActions } from "../actions/react";
 import { t } from "../i18n";
 import { onThemeChange, resolvedTheme } from "../theme";
+import { itemLibrary } from "../items/library";
+import { SaveAsPackItem } from "./AnimationSection";
 
 /** The closest two points may be moved together in the editor, as a fraction of the source. */
 const POINT_GAP = 0.01;
@@ -104,6 +106,12 @@ export function SpeedSection({
   const timed = clips.filter((clip) => clip.speed > 0);
   const ids = timed.map((clip) => clip.id);
   const command = useSpeedCommand(store, ids, readOnly);
+  useSyncExternalStore(
+    (listener) => itemLibrary.subscribe(listener),
+    () => itemLibrary.revision,
+  );
+  useEffect(() => void itemLibrary.loadKinds(["curve"]), []);
+  const packCurves = itemLibrary.curves("speed");
   const [selected, setSelected] = useState(0);
   const view = useActions().ctx.view;
   const playhead = useSyncExternalStore(
@@ -233,12 +241,18 @@ export function SpeedSection({
               value={preset ?? null}
               placeholder={curve ? t("inspector.custom") : t("inspector.mixed")}
               disabled={readOnly}
-              options={SPEED_PRESETS.map((p) => ({ value: p.id, label: p.label }))}
+              options={[
+                ...SPEED_PRESETS.map((p) => ({ value: p.id, label: p.label })),
+                // Speed curve presets from packs (S3.10).
+                ...packCurves.map((c) => ({ value: `pack:${c.key}`, label: c.def.name })),
+              ]}
               onChange={(id) => {
                 const chosen = SPEED_PRESETS.find((p) => p.id === id);
-                if (chosen) {
+                const pack = packCurves.find((c) => `pack:${c.key}` === id);
+                const points = chosen?.points ?? pack?.def.points;
+                if (points) {
                   setSelected(0);
-                  command.commit({ curve: chosen.points.map((p) => ({ ...p })) });
+                  command.commit({ curve: points.map((p) => ({ ...p })) });
                 }
               }}
             />
@@ -296,6 +310,11 @@ export function SpeedSection({
             <p className="inspector__note text-small">{t("inspector.speed.differentCurves")}</p>
           )}
         </>
+      )}
+      {curved && (
+        <div className="inspector__toggles">
+          <SaveAsPackItem kind="curve" disabled={readOnly || clips.length !== 1} />
+        </div>
       )}
       <PropertyChoice label={t("inspector.speed.pitch")}>
         <div

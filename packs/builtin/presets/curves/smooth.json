@@ -1,0 +1,8 @@
+{
+  "id": "smooth",
+  "name": "Smooth",
+  "description": "Leaves quickly and settles softly.",
+  "category": "easing",
+  "kind": "easing",
+  "bezier": [0.4, 0, 0.2, 1]
+}

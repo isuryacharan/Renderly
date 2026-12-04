@@ -1,0 +1,10 @@
+{
+  "id": "remote-grain",
+  "name": "Remote grain",
+  "description": "Grain texture from https://example.com/grain.png (refused: packs never reach the network).",
+  "category": "film",
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [{ "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 0.5 }],
+  "passes": [{ "frag": "remote-grain.frag", "inputs": ["source"], "target": "out" }]
+}

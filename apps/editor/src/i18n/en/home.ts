@@ -1,6 +1,7 @@
 // English messages: home. Keys start with "home.".
 
 export const home = {
+  "home.store": "Pack store",
   "home.projects": "Projects",
   "home.quota": "Using {used} of {total} in browser storage.",
 

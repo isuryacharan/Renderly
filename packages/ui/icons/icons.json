@@ -190,6 +190,32 @@
       "tabler": "gauge",
       "usage": "Show or hide the performance overlay on the viewer"
     },
-    { "name": "tour", "tabler": "help-circle", "usage": "Show the first-run tour again" }
+    { "name": "tour", "tabler": "help-circle", "usage": "Show the first-run tour again" },
+    {
+      "name": "pack-studio",
+      "tabler": "code",
+      "usage": "Pack Studio, the developer mode for writing packs"
+    },
+    {
+      "name": "store",
+      "tabler": "building-store",
+      "usage": "The pack store: find and install effects, transitions and LUTs"
+    },
+    {
+      "name": "download",
+      "tabler": "download",
+      "usage": "Install something from the store, or a download that is waiting or running"
+    },
+    { "name": "credits", "tabler": "license", "usage": "Attributions: the credits packs ask for" },
+    {
+      "name": "unreviewed",
+      "tabler": "shield-question",
+      "usage": "A pack the store did not review (sideloaded); always with the word"
+    },
+    {
+      "name": "pack",
+      "tabler": "package",
+      "usage": "A pack: sideloading one from a folder or a file"
+    }
   ]
 }

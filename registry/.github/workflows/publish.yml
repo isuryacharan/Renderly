@@ -1,0 +1,72 @@
+# Publish on merge (draft). Builds every new pack version into the CDN: content-hashed archives,
+# previews, index.json, search.json and the index's signature. Publishing only adds: archives
+# already on the CDN are never rewritten, and a published version whose files changed is refused.
+#
+# The signing key is the repository secret RENDERLY_INDEX_SIGNING_KEY (PKCS #8, base64), made
+# once by the owner with `renderly-pack keygen` (docs/decisions/0010-registry.md); its public
+# half is in registry.json and in the app. The upload step depends on the hosting, which is not
+# decided (open question 2): it is a placeholder.
+
+name: Publish packs
+
+on:
+  push:
+    branches: [main]
+    paths: ["packs/**", "yanked.json"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish # one publish at a time: each builds on the index the last one wrote
+  cancel-in-progress: false
+
+env:
+  RENDERLY_REPOSITORY: OWNER/Renderly # to be set by the owner
+  RENDERLY_REF: main # pin to a commit before going live
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: cdn # protected environment holding the secrets
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: registry
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.RENDERLY_REPOSITORY }}
+          ref: ${{ env.RENDERLY_REF }}
+          path: renderly
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: renderly/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+        working-directory: renderly
+      # The CDN's current index and signature: the publish builds on them (and checks the
+      # signature first). Archives are not downloaded except for a yank that offers an older
+      # version again; the publish reads those from the folder, so fetch them on demand there.
+      - name: Fetch the published index
+        run: |
+          base=$(jq -r .cdnBaseUrl registry/registry.json)
+          mkdir -p cdn
+          curl -fsS "${base}index.json" -o cdn/index.json || rm -f cdn/index.json
+          curl -fsS "${base}index.json.sig" -o cdn/index.json.sig || true
+      - name: Publish
+        env:
+          RENDERLY_INDEX_SIGNING_KEY: ${{ secrets.RENDERLY_INDEX_SIGNING_KEY }}
+        run: >
+          node renderly/packages/cli/bin/renderly-pack.mjs publish registry
+          --cdn cdn
+          --browser chrome
+          | tee publish.log
+      - name: Upload to the CDN
+        run: |
+          echo "Placeholder: upload cdn/ to the CDN without deleting anything, archives and"
+          echo "previews first, then search.json, index.json.sig and index.json (open question 2)."
+          exit 1

@@ -38,6 +38,10 @@
 // with the clips' blend mode when they share one (normal otherwise). Drawn into a cleared picture
 // and then over the composite, an opaque pixel keeps exactly the value a plain draw gives it, so a
 // transition that returns u_from at progress 0 (u_to at 1) shows exactly the plain clip there.
+//
+// Scripted transitions (S3.9, scripted-runtime.ts) take the same place: the two clips drawn whole,
+// the item (a sandboxed script's description, executed by the host) over them, the result over
+// the composite. A scripted item that cannot draw (suspended, starting) is a plain cut too.
 
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
@@ -67,11 +71,14 @@ import {
   type EffectItemData,
 } from "./effect-program";
 import { EffectRuntime, type EffectStatus, type EffectStep } from "./effect-runtime";
+import type { ScriptedRuntime, ScriptBackend } from "./scripted-runtime";
+import type { ScriptedItemData } from "@renderly/packs/scripted";
 import { effectItemKey } from "@renderly/core";
 import type { Size } from "./layout";
 import { MATTE_GLSL, applyMatte, matteUniforms } from "./matte-shader";
 import { layerCoordinate } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
+import { StickerRuntime, type StickerData } from "./sticker-runtime";
 import { LruKeys } from "./scrub";
 import type { CutPair, Transform } from "./timeline";
 
@@ -247,6 +254,13 @@ void main() {
   fragColor = mix(texture(tBackdrop, vUv), texture(tImage, vUv), uOpacity);
 }`;
 
+/** What the compositor runs: a declarative pack item, or a scripted transition (S3.9). */
+export type PackItemData = EffectItemData | ScriptedItemData;
+
+/** Written here rather than imported, so the compositor needs nothing of the sandboxes at load. */
+const isScripted = (data: PackItemData | null): data is ScriptedItemData =>
+  data !== null && "scripted" in data && data.scripted === true;
+
 export interface LayerDraw {
   layer: number;
   transform: Transform;
@@ -256,6 +270,8 @@ export interface LayerDraw {
   seed?: number;
   /** Time since the clip started, in flicks: what its pack effects animate with. */
   clipTime?: number;
+  /** A sticker (S3.10): its picture at its own time is drawn into the layer's target first. */
+  sticker?: { key: string; time: number };
   /** A transition between two clips at timeline time `t` (timeline.ts `frameDraws`). */
   transition?: { from: LayerDraw; to: LayerDraw; pair: CutPair; t: number };
 }
@@ -323,6 +339,17 @@ export class Compositor {
   private readonly grades = new GradeTextures();
   /** Pack effects and builtin.color as a pass (S3.2). */
   private readonly effects: EffectRuntime;
+  /** Sticker pictures (S3.10). */
+  private readonly stickers: StickerRuntime;
+  /**
+   * Scripted transitions (S3.9): loaded with the sandboxes the first time a scripted item is
+   * given, so no bundle carries them before then. Null until loaded.
+   */
+  private scripted: ScriptedRuntime | null = null;
+  /** The load, then every change to the scripted items in the order they were asked for. */
+  private scriptedQueue: Promise<void> | null = null;
+  private scriptBackend: ScriptBackend = "quickjs";
+  private disposed = false;
   /** A clip as it sits in the frame, keyed and graded: what its pack effects read. */
   private placed: THREE.WebGLRenderTarget | null = null;
   /** A transition's two clips, each drawn whole as it sits in the frame. */
@@ -336,27 +363,96 @@ export class Compositor {
     /** Prefix for this compositor's budget entries, when there is more than one. */
     private readonly name = "",
     /** Called once for each pack effect that cannot run (it is skipped), with the reason. */
-    onEffectError?: (key: string, message: string) => void,
+    private readonly onEffectError?: (key: string, message: string) => void,
     /** Called when a pack effect's images have been decoded (S3.4): the picture may change. */
-    onEffectImages?: () => void,
+    private readonly onEffectImages?: () => void,
   ) {
     this.effects = new EffectRuntime(renderer, budget, name, onEffectError, onEffectImages);
+    this.stickers = new StickerRuntime(renderer, onEffectImages);
     this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
   }
 
-  /** Gives the compositor a pack effect clips name by `key`, or takes it away (null). */
-  setEffectItem(key: string, data: EffectItemData | null): void {
-    this.effects.setItem(key, data);
+  /**
+   * Gives the compositor a pack item clips name by `key` (an effect or transition, or a scripted
+   * transition), or takes it away (null).
+   */
+  setEffectItem(key: string, data: PackItemData | null): void {
+    if (isScripted(data)) {
+      this.effects.setItem(key, null);
+      this.withScripted((s) => s.setItem(key, data));
+    } else {
+      if (this.scriptedQueue) this.withScripted((s) => s.setItem(key, null));
+      this.effects.setItem(key, data);
+    }
   }
 
-  /** Resolves once every pack effect's images are decoded (export waits for it). */
-  effectsReady(): Promise<void> {
-    return this.effects.ready();
+  /** Gives the compositor a sticker clips name by `key`, or takes it away (null). */
+  setSticker(key: string, data: StickerData | null): void {
+    this.stickers.set(key, data);
+  }
+
+  /** Resolves once every sticker given so far is decoded (export waits for it). */
+  stickersReady(): Promise<void> {
+    return this.stickers.ready();
+  }
+
+  /** Runs `change` on the scripted runtime, loading it first if need be; in the order asked. */
+  private withScripted(change: (runtime: ScriptedRuntime) => void): void {
+    this.scriptedQueue ??= import("./scripted-runtime").then(({ ScriptedRuntime }) => {
+      if (this.disposed) return;
+      this.scripted = new ScriptedRuntime(
+        this.renderer,
+        this.budget,
+        this.name,
+        this.onEffectError,
+        this.onEffectImages,
+      );
+      this.scripted.backend = this.scriptBackend;
+    });
+    this.scriptedQueue = this.scriptedQueue.then(() => {
+      if (this.scripted) change(this.scripted);
+    });
+  }
+
+  /**
+   * Which sandbox scripted items given from now on run in (S3.9 prototypes; QuickJS by default).
+   * With "worker", `prepare` must be awaited before each composite that draws one.
+   */
+  setScriptBackend(backend: ScriptBackend): void {
+    this.scriptBackend = backend;
+    if (this.scripted) this.scripted.backend = backend;
+  }
+
+  /** The scripted runtime once loaded (after `effectsReady`), for the prototype's checks. */
+  get scriptedRuntime(): ScriptedRuntime | null {
+    return this.scripted;
+  }
+
+  /** Resolves once every pack effect's images are decoded and every script has started. */
+  async effectsReady(): Promise<void> {
+    await this.scriptedQueue;
+    await Promise.all([this.effects.ready(), this.scripted?.ready()]);
+  }
+
+  /**
+   * For scripted items in an asynchronous sandbox: asks for what `draws` will need. Nothing to do
+   * with QuickJS, which answers during the draw.
+   */
+  async prepare(draws: readonly LayerDraw[]): Promise<void> {
+    for (const draw of draws) {
+      const tr = draw.transition;
+      if (!tr) continue;
+      const key = effectItemKey(tr.pair.use);
+      if (!this.scripted?.has(key)) continue;
+      const { width, height } = this.size;
+      const host = transitionHostValues(tr.pair, tr.pair.use, tr.t, width, height);
+      await this.scripted.prepare(key, { use: tr.pair.use, start: tr.pair.start, host }, this.size);
+    }
   }
 
   /** Effects that cannot run, and the time per frame of those that ran since the last call. */
   effectStatus(): EffectStatus[] {
-    return this.effects.status();
+    return [...this.effects.status(), ...(this.scripted?.status() ?? [])];
   }
 
   get texture(): THREE.Texture | null {
@@ -374,6 +470,7 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.effects.releaseTargetsAll();
+    this.scripted?.releaseTargetsAll();
     if (
       this.budget.reserve(`${this.name}composite`, halfFloatTargetBytes(size.width, size.height))
     ) {
@@ -429,6 +526,9 @@ export class Compositor {
   composite(draws: readonly LayerDraw[]): void {
     if (!this.output) return;
     const r = this.renderer;
+    // Stickers' pictures go into their layers' targets first, as decoded frames are uploaded.
+    const drawn = draws.filter((d) => !d.sticker || this.drawSticker(d));
+    if (drawn.length !== draws.length) draws = drawn;
     r.setRenderTarget(this.output);
     if (this.matte !== null) {
       this.drawMatte(draws.find((d) => d.layer === this.matte && !d.adjustment));
@@ -444,6 +544,18 @@ export class Compositor {
       else if (draw.transition) this.drawTransition(draw);
       else this.drawLayer(draw);
     }
+  }
+
+  /** A sticker's picture into its layer's target; false when it cannot be drawn (not ready). */
+  private drawSticker(draw: LayerDraw): boolean {
+    const sticker = draw.sticker;
+    if (!sticker) return false;
+    const target = this.layerTarget(draw.layer);
+    if (!target) return false;
+    const box = this.stickers.draw(draw.layer, sticker.key, sticker.time, target);
+    if (!box) return false;
+    this.boxes.set(draw.layer, box);
+    return true;
   }
 
   /** One clip over the composite so far, with its effects, mask, opacity and blend mode. */
@@ -501,8 +613,36 @@ export class Compositor {
     if (!tr || !target) return;
     const { width, height } = this.size;
     const host = transitionHostValues(tr.pair, tr.pair.use, tr.t, width, height);
+    const key = effectItemKey(tr.pair.use);
+    if (this.scripted?.has(key)) {
+      const sides = this.sideTargets();
+      const result =
+        sides &&
+        this.drawWhole(tr.from, sides[0]) &&
+        this.drawWhole(tr.to, sides[1]) &&
+        this.scripted.runTransition(
+          key,
+          { use: tr.pair.use, start: tr.pair.start, host },
+          sides[0].texture,
+          sides[1].texture,
+          this.size,
+        );
+      if (!result) {
+        this.drawLayer((host.progress ?? 0) < 0.5 ? tr.from : tr.to);
+        return;
+      }
+      const a = tr.from.transform.blend;
+      this.drawPicture(
+        target,
+        draw,
+        result,
+        a === tr.to.transform.blend ? blendIndex(a) : 0,
+        false,
+      );
+      return;
+    }
     // A pinned transition, like an effect, runs only from a copy with the pinned hash (S3.5).
-    const program = usableProgram(tr.pair.use, this.effects.program(effectItemKey(tr.pair.use)));
+    const program = usableProgram(tr.pair.use, this.effects.program(key));
     const sides = program?.kind === "transition" ? this.sideTargets() : null;
     const result =
       program &&
@@ -821,6 +961,9 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.effects.dispose();
+    this.stickers.dispose();
+    this.disposed = true;
+    this.scripted?.dispose();
     this.grades.dispose();
     for (const pass of [
       this.normal,

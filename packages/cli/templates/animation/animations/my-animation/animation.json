@@ -1,0 +1,31 @@
+{
+  "id": "my-animation",
+  "name": "My animation",
+  "category": "in",
+  "kind": "in",
+  "duration": 0.5,
+  "keys": {
+    "opacity": [
+      {
+        "t": 0,
+        "v": 0,
+        "ease": "easeOut"
+      },
+      {
+        "t": 1,
+        "v": 1
+      }
+    ],
+    "scale": [
+      {
+        "t": 0,
+        "v": 0.8,
+        "ease": "easeOut"
+      },
+      {
+        "t": 1,
+        "v": 1
+      }
+    ]
+  }
+}

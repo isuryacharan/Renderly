@@ -1,0 +1,12 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "local.my-look",
+  "version": "0.1.0",
+  "name": "My look",
+  "description": "A starting point: a warm look from a 3D LUT.",
+  "author": { "name": "Your name" },
+  "license": "MIT",
+  "requires": { "renderly": ">=1.0", "inputs": [] },
+  "items": [{ "type": "filter", "path": "filters/my-look/filter.json" }]
+}

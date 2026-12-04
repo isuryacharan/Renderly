@@ -1,0 +1,12 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "local.my-effect",
+  "version": "0.1.0",
+  "name": "My effect",
+  "description": "A starting point: tints the picture towards a colour.",
+  "author": { "name": "Your name" },
+  "license": "MIT",
+  "requires": { "renderly": ">=1.0", "inputs": [] },
+  "items": [{ "type": "effect", "path": "effects/my-effect/effect.json" }]
+}

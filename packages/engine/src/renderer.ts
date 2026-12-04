@@ -25,7 +25,7 @@ import {
 import type { BackgroundSettings } from "@renderly/core";
 import * as THREE from "three";
 import { BLACK_BACKGROUND } from "./blend";
-import { Compositor, FrameCache } from "./compositor";
+import { Compositor, FrameCache, type PackItemData } from "./compositor";
 import { FrameQueue } from "./frame-queue";
 import { FrameUploader } from "./frame-upload";
 import { makeTarget } from "./gpu";
@@ -35,7 +35,7 @@ import { Presenter } from "./present";
 import type { FromRenderer, LayerStats, LoadResult, RenderStats, ToRenderer } from "./protocol";
 import { RefreshMeter } from "./refresh-meter";
 import { LatestWins, SETTLE_MS } from "./scrub";
-import type { EffectItemData } from "./effect-program";
+import type { StickerData } from "./sticker-runtime";
 import {
   runAnimates,
   runDraw,
@@ -43,6 +43,7 @@ import {
   runTransformAt,
   frameDraws,
   adjustmentsChange,
+  stickersAt,
   shownTime,
   sourceTime,
   timelineDuration,
@@ -200,7 +201,14 @@ export function serveRenderer(scope: RendererScope): void {
   let slots: Slot[] = [];
   let reserved: Slot | null = null;
   let sources: { input: MediaInput; info: SourceInfo | null }[] = [];
-  let timeline: Timeline = { runs: [], layers: [], adjustments: [], transitions: [], duration: 0 };
+  let timeline: Timeline = {
+    runs: [],
+    layers: [],
+    adjustments: [],
+    stickers: [],
+    transitions: [],
+    duration: 0,
+  };
   let sequence: Size = { width: 2, height: 2 };
   let canvasSize: Size = { width: 1, height: 1 };
   let scale: PreviewScale = 1;
@@ -227,7 +235,9 @@ export function serveRenderer(scope: RendererScope): void {
   /** Colour lookup tables by id, kept to hand them to a new compositor. */
   const luts = new Map<string, LutData>();
   /** Pack effects by `pack/item@version` (S3.2), kept likewise. */
-  const effectItems = new Map<string, EffectItemData>();
+  const effectItems = new Map<string, PackItemData>();
+  /** Sticker items clips name (S3.10), kept to give a new compositor after a context loss. */
+  const stickerItems = new Map<string, StickerData>();
   /** An effect that cannot run is reported once (both compositors would report it). */
   const effectErrors = new Set<string>();
   const reportEffect = (key: string, message: string) => {
@@ -345,6 +355,10 @@ export function serveRenderer(scope: RendererScope): void {
     for (const [key, item] of effectItems) {
       gpu.compositor.setEffectItem(key, item);
       gpu.scrubCompositor.setEffectItem(key, item);
+    }
+    for (const [key, item] of stickerItems) {
+      gpu.compositor.setSticker(key, item);
+      gpu.scrubCompositor.setSticker(key, item);
     }
     gpu.compositor.setMatte(matte);
     gpu.scrubCompositor.setMatte(matte);
@@ -549,20 +563,22 @@ export function serveRenderer(scope: RendererScope): void {
     }
   }
 
-  /** Composites every layer that has a run at the playhead, with that run's transform. */
-  function composite(): void {
+  /**
+   * Composites every layer that has a run at the playhead, with that run's transform; `at` is the
+   * time the layers' frames were shown for, when that is not the playhead (an exact frame whose
+   * decode a later seek overtook: its picture must not take the newer playhead's time).
+   */
+  function composite(at: number = playhead): void {
     if (!gpu || contextLost) return;
     const draws = timeline.layers.flatMap(({ layer }, i) => {
       const state = layers[i];
       if (!state || state.currentRun < 0 || !state.shown) return [];
-      return [runDraw(layer, runOf(state.currentRun), playhead)];
+      return [runDraw(layer, runOf(state.currentRun), at)];
     });
     // One place builds a frame (adjustment layers, transitions); a hovered item from the
     // library rides on it (S3.4), never reaching export or the project.
-    gpu.compositor.composite(
-      withOverride(frameDraws(timeline, draws, playhead), override, playhead),
-    );
-    composedAt = playhead;
+    gpu.compositor.composite(withOverride(frameDraws(timeline, draws, at), override, at));
+    composedAt = at;
     display = null;
     dirty = true;
   }
@@ -598,7 +614,7 @@ export function serveRenderer(scope: RendererScope): void {
       state.heldFor = run.hold ? `${id}:${shownTime(run, t)}` : null;
       if (i === 0) bottom = time;
     }
-    composite();
+    composite(t);
     return bottom;
   }
 
@@ -1019,7 +1035,13 @@ export function serveRenderer(scope: RendererScope): void {
         const run = runOf(state.currentRun);
         return run !== undefined && runAnimates(run);
       });
-    if (changed || animated || adjustmentsChange(timeline, composedAt, playhead)) composite();
+    if (
+      changed ||
+      animated ||
+      adjustmentsChange(timeline, composedAt, playhead) ||
+      stickersAt(timeline, composedAt, playhead)
+    )
+      composite();
     if (audioSession) checkSync();
   }
 
@@ -1198,7 +1220,14 @@ export function serveRenderer(scope: RendererScope): void {
     if (!reserved) throw new Error("Renderer is not initialised");
     stopPlayback();
     endScrub();
-    timeline = { runs: [], layers: [], adjustments: [], transitions: [], duration: 0 };
+    timeline = {
+      runs: [],
+      layers: [],
+      adjustments: [],
+      stickers: [],
+      transitions: [],
+      duration: 0,
+    };
     layers = [];
     sources = inputs.map((input) => ({ input, info: null }));
     // Open each source once to learn its size and duration, spreading them over the decoders.
@@ -1257,7 +1286,9 @@ export function serveRenderer(scope: RendererScope): void {
     exactChain = opening.catch(() => null);
     await opening;
     // Adjustment layers read no source: they always stay.
-    const usable = cuts.filter((cut) => cut.adjustment || sources[cut.source]?.info);
+    const usable = cuts.filter(
+      (cut) => cut.adjustment || cut.sticker !== undefined || sources[cut.source]?.info,
+    );
     const next = toTimeline(usable);
     const key = (run: Run) =>
       [
@@ -1367,6 +1398,14 @@ export function serveRenderer(scope: RendererScope): void {
         gpu?.cache.clear();
         if (!playing) composite();
         return;
+      case "sticker-item":
+        if (message.item) stickerItems.set(message.key, message.item);
+        else stickerItems.delete(message.key);
+        gpu?.compositor.setSticker(message.key, message.item);
+        gpu?.scrubCompositor.setSticker(message.key, message.item);
+        gpu?.cache.clear();
+        if (!playing) composite();
+        return;
       case "preview-effect":
         override = message.override;
         // Composites cached for scrubbing do not have it (or still have it).
@@ -1435,6 +1474,8 @@ export function serveRenderer(scope: RendererScope): void {
       case "read-frame": {
         stopPlayback();
         playhead = message.time;
+        // Scripted items start their sandbox asynchronously: an exact frame waits for them.
+        await gpu?.compositor.effectsReady();
         await showExact(message.time);
         const pixels = gpu?.compositor.readPixels();
         if (!pixels) throw new Error("No composite to read");

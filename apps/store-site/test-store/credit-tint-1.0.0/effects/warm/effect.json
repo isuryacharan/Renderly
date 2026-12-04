@@ -1,0 +1,10 @@
+{
+  "id": "warm",
+  "name": "Warm credit tint",
+  "description": "Pushes the picture towards red.",
+  "category": "looks",
+  "tags": ["warm", "tint"],
+  "shader": "glsl300es",
+  "params": [{ "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 0.6 }],
+  "passes": [{ "frag": "warm.frag", "inputs": ["source"], "target": "out" }]
+}

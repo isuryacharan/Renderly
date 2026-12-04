@@ -34,6 +34,7 @@ import {
 } from "@renderly/packs";
 import { catalogue as appCatalogue, type Catalogue } from "./catalogue";
 import { filterLibrary } from "../luts/filters";
+import { itemLibrary } from "../items/library";
 import { effectiveItems, newerItem } from "./effective";
 
 declare global {
@@ -59,6 +60,15 @@ export interface LibraryEntry {
   thumbnail?: string;
   /** A short looping video of the item (a URL), fetched only when the item is hovered. */
   preview?: string;
+  /**
+   * Store items (S3.8): "available" in the store and not installed (a click installs it; no live
+   * preview until then), "downloading", or "installed" from the store. Absent for the app's own.
+   */
+  download?: "available" | "downloading" | "installed";
+  /** The store pack the item is in (store items). */
+  pack?: string;
+  /** Installed from a folder or a file the store did not review (S3.8). */
+  unreviewed?: boolean;
 }
 
 /** What adding an item needs, known from the index before its pack is here. */
@@ -125,6 +135,8 @@ export class EffectLibrary {
   ): Promise<string[]> {
     // The LUTs tab lists the pack's filter items, if it has any.
     await filterLibrary.install(files, { builtin });
+    // Presets and stickers (S3.10) are listed by the item library.
+    await itemLibrary.install(files, { builtin });
     const loaded = await loadEffectPack(files, { builtin });
     if (!loaded.ok) return loaded.problems;
     const first = loaded.items[0];
@@ -155,6 +167,20 @@ export class EffectLibrary {
     const problems = await this.install(packBytes(files));
     this.recompute();
     return problems;
+  }
+
+  /**
+   * Uninstalls a pack copy (S3.8): out of this browser's cache and the library. The open project
+   * keeps running the copy it resolved (from its own folder), so nothing it uses breaks.
+   */
+  async remove(pin: PackPin): Promise<void> {
+    await this.ready;
+    this.files.delete(pinKey(pin));
+    for (const [key, item] of this.installed)
+      if (item.pack === pin.id && item.version === pin.version && item.hash === pin.hash)
+        this.installed.delete(key);
+    await this.cache?.remove?.(pin);
+    this.recompute();
   }
 
   /** Installed items whose pack is here (loaded). */
