@@ -107,11 +107,12 @@ export function activeTextAnimations(
   packs: readonly { id: string; version: string; hash: string }[] = [],
 ): ActiveTextAnimation[] {
   if (!slots || t < 0 || t >= duration) return [];
-  let din = Math.min(slots.in?.duration ?? 0, duration);
-  let dout = Math.min(slots.out?.duration ?? 0, duration);
+  let din = slots.in?.duration ?? 0;
+  let dout = slots.out?.duration ?? 0;
   if (din + dout > duration) {
-    din = Math.floor((duration * din) / (din + dout));
-    dout = duration - din;
+    const share = Math.floor((duration * din) / (din + dout));
+    dout = duration - share;
+    din = share;
   }
   const out: ActiveTextAnimation[] = [];
   const use = (slot: TextAnimationSlot, u: TextAnimationUseValue, progress: number) => {
@@ -234,9 +235,7 @@ function over(prev: number[] | null, c: number[]): number[] {
   const a1 = prev[3] ?? 0;
   const a = 1 - (1 - a1) * (1 - a2);
   if (a <= 0) return [c[0] ?? 0, c[1] ?? 0, c[2] ?? 0, 0];
-  const mixed = [0, 1, 2].map(
-    (j) => ((prev[j] ?? 0) * a1 * (1 - a2) + (c[j] ?? 0) * a2) / a,
-  );
+  const mixed = [0, 1, 2].map((j) => ((prev[j] ?? 0) * a1 * (1 - a2) + (c[j] ?? 0) * a2) / a);
   return [...mixed, a];
 }
 
@@ -294,7 +293,8 @@ function unitCount(units: TextUnits, unit: AnimatorValue["unit"]): number {
 }
 
 function unitIndex(g: GlyphUnit, unit: AnimatorValue["unit"], count: number): number {
-  const i = unit === "all" ? 0 : unit === "character" ? g.character : unit === "word" ? g.word : g.line;
+  const i =
+    unit === "all" ? 0 : unit === "character" ? g.character : unit === "word" ? g.word : g.line;
   return Math.min(count - 1, Math.max(0, Math.floor(Number.isFinite(i) ? i : 0)));
 }
 
@@ -329,7 +329,14 @@ function unitEffect(animator: AnimatorValue, u: number, geo: UnitGeometry): Unit
     const b = sin * sx;
     const c = -sin * sy;
     const d = cos * sy;
-    matrix = [a, b, c, d, geo.cx + dx - a * geo.cx - c * geo.cy, geo.cy + dy - b * geo.cx - d * geo.cy];
+    matrix = [
+      a,
+      b,
+      c,
+      d,
+      geo.cx + dx - a * geo.cx - c * geo.cy,
+      geo.cy + dy - b * geo.cx - d * geo.cy,
+    ];
   }
   const opacity = at(p.opacity as KeyList | undefined);
   const blur = at(p.blur as KeyList | undefined);

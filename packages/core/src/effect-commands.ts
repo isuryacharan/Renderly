@@ -49,9 +49,15 @@ export function dropUnusedPack(project: Draft<Project>, pack: string, version: s
           (c.sticker?.pack === pack && c.sticker.version === version) ||
           (c.components as Component[]).some(
             (e) =>
-              (e["type"] === "effect" || e["type"] === "transitionOut") &&
-              e["pack"] === pack &&
-              e["version"] === version,
+              ((e["type"] === "effect" || e["type"] === "transitionOut") &&
+                e["pack"] === pack &&
+                e["version"] === version) ||
+              // A text's animation slots (version 13).
+              (e["type"] === "textAnimation" &&
+                ["in", "out", "loop"].some((slot) => {
+                  const use = e[slot] as { pack?: string; version?: string } | undefined;
+                  return use?.pack === pack && use.version === version;
+                })),
           ),
       ),
     ),

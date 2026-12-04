@@ -226,7 +226,8 @@ function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DCli
   const transition = left.findIndex((c) => c["type"] === "transitionOut");
   if (transition >= 0) left.splice(transition, 1);
   // A text's in animation stays at the start (the left half), its out animation at the end.
-  const animated = (list: Record<string, unknown>[]) => list.find((c) => c["type"] === "textAnimation");
+  const animated = (list: Record<string, unknown>[]) =>
+    list.find((c) => c["type"] === "textAnimation");
   delete animated(left)?.["out"];
   delete animated(right.components as Record<string, unknown>[])?.["in"];
   track.clips.splice(track.clips.indexOf(clip) + 1, 0, right);

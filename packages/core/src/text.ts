@@ -12,12 +12,7 @@
 
 import { isHexColour, keyToColour, valueAt, type Key } from "./keyframes";
 import { getPath, hasPath, pathParts, setPath } from "./paths";
-import type {
-  RunStyleValue,
-  StylePatchValue,
-  TextRunValue,
-  TextStyleValue,
-} from "./text-schema";
+import type { RunStyleValue, StylePatchValue, TextRunValue, TextStyleValue } from "./text-schema";
 
 /** The `text` component as stored. */
 export interface TextComponent {
@@ -80,17 +75,17 @@ function removePath(style: Obj, path: string): void {
     const part = parts[i] as string;
     if (!(part in node)) return;
     if (i === parts.length - 1) {
-      delete node[part];
+      Reflect.deleteProperty(node, part);
       return;
     }
     const child = node[part];
     if (!isObject(child)) {
       // A list or value overrides everything under it: the path goes with it.
-      delete node[part];
+      Reflect.deleteProperty(node, part);
       return;
     }
     walk(child, i + 1);
-    if (Object.keys(child).length === 0) delete node[part];
+    if (Object.keys(child).length === 0) Reflect.deleteProperty(node, part);
   };
   walk(style, 0);
 }
@@ -134,7 +129,10 @@ export function runsProblem(content: string, runs: readonly TextRunValue[]): str
 export function normaliseRuns(content: string, runs: readonly TextRunValue[]): TextRunValue[] {
   const length = content.length;
   const owners = ownersOf(length, runs);
-  return runsFromOwners(owners, runs.map((r) => r.style));
+  return runsFromOwners(
+    owners,
+    runs.map((r) => r.style),
+  );
 }
 
 /** For each code unit, the index of the run that styles it (the last one listed), or -1. */
@@ -147,7 +145,10 @@ function ownersOf(length: number, runs: readonly TextRunValue[]): number[] {
 }
 
 /** Runs from a style index per code unit (-1 is the base style). */
-function runsFromOwners(owners: readonly number[], styles: readonly RunStyleValue[]): TextRunValue[] {
+function runsFromOwners(
+  owners: readonly number[],
+  styles: readonly RunStyleValue[],
+): TextRunValue[] {
   const pruned = styles.map((s) => prune(clone(s) as Obj) as RunStyleValue);
   const keys = pruned.map((s) => (Object.keys(s).length === 0 ? null : canonical(s)));
   const out: TextRunValue[] = [];
@@ -180,7 +181,9 @@ const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
 /** True when offset `at` falls between the two halves of a surrogate pair. */
 export function splitsPair(text: string, at: number): boolean {
-  return at > 0 && at < text.length && isHigh(text.charCodeAt(at - 1)) && isLow(text.charCodeAt(at));
+  return (
+    at > 0 && at < text.length && isHigh(text.charCodeAt(at - 1)) && isLow(text.charCodeAt(at))
+  );
 }
 
 /**
@@ -326,7 +329,10 @@ const LIMITS: Record<string, [number, number]> = {
 };
 
 /** The keyed style values at clip time `t`, by path relative to the style ("size", "fill.color"). */
-export function keyedStyle(text: Pick<TextComponent, "keys" | "style">, t: number): Map<string, unknown> {
+export function keyedStyle(
+  text: Pick<TextComponent, "keys" | "style">,
+  t: number,
+): Map<string, unknown> {
   const out = new Map<string, unknown>();
   for (const [path, keys] of Object.entries(text.keys ?? {})) {
     if (!path.startsWith("style.") || keys.length === 0) continue;
@@ -353,6 +359,14 @@ function withKeyed<T>(style: T, keyed: ReadonlyMap<string, unknown>): T {
   const out = clone(style);
   for (const [path, value] of keyed) setPath(out, path, clone(value));
   return out;
+}
+
+/** The text's own style (outside any run) at clip time `t`, keyed values applied. */
+export function baseStyleAt(
+  text: Pick<TextComponent, "style" | "keys">,
+  t: number,
+): TextStyleValue {
+  return withKeyed(text.style, keyedStyle(text, t));
 }
 
 /** A stretch of the content in one resolved style. */
