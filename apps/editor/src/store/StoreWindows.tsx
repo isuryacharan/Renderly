@@ -65,7 +65,7 @@ export function StoreScreen({ pack }: { pack: string | null }) {
     () => ({
       run: (id, args) =>
         runStoreAction(id, args, {
-          notify: (message) => toast(message),
+          notify: (message, kind = "danger") => toast(message, { kind }),
           storeUi: {
             open: (p) => navigate({ name: "store", pack: p ?? null }),
             openAttributions: () => undefined,
@@ -166,12 +166,7 @@ export function AttributionsDialog({
       {text && (
         <label className="r-store__creditsText">
           <span className="text-small">{t("store.credits.text")}</span>
-          <textarea
-            className="r-field"
-            readOnly
-            rows={Math.min(8, text.split("\n").length)}
-            value={text}
-          />
+          <textarea readOnly rows={Math.min(8, text.split("\n").length)} value={text} />
         </label>
       )}
       <section aria-labelledby="credits-installed">

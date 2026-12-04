@@ -33,11 +33,14 @@ function pickZip(): Promise<File | null> {
 }
 
 function sideloaded(ctx: Pick<ActionContext, "notify">, result: SideloadResult): void {
-  ctx.notify?.(
-    result.ok
-      ? t("store.sideloaded", { name: result.name })
-      : t("store.sideloadFailed", { problems: result.problems.slice(0, 3).join("; ") }),
-  );
+  if (result.ok) say(ctx, null, t("store.sideloaded", { name: result.name }));
+  else say(ctx, t("store.sideloadFailed", { problems: result.problems.slice(0, 3).join("; ") }));
+}
+
+/** Tells the person why something failed, or what happened when it worked. */
+function say(ctx: Pick<ActionContext, "notify">, problem: string | null, done = ""): void {
+  if (problem) ctx.notify?.(problem);
+  else if (done) ctx.notify?.(done, "info");
 }
 
 export const STORE_ACTIONS: Action[] = [
@@ -68,7 +71,7 @@ export const STORE_ACTIONS: Action[] = [
       if (!id) return;
       const version = typeof args?.["version"] === "string" ? args["version"] : undefined;
       const problem = await packStore.install(id, version);
-      ctx.notify?.(problem ?? t("store.installed", { name: nameOf(id) }));
+      say(ctx, problem, t("store.installed", { name: nameOf(id) }));
     },
   },
   {
@@ -81,7 +84,7 @@ export const STORE_ACTIONS: Action[] = [
       const id = idArg(args);
       if (!id) return;
       const problem = await packStore.update(id);
-      ctx.notify?.(problem ?? t("store.updated", { name: nameOf(id) }));
+      say(ctx, problem, t("store.updated", { name: nameOf(id) }));
     },
   },
   {
@@ -95,7 +98,7 @@ export const STORE_ACTIONS: Action[] = [
       if (!id) return;
       const name = nameOf(id);
       const problem = await packStore.uninstall(id);
-      ctx.notify?.(problem ?? t("store.uninstalled", { name }));
+      say(ctx, problem, t("store.uninstalled", { name }));
     },
   },
   {
@@ -146,7 +149,7 @@ export const STORE_ACTIONS: Action[] = [
       if (!text) return;
       try {
         await navigator.clipboard.writeText(text);
-        ctx.notify?.(t("store.credits.copied"));
+        say(ctx, null, t("store.credits.copied"));
       } catch {
         ctx.notify?.(t("store.credits.copyFailed"));
       }

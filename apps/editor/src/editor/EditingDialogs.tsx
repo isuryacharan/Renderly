@@ -48,7 +48,7 @@ export function EditingDialogs({
 
   useEffect(() => {
     actions.attach({
-      notify: (message) => toast(message, { kind: "danger" }),
+      notify: (message, kind = "danger") => toast(message, { kind }),
       dialogs: {
         pasteAttributes: () => setPasting(pastableAttributes(clipboard.get())),
         editMarker: (id) => setMarker(id),
