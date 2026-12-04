@@ -232,6 +232,14 @@ export function upgrade12to13(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 13 → 14 (S4.6, captions): nothing stored changes. Text tracks may now be caption tracks
+ * (`captions: true`) holding caption clips (a `captions` component); older projects have none.
+ */
+export function upgrade13to14(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -245,6 +253,7 @@ const UPGRADES: Record<number, Upgrade> = {
   10: upgrade10to11,
   11: upgrade11to12,
   12: upgrade12to13,
+  13: upgrade13to14,
 };
 
 export function migrate(raw: unknown): MigrateResult {

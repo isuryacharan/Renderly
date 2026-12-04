@@ -29,6 +29,16 @@ export function useActions(): Actions {
   return actions;
 }
 
+/**
+ * The registry without re-rendering on its changes: for panels that only attach themselves to
+ * it (their buttons follow it on their own).
+ */
+export function useActionsRegistry(): Actions {
+  const actions = useContext(ActionsContext);
+  if (!actions) throw new Error("useActionsRegistry needs an ActionsProvider");
+  return actions;
+}
+
 /** An icon button for an action: its icon, label, shortcut, enabled and pressed state. */
 export function ActionButton({
   id,

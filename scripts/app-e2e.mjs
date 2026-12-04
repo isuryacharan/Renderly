@@ -486,6 +486,34 @@ const scenarios = {
       results.push(`${name} tab ${p.controls}`);
       check(p.problems.length === 0, `${name} tab:\n  ${p.problems.join("\n  ")}`);
     }
+    // The Captions tab (S4.6), with a caption page selected (its word strip and tools showing).
+    await page.getByRole("tab", { name: "Captions", exact: true }).click();
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const S = 705_600_000;
+      store.dispatch({
+        type: "captions.addTrack",
+        payload: { sequence: t.sequence.id, id: "captrack00000000" },
+      });
+      const text = "Captions are checked for names too".split(" ");
+      store.dispatch({
+        type: "captions.add",
+        payload: {
+          track: "captrack00000000",
+          id: "capc1p0000000000",
+          start: 0,
+          duration: 4 * S,
+          words: text.map((w, i) => ({ start: (i * S) / 2, end: ((i + 1) * S) / 2, text: w })),
+          paginate: true,
+        },
+      });
+    });
+    await page.locator(".captions__row").first().click();
+    await until(page, () => document.querySelector(".captions__strip") !== null);
+    const cap = await accessibility(page);
+    results.push(`Captions tab ${cap.controls}`);
+    check(cap.problems.length === 0, `Captions tab:\n  ${cap.problems.join("\n  ")}`);
     await page.getByRole("tab", { name: "Media" }).click();
     // Every other tab of the inspector, each on its own (only the shown tab's sections exist).
     for (const tab of ["Animation", "Colour", "Transition", "Audio", "Speed", "Video"]) {

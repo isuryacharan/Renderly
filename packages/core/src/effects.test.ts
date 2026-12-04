@@ -29,7 +29,7 @@ const VHS = { pack: "example.retro-vhs", item: "retro-vhs", version: "1.0.0", ha
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 13,
+    version: 14,
     id: id("pj"),
     name: "Effects",
     revision: 0,

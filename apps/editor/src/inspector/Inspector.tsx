@@ -10,6 +10,7 @@ import {
   valueAt,
   type BlendMode,
   isAdjustment,
+  isCaptionTrack,
   type Clip,
   type Key,
   type KeyValue,
@@ -254,7 +255,8 @@ function pictureClips(sequence: Sequence | undefined, selection: readonly string
   const wanted = new Set(selection);
   return (
     sequence?.tracks
-      .filter((track) => track.kind !== "audio")
+      // Caption tracks (S4.6) are edited in the caption editor; their styling comes in S4.8.
+      .filter((track) => track.kind !== "audio" && !isCaptionTrack(track))
       .flatMap((track) => track.clips)
       .filter((clip) => wanted.has(clip.id)) ?? []
   );

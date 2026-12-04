@@ -11,7 +11,7 @@ import { textComponentProblems } from "./text";
 import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 13;
+export const CURRENT_VERSION = 14;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -158,6 +158,11 @@ function trackSchema() {
     solo: z.boolean().default(false),
     /** Clips on a magnetic track stay contiguous (S1.3). */
     magnetic: z.boolean().default(false),
+    /**
+     * A caption track (version 13, S4.6): a text track whose clips are caption clips (captions.ts).
+     * Left out on every other track.
+     */
+    captions: z.literal(true).optional(),
     clips: z.array(clipSchema()).default([]),
   });
 }
@@ -269,6 +274,12 @@ function buildProjectSchema() {
         sequence.markers.forEach((marker, m) => claim(marker.id, ["sequences", s, "markers", m]));
         sequence.tracks.forEach((track, t) => {
           claim(track.id, ["sequences", s, "tracks", t]);
+          if (track.captions && track.kind !== "text")
+            ctx.addIssue({
+              code: "custom",
+              path: ["sequences", s, "tracks", t, "captions"],
+              message: "only a text track can be a caption track",
+            });
           track.clips.forEach((clip, c) => {
             const path = ["sequences", s, "tracks", t, "clips", c];
             claim(clip.id, path);
@@ -303,7 +314,18 @@ function buildProjectSchema() {
             }
             const sourceless =
               clip.media === undefined && clip.sequence === undefined && clip.sticker === undefined;
-            if (track.kind === "text") {
+            const captions = (clip.components as { type: string }[]).some(
+              (c) => c.type === "captions",
+            );
+            if (captions !== (track.captions === true) || (track.captions && !sourceless)) {
+              ctx.addIssue({
+                code: "custom",
+                path,
+                message: track.captions
+                  ? "is on a caption track: only caption clips go there"
+                  : "is a caption clip: it goes on a caption track",
+              });
+            } else if (track.kind === "text") {
               // A text track holds text clips (version 13): no source.
               if (!sourceless)
                 ctx.addIssue({

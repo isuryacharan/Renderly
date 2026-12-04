@@ -40,7 +40,7 @@ const saved = (p: Project) => serialiseProject({ ...p, revision: 0 });
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 13,
+    version: 14,
     id: id("pj"),
     name: "Text",
     revision: 0,
