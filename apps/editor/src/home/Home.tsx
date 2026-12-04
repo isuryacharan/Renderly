@@ -98,6 +98,10 @@ export function Home() {
       <header className="r-toolbar">
         <h1 className="r-toolbar__title text-body-strong home__brand">Renderly</h1>
         <span className="r-toolbar__spacer" />
+        <Button size="sm" onClick={() => navigate({ name: "store", pack: null })}>
+          <Icon name="store" />
+          {t("home.store")}
+        </Button>
         <ThemeSwitch />
       </header>
 

@@ -167,7 +167,7 @@ describe("the store as a shelf", () => {
     const shelf = storeShelf({
       index: async () => index,
       url: (path) => `https://store.example/${path}`,
-      fetch: (async (input: RequestInfo | URL) => {
+      fetch: (async (input: string | URL) => {
         const name = String(input).slice("https://store.example/".length);
         const bytes = archives.get(tamper ? (index.packs[2]?.archive ?? "") : name);
         return bytes ? new Response(bytes) : new Response("", { status: 404 });

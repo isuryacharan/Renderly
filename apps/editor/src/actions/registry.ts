@@ -132,6 +132,16 @@ export interface ActionContext {
   packs?: PacksApi | null;
   /** Applying and importing LUTs; attached by the library's LUTs tab. */
   luts?: LutsApi | null;
+  /** The pack store's dialogs (S3.8); attached by the editor frame. */
+  storeUi?: StoreUiApi | null;
+}
+
+/** The pack store's windows (S3.8). */
+export interface StoreUiApi {
+  /** Opens the store, on a pack's page when given. */
+  open(pack?: string): void;
+  /** Opens the attributions panel. */
+  openAttributions(): void;
 }
 
 /** The library's LUTs tab: applying a LUT and importing one. */

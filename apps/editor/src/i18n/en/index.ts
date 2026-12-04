@@ -9,6 +9,7 @@ import { exports } from "./export";
 import { home } from "./home";
 import { inspector } from "./inspector";
 import { library } from "./library";
+import { store } from "./store";
 import { timeline } from "./timeline";
 
 export const areas = {
@@ -21,6 +22,7 @@ export const areas = {
   dialogs,
   timeline,
   library,
+  store,
 };
 
 export const en = {
@@ -33,4 +35,5 @@ export const en = {
   ...dialogs,
   ...timeline,
   ...library,
+  ...store,
 } as const;
