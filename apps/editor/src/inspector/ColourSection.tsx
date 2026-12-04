@@ -22,7 +22,10 @@ import {
   Select,
   useToast,
 } from "@renderly/ui/react";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useActions } from "../actions/react";
+import { itemLibrary } from "../items/library";
+import { SaveAsPackItem } from "./AnimationSection";
 import type { ProjectLuts } from "../colour/luts";
 import { t } from "../i18n";
 import { useComponentEditor, type Fields } from "./Inspector";
@@ -127,6 +130,13 @@ export function ColourSection({
   );
   const picker = useRef<HTMLInputElement>(null);
   const [presets, setPresets] = useState(loadPresets);
+  const actions = useActions();
+  useSyncExternalStore(
+    (listener) => itemLibrary.subscribe(listener),
+    () => itemLibrary.revision,
+  );
+  useEffect(() => void itemLibrary.loadKinds(["adjustment"]), []);
+  const packPresets = itemLibrary.presets("adjustment");
   const [naming, setNaming] = useState<string | null>(null);
   const chosen = lut.pick((l) => l.lut);
   const problem = chosen ? luts.problem(chosen) : undefined;
@@ -237,9 +247,17 @@ export function ColourSection({
             placeholder={
               presets.length ? t("inspector.adjust.applyPreset") : t("inspector.adjust.noPresets")
             }
-            disabled={readOnly || presets.length === 0}
-            options={presets.map((p) => ({ value: p.name, label: p.name }))}
+            disabled={readOnly || presets.length + packPresets.length === 0}
+            options={[
+              ...presets.map((p) => ({ value: p.name, label: p.name })),
+              // Adjustment presets from packs (S3.10).
+              ...packPresets.map((p) => ({ value: `pack:${p.key}`, label: p.def.name })),
+            ]}
             onChange={(name) => {
+              if (name.startsWith("pack:")) {
+                void actions.run("presets.apply", { key: name.slice("pack:".length) });
+                return;
+              }
               const preset = presets.find((p) => p.name === name);
               if (preset)
                 applyValues(
@@ -266,6 +284,7 @@ export function ColourSection({
           >
             {t("inspector.adjust.applyAll")}
           </Button>
+          <SaveAsPackItem kind="adjustment" disabled={readOnly || clips.length !== 1} />
         </div>
       </PropertySection>
       <Dialog

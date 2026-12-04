@@ -2,10 +2,12 @@
 // setting of this browser, not part of the project).
 
 /** The inspector's tabs, each a group of sections. */
-export type InspectorTab = "video" | "colour" | "effects" | "transition" | "audio" | "speed";
+export type InspectorTab =
+  "video" | "animation" | "colour" | "effects" | "transition" | "audio" | "speed";
 
 export const INSPECTOR_TABS: readonly InspectorTab[] = [
   "video",
+  "animation",
   "colour",
   "effects",
   "transition",
@@ -37,6 +39,8 @@ export interface SelectionCounts {
 export function inspectorTabs(counts: SelectionCounts): InspectorTab[] {
   const tabs: InspectorTab[] = [];
   if (counts.pictures > 0 || counts.adjustments > 0) tabs.push("video");
+  // Animation presets (S3.10) move a picture.
+  if (counts.pictures > 0) tabs.push("animation");
   if (counts.clips > 0) tabs.push("colour", "effects");
   if (counts.pictures > 0) tabs.push("transition");
   if (counts.sounding > 0) tabs.push("audio");

@@ -8,6 +8,7 @@ describe("inspector tabs", () => {
     // A video clip with sound.
     expect(inspectorTabs({ ...none, pictures: 1, clips: 1, timed: 1, sounding: 1 })).toEqual([
       "video",
+      "animation",
       "colour",
       "effects",
       "transition",

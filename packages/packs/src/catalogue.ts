@@ -35,6 +35,11 @@ const catalogueItem = z.object({
   tags: z.array(z.string()).optional(),
   /** Transitions: what adding one to a cut needs, so it can be added before its pack is here. */
   transition: z.object({ defaultDuration: z.number(), overlap: z.boolean(), easing }).optional(),
+  /**
+   * The item's own kind where it has one (S3.10): an animation preset's in, out or combo, a curve
+   * preset's speed or easing, a sticker's image, animated or lottie.
+   */
+  variant: z.string().optional(),
   /** A still of the item (URL relative to the index). */
   thumbnail: z.string().optional(),
   /** A short looping video of the item (URL relative to the index), fetched on hover only. */
@@ -165,6 +170,9 @@ export async function buildCatalogue(
                 easing: loaded.def.easing,
               },
             }
+          : {}),
+        ...(loaded.type === "animation" || loaded.type === "curve" || loaded.type === "sticker"
+          ? { variant: loaded.def.kind }
           : {}),
         ...media(manifest.id, manifest.version, def.id),
       });

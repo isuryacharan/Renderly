@@ -18,6 +18,7 @@ import {
   type EffectItemData,
   type LutData,
   type MixPlan,
+  type StickerData,
 } from "@renderly/engine";
 
 export interface ExportSnapshot {
@@ -32,6 +33,8 @@ export interface ExportSnapshot {
   luts: Record<string, LutData>;
   /** The pack effects the clips use, by pack/item@version (S3.2). */
   effects: Record<string, EffectItemData>;
+  /** The sticker items the sticker clips show, by pack/item@version (S3.10). */
+  stickers: Record<string, StickerData>;
   /** The sequence's length, pictures and sound. */
   duration: number;
   /** Clips left out because their file cannot be read now. */
@@ -48,6 +51,7 @@ export function snapshotForExport(
   fileOf: (media: string) => File | null,
   luts: ReadonlyMap<string, LutData>,
   effects: Record<string, EffectItemData> = {},
+  stickers: Readonly<Record<string, StickerData>> = {},
 ): ExportSnapshot {
   const available = (media: string) => fileOf(media) !== null;
   const graph = evaluateSequence(project, sequenceId, { available });
@@ -73,6 +77,12 @@ export function snapshotForExport(
     const data = luts.get(lut.id);
     if (data) named[lut.id] = data;
   }
+  // Only the stickers the clips show, copied by the worker message.
+  const shown: Record<string, StickerData> = {};
+  for (const cut of cuts) {
+    const data = cut.sticker ? stickers[cut.sticker] : undefined;
+    if (cut.sticker && data) shown[cut.sticker] = data;
+  }
   return {
     files,
     cuts,
@@ -83,6 +93,7 @@ export function snapshotForExport(
     background: graph.background,
     luts: named,
     effects,
+    stickers: shown,
     duration: Math.max(graph.duration, sound.duration),
     missing: graph.skipped.filter((s) => s.reason === "unavailable").length,
   };

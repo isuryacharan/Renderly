@@ -34,6 +34,7 @@ import {
 } from "@renderly/packs";
 import { catalogue as appCatalogue, type Catalogue } from "./catalogue";
 import { filterLibrary } from "../luts/filters";
+import { itemLibrary } from "../items/library";
 import { effectiveItems, newerItem } from "./effective";
 
 declare global {
@@ -125,6 +126,8 @@ export class EffectLibrary {
   ): Promise<string[]> {
     // The LUTs tab lists the pack's filter items, if it has any.
     await filterLibrary.install(files, { builtin });
+    // Presets and stickers (S3.10) are listed by the item library.
+    await itemLibrary.install(files, { builtin });
     const loaded = await loadEffectPack(files, { builtin });
     if (!loaded.ok) return loaded.problems;
     const first = loaded.items[0];
