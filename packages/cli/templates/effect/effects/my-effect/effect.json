@@ -1,0 +1,15 @@
+{
+  "id": "my-effect",
+  "name": "My effect",
+  "description": "Tints the picture towards a colour, keeping its brightness.",
+  "category": "color",
+  "tags": ["tint"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    { "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 0.5 },
+    { "key": "color", "type": "color", "default": "#ffb35c" }
+  ],
+  "uniforms": { "u_amount": "smoothstep(0.0, 1.0, intensity)" },
+  "passes": [{ "frag": "my-effect.frag", "inputs": ["source"], "target": "out" }]
+}

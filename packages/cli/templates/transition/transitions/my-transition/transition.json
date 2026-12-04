@@ -1,0 +1,16 @@
+{
+  "id": "my-transition",
+  "name": "My transition",
+  "description": "The incoming clip appears through soft blotches of noise.",
+  "category": "dissolve",
+  "shader": "glsl300es",
+  "defaultDuration": 1,
+  "overlap": true,
+  "easing": "easeInOut",
+  "params": [
+    { "key": "softness", "type": "range", "min": 0, "max": 1, "default": 0.3 },
+    { "key": "scale", "type": "range", "min": 1, "max": 40, "default": 8, "step": 1 }
+  ],
+  "uniforms": { "u_soft": "mix(0.01, 0.5, softness)" },
+  "passes": [{ "frag": "my-transition.frag", "inputs": ["from", "to"], "target": "out" }]
+}
