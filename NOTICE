@@ -13,3 +13,10 @@ Third-party material bundled with Renderly:
 - The simplex noise in packs/scripted/transitions/particle-disintegrate/noise.glsl comes from
   webgl-noise (https://github.com/ashima/webgl-noise), Copyright (C) 2011 Ashima Arts and
   2011-2022 Stefan Gustavson, under the MIT License (LICENSE-webgl-noise.txt next to it).
+- The WOFF2 decoder used for fonts (loaded on first use) is woff2-encoder
+  (https://github.com/itskyedo/woff2-encoder), Copyright (c) 2023 Kyedo, under the MIT License; it
+  contains Google's woff2 (https://github.com/google/woff2) and Brotli
+  (https://github.com/google/brotli), Copyright Google Inc., both under the MIT License.
+- The font list in packages/fonts/catalogue/google-fonts.json is made from the public metadata of
+  the Google Fonts catalogue; the fonts themselves are fetched when used, under their own licences
+  (SIL Open Font License 1.1, Apache-2.0 or the Ubuntu Font Licence 1.0, named per family).
