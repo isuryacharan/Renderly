@@ -32,8 +32,10 @@ Last updated: 2026-11-30
 - The owner's eleven change requests of 2026-11-30 (transitions and LUTs tabs, animated previews,
   transition drops on cuts, effect marks on clips, inspector tabs, a circle mask, design-system
   drop-downs, keyframe markers for every property, resampling, packs on demand) were built by five
-  agents and integrated on `owner-requests-1130` (schema version 11). S3.6 (authoring tools) and
-  S3.9 (scripted-pack sandbox) are next.
+  agents, integrated on `owner-requests-1130` (schema version 11) and merged (pull request #35,
+  2026-11-30). S3.6 (authoring tools) and S3.9 (scripted-pack sandbox) are next.
+- Later (owner, 2026-11-30, not now): choose preview footage per effect. Busy clips hide subtle
+  effects (dust and scratches, for one); such effects need simple, uncluttered footage.
 - Waiting on the owner: the manual checks in `packages/storage/MANUAL-CHECK.md`: part 1 disk-folder
   projects (S1.4), part 2 media files on disk and the permission prompt after a restart (S1.6),
   part 3 the M1 exit in a disk folder. About thirty minutes, includes a browser restart.
