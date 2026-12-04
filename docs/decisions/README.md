@@ -13,3 +13,4 @@ record.
 |---|---|---|
 | [0001](0001-engine.md) | The WebCodecs engine: go | Accepted |
 | [0002](0002-speed.md) | Speed: an exact time map and our own time-stretch | Accepted |
+| [0010](0010-registry.md) | The pack registry: checks run by `renderly-pack`, an additive publish, an Ed25519-signed index | Proposed |

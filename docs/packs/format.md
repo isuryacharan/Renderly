@@ -433,8 +433,10 @@ Every item is a pure function of its inputs, its parameters and timeline time (r
 `AGENTS.md`). In a shader that means: animate only with `u_time`, `u_frame` and `u_progress`; take
 randomness only from the prelude (`rl_random`, `rl_noise`, `u_random`), which is seeded by
 `u_seed`; and never read a target from a previous frame (there is no way to, and items that need
-history are a later, scripted tier). The registry's CI renders frame N cold and after playing from
-frame 0, and the two must match.
+history are a later, scripted tier). Do not `discard` in a pass that writes `out`: the output
+picture is not cleared before the pass, so a discarded pixel keeps whatever was there, often the
+previous frame. The registry's CI renders frame N cold and after playing from frame 0, and the two
+must match.
 
 ### Host inputs
 
