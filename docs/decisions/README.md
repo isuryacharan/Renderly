@@ -13,3 +13,4 @@ record.
 |---|---|---|
 | [0001](0001-engine.md) | The WebCodecs engine: go | Accepted |
 | [0002](0002-speed.md) | Speed: an exact time map and our own time-stretch | Accepted |
+| [0009](0009-item-types.md) | More item types: sticker clips, a Lottie subset drawn by our own code, presets as plain data | Proposed |

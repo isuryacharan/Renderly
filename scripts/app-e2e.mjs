@@ -474,9 +474,21 @@ const scenarios = {
     const l = await accessibility(page);
     results.push(`effects library and an effect ${l.controls}`);
     check(l.problems.length === 0, `effects library:\n  ${l.problems.join("\n  ")}`);
+    // The Presets and Stickers tabs (S3.10).
+    for (const name of ["Presets", "Stickers"]) {
+      await page.getByRole("tab", { name, exact: true }).click();
+      await until(
+        page,
+        (kind) => document.querySelector(`[data-library="${kind}"] .r-library__item`) !== null,
+        name === "Presets" ? "preset" : "sticker",
+      );
+      const p = await accessibility(page);
+      results.push(`${name} tab ${p.controls}`);
+      check(p.problems.length === 0, `${name} tab:\n  ${p.problems.join("\n  ")}`);
+    }
     await page.getByRole("tab", { name: "Media" }).click();
     // Every other tab of the inspector, each on its own (only the shown tab's sections exist).
-    for (const tab of ["Colour", "Transition", "Audio", "Speed", "Video"]) {
+    for (const tab of ["Animation", "Colour", "Transition", "Audio", "Speed", "Video"]) {
       if ((await inspectorTabs(page)).includes(tab)) {
         await inspectorTab(page, tab);
         const i = await accessibility(page);

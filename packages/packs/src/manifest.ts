@@ -139,13 +139,155 @@ export const filterSchema = z.strictObject({
   intensity: z.number().min(0).max(1).default(1),
 });
 
-export const ITEM_TYPES = ["effect", "transition", "filter"] as const;
+/** A named easing or a cubic Bézier [x1, y1, x2, y2] with x in 0..1 (y may overshoot). */
+const easingCurve = z.union([
+  z.enum(EASINGS),
+  z.tuple([z.number().min(0).max(1), z.number(), z.number().min(0).max(1), z.number()]),
+]);
+
+/** The properties an animation preset moves (S3.10). */
+export const ANIMATION_PROPERTIES = ["opacity", "scale", "position", "rotation"] as const;
+export type AnimationProperty = (typeof ANIMATION_PROPERTIES)[number];
+
+function animationKeys<V extends z.ZodType>(value: V) {
+  return z
+    .array(
+      z.strictObject({
+        /** When, as a share of the preset's span: 0 its start, 1 its end. */
+        t: z.number().min(0).max(1),
+        v: value,
+        /** How the value moves on to the next key: an easing, or "hold" (it jumps there). */
+        ease: z.union([easingCurve, z.literal("hold")]).default("linear"),
+      }),
+    )
+    .min(1, "must have at least one key")
+    .max(64, "must have at most 64 keys");
+}
+
+const ScaleFactor = z.number().min(0.001).max(100);
+
+/**
+ * An animation preset (S3.10, spec §7.1): keyframes for a clip's transform, relative to how the
+ * clip is set, so one preset suits any clip. `opacity` and `scale` multiply the clip's own values
+ * (1: unchanged; a scale is one number or [x, y]), `position` adds a share of the frame (x right,
+ * y down) and `rotation` adds degrees clockwise. An "in" preset runs over the first `duration`
+ * seconds of the clip, an "out" preset over its last, a "combo" over the whole clip.
+ */
+export const animationSchema = z.strictObject({
+  ...itemCommon,
+  kind: z.enum(["in", "out", "combo"]),
+  /** Seconds an "in" or "out" preset runs for (default 0.5); the clip's length when shorter. */
+  duration: z.number().min(0.05).max(10).optional(),
+  keys: z
+    .strictObject({
+      opacity: animationKeys(z.number().min(0).max(1)).optional(),
+      scale: animationKeys(z.union([ScaleFactor, z.tuple([ScaleFactor, ScaleFactor])])).optional(),
+      position: animationKeys(
+        z.tuple([z.number().min(-10).max(10), z.number().min(-10).max(10)]),
+      ).optional(),
+      rotation: animationKeys(z.number().min(-3600).max(3600)).optional(),
+    })
+    .refine((keys) => Object.keys(keys).length > 0, "must animate at least one property"),
+});
+
+/**
+ * A curve preset (S3.10): a speed curve for the clip speed editor (`points`), or an easing for the
+ * span after a keyframe (`bezier`). A speed curve runs from x 0 to x 1 over the clip's source,
+ * each point a speed from 0.1× to 10×.
+ */
+export const curveSchema = z.strictObject({
+  ...itemCommon,
+  kind: z.enum(["speed", "easing"]),
+  points: z
+    .array(z.strictObject({ x: z.number().min(0).max(1), v: z.number().min(0.1).max(10) }))
+    .min(2, "must have at least 2 points")
+    .max(32, "must have at most 32 points")
+    .optional(),
+  bezier: z
+    .tuple([
+      z.number().min(0).max(1),
+      z.number().min(-2).max(3),
+      z.number().min(0).max(1),
+      z.number().min(-2).max(3),
+    ])
+    .optional(),
+});
+
+/** Sticker kinds: a still picture, an animated picture (APNG, GIF, animated WebP), a Lottie file. */
+export const STICKER_KINDS = ["image", "animated", "lottie"] as const;
+export type StickerKind = (typeof STICKER_KINDS)[number];
+
+/**
+ * A sticker or overlay (S3.10): a picture with transparency, placed on a video track as a sticker
+ * clip. Animated pictures and Lottie files loop unless `loop` is false (then they hold their last
+ * frame).
+ */
+export const stickerSchema = z.strictObject({
+  ...itemCommon,
+  kind: z.enum(STICKER_KINDS),
+  /** The picture: ".png", ".jpg", ".webp" (image); ".png", ".gif", ".webp" (animated); ".json" (lottie). */
+  file: FilePath,
+  /** Seconds a new sticker clip lasts (default 3). */
+  duration: z.number().min(0.05).max(600).default(3),
+  loop: z.boolean().default(true),
+});
+
+/** The basic colour fields signed from -1 to 1, as the project's `adjust` component has them. */
+export const ADJUST_SIGNED_FIELDS = [
+  "temperature",
+  "tint",
+  "exposure",
+  "contrast",
+  "highlights",
+  "shadows",
+  "whites",
+  "blacks",
+  "saturation",
+  "vibrance",
+  "vignette",
+] as const;
+/** The basic colour fields from 0 to 1. */
+export const ADJUST_POSITIVE_FIELDS = ["sharpen", "fade", "grain"] as const;
+export type AdjustmentField =
+  (typeof ADJUST_SIGNED_FIELDS)[number] | (typeof ADJUST_POSITIVE_FIELDS)[number];
+
+const adjustValues = {
+  ...Object.fromEntries(ADJUST_SIGNED_FIELDS.map((f) => [f, z.number().min(-1).max(1).optional()])),
+  ...Object.fromEntries(
+    ADJUST_POSITIVE_FIELDS.map((f) => [f, z.number().min(0).max(1).optional()]),
+  ),
+} as Record<AdjustmentField, z.ZodOptional<z.ZodNumber>>;
+
+/**
+ * An adjustment preset (S3.10): values for the basic colour tools. Fields left out are 0 (no
+ * change) when it is applied.
+ */
+export const adjustmentSchema = z.strictObject({
+  ...itemCommon,
+  values: z
+    .strictObject(adjustValues)
+    .refine((values) => Object.keys(values).length > 0, "must set at least one value"),
+});
+
+export const ITEM_TYPES = [
+  "effect",
+  "transition",
+  "filter",
+  "animation",
+  "curve",
+  "sticker",
+  "adjustment",
+] as const;
 export type ItemType = (typeof ITEM_TYPES)[number];
 
 export const itemSchemas = {
   effect: effectSchema,
   transition: transitionSchema,
   filter: filterSchema,
+  animation: animationSchema,
+  curve: curveSchema,
+  sticker: stickerSchema,
+  adjustment: adjustmentSchema,
 } as const;
 
 export const packSchema = z.strictObject({
@@ -187,6 +329,10 @@ export type PackManifest = z.output<typeof packSchema>;
 export type EffectItem = z.output<typeof effectSchema>;
 export type TransitionItem = z.output<typeof transitionSchema>;
 export type FilterItem = z.output<typeof filterSchema>;
+export type AnimationItem = z.output<typeof animationSchema>;
+export type CurveItem = z.output<typeof curveSchema>;
+export type StickerItem = z.output<typeof stickerSchema>;
+export type AdjustmentItem = z.output<typeof adjustmentSchema>;
 export type ShaderItem = EffectItem | TransitionItem;
 export type Target = EffectItem["targets"][number];
 export type Pass = EffectItem["passes"][number];

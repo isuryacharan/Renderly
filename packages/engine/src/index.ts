@@ -4,6 +4,7 @@ export type { LoadedTimeline, OpenedMedia, Preview } from "./preview";
 export {
   IDENTITY,
   frameDraws,
+  stickerDraws,
   runTransformAt,
   toTimeline,
   toTransform,
@@ -21,7 +22,21 @@ export type { ExportJob, Exporter, ExportProgress } from "./export";
 export type { ExportContainer, ExportQuality, ExportResult, ExportSettings } from "./exporter";
 export { GifWriter, gifDelays, lzwEncode, quantise } from "./gif";
 export { cutsFromGraph } from "./project";
-export { renderGolden, renderGoldenFrames, StillRenderer, type GoldenOptions } from "./golden";
+export {
+  drawLottie,
+  frameIndexAt,
+  stickerMicros,
+  stickerMime,
+  StickerRuntime,
+  type StickerData,
+} from "./sticker-runtime";
+export {
+  renderGolden,
+  renderGoldenFrames,
+  renderGoldenReady,
+  StillRenderer,
+  type GoldenOptions,
+} from "./golden";
 export { samplePicture, samplePictureTo } from "./sample-picture";
 export { createThumbnailer, type Thumbnailer } from "./thumbnails";
 export {

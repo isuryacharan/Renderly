@@ -202,6 +202,11 @@ export interface GraphClip {
   timing?: ClipTiming;
   /** A freeze frame (speed 0): shows source time `in` throughout. */
   freeze?: true;
+  /**
+   * A sticker clip (version 12): `media` is "" and this is its item, `pack/item@version`. Its
+   * source time (`in` onwards) is the sticker's own time.
+   */
+  sticker?: string;
   /** An adjustment layer's clip: no media (`media` is ""); its transform carries the grade. */
   adjustment?: true;
   /** The transform without animation (and where nothing is keyed). */
@@ -655,11 +660,12 @@ export function evaluateSequence(
         });
         continue;
       }
-      if (clip.media === undefined) {
+      const sticker = clip.sticker ? effectItemKey(clip.sticker) : undefined;
+      if (clip.media === undefined && sticker === undefined) {
         skipped.push({ clip: clip.id, reason: "compound" });
         continue;
       }
-      if (!available(clip.media)) {
+      if (clip.media !== undefined && !available(clip.media)) {
         skipped.push({ clip: clip.id, reason: "unavailable" });
         continue;
       }
@@ -668,7 +674,8 @@ export function evaluateSequence(
       const timed = clip.speed > 0 && (timing.curve || timing.span !== clip.duration);
       clips.push({
         clip: clip.id,
-        media: clip.media,
+        media: clip.media ?? "",
+        ...(sticker ? { sticker } : {}),
         in: clip.in,
         out: clip.in + (clip.speed === 0 ? clip.duration : sourceSpan(clip)),
         start: clip.start,
@@ -707,6 +714,8 @@ export interface FrameLayer {
   track: string;
   clip: string;
   media: string;
+  /** A sticker clip's item (`media` is ""): it shows the sticker at `sourceTime`. */
+  sticker?: string;
   sourceTime: number;
   transform: LayerTransform;
   /** Time since the clip started, in flicks: what its effects animate with. */
@@ -789,6 +798,7 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
       track: layer.track,
       clip: clip.clip,
       media: clip.media,
+      ...(clip.sticker ? { sticker: clip.sticker } : {}),
       sourceTime: sourceTimeOf(clip, t),
       transform: transformAt(clip.transform, clip.keys, t - clip.start),
       clipTime: t - clip.start,
@@ -808,6 +818,7 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
     layers.map((l) => [
       l.layer,
       l.media,
+      l.sticker ?? null,
       l.sourceTime,
       l.transform,
       l.transform.effects.length > 0 ? l.clipTime : null,
@@ -840,6 +851,7 @@ export function graphHash(graph: SequenceGraph): string {
       l.muted,
       l.clips.map((c) => [
         c.media,
+        c.sticker ?? null,
         c.in,
         c.out,
         c.start,

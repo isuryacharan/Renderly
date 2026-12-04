@@ -13,6 +13,7 @@
 
 import type { LutData } from "./grade-shader";
 import type { EffectItemData } from "./effect-program";
+import type { StickerData } from "./sticker-runtime";
 import {
   cutEnd,
   LaneMix,
@@ -112,6 +113,8 @@ export interface ExportSettings {
   luts?: Record<string, LutData>;
   /** Pack effects the clips name, by pack/item@version (S3.2). */
   effects?: Record<string, EffectItemData>;
+  /** Sticker items the sticker clips name, by pack/item@version (S3.10). */
+  stickers?: Record<string, StickerData>;
 }
 
 export type ExportResult =
@@ -297,12 +300,16 @@ export function serveExporter(endpoint: Endpoint): void {
       for (const [id, lut] of Object.entries(settings.luts ?? {})) this.compositor.setLut(id, lut);
       for (const [key, item] of Object.entries(settings.effects ?? {}))
         this.compositor.setEffectItem(key, item);
+      for (const [key, item] of Object.entries(settings.stickers ?? {}))
+        this.compositor.setSticker(key, item);
       this.presenter = new Presenter(this.renderer);
     }
 
     async openSources(): Promise<void> {
       // Pack effects' images are decoded before the first frame, so every frame has them.
       await this.compositor.effectsReady();
+      // So are stickers' pictures (every frame of an animated one).
+      await this.compositor.stickersReady();
       // The first decoder opens every source once to learn sizes and rotation.
       const slot = slots[0];
       if (!slot) throw new Error("Exporter has no decoders");

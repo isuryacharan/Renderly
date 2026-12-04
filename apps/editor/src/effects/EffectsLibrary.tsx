@@ -43,6 +43,15 @@ import {
 /** The order categories are listed in; any other category follows, by name. */
 const CATEGORY_ORDER = [
   "project",
+  "personal",
+  "animation-in",
+  "animation-out",
+  "animation-combo",
+  "speed",
+  "easing",
+  "adjustment",
+  "shapes",
+  "animated",
   "basic",
   "looks",
   "film",
@@ -82,7 +91,7 @@ export function matches(entry: LibraryEntry, query: string): boolean {
 
 /** Where one tab's items, thumbnails and actions come from. */
 export interface LibrarySource {
-  kind: "effect" | "transition" | "lut";
+  kind: "effect" | "transition" | "lut" | "preset" | "sticker";
   entries(): LibraryEntry[];
   subscribe(listener: () => void): () => void;
   /** Changes whenever the list (or anything a tile shows) changes. */
@@ -152,6 +161,15 @@ function words(kind: LibrarySource["kind"]) {
       recent: t("library.empty.recent.transition"),
       hint: t("library.hint.transition"),
       none: t("library.empty.transition"),
+    };
+  if (kind === "preset" || kind === "sticker")
+    return {
+      search: t(`library.search.${kind}`),
+      results: t(`library.results.${kind}`),
+      favourites: t(`library.empty.favourites.${kind}`),
+      recent: t(`library.empty.recent.${kind}`),
+      hint: t(`library.hint.${kind}`),
+      none: t(`library.empty.${kind}`),
     };
   if (kind === "lut")
     return {

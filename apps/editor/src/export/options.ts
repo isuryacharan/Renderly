@@ -346,6 +346,8 @@ export interface SequenceBasis {
   luts: ExportSettings["luts"];
   /** Pack effects the clips use (S3.2). */
   effects?: ExportSettings["effects"];
+  /** Sticker items the sticker clips show (S3.10). */
+  stickers?: ExportSettings["stickers"];
 }
 
 /** The engine's settings for a video, sound or GIF export of `range` (null: everything). */
@@ -358,6 +360,7 @@ export function toSettings(
     ...(basis.background ? { background: basis.background } : {}),
     ...(basis.luts ? { luts: basis.luts } : {}),
     ...(basis.effects ? { effects: basis.effects } : {}),
+    ...(basis.stickers ? { stickers: basis.stickers } : {}),
     ...(range ? { range: { from: range.from, to: range.to } } : {}),
   };
   if (choice.kind === "gif") {

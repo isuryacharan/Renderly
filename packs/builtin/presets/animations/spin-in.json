@@ -1,0 +1,33 @@
+{
+  "id": "spin-in",
+  "name": "Spin in",
+  "description": "Turns half a turn while it grows into place.",
+  "category": "in",
+  "tags": ["rotate", "scale"],
+  "kind": "in",
+  "duration": 0.7,
+  "keys": {
+    "rotation": [
+      {
+        "t": 0,
+        "v": -180,
+        "ease": "easeOut"
+      },
+      {
+        "t": 1,
+        "v": 0
+      }
+    ],
+    "scale": [
+      {
+        "t": 0,
+        "v": 0.05,
+        "ease": "easeOut"
+      },
+      {
+        "t": 1,
+        "v": 1
+      }
+    ]
+  }
+}

@@ -18,6 +18,7 @@
 import type { ProjectLuts } from "../colour/luts";
 import { catalogue } from "../effects/catalogue";
 import { effectLibrary } from "../effects/library";
+import { itemLibrary } from "../items/library";
 import { transitionLibrary } from "../effects/transitions";
 import {
   audioGraphHash,
@@ -40,6 +41,7 @@ import {
   OUTPUT_SAMPLE_RATE,
   planMix,
   type EffectItemData,
+  type StickerData,
   type AudioOpenResult,
   type MixPlan,
   type Preview,
@@ -194,6 +196,18 @@ export class EngineLink {
     };
     pushTransitions();
     this.cleanup.push(transitionLibrary.subscribe(pushTransitions));
+    // Stickers (S3.10): every sticker item this browser has goes to the renderer (they are small
+    // pictures); a sticker clip whose item is not here draws nothing until its pack arrives.
+    const sentStickers = new Map<string, StickerData>();
+    const pushStickers = () => {
+      for (const entry of itemLibrary.stickers()) {
+        if (sentStickers.get(entry.key) === entry.data) continue;
+        sentStickers.set(entry.key, entry.data);
+        preview.setSticker(entry.key, entry.data);
+      }
+    };
+    pushStickers();
+    this.cleanup.push(itemLibrary.subscribe(pushStickers));
     preview.onEffectError((key, message) => {
       effectLibrary.reportError(key, message);
       this.onError(message);

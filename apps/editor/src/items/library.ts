@@ -1,0 +1,254 @@
+// S3.10's pack items in the editor: animation presets, curve presets (speed and easing),
+// adjustment presets and stickers, from every pack this browser has (the app's own and the
+// catalogue's, fetched when first used; the pack cache; the personal pack). The effect library
+// hands each pack it installs to `install` (as it does to the filter library), so whatever loads a
+// pack also lists its items here.
+//
+// The library tabs list catalogue items before their pack is here (the index has their names and
+// categories); applying one loads its pack first (`load`). Presets become ordinary project data
+// when applied (keys, a speed curve, adjust values), so they are never pinned; a sticker is drawn
+// from its pack, so its pack is pinned like an effect's (unless it is the app's own).
+
+import { effectItemKey } from "@renderly/core";
+import { stickerMime, type StickerData } from "@renderly/engine";
+import {
+  hashOf,
+  loadPackFromFiles,
+  type AdjustmentItem,
+  type AnimationItem,
+  type CatalogueItem,
+  type CurveItem,
+  type PackFiles,
+  type StickerItem,
+} from "@renderly/packs";
+import { catalogue as appCatalogue, type Catalogue } from "../effects/catalogue";
+import type { LibraryEntry } from "../effects/library";
+
+export type PresetKind = "animation" | "curve" | "adjustment";
+
+interface ItemBase {
+  /** pack/item@version. */
+  key: string;
+  pack: string;
+  version: string;
+  /** The pack's content hash (what a project pins for a sticker). */
+  hash: string;
+  /** The app's own pack. */
+  builtin: boolean;
+  /** This browser's personal pack ("Save as pack item"). */
+  personal: boolean;
+}
+
+export type PresetEntry = ItemBase &
+  (
+    | { kind: "animation"; def: AnimationItem }
+    | { kind: "curve"; def: CurveItem }
+    | { kind: "adjustment"; def: AdjustmentItem }
+  );
+
+export type StickerEntry = ItemBase & { kind: "sticker"; def: StickerItem; data: StickerData };
+
+export type ItemEntry = PresetEntry | StickerEntry;
+
+/** Library categories of presets, so the Presets tab groups them by what they do. */
+export function presetCategory(entry: { kind: string; category?: string; curveKind?: string }) {
+  if (entry.kind === "animation") return `animation-${entry.category ?? "combo"}`;
+  if (entry.kind === "curve") return entry.curveKind === "easing" ? "easing" : "speed";
+  return "adjustment";
+}
+
+const PRESET_KINDS: readonly string[] = ["animation", "curve", "adjustment"];
+
+export class ItemLibrary {
+  private readonly items = new Map<string, ItemEntry>();
+  private readonly listeners = new Set<() => void>();
+  private version = 0;
+
+  constructor(
+    private readonly catalogue: Pick<
+      Catalogue,
+      "items" | "item" | "load" | "pack" | "url"
+    > = appCatalogue,
+  ) {}
+
+  /**
+   * Keeps the new item types of a pack (one that does not validate, or has none, adds nothing).
+   * `personal` marks this browser's personal pack, whose items replace every earlier version's.
+   */
+  async install(
+    files: PackFiles | Readonly<Record<string, Uint8Array | string>>,
+    { builtin = false, personal = false }: { builtin?: boolean; personal?: boolean } = {},
+  ): Promise<void> {
+    const loaded = await loadPackFromFiles(files, builtin ? { allowBuiltin: true } : {});
+    if (!loaded.ok) return;
+    const { id: pack, version } = loaded.pack.manifest;
+    const wanted = loaded.pack.items.filter(
+      (i) => PRESET_KINDS.includes(i.type) || i.type === "sticker",
+    );
+    if (wanted.length === 0) return;
+    const bytes = Object.fromEntries(
+      Object.entries(files).map(([path, data]) => [
+        path,
+        typeof data === "string" ? new TextEncoder().encode(data) : data,
+      ]),
+    );
+    const hash = await hashOf(bytes);
+    if (personal) for (const [key, entry] of this.items) if (entry.personal) this.items.delete(key);
+    for (const item of wanted) {
+      const key = effectItemKey({ pack, item: item.def.id, version });
+      const base = { key, pack, version, hash, builtin, personal };
+      if (item.type === "sticker") {
+        const file = bytes[item.file];
+        if (!file) continue;
+        this.items.set(key, {
+          ...base,
+          kind: "sticker",
+          def: item.def,
+          data: {
+            key,
+            kind: item.def.kind,
+            bytes: file,
+            mime: stickerMime(item.file, item.def.kind),
+            loop: item.def.loop,
+          },
+        });
+      } else if (item.type === "animation" || item.type === "curve" || item.type === "adjustment")
+        this.items.set(key, { ...base, kind: item.type, def: item.def } as PresetEntry);
+    }
+    this.changed();
+  }
+
+  get(key: string): ItemEntry | undefined {
+    return this.items.get(key);
+  }
+
+  /** Presets that are here (loaded), optionally of one kind. */
+  presets(kind?: PresetKind): PresetEntry[] {
+    return [...this.items.values()].filter(
+      (i): i is PresetEntry => i.kind !== "sticker" && (kind === undefined || i.kind === kind),
+    );
+  }
+
+  /** Stickers that are here (loaded). */
+  stickers(): StickerEntry[] {
+    return [...this.items.values()].filter((i): i is StickerEntry => i.kind === "sticker");
+  }
+
+  /** Curve presets of one kind that are here. */
+  curves(kind: "speed" | "easing"): (PresetEntry & { kind: "curve" })[] {
+    return this.presets("curve").filter(
+      (p): p is PresetEntry & { kind: "curve" } => p.kind === "curve" && p.def.kind === kind,
+    );
+  }
+
+  /**
+   * The library tab's tiles: catalogue items of the tab's kinds (loaded or not, from the index),
+   * then items here that the catalogue does not list (the personal pack, packs added by hand).
+   */
+  entries(tab: "presets" | "stickers"): LibraryEntry[] {
+    const kinds = tab === "stickers" ? ["sticker"] : PRESET_KINDS;
+    const out = new Map<string, LibraryEntry>();
+    const media = (path: string | undefined) => (path ? this.catalogue.url(path) : undefined);
+    for (const item of this.catalogue.items()) {
+      if (!kinds.includes(item.kind)) continue;
+      const loaded = this.items.get(item.key);
+      out.set(item.key, this.entry(item, loaded, media));
+    }
+    for (const entry of this.items.values()) {
+      if (!kinds.includes(entry.kind) || out.has(entry.key)) continue;
+      out.set(entry.key, {
+        key: entry.key,
+        kind: entry.kind,
+        name: entry.def.name,
+        description: entry.def.description ?? "",
+        category: entry.personal ? "personal" : categoryOf(entry),
+        tags: entry.def.tags ?? [],
+        builtin: entry.builtin,
+      });
+    }
+    return [...out.values()];
+  }
+
+  private entry(
+    item: CatalogueItem,
+    loaded: ItemEntry | undefined,
+    media: (path: string | undefined) => string | undefined,
+  ): LibraryEntry {
+    const thumbnail = media(item.thumbnail);
+    const preview = media(item.preview);
+    return {
+      key: item.key,
+      kind: item.kind,
+      name: item.name,
+      description: item.description ?? "",
+      category: loaded
+        ? categoryOf(loaded)
+        : item.kind === "sticker"
+          ? (item.category ?? "other")
+          : presetCategory({
+              kind: item.kind,
+              ...(item.kind === "animation" ? { category: item.variant ?? "combo" } : {}),
+              ...(item.kind === "curve" ? { curveKind: item.variant ?? "speed" } : {}),
+            }),
+      tags: item.tags ?? [],
+      builtin: item.pack.startsWith("builtin."),
+      ...(thumbnail ? { thumbnail } : {}),
+      ...(preview ? { preview } : {}),
+    };
+  }
+
+  /** Makes sure an item's pack is here (fetched once if needed): the item, or why not. */
+  async load(key: string): Promise<{ ok: true; item: ItemEntry } | { ok: false; message: string }> {
+    const here = this.items.get(key);
+    if (here) return { ok: true, item: here };
+    const listed = this.catalogue.item(key);
+    if (!listed) return { ok: false, message: "That item is not in the library." };
+    const loaded = await this.catalogue.load(listed.pack, listed.version);
+    if (!loaded.ok)
+      return {
+        ok: false,
+        message: `${listed.name} could not be loaded: ${loaded.reasons.join("; ")}.`,
+      };
+    await this.install(loaded.files, { builtin: loaded.pack.builtin });
+    const item = this.items.get(key);
+    return item
+      ? { ok: true, item }
+      : { ok: false, message: `${listed.name} cannot be used here.` };
+  }
+
+  /** Makes sure every catalogue pack with items of these kinds is here (presets are small). */
+  async loadKinds(kinds: readonly string[]): Promise<void> {
+    const packs = new Map<string, CatalogueItem>();
+    for (const item of this.catalogue.items())
+      if (kinds.includes(item.kind) && !this.items.has(item.key))
+        packs.set(`${item.pack}@${item.version}`, item);
+    await Promise.all([...packs.values()].map((item) => this.load(item.key)));
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  get revision(): number {
+    return this.version;
+  }
+
+  private changed(): void {
+    this.version++;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+/** A loaded item's library category. */
+function categoryOf(entry: ItemEntry): string {
+  if (entry.kind === "sticker") return entry.def.category ?? "other";
+  return presetCategory({
+    kind: entry.kind,
+    ...(entry.kind === "animation" ? { category: entry.def.kind } : {}),
+    ...(entry.kind === "curve" ? { curveKind: entry.def.kind } : {}),
+  });
+}
+
+/** The app's one item library. */
+export const itemLibrary = new ItemLibrary();

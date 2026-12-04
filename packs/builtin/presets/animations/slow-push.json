@@ -1,0 +1,20 @@
+{
+  "id": "slow-push",
+  "name": "Slow push in",
+  "description": "A slow zoom towards the picture over the whole clip.",
+  "category": "combo",
+  "tags": ["scale", "zoom"],
+  "kind": "combo",
+  "keys": {
+    "scale": [
+      {
+        "t": 0,
+        "v": 1
+      },
+      {
+        "t": 1,
+        "v": 1.15
+      }
+    ]
+  }
+}

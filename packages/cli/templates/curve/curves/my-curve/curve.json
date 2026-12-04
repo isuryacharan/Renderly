@@ -1,0 +1,20 @@
+{
+  "id": "my-curve",
+  "name": "My curve",
+  "category": "speed",
+  "kind": "speed",
+  "points": [
+    {
+      "x": 0,
+      "v": 1
+    },
+    {
+      "x": 0.5,
+      "v": 0.5
+    },
+    {
+      "x": 1,
+      "v": 2
+    }
+  ]
+}

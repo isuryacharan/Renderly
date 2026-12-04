@@ -35,17 +35,26 @@ import { projectPackShelf, type Dir } from "@renderly/storage";
 import type { EffectLibrary } from "./library";
 import { catalogue } from "./catalogue";
 import { transitionLibrary } from "./transitions";
+import { itemLibrary } from "../items/library";
 
 /** The app's own packs (`id@version`) the project's effects and transitions use. */
 export function builtinPacksUsed(project: {
   sequences: readonly {
-    tracks: readonly { clips: readonly { components: readonly unknown[] }[] }[];
+    tracks: readonly {
+      clips: readonly {
+        components: readonly unknown[];
+        sticker?: { pack: string; version: string } | undefined;
+      }[];
+    }[];
   }[];
 }): Set<string> {
   const out = new Set<string>();
   for (const sequence of project.sequences)
     for (const track of sequence.tracks)
-      for (const clip of track.clips)
+      for (const clip of track.clips) {
+        // A sticker of the app's own (S3.10).
+        if (clip.sticker?.pack.startsWith("builtin."))
+          out.add(`${clip.sticker.pack}@${clip.sticker.version}`);
         for (const c of clip.components as { type: string; pack?: string; version?: string }[])
           if (
             (c.type === "effect" || c.type === "transitionOut") &&
@@ -53,6 +62,7 @@ export function builtinPacksUsed(project: {
             c.version
           )
             out.add(`${c.pack}@${c.version}`);
+      }
   return out;
 }
 
@@ -187,6 +197,8 @@ export class ProjectPacks {
               );
             // Its transitions too (an example transition pack the project pins).
             await transitionLibrary.install(found.files);
+            // Its stickers and presets (S3.10): a sticker clip draws from the pinned copy.
+            await itemLibrary.install(found.files);
             if (found.from === "app") await this.library.keep(pin, found.files);
             if (found.from !== "project") {
               if (this.writable()) await this.copy(pin, found.files);

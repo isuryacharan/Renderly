@@ -1,0 +1,25 @@
+{
+  "id": "slow-middle",
+  "name": "Slow middle",
+  "description": "Fast, slow motion in the middle, then fast again.",
+  "category": "speed",
+  "kind": "speed",
+  "points": [
+    {
+      "x": 0,
+      "v": 2
+    },
+    {
+      "x": 0.4,
+      "v": 0.3
+    },
+    {
+      "x": 0.6,
+      "v": 0.3
+    },
+    {
+      "x": 1,
+      "v": 2
+    }
+  ]
+}

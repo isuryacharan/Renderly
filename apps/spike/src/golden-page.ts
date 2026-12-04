@@ -19,6 +19,7 @@ import {
   referenceComposite,
   renderGolden,
   renderGoldenFrames,
+  renderGoldenReady,
   runTransformAt,
   testPattern,
   toTransform,
@@ -27,6 +28,7 @@ import {
   type LutData,
   type ReferenceEffect,
   type ReferenceLayer,
+  type StickerData,
 } from "@renderly/engine";
 import {
   determinismCases,
@@ -37,6 +39,7 @@ import {
 } from "./golden-effects";
 import { loadTransitions, transitionCases, transitionChecks } from "./golden-transitions";
 import { builtinCases, builtinDeterminism, builtinReference, loadBuiltin } from "./golden-builtin";
+import { stickerGolden } from "./golden-stickers";
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -539,24 +542,27 @@ let packs: EffectPacks | null = null;
 let transitions: EffectItemData[] = [];
 let builtin: EffectItemData[] = [];
 let effect: ReferenceEffect | undefined;
+/** Stickers (S3.10) and their determinism cases. */
+let stickers: StickerData[] = [];
+let stickerDeterminism: Record<string, (n: number) => ReferenceLayer[]> = {};
 /** Effects the compositor reported it cannot run, by key: the readable message. */
 const effectErrors: Record<string, string> = {};
 const gpuOptions = () => ({
   effects: [...(packs?.items ?? []), ...transitions, ...builtin],
+  stickers,
   onEffectError: (key: string, message: string) => (effectErrors[key] = message),
 });
 
-function run(name: string, tolerance: number, images = false) {
+async function run(name: string, tolerance: number, images = false) {
   const test = CASES[name];
   if (!test) throw new Error(`No case ${name}`);
-  const gpu = renderGolden(
-    document.createElement("canvas"),
-    WIDTH,
-    HEIGHT,
-    test.layers,
-    test.background,
-    gpuOptions(),
-  );
+  const canvas = document.createElement("canvas");
+  // Stickers are decoded first (asynchronously), as export waits for them.
+  const gpu = test.layers.some((l) => l.sticker)
+    ? ((
+        await renderGoldenReady(canvas, WIDTH, HEIGHT, [test.layers], test.background, gpuOptions())
+      )[0] as Uint8Array)
+    : renderGolden(canvas, WIDTH, HEIGHT, test.layers, test.background, gpuOptions());
   const reference = referenceComposite(WIDTH, HEIGHT, test.layers, test.background, effect);
   const difference = compare(gpu, reference, tolerance);
   const result: Record<string, unknown> = { name, ...difference };
@@ -592,9 +598,36 @@ const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) =>
  * cold equals frame N after rendering frames 0 to N in turn, byte for byte. Also says whether the
  * frames differ from each other (the item animates) and from the clip without effects.
  */
-function determinism(frames = 12) {
+async function determinism(frames = 12) {
   if (!packs) throw new Error("packs are not loaded");
   const results = [];
+  // Stickers: the animated picture and the Lottie (S3.10), decoded first.
+  for (const [name, at] of Object.entries(stickerDeterminism)) {
+    const canvas = () => document.createElement("canvas");
+    const [cold] = await renderGoldenReady(
+      canvas(),
+      WIDTH,
+      HEIGHT,
+      [at(frames)],
+      undefined,
+      gpuOptions(),
+    );
+    const played = await renderGoldenReady(
+      canvas(),
+      WIDTH,
+      HEIGHT,
+      Array.from({ length: frames + 1 }, (_, n) => at(n)),
+      undefined,
+      gpuOptions(),
+    );
+    const plain = renderGolden(canvas(), WIDTH, HEIGHT, at(frames).slice(0, 1));
+    results.push({
+      name,
+      identical: same(cold, played[frames]),
+      animates: !same(played[0], played[frames]),
+      changesPicture: !same(cold, plain),
+    });
+  }
   const cases = { ...determinismCases(packs, base, overlay), ...builtinDeterminism(builtin, base) };
   for (const [name, at] of Object.entries(cases)) {
     const canvas = () => document.createElement("canvas");
@@ -627,8 +660,16 @@ function determinism(frames = 12) {
   return results;
 }
 
-void Promise.all([loadPacks(), loadTransitions(), loadBuiltin()]).then(
-  ([loaded, builtinTransitions, own]) => {
+void Promise.all([
+  loadPacks(),
+  loadTransitions(),
+  loadBuiltin(),
+  stickerGolden(base, WIDTH, HEIGHT),
+]).then(
+  ([loaded, builtinTransitions, own, stickerSet]) => {
+    stickers = stickerSet.stickers;
+    stickerDeterminism = stickerSet.determinism;
+    Object.assign(CASES, stickerSet.cases);
     packs = loaded;
     transitions = builtinTransitions;
     builtin = own;

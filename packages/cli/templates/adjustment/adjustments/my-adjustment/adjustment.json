@@ -1,0 +1,9 @@
+{
+  "id": "my-adjustment",
+  "name": "My adjustment",
+  "category": "warm",
+  "values": {
+    "temperature": 0.2,
+    "contrast": 0.1
+  }
+}

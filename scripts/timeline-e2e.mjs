@@ -4115,7 +4115,9 @@ const scenarios = {
     await inspectorTab(page, "Video");
     let s = await state();
     check(
-      ["Video", "Colour", "Effects", "Transition", "Speed"].every((n) => s.tabs.includes(n)),
+      ["Video", "Animation", "Colour", "Effects", "Transition", "Speed"].every((n) =>
+        s.tabs.includes(n),
+      ),
       `a picture clip's tabs: ${s.tabs}`,
     );
     check(
@@ -4149,10 +4151,12 @@ const scenarios = {
     await page.keyboard.press("ArrowRight");
     s = await state();
     check(s.selected === "Effects" && s.focused, `Right: ${JSON.stringify(s)}`);
+    // Effects → Colour → Animation (S3.10) → Video.
+    await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("ArrowLeft");
     s = await state();
-    check(s.selected === "Video" && s.focused, `Left twice: ${JSON.stringify(s)}`);
+    check(s.selected === "Video" && s.focused, `Left three times: ${JSON.stringify(s)}`);
     await page.keyboard.press("End");
     s = await state();
     check(s.selected === s.tabs[s.tabs.length - 1] && s.focused, `End: ${JSON.stringify(s)}`);
@@ -6866,6 +6870,350 @@ const scenarios = {
     await bothThemes(site, "store-screen");
     await site.close();
     return `offline: ${failed.length} store requests failed, the kept index listed 2 packs; 2 sideloads unreviewed; web store built and its link opens the pack page`;
+  },
+
+  async "item types: animation, curve and adjustment presets from the library, stickers exported as previewed, save as pack item and export the personal pack"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Item types");
+    const ids = await page.evaluate(() => ({
+      a: window.renderlyTimeline.sequence.tracks[0].clips[0].id,
+      b: window.renderlyTimeline.sequence.tracks[0].clips[1].id,
+      upper: window.renderlyTimeline.sequence.tracks[1].clips[0].id,
+    }));
+    const clipOf = (id) =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks.flatMap((t) => t.clips).find((c) => c.id === id),
+        id,
+      );
+    const component = async (id, type) =>
+      (await clipOf(id))?.components.find((c) => c.type === type);
+    const undo = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const select = (selection, playhead) =>
+      page.evaluate(
+        ({ selection, playhead }) =>
+          window.renderlyTimeline["options"].view.set({
+            selection,
+            ...(playhead === undefined ? {} : { playhead }),
+          }),
+        { selection, playhead },
+      );
+    let frames = 0;
+    const frame = (t, exported = false) =>
+      page.evaluate(
+        async ({ t, name, exported }) => {
+          await window.renderlyViewer.settled();
+          window.itemFrames ??= {};
+          window.itemFrames[name] = exported
+            ? await window.renderlyExports.exportPixels(t)
+            : await window.renderlyViewer.preview.readFrame(t);
+          return name;
+        },
+        { t, name: `frame ${frames++}`, exported },
+      );
+    const difference = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const x = window.itemFrames[a];
+          const y = window.itemFrames[b];
+          if (x.length !== y.length) return { mean: Infinity, max: Infinity };
+          let sum = 0;
+          let max = 0;
+          for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            sum += d;
+            max = Math.max(max, d);
+          }
+          return { mean: sum / x.length, max };
+        },
+        { a, b },
+      );
+    /** Reads frames at `t` until one differs from `before` (a sticker decodes asynchronously). */
+    const changedFrom = async (before, t, timeout = 15_000) => {
+      const end = Date.now() + timeout;
+      for (;;) {
+        const now = await frame(t);
+        const d = await difference(before, now);
+        if (d.max > 0 || Date.now() > end) return { name: now, ...d };
+        await page
+          .waitForFunction(() => true, null, { polling: 100, timeout: 200 })
+          .catch(() => {});
+      }
+    };
+    const library = (name) =>
+      page.getByRole("tablist", { name: "Library contents" }).getByRole("tab", { name }).click();
+    const tile = (tab, key) => page.locator(`[data-library="${tab}"] [data-key="${key}"]`);
+
+    // ---- Presets tab ----
+    const FADE = "builtin.presets/fade-in@1.0.0";
+    const RAMP = "builtin.presets/ramp-up@1.0.0";
+    const OVERSHOOT = "builtin.presets/back-out@1.0.0";
+    const SILVER = "builtin.presets/silver@1.0.0";
+    const tabs = await page.getByRole("tab").allTextContents();
+    check(tabs.includes("Presets") && tabs.includes("Stickers"), `tabs: ${tabs.join(", ")}`);
+    await library("Presets");
+    await until(
+      page,
+      (key) => document.querySelector(`[data-library="preset"] [data-key="${key}"]`),
+      FADE,
+    );
+    const headings = await page
+      .locator('[data-library="preset"] .r-library__heading')
+      .allTextContents();
+    check(
+      ["Animation in", "Animation out", "Speed curves", "Easing", "Colour"].every((h) =>
+        headings.includes(h),
+      ),
+      `presets grouped by kind: ${headings.join(", ")}`,
+    );
+
+    // An animation preset: ordinary opacity keys on the selected clip, one undo step.
+    await select([ids.a], 0.1 * SECOND);
+    const plain = await frame(0.1 * SECOND);
+    let steps = await undo();
+    await tile("preset", FADE).getByRole("button", { name: "Apply Fade in" }).click();
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "transform" && c.keys?.opacity?.length === 2),
+      ids.a,
+    );
+    const opacity = (await component(ids.a, "transform")).keys.opacity;
+    check(
+      opacity[0].t === 0 &&
+        opacity[0].v === 0 &&
+        opacity[1].t === 0.5 * SECOND &&
+        opacity[1].v === 1,
+      `Fade in made keys 0 → 1 over 0.5 s: ${JSON.stringify(opacity)}`,
+    );
+    check((await undo()) === steps + 1, "applying the animation preset is one undo step");
+    const faded = await changedFrom(plain, 0.1 * SECOND);
+    check(faded.mean > 1, `the clip is faded at 0.1 s (mean ${faded.mean.toFixed(2)})`);
+    const fadedExport = await difference(faded.name, await frame(0.1 * SECOND, true));
+    check(
+      fadedExport.max === 0,
+      `export renders the faded frame the same (max ${fadedExport.max})`,
+    );
+
+    // An easing curve preset on the key at the playhead.
+    await select([ids.a], 0);
+    steps = await undo();
+    await tile("preset", OVERSHOOT).getByRole("button", { name: "Apply Overshoot" }).click();
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          ?.components.find((c) => c.type === "transform")?.keys.opacity[0].ease === "bezier",
+      ids.a,
+    );
+    const eased = (await component(ids.a, "transform")).keys.opacity;
+    check(
+      Math.abs(eased[0].out[1] - 1.56) < 1e-9 && Math.abs(eased[1].in[1] - 0) < 1e-9,
+      `Overshoot set the span's handles: ${JSON.stringify(eased)}`,
+    );
+    check((await undo()) === steps + 1, "the easing preset is one undo step");
+
+    // A speed curve preset.
+    await select([ids.b]);
+    steps = await undo();
+    await tile("preset", RAMP).getByRole("button", { name: "Apply Ramp up" }).click();
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks[0].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "speed" && c.curve?.length === 3),
+      ids.b,
+    );
+    const ramp = (await component(ids.b, "speed")).curve;
+    check(
+      ramp.at(-1).v === 4 && ramp[0].v === 1,
+      `Ramp up is the clip's curve: ${JSON.stringify(ramp)}`,
+    );
+    check((await undo()) === steps + 1, "the speed curve preset is one undo step");
+
+    // An adjustment preset: the upper clip goes grey.
+    await select([ids.upper], 2.5 * SECOND);
+    const before = await frame(2.5 * SECOND);
+    steps = await undo();
+    await tile("preset", SILVER).getByRole("button", { name: "Apply Silver" }).click();
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks[1].clips
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "adjust" && c.saturation === -1),
+      ids.upper,
+    );
+    check((await undo()) === steps + 1, "the adjustment preset is one undo step");
+    const grey = await changedFrom(before, 2.5 * SECOND);
+    check(grey.max >= 8, `the upper clip is graded (max ${grey.max})`);
+    const greyExport = await difference(grey.name, await frame(2.5 * SECOND, true));
+    check(greyExport.max === 0, `export renders the graded frame the same (max ${greyExport.max})`);
+    await page
+      .locator('section[aria-label="Library"]')
+      .screenshot({ path: "test-results/library-presets-dark.png" });
+
+    // ---- Stickers tab ----
+    const STAR = "builtin.stickers/star@1.0.0";
+    const PULSE = "builtin.stickers/pulse@1.0.0";
+    const BURST = "builtin.stickers/burst@1.0.0";
+    await library("Stickers");
+    await until(
+      page,
+      (key) => document.querySelector(`[data-library="sticker"] [data-key="${key}"]`),
+      STAR,
+    );
+    // The still and the animated picture show themselves on their tiles once their pack is here.
+    await until(
+      page,
+      (key) => {
+        const img = document.querySelector(`[data-library="sticker"] [data-key="${key}"] img`);
+        return img?.complete === true && img.naturalWidth > 0;
+      },
+      STAR,
+      { timeout: 30_000 },
+    );
+    const tracksBefore = await page.evaluate(() => window.renderlyTimeline.sequence.tracks.length);
+    const add = async (key, name, at) => {
+      await select([], at);
+      const n = await undo();
+      await tile("sticker", key)
+        .getByRole("button", { name: `Apply ${name}` })
+        .click();
+      await until(
+        page,
+        (key) =>
+          window.renderlyTimeline.sequence.tracks.some((t) =>
+            t.clips.some(
+              (c) =>
+                c.sticker && `${c.sticker.pack}/${c.sticker.item}@${c.sticker.version}` === key,
+            ),
+          ),
+        key,
+      );
+      check((await undo()) === n + 1, `adding ${name} is one undo step`);
+    };
+    const empty1 = await frame(1.5 * SECOND);
+    await add(STAR, "Star", 1 * SECOND);
+    const star = await changedFrom(empty1, 1.5 * SECOND);
+    check(star.max >= 64, `the star shows at 1.5 s (max ${star.max})`);
+    const starExport = await difference(star.name, await frame(1.5 * SECOND, true));
+    check(starExport.max === 0, `export draws the still sticker the same (max ${starExport.max})`);
+    const stickerClip = await page.evaluate(() =>
+      window.renderlyTimeline.sequence.tracks.flatMap((t) => t.clips).find((c) => c.sticker),
+    );
+    check(
+      stickerClip.duration === 1 * SECOND,
+      `the star lasts until the next clip on its track (${stickerClip.duration / SECOND} s)`,
+    );
+
+    const empty5 = await frame(5.25 * SECOND);
+    await add(PULSE, "Pulse", 5 * SECOND);
+    const p1 = await changedFrom(empty5, 5.25 * SECOND);
+    const p2 = await frame(5.75 * SECOND);
+    const pulseMoves = await difference(p1.name, p2);
+    check(
+      pulseMoves.max > 0,
+      `the animated sticker differs at 0.25 s and 0.75 s (max ${pulseMoves.max})`,
+    );
+    const pulseExport = await difference(p2, await frame(5.75 * SECOND, true));
+    check(
+      pulseExport.max === 0,
+      `export draws the animated sticker the same (max ${pulseExport.max})`,
+    );
+
+    const empty7 = await frame(7.4 * SECOND);
+    await page.evaluate(() => window.renderlyTimeline.fit());
+    await add(BURST, "Burst", 7 * SECOND);
+    const burst = await changedFrom(empty7, 7.4 * SECOND);
+    check(burst.max >= 64, `the Lottie sticker shows (max ${burst.max})`);
+    const burstExport = await difference(burst.name, await frame(7.4 * SECOND, true));
+    check(
+      burstExport.max === 0,
+      `export draws the Lottie sticker the same (max ${burstExport.max})`,
+    );
+    const tracksAfter = await page.evaluate(() => window.renderlyTimeline.sequence.tracks.length);
+    await page
+      .locator('section[aria-label="Library"]')
+      .screenshot({ path: "test-results/library-stickers-dark.png" });
+    await select([], 7.4 * SECOND);
+    await page.evaluate(() => window.renderlyViewer.settled());
+    await page.screenshot({ path: "test-results/sticker-viewer-dark.png" });
+
+    // ---- Save as pack item, then export the personal pack ----
+    await select([ids.a], 0);
+    await inspectorTab(page, "Animation");
+    await page.getByRole("button", { name: "Save as pack item" }).click();
+    await page.getByRole("textbox", { name: "Name of the preset" }).fill("My fade");
+    await page.locator("dialog[open]").getByRole("button", { name: "Save", exact: true }).click();
+    await until(page, () => (window.renderlyPersonalPack?.size ?? 0) === 1);
+    await page
+      .locator('section[aria-label="Inspector"]')
+      .screenshot({ path: "test-results/inspector-animation-dark.png" });
+    await library("Presets");
+    await until(page, () =>
+      [...document.querySelectorAll('[data-library="preset"] .r-library__name')].some(
+        (e) => e.textContent === "My fade",
+      ),
+    );
+    // Adjustment too, from the Colour tab (the upper clip is Silver).
+    await select([ids.upper]);
+    await inspectorTab(page, "Colour");
+    await page.getByRole("button", { name: "Save as pack item" }).click();
+    await page.getByRole("textbox", { name: "Name of the preset" }).fill("My silver");
+    await page.locator("dialog[open]").getByRole("button", { name: "Save", exact: true }).click();
+    await until(page, () => (window.renderlyPersonalPack?.size ?? 0) === 2);
+
+    const download = page.waitForEvent("download");
+    await page
+      .locator('[data-library="preset"]')
+      .getByRole("button", { name: "Export My presets" })
+      .click();
+    const file = await (await download).path();
+    const bytes = [...readFileSync(file)];
+    const validated = await page.evaluate(
+      (bytes) => window.renderlyPersonalPack.validate(new Uint8Array(bytes)),
+      bytes,
+    );
+    check(
+      validated.ok && validated.issues.length === 0,
+      `the exported zip validates: ${JSON.stringify(validated.issues)}`,
+    );
+    check(
+      validated.items.join(",") === "animation:my-fade,adjustment:my-silver",
+      `it holds the saved presets: ${validated.items.join(", ")}`,
+    );
+
+    // Both themes, by eye.
+    const darkBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+    await until(page, (dark) => getComputedStyle(document.body).backgroundColor !== dark, darkBg);
+    await page
+      .locator('section[aria-label="Library"]')
+      .screenshot({ path: "test-results/library-presets-light.png" });
+    await select([ids.a], 0);
+    await inspectorTab(page, "Animation");
+    await page
+      .locator('section[aria-label="Inspector"]')
+      .screenshot({ path: "test-results/inspector-animation-light.png" });
+    await page.screenshot({ path: "test-results/item-types-light.png" });
+    const lightBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await until(
+      page,
+      (light) => getComputedStyle(document.body).backgroundColor !== light,
+      lightBg,
+    );
+    await page.screenshot({ path: "test-results/item-types-dark.png", animations: "disabled" });
+    const engineErrors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(engineErrors.length === 0, `no engine errors: ${engineErrors.join("; ")}`);
+    return `stickers on ${tracksAfter - tracksBefore} new track(s); zip of ${bytes.length} bytes with ${validated.items.length} items`;
   },
 };
 

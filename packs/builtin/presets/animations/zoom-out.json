@@ -1,0 +1,33 @@
+{
+  "id": "zoom-out",
+  "name": "Zoom away",
+  "description": "Grows and fades as it leaves.",
+  "category": "out",
+  "tags": ["scale", "fade"],
+  "kind": "out",
+  "duration": 0.5,
+  "keys": {
+    "scale": [
+      {
+        "t": 0,
+        "v": 1,
+        "ease": "easeIn"
+      },
+      {
+        "t": 1,
+        "v": 1.4
+      }
+    ],
+    "opacity": [
+      {
+        "t": 0,
+        "v": 1,
+        "ease": "easeIn"
+      },
+      {
+        "t": 1,
+        "v": 0
+      }
+    ]
+  }
+}

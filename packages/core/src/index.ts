@@ -46,6 +46,8 @@ export {
   type ProjectLut,
   Media,
   PackRef,
+  StickerRef,
+  type StickerRefValue,
   packKey,
   projectSchema,
   type ProjectPack,
@@ -114,6 +116,8 @@ export {
   snapTo,
   clipTiming,
   isAdjustment,
+  isSticker,
+  STICKER_SPAN,
   sourceAt,
   sourceDuration,
   sourceSpan,
@@ -166,6 +170,14 @@ export {
 export { SetSequence } from "./sequence-commands";
 export { newProject, type NewProjectOptions } from "./new-project";
 export { AddKeyframes, EaseKeyframe, MoveKeyframe, RemoveKeyframes } from "./keyframe-commands";
+export {
+  AddSticker,
+  AnimationPreset,
+  ApplyAnimation,
+  DEFAULT_ANIMATION_DURATION,
+  STICKER_SCALE,
+  type AnimationPresetValue,
+} from "./item-commands";
 export { ImportMedia, RemoveMedia } from "./media-commands";
 export { AddLut, RemoveLuts } from "./colour-commands";
 export { AddEffect, MoveEffect, RemoveEffect, SetEffect, UpdateEffect } from "./effect-commands";
@@ -211,7 +223,10 @@ export {
   type TransformKeys,
 } from "./evaluate";
 export {
+  applyBezier,
   applyEase,
+  NAMED_EASINGS,
+  type BezierCurve,
   colourToKey,
   insertKey,
   isHexColour,

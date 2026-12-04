@@ -480,6 +480,7 @@ body {
 }
 .inspector__toggles {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-4);
   padding-top: var(--space-4);
 }

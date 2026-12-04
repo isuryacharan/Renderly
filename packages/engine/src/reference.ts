@@ -193,6 +193,11 @@ export interface ReferenceLayer {
   /** Time since the clip started, in flicks (its pack effects animate with it). */
   clipTime?: number;
   /**
+   * A sticker (S3.10): the GPU draws the item at this time from its own picture; the reference
+   * uses `image`, which must be that picture at the output size (premultiplied).
+   */
+  sticker?: { key: string; time: number };
+  /**
    * A transition from this layer's clip into `to` at timeline time `t` of its window (S3.3).
    * `to`'s own `transition` is ignored.
    */

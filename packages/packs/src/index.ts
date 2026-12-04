@@ -19,3 +19,4 @@ export * from "./expr";
 export * from "./catalogue";
 export * from "./zip-write";
 export * from "./store";
+export * from "./lottie";

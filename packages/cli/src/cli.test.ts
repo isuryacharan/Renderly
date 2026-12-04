@@ -57,8 +57,10 @@ describe("new", () => {
   });
 
   it("refuses an unknown type, a bad id and a folder that is not empty", async () => {
-    expect(await cli("new", "sticker", "a")).toBe(1);
-    expect(err.pop()).toMatch(/no template for "sticker"; there are: .*effect.*filter.*transition/);
+    expect(await cli("new", "hologram", "a")).toBe(1);
+    expect(err.pop()).toMatch(
+      /no template for "hologram"; there are: .*effect.*filter.*transition/,
+    );
     expect(await cli("new", "effect", "a", "--id", "NoDots")).toBe(1);
     expect(err.pop()).toMatch(/is not a pack id/);
     expect(await cli("new", "effect", "a", "--id", "builtin.mine")).toBe(1);

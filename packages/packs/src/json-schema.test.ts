@@ -5,7 +5,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { effectSchema, filterSchema, FORMAT_VERSION, packSchema, transitionSchema } from "./index";
+import {
+  adjustmentSchema,
+  animationSchema,
+  curveSchema,
+  effectSchema,
+  filterSchema,
+  FORMAT_VERSION,
+  packSchema,
+  stickerSchema,
+  transitionSchema,
+} from "./index";
 
 const folder = join(import.meta.dirname, "..", "..", "..", "docs", "packs", "schema");
 
@@ -14,6 +24,10 @@ const SCHEMAS = {
   effect: { schema: effectSchema, title: "Renderly pack effect item" },
   transition: { schema: transitionSchema, title: "Renderly pack transition item" },
   filter: { schema: filterSchema, title: "Renderly pack filter item" },
+  animation: { schema: animationSchema, title: "Renderly pack animation preset item" },
+  curve: { schema: curveSchema, title: "Renderly pack curve preset item" },
+  sticker: { schema: stickerSchema, title: "Renderly pack sticker item" },
+  adjustment: { schema: adjustmentSchema, title: "Renderly pack adjustment preset item" },
 };
 
 function generate(name: keyof typeof SCHEMAS): string {

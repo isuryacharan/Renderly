@@ -1,0 +1,21 @@
+{
+  "id": "ramp-up",
+  "name": "Ramp up",
+  "description": "Starts at normal speed and speeds up to four times.",
+  "category": "speed",
+  "kind": "speed",
+  "points": [
+    {
+      "x": 0,
+      "v": 1
+    },
+    {
+      "x": 0.5,
+      "v": 1.5
+    },
+    {
+      "x": 1,
+      "v": 4
+    }
+  ]
+}

@@ -123,6 +123,8 @@ export interface ActionContext {
   dialogs?: DialogsApi | null;
   /** Tells the person why an action did nothing (a toast). */
   notify?: ((message: string, kind?: "info" | "danger") => void) | undefined;
+  /** Tells the person that something worked (a plain toast, S3.10). */
+  inform?: ((message: string) => void) | undefined;
   navigateHome: () => void;
   /** Preview quality and the performance HUD; attached by the viewer (S2.11). */
   preview?: PreviewApi | null;

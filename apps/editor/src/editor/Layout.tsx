@@ -14,6 +14,8 @@ import { LIMITS, type LayoutStore } from "./layouts";
 import { MediaBin } from "./MediaBin";
 import { EffectsLibrary, effectSource, transitionSource } from "../effects/EffectsLibrary";
 import { LutLibrary } from "../luts/LutLibrary";
+import { presetSource, stickerSource } from "../items/sources";
+import { ActionTextButton } from "../actions/react";
 import type { MediaStatus } from "./media-status";
 import { t } from "../i18n";
 import { ActionButton } from "../actions/react";
@@ -94,6 +96,22 @@ export function Layout({
             >
               {kind === "lut" ? (
                 <LutLibrary store={session.store} view={view} readOnly={readOnly} luts={luts} />
+              ) : kind === "preset" || kind === "sticker" ? (
+                <EffectsLibrary
+                  store={session.store}
+                  view={view}
+                  readOnly={readOnly}
+                  source={kind === "preset" ? presetSource : stickerSource}
+                  {...(kind === "preset"
+                    ? {
+                        toolbar: (
+                          <ActionTextButton id="items.exportPersonalPack">
+                            {t("library.exportPersonal")}
+                          </ActionTextButton>
+                        ),
+                      }
+                    : {})}
+                />
               ) : (
                 <EffectsLibrary
                   store={session.store}
@@ -182,7 +200,7 @@ export function Layout({
 }
 
 /** The kinds of library item that get a tab, in tab order. */
-const LIBRARY_KINDS = ["effect", "transition", "lut"];
+const LIBRARY_KINDS = ["effect", "transition", "lut", "preset", "sticker"];
 
 function kindLabel(kind: string): string {
   return kind === "effect"
@@ -191,5 +209,9 @@ function kindLabel(kind: string): string {
       ? t("library.tab.transition")
       : kind === "lut"
         ? t("library.tab.lut")
-        : kind;
+        : kind === "preset"
+          ? t("library.tab.preset")
+          : kind === "sticker"
+            ? t("library.tab.sticker")
+            : kind;
 }

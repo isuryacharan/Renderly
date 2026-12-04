@@ -1,0 +1,22 @@
+{
+  "id": "slide-in-left",
+  "name": "Slide in from the left",
+  "description": "Slides in from beyond the left edge of the frame.",
+  "category": "in",
+  "tags": ["slide", "position"],
+  "kind": "in",
+  "duration": 0.6,
+  "keys": {
+    "position": [
+      {
+        "t": 0,
+        "v": [-1, 0],
+        "ease": [0.16, 1, 0.3, 1]
+      },
+      {
+        "t": 1,
+        "v": [0, 0]
+      }
+    ]
+  }
+}

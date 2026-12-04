@@ -36,6 +36,8 @@ import { t } from "../i18n";
 import { AudioSection } from "./AudioSection";
 import { CanvasSection } from "./CanvasSection";
 import { SpeedSection } from "./SpeedSection";
+import { AnimationSection } from "./AnimationSection";
+import { itemLibrary } from "../items/library";
 import { ColourSection } from "./ColourSection";
 import { EffectsSection } from "./EffectsSection";
 import { ChromaKeySection, MaskSection } from "./MaskSection";
@@ -188,6 +190,7 @@ export function Inspector({
             )}
           </>
         )}
+        {tab === "animation" && <AnimationSection clips={pictures} readOnly={readOnly} />}
         {tab === "colour" && (
           <ColourSection
             store={store}
@@ -220,6 +223,7 @@ const TABS_ID = "inspector-tab";
 
 const TAB_LABELS: Record<InspectorTab, string> = {
   video: t("inspector.tab.video"),
+  animation: t("inspector.tab.animation"),
   colour: t("inspector.tab.colour"),
   effects: t("inspector.tab.effects"),
   transition: t("inspector.tab.transition"),
@@ -415,6 +419,23 @@ export function useComponentEditor<T extends Fields>(
             payload: { clips: ids, component, fields, time: playhead, preset },
           }),
         ),
+      // Easing curve presets from packs (S3.10).
+      curves: itemLibrary.curves("easing").map((curve) => ({
+        label: curve.def.name,
+        onSelect: () =>
+          report(
+            store.dispatch({
+              type: "keyframe.ease",
+              payload: {
+                clips: ids,
+                component,
+                fields,
+                time: playhead,
+                bezier: curve.def.bezier ?? [0, 0, 1, 1],
+              },
+            }),
+          ),
+      })),
     };
   };
   const setNow = (field: string, value: unknown) =>

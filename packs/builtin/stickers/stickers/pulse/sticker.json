@@ -1,0 +1,10 @@
+{
+  "id": "pulse",
+  "name": "Pulse",
+  "description": "A ring that pulses out from a dot, once a second.",
+  "category": "animated",
+  "tags": ["ring", "loop"],
+  "kind": "animated",
+  "file": "pulse.png",
+  "duration": 3
+}

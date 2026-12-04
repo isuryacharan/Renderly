@@ -18,7 +18,7 @@ const CLIP = id("ca");
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 11,
+    version: 12,
     id: id("pj"),
     name: "Masks",
     revision: 0,

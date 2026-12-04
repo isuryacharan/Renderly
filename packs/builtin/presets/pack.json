@@ -1,0 +1,94 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "builtin.presets",
+  "version": "1.0.0",
+  "name": "Renderly presets",
+  "description": "Animation presets for clips, speed and easing curves, and colour adjustment presets that ship with Renderly.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "Apache-2.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "animation",
+      "path": "animations/fade-in.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/pop-in.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/slide-in-left.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/spin-in.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/fade-out.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/zoom-out.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/slide-out-right.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/breathe.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/slow-push.json"
+    },
+    {
+      "type": "curve",
+      "path": "curves/ramp-up.json"
+    },
+    {
+      "type": "curve",
+      "path": "curves/slow-middle.json"
+    },
+    {
+      "type": "curve",
+      "path": "curves/smooth.json"
+    },
+    {
+      "type": "curve",
+      "path": "curves/back-out.json"
+    },
+    {
+      "type": "curve",
+      "path": "curves/snap.json"
+    },
+    {
+      "type": "adjustment",
+      "path": "adjustments/warm-sunset.json"
+    },
+    {
+      "type": "adjustment",
+      "path": "adjustments/cool-night.json"
+    },
+    {
+      "type": "adjustment",
+      "path": "adjustments/punchy.json"
+    },
+    {
+      "type": "adjustment",
+      "path": "adjustments/soft-matte.json"
+    },
+    {
+      "type": "adjustment",
+      "path": "adjustments/silver.json"
+    }
+  ]
+}

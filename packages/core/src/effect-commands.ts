@@ -44,13 +44,15 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export function dropUnusedPack(project: Draft<Project>, pack: string, version: string): void {
   const used = project.sequences.some((s) =>
     s.tracks.some((t) =>
-      t.clips.some((c) =>
-        (c.components as Component[]).some(
-          (e) =>
-            (e["type"] === "effect" || e["type"] === "transitionOut") &&
-            e["pack"] === pack &&
-            e["version"] === version,
-        ),
+      t.clips.some(
+        (c) =>
+          (c.sticker?.pack === pack && c.sticker.version === version) ||
+          (c.components as Component[]).some(
+            (e) =>
+              (e["type"] === "effect" || e["type"] === "transitionOut") &&
+              e["pack"] === pack &&
+              e["version"] === version,
+          ),
       ),
     ),
   );
