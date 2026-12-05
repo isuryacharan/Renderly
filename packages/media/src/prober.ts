@@ -24,7 +24,9 @@ export interface Prober {
   peaks(file: Blob, onChunk: (chunk: PeaksChunk) => void, stream?: number): PeaksJob;
   /** Called when a worker died and was replaced (the reason in words). */
   onRestart(listener: (reason: string) => void): void;
-  /** Tests only: ends one worker the way a crash does. */
+  /** Jobs sent and not answered yet. */
+  readonly pending: number;
+  /** Tests only: ends the busiest worker the way a crash does. */
   testKill(): void;
   close(): void;
 }
@@ -155,6 +157,9 @@ export function createProber(workers = budgets().probeWorkers): Prober {
       };
     },
     onRestart: (listener) => void restartListeners.push(listener),
+    get pending() {
+      return jobs.size;
+    },
     testKill: () => pool.reduce((a, b) => (a.jobs.size >= b.jobs.size ? a : b)).watch.kill(),
     close() {
       closed = true;

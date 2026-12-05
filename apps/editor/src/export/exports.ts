@@ -146,12 +146,10 @@ export class Exports {
                 value: { file: file.name, frames: result.frames, seconds: result.seconds },
               };
             }
-            // The export's worker died (decision 0022): no encoder is to blame, the empty file
-            // the save picker made is removed, and the job says so in plain words.
+            // The export's worker died (decision 0022): no encoder is to blame, and the job says
+            // so in plain words. The file keeps what it had (the browser drops a write that was
+            // never closed), and "Try again" writes into the same file.
             if (result.reason === "failed" && result.crashed) {
-              void (file as FileSystemFileHandle & { remove?: () => Promise<void> })
-                .remove?.()
-                .catch(() => undefined);
               return {
                 ok: false,
                 reason: "failed",
