@@ -247,6 +247,9 @@ importers:
       '@renderly/packs':
         specifier: workspace:*
         version: link:../packs
+      '@renderly/text':
+        specifier: workspace:*
+        version: link:../text
       mediabunny:
         specifier: ^1.66.4
         version: 1.66.4
@@ -266,6 +269,9 @@ importers:
       '@renderly/core':
         specifier: workspace:*
         version: link:../core
+      '@renderly/text':
+        specifier: workspace:*
+        version: link:../text
       woff2-encoder:
         specifier: 2.0.0
         version: 2.0.0

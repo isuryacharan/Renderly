@@ -53,6 +53,12 @@ export interface TextInput {
   direction?: Direction;
   box?: Box;
   fallback?: FallbackChain;
+  /**
+   * Line height as a multiple of the largest font size on the line (the text model's
+   * `lineSpacing`). When set, it replaces the styles' `lineSpacing` (a multiple of the fonts'
+   * natural height); the line's ascent and descent are centred in it either way.
+   */
+  lineHeight?: number;
 }
 
 export interface LayoutGlyph {
@@ -414,12 +420,14 @@ export function layoutText(input: TextInput, library: FontLibrary, shaper: Shape
     };
     let lineGap = 0;
     let spacing = 1;
+    let largest = 0;
     const measure = (font: LoadedFont, style: TextStyle) => {
       const scale = style.size / font.upem;
       line.ascent = Math.max(line.ascent, font.ascender * scale);
       line.descent = Math.max(line.descent, font.descender * scale);
       lineGap = Math.max(lineGap, font.lineGap * scale);
       spacing = Math.max(spacing, style.lineSpacing ?? 1);
+      largest = Math.max(largest, style.size);
     };
     if (pieces.length === 0) {
       // An empty line still has the height of its style's font.
@@ -430,7 +438,7 @@ export function layoutText(input: TextInput, library: FontLibrary, shaper: Shape
     }
     for (const p of pieces) measure(p.item.font, p.item.style);
     const natural = line.ascent + line.descent + lineGap;
-    line.height = natural * spacing;
+    line.height = input.lineHeight !== undefined ? largest * input.lineHeight : natural * spacing;
     line.baseline = top + (line.height - line.ascent - line.descent) / 2 + line.ascent;
 
     const order = visualOrder(pieces.map((p) => p.level));

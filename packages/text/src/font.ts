@@ -157,6 +157,7 @@ export class FontLibrary {
     const keys: FontKey[] = [...fonts, ...chain.common];
     for (const script of scriptsIn(text)) keys.push(...(chain.byScript[script] ?? []));
     if (hasEmoji(text)) keys.push(...chain.emoji);
-    await Promise.all(keys.map((key) => this.load(key)));
+    const siblings = keys.flatMap((key) => chain.siblings?.(key) ?? []);
+    await Promise.all([...keys, ...siblings].map((key) => this.load(key)));
   }
 }

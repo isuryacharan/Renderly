@@ -1,15 +1,23 @@
-// The font input of the text engine. The font loader (another package) implements
-// `FontProvider`; the engine asks for the sfnt bytes of a key and shapes and draws with them.
+// The font input of the text engine. `FontKey` and `FontProvider` are defined here, once: the font
+// loader (@renderly/fonts) implements `FontProvider` and re-exports both. The engine asks for the
+// sfnt bytes of a key and shapes and draws with them.
 
+/** A font as text asks for it: a family in a weight and slant, and variable axes' values. */
 export interface FontKey {
   family: string;
   weight: number;
   italic: boolean;
   axes?: Readonly<Record<string, number>>;
+  /**
+   * One file of a face that comes split by script (the catalogue serves a file per subset:
+   * "latin", "latin-ext", "arabic"…); absent, the face's main file. The files of one face share
+   * everything else, and the layout tries them one after another (`FallbackChain.siblings`).
+   */
+  subset?: string;
 }
 
+/** Gives the text engine sfnt bytes (TTF/OTF, never WOFF) for a key, or null when it has none. */
 export interface FontProvider {
-  /** sfnt bytes (TTF/OTF), null when unavailable. */
   load(key: FontKey): Promise<Uint8Array | null>;
 }
 
@@ -22,6 +30,8 @@ export interface FallbackChain {
   byScript: Readonly<Record<string, readonly FontKey[]>>;
   common: readonly FontKey[];
   emoji: readonly FontKey[];
+  /** The other files of a key's face (split by script), tried right after the key itself. */
+  siblings?: (key: FontKey) => readonly FontKey[];
 }
 
 const regular = (family: string): FontKey => ({ family, weight: 400, italic: false });
@@ -54,7 +64,8 @@ export function fontKeyId(key: FontKey): string {
         .map((tag) => `${tag}=${(key.axes as Readonly<Record<string, number>>)[tag]}`)
         .join(",")
     : "";
-  return `${key.family}|${key.weight}|${key.italic ? "i" : "n"}|${axes}`;
+  const subset = key.subset ? `|${key.subset}` : "";
+  return `${key.family}|${key.weight}|${key.italic ? "i" : "n"}|${axes}${subset}`;
 }
 
 /** The fonts to try for a script, the requested font first, without repeats. */
@@ -66,11 +77,15 @@ export function fallbackFor(
 ): FontKey[] {
   const out: FontKey[] = [];
   const seen = new Set<string>();
-  const add = (key: FontKey) => {
+  const one = (key: FontKey) => {
     const id = fontKeyId(key);
     if (seen.has(id)) return;
     seen.add(id);
     out.push(key);
+  };
+  const add = (key: FontKey) => {
+    one(key);
+    for (const sibling of chain.siblings?.(key) ?? []) one(sibling);
   };
   if (emoji) chain.emoji.forEach(add);
   add(requested);
