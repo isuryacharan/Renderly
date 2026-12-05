@@ -379,6 +379,23 @@ const scenarios = {
     await modelRow(page, "test.tiny").getByRole("button", { name: "Remove" }).click();
     await waitState(page, "test.tiny", "absent");
     check((await storeFiles(page, "test.tiny")).length === 0, "a removed model left files");
+
+    // With no model downloaded, "Generate captions" offers the default model through consent.
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.evaluate(() => window.renderlyActions.run("ai.generateCaptions"));
+    const generate = page.getByRole("dialog", { name: "Generate captions" });
+    await generate.waitFor();
+    check(
+      await generate.getByRole("button", { name: "Generate", exact: true }).isDisabled(),
+      "Generate is off without a model",
+    );
+    await shots(page, generate, "generate-no-model");
+    await generate.getByRole("button", { name: "Download Whisper large v3 turbo" }).click();
+    const offer = page.getByRole("dialog", { name: "Download Whisper large v3 turbo?" });
+    await offer.waitFor();
+    await offer.getByRole("button", { name: "Not now" }).click();
+    await offer.waitFor({ state: "hidden" });
+    await generate.getByRole("button", { name: "Close" }).click();
     return `consent fetched nothing; 3 files checked; bad copy refused; cancel after ${slowRequests} of 13 files; removed`;
   },
 

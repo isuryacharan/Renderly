@@ -87,6 +87,107 @@ function wavSeconds(path) {
   throw new Error(`${path}: no data chunk`);
 }
 
+/**
+ * Captions a recording end to end in the editor with Whisper base (the model every machine can
+ * run; the default, large v3 turbo, needs WebGPU to be fast): a project with the recording as one
+ * clip, the "Generate captions" window, from the click to the dialog closing with the caption
+ * clip in the project (transcription plus the command). Then undo and the same again, which the
+ * analysis cache answers; the two runs' words must be equal.
+ */
+async function captionTalk(context, { base, fs, recording, log }) {
+  const lab = await context.newPage();
+  await lab.goto(`${base}/media-lab.html`);
+  await lab.waitForFunction(() => window.labReadyAt !== undefined, null, { timeout: 60_000 });
+  const name = `${recording}.wav`;
+  const folder = await lab.evaluate(
+    async ({ url, name }) => {
+      const outside = await (
+        await navigator.storage.getDirectory()
+      ).getDirectoryHandle("outside", { create: true });
+      const writable = await (await outside.getFileHandle(name, { create: true })).createWritable();
+      await (await fetch(url)).body.pipeTo(writable);
+      const folder = await window.mediaLab.createProject("Captions bench");
+      await window.mediaLab.open(folder);
+      await window.mediaLab.importOutside([name]);
+      await window.mediaLab.close();
+      return folder;
+    },
+    { url: `${fs}/test-media/speech/${name}`, name },
+  );
+  await lab.close();
+  const page = await context.newPage();
+  page.on("pageerror", (error) => log("page error:", error.message));
+  page.setDefaultTimeout(3_600_000);
+  try {
+    await page.goto(`${base}/#/project/browser/${folder}`);
+    await page.waitForFunction(
+      () =>
+        window.renderlyTimeline?.sequence !== undefined &&
+        !window.renderlyTimeline["options"].readOnly(),
+      null,
+      { timeout: 60_000, polling: 100 },
+    );
+    await page.evaluate(() => {
+      const options = window.renderlyTimeline["options"];
+      const store = options.store;
+      const sequence = window.renderlyTimeline.sequence;
+      const media = store.project.media[0];
+      const frame = (705_600_000 * sequence.fps[1]) / sequence.fps[0];
+      const run = (type, payload) => {
+        const result = store.dispatch({ type, payload });
+        if (!result.ok) throw new Error(`${type}: ${JSON.stringify(result.error)}`);
+      };
+      run("track.add", { sequence: sequence.id, id: "tbn0000000000000", kind: "audio" });
+      run("clip.add", {
+        track: "tbn0000000000000",
+        clips: [
+          {
+            id: "cbn0000000000000",
+            media: media.id,
+            start: 0,
+            duration: Math.floor(media.duration / frame) * frame,
+            in: 0,
+          },
+        ],
+      });
+      options.view.set({ selection: ["cbn0000000000000"] });
+    });
+    const dialog = page.getByRole("dialog", { name: "Generate captions" });
+    const generate = async () => {
+      await page.evaluate(() => window.renderlyActions.run("ai.generateCaptions"));
+      await dialog.waitFor();
+      await dialog.getByRole("combobox", { name: "Model" }).click();
+      await page.getByRole("option", { name: "Whisper base", exact: true }).click();
+      const started = Date.now();
+      await dialog.getByRole("button", { name: "Generate", exact: true }).click();
+      await dialog.waitFor({ state: "hidden" });
+      const ms = Date.now() - started;
+      const words = await page.evaluate(() => {
+        const store = window.renderlyTimeline["options"].store;
+        const clip = store.project.sequences[0].tracks.find((t) => t.captions)?.clips[0];
+        return clip?.components.find((c) => c.type === "captions")?.words ?? [];
+      });
+      return { ms, words };
+    };
+    const first = await generate();
+    if (first.words.length === 0) throw new Error("no caption words");
+    const pages = first.words.filter((w, i) => i === 0 || w.br === "page").length;
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    const again = await generate();
+    return {
+      model: "whisper-base",
+      recording,
+      ms: first.ms,
+      words: first.words.length,
+      pages,
+      cachedMs: again.ms,
+      cachedEqual: JSON.stringify(again.words) === JSON.stringify(first.words),
+    };
+  } finally {
+    await page.close();
+  }
+}
+
 export async function speechBenchmark(context, { root, port, quick, log }) {
   const speech = join(root, "test-media", "speech");
   if (!existsSync(join(root, "test-media", "models")) || !existsSync(join(speech, "en-talk.wav")))
@@ -158,7 +259,21 @@ export async function speechBenchmark(context, { root, port, quick, log }) {
         cacheHit: again.result.cached === true,
       });
     }
-    return { webgpu, downloadsMs: downloads, runs };
+    // End to end in the editor: the talk on the timeline, "Generate captions", the caption clip
+    // in the project; then again from the analysis cache.
+    let captions;
+    try {
+      await page.evaluate(() => window.aiLab.refresh());
+      const recording = quick ? "en-short" : "en-talk";
+      log(`speech: generate captions for ${recording} in the editor`);
+      captions = await captionTalk(context, { base, fs, recording, log });
+      captions.mediaSeconds = Math.round(wavSeconds(join(speech, `${recording}.wav`)) * 10) / 10;
+      captions.timesRealTime =
+        Math.round((captions.mediaSeconds / (captions.ms / 1000)) * 100) / 100;
+    } catch (error) {
+      captions = { error: error instanceof Error ? error.message : String(error) };
+    }
+    return { webgpu, downloadsMs: downloads, runs, captions };
   } finally {
     await page.close();
     await stopEditor(server, port);

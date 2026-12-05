@@ -146,6 +146,56 @@ time: 209 MB and 762 MB).
 - **Hindi.** Whisper base and small often write Hindi in Urdu script (the same spoken language);
   large v3 turbo writes Devanagari. Turbo is therefore the default, at a 762 MB download.
 
+## Generating captions (S4.7, second wave)
+
+Added 2026-12-05 while the owner was away; proposed with the rest of this record.
+
+- **A core command, with recognition before it.** `captions.generate` (`packages/core/src/
+  caption-generate.ts`) takes the words heard per source clip, in media time, with the new ids
+  (caption clips, link groups, caption tracks) in its payload, and makes one caption clip per
+  source clip (its `start`, `in`, `speed` and speed curve, linked to it, paginated) in one undo
+  step. Recognition runs before it, so the command is deterministic and unit tested, and an
+  agent or a later import can dispatch it with words from elsewhere. Chosen over an editor flow
+  dispatching several `captions.add` in a transaction: one command is one replayable record of
+  the whole generation.
+- **What is heard** (`captionSources`, a pure query): video and audio clips that play sound,
+  in scope (the selected clips, or a media item's clips from the bin; the in/out range; the
+  whole sequence). Left out, with the reason shown: disabled clips, clips on muted or locked
+  tracks, clips without sound (no audio in the media, or the clip's sound turned off as after a
+  detach), freeze frames, offline media and clips that already have captions (a caption clip in
+  their link group overlapping them). Solo is ignored: it is a listening choice, not content.
+  Only the source a clip plays is transcribed: `in` to `in + span` (speed and curves included),
+  cut to the marks when the range is the scope. A range is answered from the cache when that
+  range, or the whole file, was heard before by the same model in the same language.
+- **One job, nothing until the end.** Every clip in scope is transcribed in turn as one job
+  (progress in seconds of sound over all clips, naming the clip: "Clip 1/2"; one cancel). Only
+  when all finished is the command dispatched, so a cancel or a failure leaves the project
+  bytes and the undo history unchanged; the cache keeps the clips that were heard completely.
+- **Caption tracks: one per speaker track.** The clips of each source track go together onto
+  the first unlocked caption track where none of them overlaps a clip already there (existing
+  caption tracks first, in track order, then new ones); otherwise a new caption track is made
+  on top. One speaker track gives one caption track; two tracks talking at once give two.
+  Pagination uses the paging of a caption clip already on that track, else the default.
+- **Words.** A recognised word with spaces is split (its time shared by length), words are
+  sorted and never overlap, and words outside the clip's source window are dropped.
+- **Entry points**: the action `ai.generateCaptions` (no default key) in the Captions tab, a bin
+  item's menu (that item's clips in the sequence) and the palette. The timeline has no clip menu
+  yet, so the palette is its way in. After it finishes, the Captions tab shows the new pages.
+
+Measured (headless Edge, RTX 5060; `pnpm test:ai --only "generate captions"` and `pnpm bench
+--only speech`):
+
+- **A 10-minute talk end to end**: the 654.6 s talk as one clip, "Generate captions" with
+  Whisper base on WebGPU, from the click to the caption clip in the project (a fresh worker
+  loading the model, recognition, the command): 148.5 s, 4.41× real time, 1,809 words on 184
+  pages. Again after undo, from the analysis cache: 116 ms, the same words.
+- **Two clips** (a trimmed one, and one at 1.5×) in one undo step; every caption word compared
+  with the same word in a transcript of the whole file at speed 1, at the timeline time each
+  clip gives it: median error 0 ms, 90% within 20 ms (the check allows 0.1 s and 0.3 s: a
+  range is heard in other 30-second windows than the whole file, which moves Whisper's word
+  times by a few 20 ms frames). Cancels during the first clip, as the second starts and in the
+  second's last window left the project bytes and the undo history unchanged.
+
 Revisit: a smaller multilingual model if one appears with a permissive licence; hosting the
 models on the project's CDN; voice activity detection to skip non-speech more finely than the
 -60 dBFS window test; batching windows on WebGPU.

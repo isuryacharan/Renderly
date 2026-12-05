@@ -812,6 +812,20 @@ function speechRows(speech) {
       pass: talk ? talk.timesRealTime > 1 && talk.cacheHit && talk.cacheHitMs < 100 : false,
     },
     {
+      measure: "Captions generated end to end in the editor, Whisper base (S4.7)",
+      target: "faster than real time; again from the cache < 1 s with the same words",
+      value: !speech?.captions
+        ? "not run"
+        : speech.captions.error
+          ? speech.captions.error
+          : `${speech.captions.recording} (${speech.captions.mediaSeconds} s): ${(speech.captions.ms / 1000).toFixed(1)} s, ${speech.captions.timesRealTime}× real time, ${speech.captions.words} words on ${speech.captions.pages} pages; from the cache ${speech.captions.cachedMs} ms${speech.captions.cachedEqual ? ", the same words" : ", DIFFERENT words"}`,
+      pass: speech?.captions?.ms
+        ? speech.captions.timesRealTime > 1 &&
+          speech.captions.cachedMs < 1000 &&
+          speech.captions.cachedEqual
+        : false,
+    },
+    {
       measure: "Speech recognition per model, device and language (S4.7)",
       target: "reported",
       value: runs.map(describe).join("; ") || "not run",
