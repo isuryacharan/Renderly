@@ -379,6 +379,23 @@ const scenarios = {
     await modelRow(page, "test.tiny").getByRole("button", { name: "Remove" }).click();
     await waitState(page, "test.tiny", "absent");
     check((await storeFiles(page, "test.tiny")).length === 0, "a removed model left files");
+
+    // With no model downloaded, "Generate captions" offers the default model through consent.
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.evaluate(() => window.renderlyActions.run("ai.generateCaptions"));
+    const generate = page.getByRole("dialog", { name: "Generate captions" });
+    await generate.waitFor();
+    check(
+      await generate.getByRole("button", { name: "Generate", exact: true }).isDisabled(),
+      "Generate is off without a model",
+    );
+    await shots(page, generate, "generate-no-model");
+    await generate.getByRole("button", { name: "Download Whisper large v3 turbo" }).click();
+    const offer = page.getByRole("dialog", { name: "Download Whisper large v3 turbo?" });
+    await offer.waitFor();
+    await offer.getByRole("button", { name: "Not now" }).click();
+    await offer.waitFor({ state: "hidden" });
+    await generate.getByRole("button", { name: "Close" }).click();
     return `consent fetched nothing; 3 files checked; bad copy refused; cancel after ${slowRequests} of 13 files; removed`;
   },
 
@@ -506,6 +523,274 @@ const scenarios = {
     await dialog.getByText("From the analysis cache").waitFor();
     return `${words} words, again from the cache`;
   },
+
+  async "generate captions: two clips in one step, timing, follow, undo, cancel, cache"({
+    context,
+  }) {
+    const S = 705_600_000;
+    // The model, and the whole recording heard at speed 1 in the lab: the known timing the
+    // captions are compared with.
+    const lab = await openLab(context);
+    await until(lab, () => window.aiLabReady === true, null, { timeout: 120_000 });
+    lab.setDefaultTimeout(600_000);
+    await lab.evaluate((source) => aiLab.reset({ source }), LOCAL_MODELS);
+    await lab.evaluate(() => aiLab.refresh());
+    const download = await lab.evaluate(() => aiLab.download("whisper-base"));
+    check(download.result.ok, `download: ${JSON.stringify(download.result)}`);
+    await lab.evaluate(
+      (url) => aiLab.stage(url, "en-short.wav"),
+      `${FS}/test-media/speech/en-short.wav`,
+    );
+    const reference = await lab.evaluate(() =>
+      aiLab.transcribe({
+        name: "en-short.wav",
+        model: "whisper-base",
+        language: "en",
+        cache: false,
+      }),
+    );
+    check(reference.result.words?.length > 100, "the reference transcription worked");
+    const device = reference.result.device;
+    await lab.close();
+
+    // Two clips on one sound track: a (media 2-25 s at 0 s, trimmed) and b (media 25-58 s at
+    // 1.5×, so 22 s long, at 24 s).
+    const page = await editorWith(context, "en-short.wav");
+    page.setDefaultTimeout(300_000);
+    const A = "ca00000000000000";
+    const B = "cb00000000000000";
+    await page.evaluate(
+      ({ A, B, S }) => {
+        const options = window.renderlyTimeline["options"];
+        const store = options.store;
+        const sequence = window.renderlyTimeline.sequence.id;
+        const media = store.project.media[0].id;
+        const run = (type, payload) => {
+          const result = store.dispatch({ type, payload });
+          if (!result.ok) throw new Error(`${type}: ${JSON.stringify(result.error)}`);
+        };
+        run("track.add", { sequence, id: "tsp0000000000000", kind: "audio" });
+        run("clip.add", {
+          track: "tsp0000000000000",
+          clips: [
+            { id: A, media, start: 0, duration: 23 * S, in: 2 * S },
+            { id: B, media, start: 24 * S, duration: 33 * S, in: 25 * S },
+          ],
+        });
+        run("clip.speed", { clips: [B], speed: 1.5 });
+        options.view.set({ selection: [A, B] });
+      },
+      { A, B, S },
+    );
+    const snapshot = () =>
+      page.evaluate(() => {
+        const store = window.renderlyTimeline["options"].store;
+        return {
+          json: JSON.stringify({ ...store.project, revision: 0 }),
+          undo: store.undoLabels.length,
+          label: store.undoLabels[0],
+        };
+      });
+    const captionClips = () =>
+      page.evaluate(() => {
+        const store = window.renderlyTimeline["options"].store;
+        const tracks = store.project.sequences[0].tracks;
+        const all = tracks.flatMap((t) => t.clips);
+        const group = (c) => c.components.find((k) => k.type === "link")?.group;
+        return tracks
+          .filter((t) => t.captions)
+          .flatMap((t) =>
+            t.clips.map((c) => ({
+              track: t.id,
+              source: all.find((s) => s.id !== c.id && group(s) && group(s) === group(c))?.id,
+              start: c.start,
+              in: c.in,
+              duration: c.duration,
+              speed: c.speed,
+              words: c.components.find((k) => k.type === "captions").words,
+            })),
+          );
+      });
+
+    await page.getByRole("tab", { name: "Captions" }).click();
+    const dialog = page.getByRole("dialog", { name: "Generate captions" });
+    const open = async () => {
+      await page
+        .locator(".captions__toolbar")
+        .getByRole("button", { name: "Generate captions" })
+        .click();
+      await dialog.waitFor();
+      await until(page, () => document.querySelector("[data-sources]")?.dataset.sources === "2");
+      // English, from the language list.
+      await dialog.getByRole("combobox", { name: "Language" }).click();
+      await page.getByRole("option", { name: "English", exact: true }).click();
+    };
+    // Cancels at three points: during the first clip, as the second starts (between clips), and
+    // in the second clip's last window. Each leaves the project and its history as they were.
+    const before = await snapshot();
+    const cancels = [
+      ["during the first clip", "Clip 1/2", 0],
+      ["between the clips", "Clip 2/2", 0],
+      ["in the last window", "Clip 2/2", 60],
+    ];
+    const cancelledAt = [];
+    for (const [where, clip, min] of cancels) {
+      await open();
+      await dialog.getByRole("button", { name: "Generate", exact: true }).click();
+      await dialog.getByRole("button", { name: "Cancel" }).waitFor();
+      // Polled every 10 ms in the page: the point is reached, or the job ended first.
+      const seen = await (
+        await page.waitForFunction(
+          ({ clip, min }) => {
+            const box = [...document.querySelectorAll("dialog[open]")].find((d) =>
+              d.textContent.includes("Generate captions"),
+            );
+            const running = [...(box?.querySelectorAll("button") ?? [])].some((b) =>
+              b.textContent?.trim().endsWith("Cancel"),
+            );
+            const text = box?.querySelector(".r-job__detail")?.textContent ?? "";
+            const percent = Number(
+              box?.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow") ?? 0,
+            );
+            if (!running) return { ended: true, text, percent };
+            return text.includes(clip) && percent >= min ? { ended: false, text, percent } : null;
+          },
+          { clip, min },
+          { polling: 10, timeout: 300_000 },
+        )
+      ).jsonValue();
+      check(!seen.ended, `the job ended before the point ${where}`);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await dialog.getByText("Cancelled. No captions were added.").waitFor();
+      const after = await snapshot();
+      check(after.json === before.json, `a cancel ${where} changed the project`);
+      check(after.undo === before.undo, `a cancel ${where} added an undo step`);
+      cancelledAt.push(`${where} (${seen.percent}%)`);
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await dialog.waitFor({ state: "hidden" });
+    }
+
+    // The real run: one undo step, the Captions tab shows the pages.
+    await open();
+    let started = Date.now();
+    await dialog.getByRole("button", { name: "Generate", exact: true }).click();
+    await dialog.waitFor({ state: "hidden", timeout: 600_000 });
+    const firstMs = Date.now() - started;
+    const done = await snapshot();
+    check(done.undo === before.undo + 1, `${done.undo - before.undo} undo steps`);
+    check(done.label === "Generate captions for 2 clips", `undo label ${done.label}`);
+    const first = await captionClips();
+    check(first.length === 2, `${first.length} caption clips`);
+    check(new Set(first.map((c) => c.track)).size === 1, "one caption track for one sound track");
+    await until(page, () => document.querySelectorAll(".captions__row").length > 5);
+    check(
+      (await page.getByRole("tab", { name: "Captions" }).getAttribute("aria-selected")) === "true",
+      "the Captions tab shows",
+    );
+
+    // Timing: every caption word against the same word in the whole-file reference, at the
+    // timeline time each clip puts it (start + (media - in) / speed).
+    const norm = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
+    const ref = reference.result.words.map((w) => ({ text: norm(w.text), start: w.start }));
+    const errors = [];
+    let unmatched = 0;
+    for (const clip of first) {
+      const source =
+        clip.source === A
+          ? { start: 0, in: 2 * S, speed: 1 }
+          : { start: 24 * S, in: 25 * S, speed: 1.5 };
+      check(
+        clip.start === source.start && clip.in === source.in && clip.speed === source.speed,
+        `caption clip of ${clip.source} shares its time base`,
+      );
+      for (const word of clip.words) {
+        const at = clip.start + (word.start - clip.in) / clip.speed;
+        const candidates = ref.filter((r) => r.text === norm(word.text));
+        if (candidates.length === 0) {
+          unmatched++;
+          continue;
+        }
+        const best = candidates.reduce((a, b) =>
+          Math.abs(b.start - word.start) < Math.abs(a.start - word.start) ? b : a,
+        );
+        const expected = source.start + (best.start - source.in) / source.speed;
+        errors.push(Math.abs(at - expected) / S);
+      }
+    }
+    errors.sort((a, b) => a - b);
+    const median = errors[Math.floor(errors.length / 2)];
+    const p90 = errors[Math.floor(errors.length * 0.9)];
+    const words = first.reduce((n, c) => n + c.words.length, 0);
+    check(words > 80, `${words} caption words`);
+    check(unmatched / words < 0.15, `${unmatched} of ${words} words not in the reference`);
+    // Tolerance: a range is heard in other 30-second windows than the whole file, and Whisper's
+    // word times (cross-attention alignment on 20 ms frames) then move by a few frames; at 1.5×
+    // a media error shows two thirds as large on the timeline. 0.1 s median, 0.3 s for 90%.
+    check(median <= 0.1 && p90 <= 0.3, `timing error median ${median} s, p90 ${p90} s`);
+
+    // Captions follow their clips.
+    await page.evaluate(
+      ({ A, B, S }) => {
+        const store = window.renderlyTimeline["options"].store;
+        for (const command of [
+          { type: "clip.move", payload: { clips: [B], delta: 2 * S } },
+          { type: "clip.trim", payload: { clips: [A], edge: "end", delta: -5 * S } },
+        ]) {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(JSON.stringify(result.error));
+        }
+      },
+      { A, B, S },
+    );
+    const moved = await captionClips();
+    const capA = moved.find((c) => c.source === A);
+    const capB = moved.find((c) => c.source === B);
+    check(capB.start === 26 * S, `b's captions moved to ${capB.start / S} s`);
+    check(
+      capA.duration === 18 * S && capA.start === 0,
+      `a's captions trimmed to ${capA.duration / S} s`,
+    );
+
+    // Undo: the move, the trim, then every caption in one step.
+    await page.evaluate(() => {
+      const store = window.renderlyTimeline["options"].store;
+      store.undo();
+      store.undo();
+      store.undo();
+    });
+    const undone = await snapshot();
+    check(undone.json === before.json, "undo removed every caption");
+
+    // Again from the bin's menu: every transcript comes from the analysis cache.
+    await page.getByRole("tab", { name: "Media" }).click();
+    await page.getByRole("button", { name: /More actions for en-short/ }).click();
+    await page.getByRole("menuitem", { name: "Generate captions" }).click();
+    await dialog.waitFor();
+    await until(page, () => document.querySelector("[data-sources]")?.dataset.sources === "2");
+    check(
+      (await dialog.getByRole("combobox", { name: "Caption" }).innerText()).includes(
+        "The clips of en-short.wav",
+      ),
+      "the bin opens it for the item's clips",
+    );
+    await dialog.getByRole("combobox", { name: "Language" }).click();
+    await page.getByRole("option", { name: "English", exact: true }).click();
+    await shots(page, dialog, "generate-captions");
+    started = Date.now();
+    await dialog.getByRole("button", { name: "Generate", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    const cachedMs = Date.now() - started;
+    await page.getByText(/Captions added for 2 clips, from the analysis cache/).waitFor();
+    const second = await captionClips();
+    const wordsOf = (clips, source) =>
+      JSON.stringify(clips.find((c) => c.source === source)?.words);
+    check(
+      wordsOf(second, A) === wordsOf(first, A) && wordsOf(second, B) === wordsOf(first, B),
+      "the cached run gives the same captions",
+    );
+    await shots(page, page.locator(".captions"), "generated-captions");
+    return `${device}: ${words} words on 2 clips; cancelled ${cancelledAt.join(", ")} with the project unchanged; first run ${(firstMs / 1000).toFixed(1)} s (clip a from the cache of a cancelled run), from the cache ${cachedMs} ms; timing error median ${(median * 1000).toFixed(0)} ms, p90 ${(p90 * 1000).toFixed(0)} ms, max ${(errors.at(-1) * 1000).toFixed(0)} ms (${unmatched} unmatched)`;
+  },
 };
 
 async function main() {
@@ -519,7 +804,10 @@ async function main() {
   try {
     for (const [name, run] of Object.entries(scenarios)) {
       if (only && !name.includes(only)) continue;
-      if (name.startsWith("transcribe") && !(haveModels && haveSpeech)) {
+      if (
+        (name.startsWith("transcribe") || name.startsWith("generate")) &&
+        !(haveModels && haveSpeech)
+      ) {
         log(
           `SKIP ${name}: run node scripts/fetch-ai-models.mjs and node scripts/make-speech-media.mjs first`,
         );

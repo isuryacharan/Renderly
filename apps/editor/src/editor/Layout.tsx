@@ -5,7 +5,7 @@
 import type { Project, ViewStore } from "@renderly/core";
 import type { ProjectSession } from "@renderly/storage";
 import { Splitter, Tabs } from "@renderly/ui/react";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ProjectLuts } from "../colour/luts";
 import { Inspector } from "../inspector/Inspector";
 import { Timeline } from "../timeline/Timeline";
@@ -15,7 +15,7 @@ import { MediaBin } from "./MediaBin";
 import { EffectsLibrary, effectSource, transitionSource } from "../effects/EffectsLibrary";
 import { LutLibrary } from "../luts/LutLibrary";
 import { presetSource, stickerSource } from "../items/sources";
-import { ActionTextButton } from "../actions/react";
+import { ActionTextButton, useActionsRegistry } from "../actions/react";
 import type { MediaStatus } from "./media-status";
 import { t } from "../i18n";
 import { ActionButton } from "../actions/react";
@@ -57,6 +57,12 @@ export function Layout({
   const kinds = LIBRARY_KINDS;
   const [tab, setTab] = useState("media");
   const current = tab === "media" || tab === "captions" || kinds.includes(tab) ? tab : "media";
+  // Other panels may bring a tab forward (generated captions show in the Captions tab).
+  const actions = useActionsRegistry();
+  useEffect(() => {
+    actions.attach({ libraryTab: setTab });
+    return () => actions.attach({ libraryTab: null });
+  }, [actions]);
 
   return (
     <div className="editor">

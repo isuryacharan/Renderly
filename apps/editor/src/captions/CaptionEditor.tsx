@@ -303,6 +303,7 @@ export function CaptionEditor({
     <div className="captions">
       <div className="captions__toolbar">
         <ActionButton id="captions.addTrack" />
+        <ActionTextButton id="ai.generateCaptions" />
         <ActionTextButton id="captions.import" />
         <ActionTextButton id="captions.export" />
         <span className="captions__count text-caption">

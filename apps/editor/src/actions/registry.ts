@@ -149,6 +149,8 @@ export interface ActionContext {
   speech?: SpeechUiApi | null;
   /** Typing on a text clip in the viewer (S4.4); attached by the viewer. */
   textEditing?: TextEditingApi | null;
+  /** Shows a tab of the library panel ("media", "captions", …); attached by the layout. */
+  libraryTab?: ((tab: string) => void) | null;
 }
 
 /**
@@ -243,6 +245,11 @@ export interface SpeechUiApi {
   removeModel(model: string): Promise<void>;
   /** Opens the transcription window for a media item. */
   transcribe(media: string): void;
+  /**
+   * Opens the "Generate captions" window (S4.7): for a scope, or for the clips of a media item
+   * (the bin's menu).
+   */
+  generateCaptions(request?: { scope?: "selection" | "range" | "sequence"; media?: string }): void;
 }
 
 /** Pack Studio's panel: whether it shows (in the inspector's place). */

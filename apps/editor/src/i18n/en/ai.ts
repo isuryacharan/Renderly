@@ -54,4 +54,55 @@ export const ai = {
   "ai.transcribe.failed": "Transcription failed: {reason}",
   "ai.transcribe.cancelled": "Transcription cancelled. Nothing was kept.",
   "ai.transcribe.noFile": "This media item is offline, so its sound cannot be read.",
+
+  "ai.generate.title": "Generate captions",
+  "ai.generate.scope": "Caption",
+  "ai.generate.scope.selection": {
+    one: "The selected clip",
+    other: "The {count} selected clips",
+  },
+  "ai.generate.scope.media": "The clips of {name}",
+  "ai.generate.scope.range": "From the in mark to the out mark",
+  "ai.generate.scope.sequence": "The whole sequence",
+  "ai.generate.summary": {
+    one: "{count} clip to caption, {duration} of sound.",
+    other: "{count} clips to caption, {duration} of sound.",
+  },
+  "ai.generate.nothing": "Nothing in this scope has sound to caption.",
+  "ai.generate.skipped": "Left out: {list}.",
+  "ai.generate.skip.disabled": { one: "{count} disabled clip", other: "{count} disabled clips" },
+  "ai.generate.skip.muted": {
+    one: "{count} clip on a muted track",
+    other: "{count} clips on muted tracks",
+  },
+  "ai.generate.skip.locked": {
+    one: "{count} clip on a locked track",
+    other: "{count} clips on locked tracks",
+  },
+  "ai.generate.skip.silent": {
+    one: "{count} clip without sound",
+    other: "{count} clips without sound",
+  },
+  "ai.generate.skip.offline": { one: "{count} offline clip", other: "{count} offline clips" },
+  "ai.generate.skip.captioned": {
+    one: "{count} clip that already has captions",
+    other: "{count} clips that already have captions",
+  },
+  "ai.generate.skip.freeze": { one: "{count} freeze frame", other: "{count} freeze frames" },
+  "ai.generate.noModel": "No speech model is downloaded yet.",
+  "ai.generate.downloadDefault": "Download {name}",
+  "ai.generate.run": "Generate",
+  "ai.generate.job": "Generating captions",
+  "ai.generate.progress": "Clip {clip} · {done} of {total} · {percent}%",
+  "ai.generate.cancelled": "Cancelled. No captions were added.",
+  "ai.generate.failed": "Captions could not be generated: {reason}",
+  "ai.generate.noSpeech": "No speech was heard, so no captions were added.",
+  "ai.generate.done": {
+    one: "Captions added for {count} clip.",
+    other: "Captions added for {count} clips.",
+  },
+  "ai.generate.doneCached": {
+    one: "Captions added for {count} clip, from the analysis cache.",
+    other: "Captions added for {count} clips, from the analysis cache.",
+  },
 } as const;
