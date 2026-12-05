@@ -508,8 +508,44 @@ async function m4Language(context, L) {
       };
     });
 
+  // The frame without the captions (their track hidden for a moment), then the caption in the
+  // default style once it is on screen and stable (the renderer lays it out when its fonts are
+  // ready: wait for that, never for a fixed time).
+  const unhidden = await history();
+  await page.evaluate(() => {
+    const store = window.renderlyTimeline["options"].store;
+    const track = window.renderlyTimeline.sequence.tracks.find((t) => t.captions);
+    store.dispatch({ type: "track.set", payload: { tracks: [track.id], hidden: true } });
+  });
+  await keep("bare", "preview");
+  await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+  check((await history()).undo === unhidden.undo, "hiding the caption track was undone");
+  /** Reads `name` until it differs from `from` and two reads in a row agree (up to 60 s). */
+  const settledKeep = async (name, how, from = "bare") => {
+    const started = Date.now();
+    let last = null;
+    while (Date.now() - started < 60_000) {
+      await keep(name, how);
+      const off = await compareKept(from, name);
+      if (off.mean > 0.01 && last && (await compareKept(name, `${name} last`)).max === 0)
+        return off;
+      last = off;
+      await page.evaluate(
+        (name) => (window.m4Frames[`${name} last`] = window.m4Frames[name]),
+        name,
+      );
+    }
+    return last;
+  };
+  const shown = await settledKeep("default", "preview");
+  check(shown.mean > 0.01, `no caption on screen at ${t / S} s: ${JSON.stringify(shown)}`);
+  const shownExport = await settledKeep("default export", "export");
+  check(
+    shownExport.mean > 0.01,
+    `no caption in the exported frame at ${t / S} s: ${JSON.stringify(shownExport)}`,
+  );
+
   // The style picker's hover preview: the picture changes, the project and the export do not.
-  await keep("default", "preview");
   const before = await history();
   const tile = page.locator(`.captions__style-tiles [data-style="${L.style}"]`);
   await tile.hover();
@@ -522,7 +558,7 @@ async function m4Language(context, L) {
   }
   check(hovered.mean > 0.01, `the hover preview changes the picture (${JSON.stringify(hovered)})`);
   await keep("hover export", "export");
-  const hoverExport = await compareKept("default", "hover export");
+  const hoverExport = await compareKept("default export", "hover export");
   check(hoverExport.max === 0, `the export ignores the hover: ${JSON.stringify(hoverExport)}`);
   const during = await history();
   check(
@@ -566,16 +602,6 @@ async function m4Language(context, L) {
   check(again.max === 0, `the frame differs after showing another time: ${JSON.stringify(again)}`);
   const styleChange = await compareKept("default", "styled");
   check(styleChange.mean > 0.01, "the style changes the picture");
-  // Without the captions (their track hidden for a moment): where the captions are.
-  await page.evaluate(() => {
-    const store = window.renderlyTimeline["options"].store;
-    const track = window.renderlyTimeline.sequence.tracks.find((t) => t.captions);
-    store.dispatch({ type: "track.set", payload: { tracks: [track.id], hidden: true } });
-  });
-  await keep("bare", "preview");
-  await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
-  check((await history()).undo === applied.undo, "hiding the caption track was undone");
-  await page.evaluate(() => window.renderlyViewer.settled());
 
   // Export with both subtitle files next to the video.
   await page.keyboard.press("Control+E");
