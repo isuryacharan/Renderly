@@ -297,6 +297,7 @@ export {
   type TextUnits,
 } from "./text-animation";
 export { AddText, SetTextAnimation, SetTextContent, SetTextStyle } from "./text-commands";
+export { ReplaceText } from "./text-edit-commands";
 export { TEXT_STYLE_PRESETS, type TextStylePreset } from "./text-presets";
 export {
   CaptionPaging,

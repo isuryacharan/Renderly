@@ -50,7 +50,10 @@ const HASH = z.string().regex(/^sha256-[A-Za-z0-9+/=]+$/, "must be a sha256 cont
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** A text clip that may be edited: on an unlocked text track, with its `text` component. */
-function textClip(project: Draft<Project>, id: string): { clip: DClip; text: TextComponent } {
+export function textClip(
+  project: Draft<Project>,
+  id: string,
+): { clip: DClip; text: TextComponent } {
   for (const sequence of project.sequences)
     for (const track of sequence.tracks) {
       const clip = track.clips.find((c) => c.id === id);
