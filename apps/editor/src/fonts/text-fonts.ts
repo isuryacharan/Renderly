@@ -6,17 +6,23 @@
 // instead of waiting. The list changes when the texts name other fonts or the project's fonts
 // change; the preview gets it through `subscribe`, an export takes `current()` in its snapshot.
 
-import type { Project } from "@renderly/core";
+import {
+  captionGraphOf,
+  captionScriptFamilies,
+  type CaptionStyleResolver,
+  type Project,
+} from "@renderly/core";
 import type { FontKey } from "@renderly/fonts";
 import type { TextFontData } from "@renderly/engine";
+import { captionStyles } from "../captions/caption-styles";
 import { builtinFiles, isBuiltinFamily } from "./builtin";
 import type { ProjectFonts } from "./project-fonts";
 
 interface FontPatch {
-  family?: string;
-  weight?: number;
-  italic?: boolean;
-  axes?: Record<string, number>;
+  family?: string | undefined;
+  weight?: number | undefined;
+  italic?: boolean | undefined;
+  axes?: Record<string, number> | undefined;
 }
 interface TextLike {
   type: string;
@@ -34,13 +40,34 @@ const keyOf = (font: FontPatch): FontKey => ({
   ...(font.axes ? { axes: font.axes } : {}),
 });
 
-/** Every font key the project's text clips name, without repeats, in project order. */
-export function textFontKeys(project: Project): FontKey[] {
+/**
+ * Every font key the project's text clips name, without repeats, in project order. Caption clips
+ * (S4.8) name their style's fonts (base and emphasis, `resolve` giving the style; else the default
+ * caption style) and, at the base weight, the Noto family of each script their words use that a
+ * Latin font does not cover (Arabic, Devanagari, ...): the text engine falls back through every
+ * given face, so those words draw in a font made for them.
+ */
+export function textFontKeys(project: Project, resolve?: CaptionStyleResolver): FontKey[] {
   const keys = new Map<string, FontKey>();
   const add = (key: FontKey) => keys.set(fontKeyId(key), key);
   for (const sequence of project.sequences)
     for (const track of sequence.tracks)
-      for (const clip of track.clips)
+      for (const clip of track.clips) {
+        const caption = captionGraphOf(clip, resolve);
+        if (caption) {
+          const base = caption.style.font;
+          add(keyOf(base));
+          const emphasis = caption.caption.style.emphasis?.font;
+          if (emphasis)
+            add(
+              keyOf({
+                ...base,
+                ...Object.fromEntries(Object.entries(emphasis).filter(([, v]) => v !== undefined)),
+              }),
+            );
+          for (const family of captionScriptFamilies(caption.caption.words))
+            add(keyOf({ family, weight: base.weight }));
+        }
         for (const component of clip.components as TextLike[]) {
           if (component.type !== "text") continue;
           const base = component.style?.font ?? {};
@@ -48,6 +75,7 @@ export function textFontKeys(project: Project): FontKey[] {
           for (const run of component.runs ?? [])
             if (run.style?.font) add(keyOf({ ...base, ...run.style.font }));
         }
+      }
   return [...keys.values()];
 }
 
@@ -65,9 +93,12 @@ export class TextFontFeed {
   ) {
     const stopProject = subscribeProject(() => this.refresh(false));
     const stopFonts = fonts.subscribe(() => this.refresh(true));
+    // A caption style that arrives may name other fonts.
+    const stopStyles = captionStyles.subscribe(() => this.refresh(false));
     this.unsubscribe = () => {
       stopProject();
       stopFonts();
+      stopStyles();
     };
     this.refresh(true);
   }
@@ -83,7 +114,8 @@ export class TextFontFeed {
   }
 
   private refresh(force: boolean): void {
-    const keys = textFontKeys(this.project());
+    const project = this.project();
+    const keys = textFontKeys(project, captionStyles.resolver(project));
     const wanted = keys.map(fontKeyId).join("\n");
     if (!force && wanted === this.wanted) return;
     this.wanted = wanted;

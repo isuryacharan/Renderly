@@ -9,6 +9,9 @@
 // - Effects: 2.5 s of a clip with the item at its defaults, timed by the clip (they animate).
 // - Transitions: 0.5 s of one clip, the item over 1.5 s into a second clip, 0.5 s of it.
 // - Filters (LUT packs, .cube only): 2.5 s of a clip through the LUT at its starting intensity.
+// - Caption styles (S4.8): 2.5 s of a clip with a caption of eight timed words (one emphasised)
+//   in the style, drawn in Noto Sans from .cache/fonts (the golden page's font; the style's own
+//   family is not on this page), the same way as golden-captions.ts.
 // Footage is chosen by the item's place in its pack, so a regenerated preview looks the same.
 
 import { flicksPerFrame, type EffectUse, type TransitionUse } from "@renderly/core";
@@ -26,6 +29,13 @@ import {
   type ReferenceLayer,
 } from "@renderly/engine";
 import { loadPackFromFiles, type TransitionItem } from "@renderly/packs";
+import type { CaptionStyleValue, GraphText } from "@renderly/core";
+import {
+  captionStyleFromItem,
+  type CaptionStyleItemData,
+  type TextFontData,
+} from "@renderly/engine";
+import { captionText, timedWords } from "./golden-captions";
 import {
   ALL_FORMATS,
   BufferTarget,
@@ -91,6 +101,8 @@ interface Entry {
   data: EffectItemData;
   /** A filter item (a LUT pack): its table and starting intensity; `data` is unused. */
   filter?: { lut: LutData; intensity: number };
+  /** A caption style: the caption it is shown on; `data` is unused. */
+  caption?: GraphText;
   /** Its place in its pack. */
   index: number;
 }
@@ -131,7 +143,37 @@ async function addPack(files: PackFileMap, builtin: boolean): Promise<string[]> 
     });
     keys.push(key);
   });
+  // Caption styles (S4.8).
+  pack.pack.items.forEach((item, index) => {
+    if (item.type !== "captionStyle") return;
+    const def = item.def as CaptionStyleItemData & { id: string };
+    const style: CaptionStyleValue = captionStyleFromItem(def);
+    const key = `${id}/${def.id}@${version}`;
+    const data = { pack: id, version, hash: "", item: def, kind: "captionStyle" };
+    items.set(key, { data: data as unknown as EffectItemData, caption: captionOf(style), index });
+    keys.push(key);
+  });
   return keys;
+}
+
+const CAPTION_WORDS = ["Every", "word", "is", "timed", "to", "the", "spoken", "voice."];
+const captionOf = (style: CaptionStyleValue) =>
+  captionText(timedWords(CAPTION_WORDS, 0.3, 0.27, [6]), style);
+
+/** Noto Sans for caption previews; null when .cache/fonts has no copy. */
+let captionFonts: Promise<TextFontData[] | null> | null = null;
+function previewFonts(): Promise<TextFontData[] | null> {
+  captionFonts ??= fetch("/__text-fonts/NotoSans.ttf").then(async (response) =>
+    response.ok
+      ? [
+          {
+            key: { family: "Noto Sans", weight: 400, italic: false },
+            files: [{ subset: "", bytes: new Uint8Array(await response.arrayBuffer()) }],
+          },
+        ]
+      : null,
+  );
+  return captionFonts;
 }
 
 /** A pack sent by the pack tooling (`renderly-pack preview`): its files as base64. */
@@ -194,6 +236,15 @@ const plain = (image: Image): ReferenceLayer => ({ image, transform: toTransform
 function frameLayers(entry: Entry, i: number): ReferenceLayer[] {
   const { data, index } = entry;
   const a = footage[index % footage.length] as Image[];
+  if (entry.caption)
+    return [
+      plain(a[i] as Image),
+      {
+        image: a[i] as Image,
+        transform: toTransform({}),
+        text: { text: entry.caption, time: i * FRAME, scene: null },
+      },
+    ];
   if (entry.filter)
     return [
       {
@@ -279,9 +330,12 @@ async function encode(
   const entry = items.get(key);
   if (!entry) throw new Error(`No item ${key}`);
   const errors: string[] = [];
+  const fonts = entry.caption ? await previewFonts() : null;
+  if (entry.caption && !fonts) throw new Error(`${key}: .cache/fonts has no NotoSans.ttf`);
   const still = new StillRenderer(new OffscreenCanvas(WIDTH, HEIGHT), WIDTH, HEIGHT, {
-    effects: entry.filter ? [] : [entry.data],
+    effects: entry.filter || entry.caption ? [] : [entry.data],
     onEffectError: (_key, message) => errors.push(message),
+    ...(fonts ? { fonts } : {}),
   });
   const canvas = new OffscreenCanvas(WIDTH, HEIGHT);
   const output = new Output({ format: new WebMOutputFormat(), target: new BufferTarget() });
@@ -294,6 +348,8 @@ async function encode(
   let webp: Blob | null = null;
   try {
     await still.compositor.effectsReady();
+    if (entry.caption)
+      await still.ready(Array.from({ length: FRAMES }, (_, i) => frameLayers(entry, i)));
     for (let i = 0; i < FRAMES; i++) {
       paint(canvas, still.render(frameLayers(entry, i)));
       await source.add(i / FPS, 1 / FPS);
@@ -368,6 +424,9 @@ async function checkItem(key: string, timeFrames = true): Promise<ItemCheck> {
   const entry = items.get(key);
   if (!entry) throw new Error(`No item ${key}`);
   const kind: string = entry.filter ? "filter" : (entry.data.kind ?? "effect");
+  // Caption styles are checked by the golden page's determinism cases, not here.
+  if (entry.caption)
+    return { key, kind, errors: [], determinism: null, endpoints: null, frameTime: null };
   const errors: string[] = [];
   const make = (width = WIDTH, height = HEIGHT) =>
     new StillRenderer(new OffscreenCanvas(width, height), width, height, {

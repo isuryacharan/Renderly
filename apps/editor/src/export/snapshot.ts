@@ -7,6 +7,7 @@ import {
   evaluateAudio,
   evaluateSequence,
   type BackgroundSettings,
+  type CaptionStyleResolver,
   type Project,
   type Rate,
 } from "@renderly/core";
@@ -56,9 +57,14 @@ export function snapshotForExport(
   effects: Record<string, EffectItemData> = {},
   stickers: Readonly<Record<string, StickerData>> = {},
   fonts: readonly TextFontData[] = [],
+  captionStyle?: CaptionStyleResolver,
 ): ExportSnapshot {
   const available = (media: string) => fileOf(media) !== null;
-  const graph = evaluateSequence(project, sequenceId, { available });
+  // Caption clips carry their style's data in the graph (S4.8), so the worker needs nothing else.
+  const graph = evaluateSequence(project, sequenceId, {
+    available,
+    ...(captionStyle ? { captionStyle } : {}),
+  });
   const sound = evaluateAudio(project, sequenceId, { available });
   const files: File[] = [];
   const index = new Map<File, number>();

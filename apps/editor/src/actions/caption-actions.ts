@@ -3,7 +3,15 @@
 // Each edit is one command, so one undo step. The editor panel (captions/CaptionEditor.tsx)
 // attaches its selection and fields as `ctx.captions`.
 
-import { captionsOf, createId, isCaptionTrack, type Clip, type Sequence } from "@renderly/core";
+import {
+  captionStyleKey,
+  captionsOf,
+  createId,
+  isCaptionTrack,
+  type Clip,
+  type Sequence,
+} from "@renderly/core";
+import { applyCaptionStyle, captionStyleRefOf } from "../captions/caption-styles";
 import type { Action, ActionContext } from "./registry";
 
 const writable = (ctx: ActionContext) => !ctx.readOnly;
@@ -165,6 +173,30 @@ export const CAPTION_ACTIONS: Action[] = [
       const paging = ctx.captions?.paging();
       const clips = captionClips(sequenceOf(ctx)).map((c) => c.id);
       if (paging && clips.length > 0) run(ctx, "captions.repaginate", { clips, paging });
+    },
+  },
+  {
+    // S4.8: the style picker's clip's style (or the default) on every caption clip, one step.
+    id: "captions.styleAll",
+    label: "Apply this style to all captions",
+    group: "Edit",
+    icon: "copy",
+    enabled: (ctx) =>
+      writable(ctx) &&
+      Boolean(ctx.captions?.styleClip()) &&
+      captionClips(sequenceOf(ctx)).length > 1,
+    run: (ctx) => {
+      const sequence = sequenceOf(ctx);
+      const clip = captionClips(sequence).find((c) => c.id === ctx.captions?.styleClip());
+      if (!sequence || !clip) return;
+      const ref = captionStyleRefOf(clip);
+      void applyCaptionStyle(
+        ctx.store,
+        { sequence: sequence.id },
+        ref ? captionStyleKey(ref) : null,
+      ).then((result) => {
+        if (!result.ok) ctx.notify?.(result.message);
+      });
     },
   },
 ];

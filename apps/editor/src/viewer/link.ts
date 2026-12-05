@@ -19,6 +19,7 @@ import type { ProjectLuts } from "../colour/luts";
 import { catalogue } from "../effects/catalogue";
 import { effectLibrary } from "../effects/library";
 import { itemLibrary } from "../items/library";
+import { captionStyles } from "../captions/caption-styles";
 import { onTextFontFeed } from "../fonts/text-fonts";
 import { transitionLibrary } from "../effects/transitions";
 import {
@@ -110,6 +111,8 @@ export class EngineLink {
     item?: EffectItemData;
     params?: Record<string, EffectParamValue>;
   } | null = null;
+  /** The caption style picker's hover preview (S4.8): a style shown on a caption clip. */
+  private captionHover: { clip: string; key: string } | null = null;
   /** The item in development last given to the renderer (Pack Studio), by key. */
   private studioItem: { key: string; item: EffectItemData } | null = null;
   private sentOverride = "null";
@@ -209,6 +212,8 @@ export class EngineLink {
     };
     pushStickers();
     this.cleanup.push(itemLibrary.subscribe(pushStickers));
+    // A caption style that arrives changes how caption clips draw: evaluate again.
+    this.cleanup.push(captionStyles.subscribe(() => void this.sync()));
     // Text clips' fonts (S4.3), as data: the list the open project's texts need, sent whole.
     let stopFonts: (() => void) | null = null;
     this.cleanup.push(
@@ -361,6 +366,23 @@ export class EngineLink {
     this.sendOverride();
   }
 
+  /**
+   * The caption style picker's hover preview (S4.8): shows caption clip `clip` in style `key`
+   * through the same override channel (no command, no undo step, never saved or exported); null
+   * puts the clip's own style back. A style not here yet shows once its pack has loaded.
+   */
+  previewCaptionStyle(target: { clip: string; key: string } | null): void {
+    this.captionHover = target;
+    if (target && !captionStyles.get(target.key))
+      void captionStyles.load(target.key).then(() => this.sendOverride());
+    this.sendOverride();
+  }
+
+  /** The caption style the hover preview shows now, and on which clip (tests). */
+  get previewingCaptionStyle(): { clip: string; key: string } | null {
+    return this.captionHover;
+  }
+
   /** The item the hover preview shows now, and on which clip (tests). */
   get previewing(): { clip: string; key: string } | null {
     return this.hover;
@@ -391,6 +413,21 @@ export class EngineLink {
             seed: seedOf(hover.clip),
             rate: [graph.fps[0], graph.fps[1]],
           },
+        };
+    }
+    // The caption style picker's hover (S4.8) on a caption clip, when no effect is hovered.
+    const styled = this.captionHover;
+    const style = styled ? captionStyles.get(styled.key)?.style : undefined;
+    if (!override && styled && style && graph) {
+      const layer = graph.layers.findIndex((l) => l.clips.some((c) => c.clip === styled.clip));
+      const clip = graph.layers[layer]?.clips.find((c) => c.clip === styled.clip);
+      if (clip?.text?.caption)
+        override = {
+          layer,
+          start: clip.start,
+          end: clip.start + clip.duration,
+          adjustment: false,
+          captionStyle: style,
         };
     }
     const sent = JSON.stringify(override);
@@ -498,8 +535,11 @@ export class EngineLink {
       const state = this.status.get(media);
       return state?.status === "online" && !state.unsupported ? state.file : null;
     };
+    // Caption styles (S4.8) travel in the graph; one not loaded yet starts loading here.
+    captionStyles.ensure(project);
     const graph = evaluateSequence(project, sequence.id, {
       available: (media) => fileOf(media) !== null,
+      captionStyle: captionStyles.resolver(project),
     });
     this.graph = graph;
     const sound = evaluateAudio(project, sequence.id, {

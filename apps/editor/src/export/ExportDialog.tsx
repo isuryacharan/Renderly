@@ -59,7 +59,14 @@ export interface DialogSequence {
   playhead: number;
   /** The selected clips' span, if any. */
   selection: ExportRange | null;
+  /** The sequence has captions (S4.8): a subtitle file can be written next to the video. */
+  captions?: boolean;
 }
+
+/** Subtitle files written next to an exported video (S4.8). */
+export type Sidecar = "none" | "srt" | "vtt" | "both";
+/** The subtitle files chosen, each with where it goes. */
+export type SidecarFiles = { format: "srt" | "vtt"; file: FileSystemFileHandle }[];
 
 type RangeMode = "all" | "given" | "selection" | "custom";
 
@@ -94,7 +101,12 @@ export function ExportDialog({
   kind?: ExportKind;
   /** A range offered first (the timeline's in/out, once there is one). */
   range?: ExportRange;
-  onStart: (choice: ExportChoice, range: ExportRange | null, file: FileSystemFileHandle) => void;
+  onStart: (
+    choice: ExportChoice,
+    range: ExportRange | null,
+    file: FileSystemFileHandle,
+    sidecars?: SidecarFiles,
+  ) => void;
   onError: (message: string) => void;
 }) {
   const id = useId();
@@ -103,6 +115,7 @@ export function ExportDialog({
   const [rangeMode, setRangeMode] = useState<RangeMode>("all");
   const [custom, setCustom] = useState<ExportRange>({ from: 0, to: 0 });
   const [busy, setBusy] = useState(false);
+  const [sidecar, setSidecar] = useState<Sidecar>("none");
   const record = useMemo(() => (open ? encoderRecord() : {}), [open]);
 
   // On opening: the kind asked for, and the range offered first.
@@ -232,7 +245,34 @@ export function ExportDialog({
         types: [{ description: type.description, accept: { [type.mime]: [`.${type.extension}`] } }],
       });
       rememberChoice(choice);
-      onStart(choice, kind === "frame" ? null : range, handle);
+      // Subtitle files (S4.8): asked for next, starting in the video's folder, named after it.
+      const sidecars: SidecarFiles = [];
+      if (kind === "video" && sequence.captions && sidecar !== "none") {
+        const base = handle.name.replace(/\.[^.]+$/, "");
+        for (const format of sidecar === "both" ? (["srt", "vtt"] as const) : [sidecar]) {
+          const file = await picker
+            .showSaveFilePicker({
+              id: "renderly-export",
+              startIn: handle,
+              suggestedName: `${base}.${format}`,
+              types: [
+                {
+                  description: format === "srt" ? "SubRip" : "WebVTT",
+                  accept: {
+                    [format === "srt" ? "application/x-subrip" : "text/vtt"]: [`.${format}`],
+                  },
+                },
+              ],
+            })
+            .catch((error: unknown) => {
+              // Closing this picker skips the file; the video still exports.
+              if (error instanceof DOMException && error.name === "AbortError") return null;
+              throw error;
+            });
+          if (file) sidecars.push({ format, file });
+        }
+      }
+      onStart(choice, kind === "frame" ? null : range, handle, sidecars);
       onClose();
     } catch (error) {
       // Closing the picker is not an error.
@@ -522,6 +562,19 @@ export function ExportDialog({
             {rangeRows}
           </>
         )}
+        {kind === "video" &&
+          sequence.captions &&
+          select<Sidecar>(
+            t("captions.sidecar"),
+            sidecar,
+            [
+              { value: "none", label: t("captions.sidecar.none") },
+              { value: "srt", label: t("captions.sidecar.srt") },
+              { value: "vtt", label: t("captions.sidecar.vtt") },
+              { value: "both", label: t("captions.sidecar.both") },
+            ],
+            setSidecar,
+          )}
         {kind === "gif" && (
           <>
             {select<number>(
@@ -551,6 +604,9 @@ export function ExportDialog({
           <Icon name="warning" />
           {t("export.note.aspect", { width: sequence.width, height: sequence.height })}
         </p>
+      )}
+      {kind === "video" && sequence.captions && (
+        <p className="r-dialog__text export__hint">{t("captions.burnIn")}</p>
       )}
       {kind === "gif" && seconds > LONG_GIF_SECONDS && (
         <p className="r-field-message export__note" role="note">

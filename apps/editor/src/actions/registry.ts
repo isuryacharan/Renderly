@@ -203,6 +203,8 @@ export interface CaptionsApi {
   search(): { find: string; replace: string };
   /** The page layout fields: characters per line and lines per page. */
   paging(): { maxChars: number; maxLines: number };
+  /** The caption clip the style picker shows (S4.8): the selected page's, else the first. */
+  styleClip(): string | null;
 }
 
 /** A font as the picker chooses it: a family, a style and variable axes' values. */
