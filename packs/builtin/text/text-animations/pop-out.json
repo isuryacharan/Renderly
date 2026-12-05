@@ -1,0 +1,48 @@
+{
+  "id": "pop-out",
+  "name": "Pop out",
+  "description": "Letters swell a little, then shrink to nothing, one after another.",
+  "category": "out",
+  "tags": ["pop", "scale", "letters"],
+  "kind": "out",
+  "duration": 0.6,
+  "animators": [
+    {
+      "unit": "character",
+      "order": "forward",
+      "spread": 0.6,
+      "properties": {
+        "scale": [
+          {
+            "t": 0,
+            "v": 1,
+            "ease": "easeInOut"
+          },
+          {
+            "t": 0.3,
+            "v": 1.15,
+            "ease": "easeIn"
+          },
+          {
+            "t": 1,
+            "v": 0
+          }
+        ],
+        "opacity": [
+          {
+            "t": 0,
+            "v": 1
+          },
+          {
+            "t": 0.7,
+            "v": 1
+          },
+          {
+            "t": 1,
+            "v": 0
+          }
+        ]
+      }
+    }
+  ]
+}

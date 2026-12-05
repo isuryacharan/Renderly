@@ -33,6 +33,49 @@ import {
 } from "./text-scene";
 import type { Transform } from "./timeline";
 
+/**
+ * A text-related pack item (S4.5 `textAnimation`, S4.8 `captionStyle`) as the renderer is given
+ * it, keyed by its item key (`pack/item@version`). Delivered like an effect item: to the render
+ * worker by a `text-item` message, to the export worker in its settings (`textItems`), to golden
+ * pages and still renderers through `Compositor.setTextItem`. Nothing is resolved here: a text
+ * that names an item asks for it by key, type and pinned hash (`TextLayouts.item`).
+ */
+export interface TextItemData {
+  /** The item type in the pack format ("textAnimation", "captionStyle"). */
+  type: string;
+  /** The content hash of the copy of the pack it came from (`sha256-…`). */
+  hash: string;
+  /** The item's definition as the pack validator parsed it (its JSON with defaults filled). */
+  def: unknown;
+}
+
+/** The item types delivered as `TextItemData` (S4.8 adds "captionStyle"). */
+export const TEXT_ITEM_TYPES: readonly string[] = ["textAnimation"];
+
+/**
+ * The text-related items of a pack the validator accepted, by key (`pack/item@version`), as the
+ * renderer is given them. `hash` is the pack's content hash (`packContentHash`).
+ */
+export function textItemsOf(
+  pack: {
+    manifest: { id: string; version: string };
+    items: readonly { type: string; def: unknown }[];
+  },
+  hash: string,
+): Record<string, TextItemData> {
+  const out: Record<string, TextItemData> = {};
+  for (const item of pack.items) {
+    if (!TEXT_ITEM_TYPES.includes(item.type)) continue;
+    const id = (item.def as { id: string }).id;
+    out[`${pack.manifest.id}/${id}@${pack.manifest.version}`] = {
+      type: item.type,
+      hash,
+      def: item.def,
+    };
+  }
+  return out;
+}
+
 /** The files serving one font key, as a text style names it. */
 export interface TextFontData {
   key: FontKey;
@@ -63,7 +106,7 @@ export class TextLayouts {
   private readonly prepared = new Set<string>();
   /** Bumped when the fonts change: work started before is dropped. */
   private generation = 0;
-  private readonly animations = new Map<string, { hash: string; animators: AnimatorValue[] }>();
+  private readonly items = new Map<string, TextItemData>();
 
   constructor(
     /** Called when fonts a text waited for have loaded: the picture may change. */
@@ -104,11 +147,28 @@ export class TextLayouts {
     this.reset();
   }
 
-  /** A pack's text animation (`pack/item@version`), with its content hash, or null to forget it. */
-  setAnimation(key: string, data: { hash: string; animators: AnimatorValue[] } | null): void {
-    if (data) this.animations.set(key, data);
-    else this.animations.delete(key);
+  /** Gives a text-related pack item by its key (`pack/item@version`), or takes it away (null). */
+  setItem(key: string, data: TextItemData | null): void {
+    if (data) this.items.set(key, data);
+    else this.items.delete(key);
   }
+
+  /**
+   * The definition of the item `key` of `type`, when the copy given is the one asked for: `hash`
+   * is the project's pin ("" for the app's own packs, which are never pinned: any copy serves).
+   * Undefined when it was not given (or is another copy): the caller draws without it.
+   */
+  item(key: string, type: string, hash: string): unknown {
+    const found = this.items.get(key);
+    return found && found.type === type && (hash === "" || found.hash === hash)
+      ? found.def
+      : undefined;
+  }
+
+  /** A pack text animation's animators (the `resolve` of core's `textGlyphStates`). */
+  readonly animators = (key: string, hash: string): readonly AnimatorValue[] | undefined =>
+    (this.item(key, "textAnimation", hash) as { animators?: AnimatorValue[] } | undefined)
+      ?.animators;
 
   private reset(): void {
     this.generation++;
@@ -269,10 +329,7 @@ export class TextLayouts {
     if (!input) return null;
     const layout = this.layout(input);
     if (layout === "waiting" || layout === "failed") return layout;
-    const states = glyphStates(layout, frame, (item, hash) => {
-      const found = this.animations.get(item);
-      return found && (hash === "" || found.hash === hash) ? found.animators : undefined;
-    });
+    const states = glyphStates(layout, frame, this.animators);
     return textScene(layout, frame, states, textView(layout, transform, size), size, atlases);
   }
 }

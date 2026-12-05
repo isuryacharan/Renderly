@@ -15,7 +15,7 @@ import type { GlyphAtlas } from "@renderly/text";
 import { makeTarget, Pass } from "./gpu";
 import type { Size } from "./layout";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
-import { TextLayouts, type TextFontData } from "./text-layouts";
+import { TextLayouts, type TextFontData, type TextItemData } from "./text-layouts";
 import {
   FieldAtlases,
   gaussianWeights,
@@ -297,6 +297,11 @@ export class TextRuntime {
   /** Gives every font texts may use (see text-layouts.ts). */
   setFonts(fonts: readonly TextFontData[]): void {
     this.layouts.setFonts(fonts);
+  }
+
+  /** Gives a text-related pack item by key, or takes it away (see text-layouts.ts). */
+  setItem(key: string, data: TextItemData | null): void {
+    this.layouts.setItem(key, data);
   }
 
   /** Resolves once the given texts can be drawn (their fonts loaded and laid out). */

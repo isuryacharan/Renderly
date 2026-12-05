@@ -13,7 +13,7 @@
 
 import type { LutData } from "./grade-shader";
 import type { StickerData } from "./sticker-runtime";
-import type { TextFontData } from "./text-layouts";
+import type { TextFontData, TextItemData } from "./text-layouts";
 import {
   cutEnd,
   LaneMix,
@@ -117,6 +117,8 @@ export interface ExportSettings {
   stickers?: Record<string, StickerData>;
   /** Fonts text clips use (S4.3), carried in the export's snapshot. */
   fonts?: TextFontData[];
+  /** Text-related pack items texts name (S4.5 text animations, S4.8 caption styles), by key. */
+  textItems?: Record<string, TextItemData>;
 }
 
 export type ExportResult =
@@ -305,6 +307,8 @@ export function serveExporter(endpoint: Endpoint): void {
       for (const [key, item] of Object.entries(settings.stickers ?? {}))
         this.compositor.setSticker(key, item);
       this.compositor.setTextFonts(settings.fonts ?? []);
+      for (const [key, item] of Object.entries(settings.textItems ?? {}))
+        this.compositor.setTextItem(key, item);
       this.presenter = new Presenter(this.renderer);
     }
 

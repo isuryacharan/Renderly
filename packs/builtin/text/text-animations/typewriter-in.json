@@ -1,0 +1,29 @@
+{
+  "id": "typewriter-in",
+  "name": "Typewriter",
+  "description": "Letters appear one at a time in reading order, as if typed.",
+  "category": "in",
+  "tags": ["typewriter", "letters"],
+  "kind": "in",
+  "duration": 1.0,
+  "animators": [
+    {
+      "unit": "character",
+      "order": "forward",
+      "spread": 1,
+      "properties": {
+        "opacity": [
+          {
+            "t": 0,
+            "v": 0,
+            "ease": "hold"
+          },
+          {
+            "t": 1,
+            "v": 1
+          }
+        ]
+      }
+    }
+  ]
+}

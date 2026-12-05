@@ -1,0 +1,40 @@
+{
+  "id": "slide-out",
+  "name": "Slide out",
+  "description": "Each line slides out to the right as it fades, top line first.",
+  "category": "out",
+  "tags": ["slide", "lines"],
+  "kind": "out",
+  "duration": 0.7,
+  "animators": [
+    {
+      "unit": "line",
+      "order": "forward",
+      "spread": 0.4,
+      "properties": {
+        "position": [
+          {
+            "t": 0,
+            "v": [0, 0],
+            "ease": "easeIn"
+          },
+          {
+            "t": 1,
+            "v": [1.5, 0]
+          }
+        ],
+        "opacity": [
+          {
+            "t": 0,
+            "v": 1,
+            "ease": "easeIn"
+          },
+          {
+            "t": 1,
+            "v": 0
+          }
+        ]
+      }
+    }
+  ]
+}

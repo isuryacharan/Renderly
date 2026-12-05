@@ -6,7 +6,7 @@
 import type { LutData } from "./grade-shader";
 import type { PackItemData } from "./compositor";
 import type { StickerData } from "./sticker-runtime";
-import type { TextFontData } from "./text-layouts";
+import type { TextFontData, TextItemData } from "./text-layouts";
 import type { BackgroundSettings } from "@renderly/core";
 import {
   createAudioOutput,
@@ -78,6 +78,11 @@ export interface Preview {
    * given is not drawn until they are.
    */
   setTextFonts(fonts: TextFontData[]): void;
+  /**
+   * A text-related pack item texts name by `key` (pack/item@version): a text animation (S4.5) or
+   * a caption style (S4.8); null forgets it. A text naming an item not given draws without it.
+   */
+  setTextItem(key: string, item: TextItemData | null): void;
   /**
    * The hover preview (S3.4): shows one more effect on one clip, in this preview only (no command,
    * nothing saved, never exported); null ends it and the picture is as before.
@@ -320,6 +325,7 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
     setEffectItem: (key, item) => send({ type: "effect-item", key, item }),
     setSticker: (key, item) => send({ type: "sticker-item", key, item }),
     setTextFonts: (fonts) => send({ type: "text-fonts", fonts }),
+    setTextItem: (key, item) => send({ type: "text-item", key, item }),
     setPreviewEffect: (override) => send({ type: "preview-effect", override }),
     onEffectError: (listener) => void effectErrorListeners.push(listener),
     async pickSource(layer, x, y) {

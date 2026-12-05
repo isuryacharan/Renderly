@@ -1,0 +1,40 @@
+{
+  "id": "blur-in",
+  "name": "Blur in",
+  "description": "Words come into focus as they fade in.",
+  "category": "in",
+  "tags": ["blur", "focus", "words"],
+  "kind": "in",
+  "duration": 0.8,
+  "animators": [
+    {
+      "unit": "word",
+      "order": "forward",
+      "spread": 0.5,
+      "properties": {
+        "blur": [
+          {
+            "t": 0,
+            "v": 0.4,
+            "ease": "easeOut"
+          },
+          {
+            "t": 1,
+            "v": 0
+          }
+        ],
+        "opacity": [
+          {
+            "t": 0,
+            "v": 0,
+            "ease": "easeOut"
+          },
+          {
+            "t": 1,
+            "v": 1
+          }
+        ]
+      }
+    }
+  ]
+}

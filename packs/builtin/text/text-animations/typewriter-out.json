@@ -1,0 +1,29 @@
+{
+  "id": "typewriter-out",
+  "name": "Typewriter out",
+  "description": "Letters disappear one at a time from the end, as if deleted.",
+  "category": "out",
+  "tags": ["typewriter", "letters"],
+  "kind": "out",
+  "duration": 1.0,
+  "animators": [
+    {
+      "unit": "character",
+      "order": "backward",
+      "spread": 1,
+      "properties": {
+        "opacity": [
+          {
+            "t": 0,
+            "v": 1,
+            "ease": "hold"
+          },
+          {
+            "t": 1,
+            "v": 0
+          }
+        ]
+      }
+    }
+  ]
+}

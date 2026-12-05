@@ -10,7 +10,7 @@ import { MemoryBudget } from "./memory";
 import { Presenter } from "./present";
 import type { Image, ReferenceLayer } from "./reference";
 import type { StickerData } from "./sticker-runtime";
-import type { TextFontData } from "./text-layouts";
+import type { TextFontData, TextItemData } from "./text-layouts";
 
 const COPY = /* glsl */ `
 uniform sampler2D tImage;
@@ -29,6 +29,8 @@ export interface GoldenOptions {
   stickers?: readonly StickerData[];
   /** Fonts text layers use (S4.3); `renderGoldenReady` waits until their texts can be drawn. */
   fonts?: readonly TextFontData[];
+  /** Text-related pack items texts name (S4.5, S4.8), by pack/item@version. */
+  textItems?: Readonly<Record<string, TextItemData>>;
 }
 
 /** Renders `layers` (bottom first) over `background` at `width` × `height` with the compositor. */
@@ -96,6 +98,8 @@ export class StillRenderer {
     for (const item of options.effects ?? []) this.setItem(item);
     for (const sticker of options.stickers ?? []) this.compositor.setSticker(sticker.key, sticker);
     if (options.fonts) this.compositor.setTextFonts(options.fonts);
+    for (const [key, item] of Object.entries(options.textItems ?? {}))
+      this.compositor.setTextItem(key, item);
   }
 
   /** Resolves once every sticker and effect image given so far is decoded. */

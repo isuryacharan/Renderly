@@ -1,0 +1,28 @@
+{
+  "id": "fade-in",
+  "name": "Fade in",
+  "description": "The text fades in as a whole.",
+  "category": "in",
+  "tags": ["fade", "simple"],
+  "kind": "in",
+  "duration": 0.5,
+  "animators": [
+    {
+      "unit": "all",
+      "order": "forward",
+      "properties": {
+        "opacity": [
+          {
+            "t": 0,
+            "v": 0,
+            "ease": "easeOut"
+          },
+          {
+            "t": 1,
+            "v": 1
+          }
+        ]
+      }
+    }
+  ]
+}

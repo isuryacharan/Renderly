@@ -1,0 +1,48 @@
+{
+  "id": "pop-in",
+  "name": "Pop in",
+  "description": "Letters grow from nothing, overshoot a little and settle, one after another.",
+  "category": "in",
+  "tags": ["pop", "scale", "letters"],
+  "kind": "in",
+  "duration": 0.6,
+  "animators": [
+    {
+      "unit": "character",
+      "order": "forward",
+      "spread": 0.6,
+      "properties": {
+        "scale": [
+          {
+            "t": 0,
+            "v": 0,
+            "ease": "easeOut"
+          },
+          {
+            "t": 0.7,
+            "v": 1.15,
+            "ease": "easeInOut"
+          },
+          {
+            "t": 1,
+            "v": 1
+          }
+        ],
+        "opacity": [
+          {
+            "t": 0,
+            "v": 0
+          },
+          {
+            "t": 0.3,
+            "v": 1
+          },
+          {
+            "t": 1,
+            "v": 1
+          }
+        ]
+      }
+    }
+  ]
+}

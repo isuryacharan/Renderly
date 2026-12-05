@@ -91,7 +91,13 @@ export {
 } from "./reference";
 export { blurPlan, hexColor } from "./blend";
 // Text clips (S4.3, S4.5): fonts as data, layouts, scenes (shared by the GPU and the reference).
-export { TextLayouts, type TextFontData } from "./text-layouts";
+export {
+  TEXT_ITEM_TYPES,
+  TextLayouts,
+  textItemsOf,
+  type TextFontData,
+  type TextItemData,
+} from "./text-layouts";
 export {
   FieldAtlases,
   frameTextFor,
