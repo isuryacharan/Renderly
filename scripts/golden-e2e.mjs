@@ -139,7 +139,11 @@ async function main() {
     // The pack runtime (S3.2): determinism of every built-in item and both test packs, and a
     // shader that does not compile reported once against the author's file and line.
     for (const result of await page.evaluate(() => window.golden.determinism())) {
-      const pass = result.identical && result.changesPicture;
+      // A text animation must also animate (an item the renderer was not given draws still).
+      const pass =
+        result.identical &&
+        result.changesPicture &&
+        (result.animates || !result.name.startsWith("builtin.text"));
       log(
         `${pass ? "PASS" : "FAIL"} determinism: ${result.name} — frame 12 cold ${result.identical ? "equals" : "differs from"} frame 12 after 0-11; ${result.animates ? "animates" : "still"}; ${result.changesPicture ? "changes the picture" : "changes nothing"}${result.worst && !result.identical ? ` (largest difference ${result.worst.max} on ${result.worst.count} bytes)` : ""}`,
       );

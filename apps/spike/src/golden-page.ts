@@ -30,6 +30,7 @@ import {
   type ReferenceLayer,
   type StickerData,
   type TextFontData,
+  type TextItemData,
 } from "@renderly/engine";
 import {
   determinismCases,
@@ -549,12 +550,15 @@ let stickers: StickerData[] = [];
 let stickerDeterminism: Record<string, (n: number) => ReferenceLayer[]> = {};
 /** Text clips (S4.3): the fonts they use (none when .cache/fonts is missing). */
 let textFonts: TextFontData[] = [];
+/** Text-related pack items (builtin.text, S4.5) the text cases name. */
+let textItems: Record<string, TextItemData> = {};
 /** Effects the compositor reported it cannot run, by key: the readable message. */
 const effectErrors: Record<string, string> = {};
 const gpuOptions = () => ({
   effects: [...(packs?.items ?? []), ...transitions, ...builtin],
   stickers,
   fonts: textFonts,
+  textItems,
   onEffectError: (key: string, message: string) => (effectErrors[key] = message),
 });
 
@@ -690,6 +694,7 @@ void Promise.all([
     // Text cases need the Noto fonts in .cache/fonts; without them they are left out (and said).
     stickerDeterminism = { ...stickerSet.determinism, ...(textSet?.determinism ?? {}) };
     textFonts = textSet?.fonts ?? [];
+    textItems = textSet?.textItems ?? {};
     if (textSet) Object.assign(CASES, textSet.cases);
     else document.getElementById("results")?.append("Text cases skipped: no fonts in .cache/fonts");
     Object.assign(CASES, stickerSet.cases);
