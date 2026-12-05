@@ -476,6 +476,13 @@ end where it starts, and about a seed on an order that is not random.
 }
 ```
 
+**Examples.** The app's own `builtin.text` (`packs/builtin/text/text-animations/`) has 20 text
+animations to read and copy: fade, slide, pop, blur, bounce and wave as `in`, `out` and `loop`,
+and typewriter as `in` and `out` (a typewriter has no loop). Each file is one item; for instance
+`typewriter-in.json` shows one character after another with `"spread": 1`, `wave-loop.json` a
+`loop` whose properties end where they start, and `slide-in.json` lines sliding in one after
+another with an eased position and opacity. `packages/cli/templates/textAnimation/` is the smallest valid pack of this type.
+
 ### Caption styles
 
 Item type `captionStyle`: how a caption clip's pages are drawn. A caption clip holds words with
@@ -589,12 +596,27 @@ nothing at all (it is the default caption style).
 }
 ```
 
+**Examples.** The app's own `builtin.captions` (`packs/builtin/captions/styles/`) has six caption
+styles, each showing a different part of this format:
+
+| File | Style | Shows |
+|---|---|---|
+| `karaoke.json` | Karaoke highlight | a `"character"` animator with `"drive": "word"`: the colour sweeps through each word as it is spoken |
+| `word-pop.json` | Word pop-in | `"drive": "enter"`: each word pops in from its start |
+| `active-box.json` | Active-word box | `"select": "active"` with a `box` colour: a box behind the word being spoken |
+| `one-word.json` | One word at a time | `"show": "word"`: only the word being spoken is on screen |
+| `emphasis-bounce.json` | Bounce on emphasis | `"emphasis": "only"`: only words marked as emphasised bounce |
+| `lower-third.json` | Clean lower third | a `"block"` box, and `"select": "upcoming"` to dim the words still to come |
+
+`packages/cli/templates/captionStyle/` is the smallest valid pack of this type.
+
 ### Templates and built-in examples
 
 `packages/cli/templates/<item-type>/` holds a minimal valid pack with one item of each type; the
-app's own `builtin.presets` (animation, curve and adjustment presets) and `builtin.stickers` (a
-still, an animated PNG and a Lottie file, drawn by `scripts/make-sticker-assets.mjs`) are the
-built-in examples. "Save as pack item" in the editor writes presets into a personal pack,
+app's own `builtin.presets` (animation, curve and adjustment presets), `builtin.stickers` (a
+still, an animated PNG and a Lottie file, drawn by `scripts/make-sticker-assets.mjs`),
+`builtin.text` (text animations) and `builtin.captions` (caption styles) are the built-in
+examples. "Save as pack item" in the editor writes presets into a personal pack,
 `personal.my-presets`, kept in the browser and exported as a zip from the Presets tab.
 
 ## Parameters
