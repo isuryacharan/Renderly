@@ -516,14 +516,22 @@ const scenarios = {
     await dropClips(page);
     await until(page, () => window.renderlyViewer.updates > 0, null, { timeout: 30_000 });
     await page.evaluate(() => window.renderlyViewer.settled());
+    // A fast GPU writes the 150 frames in about half a second: the export is paused from the
+    // page as its progress passes 3 frames, so the worker is always ended mid-export.
+    await page.evaluate(() => {
+      const jobs = window.renderlyExports.jobs;
+      const off = jobs.subscribe(() => {
+        const job = jobs.list()[0];
+        if (job?.state === "running" && (job.progress?.done ?? 0) > 3) {
+          off();
+          jobs.pause(job.id);
+        }
+      });
+    });
     const id = await exportSmall(page, "killed.mp4", 30_000);
-    await until(
-      page,
-      (id) =>
-        (window.renderlyExports.jobs.list().find((j) => j.id === id)?.progress?.done ?? 0) > 3,
-      id,
-      { timeout: 60_000 },
-    );
+    await until(page, (id) => window.renderlyExports.jobs.get(id)?.state === "paused", id, {
+      timeout: 60_000,
+    });
     const atKill = (await jobOf(page, id)).progress?.done ?? 0;
     const killed = await page.evaluate((id) => window.renderlyExports.testKill(id), id);
     check(killed, "no exporter was running for the job");

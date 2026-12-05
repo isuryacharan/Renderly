@@ -1663,6 +1663,9 @@ export function serveRenderer(scope: RendererScope): void {
         repaint();
         return;
       case "lose-context": {
+        // Already lost (a test asking twice): nothing more to lose, and the extension cannot be
+        // fetched from a lost context.
+        if (contextLost) return;
         const gl = gpu?.renderer.getContext();
         const extension = gl?.getExtension("WEBGL_lose_context");
         if (!extension) throw new Error("WEBGL_lose_context is not available");
