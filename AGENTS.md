@@ -81,7 +81,11 @@ with graceful fallbacks; probe capabilities at run time instead of assuming.
   bugs. `pnpm verify` runs everything CI runs, in the same order, from a cold Vite cache, then the
   timeline and viewer suite again as on a slow machine: every decoder seek slowed down and the
   engine's first load held back (`slow-seek` and `slow-start`; races that only open on a slow
-  machine). For changes to playback, the engine, timing or the browser suites, run
+  machine). For an everyday push, `pnpm verify --changed` is enough: it runs the static checks,
+  unit tests and build, and only the browser suites the branch's files can affect
+  (`scripts/verify-select.mjs`; a file no rule knows, and any change to the engine, media, sound
+  or core, runs everything; `--list` shows the plan). Run the full `pnpm verify` before merging a
+  batch of slices. For changes to playback, the engine, timing or the browser suites, run
   `pnpm verify --repeat 3`. Do not push after a red or skipped step, and do not push on the
   strength of one lucky run: a check that fails even once has a cause, so find it first. Put the
   verify summary in the pull request. If CI still fails, find out why `pnpm verify` missed it and
