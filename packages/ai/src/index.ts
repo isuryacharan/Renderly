@@ -28,6 +28,7 @@ export {
   type TranscribeOptions,
   type TranscribeResult,
 } from "./speech";
+export { isOutOfMemory, modelFits, modelMemoryMb, probeWasmMemoryMb } from "./memory";
 export type { Device } from "./protocol";
 export type { Transcript, TranscriptWord } from "./transcript";
 export { Sha256 } from "./sha256";

@@ -7,6 +7,7 @@
 
 import { DEFAULT_MODEL_SOURCE, SpeechService, type SpeechModel } from "@renderly/ai";
 import type { JobResult, Jobs } from "@renderly/core";
+import { useSyncExternalStore } from "react";
 
 const SETTINGS_KEY = "renderly:ai:v1";
 
@@ -83,4 +84,41 @@ export function startDownload(
 export function cancelDownload(model: string, jobs: Jobs): void {
   const id = downloads.get(model);
   if (id !== undefined) jobs.cancel(id);
+}
+
+/**
+ * What this browser gives one WebAssembly memory, in MB: Infinity until measured (and when it
+ * gives more than any model needs). Measured once, on first use, in a worker of its own. An
+ * automated browser may set `__renderlyTestMemoryMb` before the page loads, so the "too big"
+ * words can be checked in any browser.
+ */
+let memory = Infinity;
+let measuring = false;
+const memoryListeners = new Set<() => void>();
+
+function testMemoryMb(): number | undefined {
+  if (!navigator.webdriver) return undefined;
+  return (globalThis as { __renderlyTestMemoryMb?: number }).__renderlyTestMemoryMb;
+}
+
+export function memoryMb(): number {
+  if (!measuring) {
+    measuring = true;
+    const forced = testMemoryMb();
+    void (forced !== undefined ? Promise.resolve(forced) : speech.memoryMb()).then((mb) => {
+      memory = mb;
+      for (const listener of memoryListeners) listener();
+    });
+  }
+  return memory;
+}
+
+export function subscribeMemory(listener: () => void): () => void {
+  memoryListeners.add(listener);
+  return () => memoryListeners.delete(listener);
+}
+
+/** `memoryMb()` for React: re-renders once the measurement arrives. */
+export function useMemoryMb(): number {
+  return useSyncExternalStore(subscribeMemory, memoryMb);
 }

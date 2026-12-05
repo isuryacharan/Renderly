@@ -22,6 +22,7 @@ import {
   SPEECH_MODELS,
   type SpeechModel,
 } from "./catalogue";
+import { modelMemoryMb } from "./memory";
 import type { Device, FromWorker, ToWorker, TranscribeValue, WorkerResult } from "./protocol";
 import type { RuntimeFiles } from "./recognise";
 import type { Transcript } from "./transcript";
@@ -65,6 +66,8 @@ export interface SpeechServiceOptions {
   /** For tests: models added to the catalogue. */
   extraModels?: readonly SpeechModel[];
   createWorker?: () => Worker;
+  /** The worker that measures WebAssembly memory (memory-probe-worker.ts); for tests. */
+  createProbeWorker?: () => Worker;
   runtime?: RuntimeFiles;
   /** Milliseconds without work after which the worker (and the model in GPU memory) is let go. */
   idleMs?: number;
@@ -81,6 +84,8 @@ export class SpeechService {
   private readonly catalogue: SpeechModel[];
   private readonly runtime: RuntimeFiles;
   private readonly createWorker: () => Worker;
+  private readonly createProbeWorker: () => Worker;
+  private memory: Promise<number> | null = null;
   private worker: Worker | null = null;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
@@ -99,6 +104,9 @@ export class SpeechService {
     this.createWorker =
       options.createWorker ??
       (() => new Worker(new URL("./ai-worker.ts", import.meta.url), { type: "module" }));
+    this.createProbeWorker =
+      options.createProbeWorker ??
+      (() => new Worker(new URL("./memory-probe-worker.ts", import.meta.url), { type: "module" }));
     this.idleMs = options.idleMs ?? 120_000;
     this.update();
   }
@@ -110,6 +118,36 @@ export class SpeechService {
 
   model(id: string): SpeechModel | undefined {
     return this.catalogue.find((m) => m.id === id);
+  }
+
+  /**
+   * How much WebAssembly memory this browser gives one memory, in MB, measured once (in a worker
+   * of its own, let go at once) up to a little more than the largest model needs: a model that
+   * needs more than this cannot load here (memory.ts). Infinity when the limit was reached or
+   * nothing could be measured.
+   */
+  memoryMb(): Promise<number> {
+    if (!this.memory) {
+      const limitMb = Math.max(...this.catalogue.map(modelMemoryMb)) + 64;
+      this.memory = new Promise<number>((resolve) => {
+        let worker: Worker;
+        try {
+          worker = this.createProbeWorker();
+        } catch {
+          resolve(Infinity);
+          return;
+        }
+        const done = (mb: number) => {
+          worker.terminate();
+          resolve(mb);
+        };
+        worker.onmessage = (event: MessageEvent<{ mb: number }>) =>
+          done(event.data.mb >= limitMb - 64 ? Infinity : event.data.mb);
+        worker.onerror = () => done(Infinity);
+        worker.postMessage({ limitMb });
+      });
+    }
+    return this.memory;
   }
 
   subscribe(listener: () => void): () => void {

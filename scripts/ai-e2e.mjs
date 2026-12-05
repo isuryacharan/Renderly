@@ -6,6 +6,8 @@
 //   `node scripts/fetch-ai-models.mjs` and `node scripts/make-speech-media.mjs` first): words and
 //   their word error rate, the same media again from the analysis cache, a range from the cache,
 //   and a cancelled transcription keeping nothing;
+// - a model too big for the browser's WebAssembly memory: the real failure in a 32-bit browser,
+//   and in any browser the windows' plain words at 1,024 MB;
 // - the transcription window in the editor on an imported recording, in dark and light.
 // Every wait is for a condition. Screenshots go to test-results/ai-e2e/.
 //
@@ -105,6 +107,7 @@ function check(condition, message) {
 }
 
 function watch(page) {
+  page.on("crash", () => log("page crashed:", page.url()));
   page.on("pageerror", (error) => {
     log("page error:", error.message);
     pageErrors.push(error.message);
@@ -1020,6 +1023,91 @@ const scenarios = {
     return `${webgpu ? "WebGPU" : "WASM"}: ${first.result.words.length} words in ${(first.ms / 1000).toFixed(1)} s, WER ${(score.rate * 100).toFixed(1)}%, cache ${again.ms.toFixed(1)} ms, cancelled after 40 s of 655 with no new cache file (${after.length} before and after)`;
   },
 
+  async "transcribe memory: a model too big for this browser, in plain words"({ context }) {
+    // A 32-bit browser (this machine's Chrome is one) gives WebAssembly about 1 GB: whisper-small
+    // and large-v3 turbo cannot make their sessions there. In such a browser the real failure is
+    // checked: small fails with the runtime's out-of-memory message, which the app recognises.
+    // (Turbo is not tried: loading it there can take the whole browser down, which is why the
+    // windows refuse to run a model that does not fit.) In any browser, the windows are then
+    // checked with the memory set to 1,024 MB.
+    const lab = await openLab(context);
+    await until(lab, () => window.aiLabReady === true, null, { timeout: 120_000 });
+    lab.setDefaultTimeout(1_200_000);
+    const available = await lab.evaluate(() => aiLab.wasmMemoryMb());
+    await lab.evaluate((source) => aiLab.reset({ source }), LOCAL_MODELS);
+    await lab.evaluate(() => aiLab.refresh());
+    for (const model of ["whisper-base", "whisper-small"]) {
+      const download = await lab.evaluate((id) => aiLab.download(id), model);
+      check(download.result.ok, `download ${model}: ${JSON.stringify(download.result)}`);
+    }
+    let real = `this browser gives WebAssembly ${!Number.isFinite(available) ? "more than every model needs" : `${available} MB`}`;
+    if (Number.isFinite(available)) {
+      await lab.evaluate(
+        (url) => aiLab.stage(url, "en-short.wav"),
+        `${FS}/test-media/speech/en-short.wav`,
+      );
+      const run = await lab.evaluate(() =>
+        aiLab.transcribe({ name: "en-short.wav", model: "whisper-small", cache: false }),
+      );
+      check(
+        run.result.ok === false &&
+          (await lab.evaluate((message) => aiLab.isOutOfMemory(message), run.result.message)),
+        `whisper-small in ${available} MB: ${JSON.stringify(run.result)}`,
+      );
+      real += `; whisper-small failed with "${run.result.message}", recognised as out of memory`;
+    }
+    await lab.close();
+
+    await context.addInitScript(() => {
+      window.__renderlyTestMemoryMb = 1024;
+    });
+    const page = await editorWith(context, "en-short.wav");
+    await page.getByRole("button", { name: /More actions for en-short/ }).click();
+    await page.getByRole("menuitem", { name: "Transcribe speech" }).click();
+    const dialog = page.getByRole("dialog", { name: "Transcribe speech" });
+    await dialog.waitFor();
+    const model = dialog.getByRole("combobox", { name: "Model" });
+    const run = dialog.getByRole("button", { name: "Transcribe", exact: true });
+    // Large-v3 turbo is not downloaded; of the two that are, the window starts on the one that fits.
+    await model.filter({ hasText: "Whisper base" }).waitFor();
+    check((await dialog.locator("[data-too-big]").count()) === 0, "no warning for base");
+    check(await run.isEnabled(), "Transcribe is on for base");
+    await model.click();
+    await page.getByRole("option", { name: "Whisper small" }).click();
+    const warning = dialog.locator("[data-too-big]");
+    await warning.waitFor();
+    const words = await warning.innerText();
+    check(
+      /^Whisper small is too big for this browser: it needs about \d+ MB of memory to load, and this browser gives it only 1024 MB\. Use Whisper base instead, or a 64-bit browser\.$/.test(
+        words.trim(),
+      ),
+      `the words: ${words}`,
+    );
+    check(!/bad_alloc|session/i.test(words), "no runtime message");
+    check(await run.isDisabled(), "Transcribe is off for a model that does not fit");
+    await shots(page, dialog, "too-big");
+    await dialog.getByRole("button", { name: "Close" }).click();
+
+    // Consent to download turbo says so before 760 MB are fetched.
+    await page.getByRole("button", { name: "Speech models" }).click();
+    const list = page.getByRole("dialog", { name: "Speech models" });
+    await list.waitFor();
+    await modelRow(page, "whisper-large-v3-turbo")
+      .getByRole("button", { name: /Download/ })
+      .click();
+    const consent = page.getByRole("dialog", { name: "Download Whisper large v3 turbo?" });
+    await consent.waitFor();
+    const consentWords = await consent.locator("[data-too-big]").innerText();
+    check(
+      /too big for this browser.*Use Whisper base instead, or a 64-bit browser\./.test(
+        consentWords,
+      ),
+      `consent: ${consentWords}`,
+    );
+    await consent.getByRole("button", { name: "Not now" }).click();
+    return `${real}; at 1024 MB the window starts on base, refuses small with plain words, and the consent for turbo warns`;
+  },
+
   async "transcribe window: in the editor, in dark and light"({ context }) {
     // The model from the previous scenario is in another context: download it here.
     const lab = await openLab(context);
@@ -1349,20 +1437,9 @@ const scenarios = {
     // The runtime holds the model in WebAssembly memory while it makes a session: a 32-bit
     // browser (this machine's Chrome is one) cannot reserve more than about 1 GB, so turbo never
     // loads there ("std::bad_alloc"). Such a browser skips this check; verify runs it in Edge too.
-    const wasmMb = await lab.evaluate(() => {
-      let mb = 0;
-      try {
-        const memory = new WebAssembly.Memory({ initial: 1, maximum: 65536 });
-        while (mb < 2048) {
-          memory.grow(1024);
-          mb += 64;
-        }
-      } catch {
-        // as far as it went
-      }
-      return mb;
-    });
-    if (wasmMb < 2048)
+    // Measured as the app measures it (memory.ts in @renderly/ai: Infinity when every model fits).
+    const wasmMb = await lab.evaluate(() => aiLab.wasmMemoryMb());
+    if (Number.isFinite(wasmMb))
       return `skipped: this browser gives WebAssembly only ${wasmMb} MB (a 32-bit build?), too little for large-v3 turbo`;
     check(
       await lab.evaluate(() => aiLab.webgpu()),
