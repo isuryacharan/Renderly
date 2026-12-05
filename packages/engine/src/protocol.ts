@@ -89,6 +89,8 @@ export interface RenderStats {
   memory: { usedMB: number; peakMB: number; ceilingMB: number; refused: number };
   /** Pack effects (S3.2): those that cannot run, and the time per frame of those that ran. */
   effects: EffectStatus[];
+  /** Text clips (S4.3): layers drawn since the last report and their mean and largest CPU time. */
+  text: { layers: number; meanMs: number; maxMs: number };
   /** Since the last scrub started. */
   scrub: {
     requests: number;

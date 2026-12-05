@@ -465,6 +465,145 @@ const scenarios = {
     };
   },
 
+  /**
+   * Text (S4.3, S4.5): 4K60 played under three text clips, each animated per character for the
+   * whole run (a loop), with an outline, a shadow and a glow: the text drawn on every refresh.
+   * Reports drops and the renderer's CPU time per text layer (building and submitting its passes;
+   * the GPU's own time shows as drops). Fonts: Noto Sans from .cache/fonts, given as data.
+   */
+  async text(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 8 : 20;
+    const result = await page.evaluate(
+      async ({ seconds, F }) => {
+        const R = window.previewResults;
+        const bytes = new Uint8Array(
+          await (await fetch("/__text-fonts/NotoSans.ttf")).arrayBuffer(),
+        );
+        window.preview.setTextFonts([
+          {
+            key: { family: "Noto Sans", weight: 400, italic: false },
+            files: [{ subset: "", bytes }],
+          },
+        ]);
+        const style = (size, color) => ({
+          font: { family: "Noto Sans", weight: 400, italic: false },
+          size,
+          letterSpacing: 0,
+          lineSpacing: 1.2,
+          align: "center",
+          case: "none",
+          fill: { kind: "solid", color, stops: [], angle: 90 },
+          strokes: [{ color: "#000000", width: 8, join: "round", position: "outside" }],
+          shadow: { enabled: true, color: "#000000b3", offset: [6, 6], blur: 16 },
+          glow: { enabled: true, color: "#ffd060", radius: 24, strength: 0.6 },
+          box: {
+            enabled: false,
+            color: "#000000b3",
+            padding: [24, 12],
+            radius: 8,
+            extent: "block",
+          },
+        });
+        const duration = (seconds + 2) * F;
+        const loop = {
+          duration: 2 * F,
+          animators: [
+            {
+              unit: "character",
+              order: "forward",
+              seed: 0,
+              start: 0,
+              end: 1,
+              spread: 0.7,
+              properties: {
+                position: [
+                  { t: 0, v: [0, 0], ease: "easeInOut" },
+                  { t: 0.5, v: [0, -0.3], ease: "easeInOut" },
+                  { t: 1, v: [0, 0], ease: "linear" },
+                ],
+                rotation: [
+                  { t: 0, v: 0, ease: "linear" },
+                  { t: 0.5, v: 12, ease: "linear" },
+                  { t: 1, v: 0, ease: "linear" },
+                ],
+              },
+            },
+          ],
+        };
+        const text = (content, size, color, y) => ({
+          source: -1,
+          in: 0,
+          out: duration,
+          start: 0,
+          muted: true,
+          transform: { y },
+          text: {
+            content,
+            style: style(size, color),
+            runs: [],
+            boxMode: "auto",
+            width: 1600,
+            duration,
+            animation: { loop },
+          },
+        });
+        const cuts = [
+          {
+            source: 0,
+            in: 100 * F,
+            out: 100 * F + duration,
+            start: 0,
+            layer: 0,
+          },
+          { ...text("Renderly title, animated", 150, "#ffffff", -0.3), layer: 1 },
+          { ...text("A second line of moving text", 110, "#7fe0ff", 0), layer: 2 },
+          { ...text("And a third, smaller caption below", 80, "#ffe07f", 0.3), layer: 3 },
+        ];
+        await window.preview.load(
+          [{ url: "/__test-media/file/a_4k60_h264_120mbps_7min.mp4" }],
+          cuts,
+        );
+        // The text engine and the fonts load on first use: wait for the text to report frames.
+        const started = performance.now();
+        while (performance.now() - started < 20_000 && !(R.history.at(-1)?.text?.layers > 0)) {
+          window.preview.seek(F);
+          await new Promise((r) => setTimeout(r, 300));
+        }
+        R.history.length = 0;
+        window.preview.play(0);
+        await new Promise((r) => setTimeout(r, seconds * 1000));
+        const h = R.history;
+        const l = h.at(-1);
+        await R.pause();
+        const playing = h.slice(2).filter((x) => x.playing);
+        const layers = playing.reduce((n, x) => n + x.text.layers, 0);
+        return {
+          presented: l.presented,
+          dropped: l.dropped,
+          fpsMin: Math.min(...playing.map((x) => x.fps)),
+          outOfSync: l.sync.outOfSync,
+          tickMaxMs: l.tickMaxMs,
+          textLayers: layers,
+          textMeanMs:
+            Math.round(
+              (playing.reduce((s, x) => s + x.text.meanMs * x.text.layers, 0) /
+                Math.max(1, layers)) *
+                1000,
+            ) / 1000,
+          textMaxMs: Math.max(...playing.map((x) => x.text.maxMs)),
+        };
+      },
+      { seconds, F },
+    );
+    await page.close();
+    return {
+      seconds,
+      ...result,
+      droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+    };
+  },
+
   /** A 4-second drag with a seek request on every display frame, after a warm-up drag. */
   async scrub(context) {
     const page = await openPage(context, PREVIEW);
@@ -749,6 +888,12 @@ function compare(r) {
       "60 fps, < 0.1% dropped (the per-frame 720p effect budget, 4 ms, is not timed on the GPU here)",
       `${r.graded.fpsMin} fps min, ${r.graded.droppedPercent}% dropped, ${r.graded.outOfSync} out of sync`,
       r.graded.fpsMin >= 59 && r.graded.droppedPercent < 0.1,
+    ),
+    row(
+      "Text: 4K60 under three animated text clips with outline, shadow and glow (S4.3)",
+      "60 fps, < 0.1% dropped",
+      `${r.text.fpsMin} fps min, ${r.text.droppedPercent}% dropped, ${r.text.outOfSync} out of sync; CPU per text layer ${r.text.textMeanMs} ms mean, ${r.text.textMaxMs} ms max`,
+      r.text.fpsMin >= 59 && r.text.droppedPercent < 0.1,
     ),
     row(
       "Export, 1080p30, no AI effects",
