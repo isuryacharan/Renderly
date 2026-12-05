@@ -21,6 +21,12 @@ export default defineConfig({
   // is the engine's dependency, not the app's: name it through the engine (Vite's "linked > dep").
   optimizeDeps: {
     entries: ["index.html", "media-lab.html", "ai-lab.html"],
-    include: ["@renderly/engine > three", "@renderly/ai > @huggingface/transformers"],
+    include: [
+      "@renderly/engine > three",
+      "@renderly/ai > @huggingface/transformers",
+      "@renderly/text > harfbuzzjs",
+      "@renderly/text > bidi-js",
+      "@renderly/text > linebreak",
+    ],
   },
 });

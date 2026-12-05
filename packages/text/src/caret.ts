@@ -40,8 +40,20 @@ export interface CaretCluster {
   line: number;
 }
 
+/** A text's grapheme clusters and words: what logical movement needs, without a layout. */
+export interface TextSegments {
+  text: string;
+  graphemes: Segmentation;
+  words: Segmentation;
+}
+
+/** Segments a text for logical movement (deleting, word steps) when there is no layout. */
+export function textSegments(text: string, language?: string): TextSegments {
+  return { text, graphemes: graphemes(text), words: words(text, language) };
+}
+
 /** Everything caret code needs from a layout, worked out once per layout. */
-export interface CaretMap {
+export interface CaretMap extends TextSegments {
   layout: TextLayout;
   /** Line by line, each line's graphemes left to right. */
   clusters: CaretCluster[];
@@ -49,8 +61,6 @@ export interface CaretMap {
   lines: [number, number][];
   /** Index into `clusters` per grapheme (-1 when the grapheme is not drawn: a line break). */
   byGrapheme: Int32Array;
-  graphemes: Segmentation;
-  words: Segmentation;
 }
 
 export interface CaretRect {
@@ -131,7 +141,7 @@ export function caretMap(layout: TextLayout, language?: string): CaretMap {
     }
     lines.push([from, clusters.length]);
   });
-  return { layout, clusters, lines, byGrapheme, graphemes: g, words: w };
+  return { text, layout, clusters, lines, byGrapheme, graphemes: g, words: w };
 }
 
 type Attachment = { cluster: number; side: "left" | "right" } | { line: number };
@@ -146,7 +156,7 @@ function clusterEndingAt(map: CaretMap, offset: number): number {
 }
 
 function clusterStartingAt(map: CaretMap, offset: number): number {
-  if (offset >= map.layout.text.length) return -1;
+  if (offset >= map.text.length) return -1;
   const k = map.graphemes.index[offset];
   if (k === undefined) return -1;
   const c = map.byGrapheme[k] ?? -1;
@@ -246,9 +256,9 @@ export function moveVisual(map: CaretMap, caret: Caret, dir: -1 | 1): Caret {
 }
 
 /** The grapheme boundary after (+1) or before (-1) an offset, in reading order. */
-export function graphemeBoundary(map: CaretMap, offset: number, dir: -1 | 1): number {
+export function graphemeBoundary(map: TextSegments, offset: number, dir: -1 | 1): number {
   const starts = map.graphemes.starts;
-  const length = map.layout.text.length;
+  const length = map.text.length;
   if (dir > 0) {
     for (const s of starts) if (s > offset) return s;
     return length;
@@ -262,8 +272,8 @@ export function graphemeBoundary(map: CaretMap, offset: number, dir: -1 | 1): nu
  * The offset a word away, in reading order: forward to the start of the next word (past the end
  * of this one and the spaces after it), backward to the start of this or the previous word.
  */
-export function wordBoundary(map: CaretMap, offset: number, dir: -1 | 1): number {
-  const text = map.layout.text;
+export function wordBoundary(map: TextSegments, offset: number, dir: -1 | 1): number {
+  const text = map.text;
   const index = map.words.index;
   const n = text.length;
   let i = offset;
@@ -320,8 +330,7 @@ export function hitTest(map: CaretMap, x: number, y: number): Caret {
 export function moveLine(map: CaretMap, caret: Caret, dir: -1 | 1, goalX: number): Caret {
   const next = caretLine(map, caret) + dir;
   if (next < 0) return { offset: 0, affinity: "forward" };
-  if (next >= map.layout.lines.length)
-    return { offset: map.layout.text.length, affinity: "backward" };
+  if (next >= map.layout.lines.length) return { offset: map.text.length, affinity: "backward" };
   return hitTestLine(map, next, goalX);
 }
 
@@ -339,7 +348,7 @@ export function selectionRects(map: CaretMap, a: number, b: number): SelectionRe
   const end = Math.max(a, b);
   if (start === end) return [];
   const out: SelectionRect[] = [];
-  const text = map.layout.text;
+  const text = map.text;
   map.layout.lines.forEach((line, lineIndex) => {
     const [lo, hi] = map.lines[lineIndex] ?? [0, 0];
     let open: SelectionRect | null = null;
@@ -375,8 +384,8 @@ export function selectionRects(map: CaretMap, a: number, b: number): SelectionRe
 }
 
 /** The word around an offset (double-click), or the run of spaces or punctuation there. */
-export function wordRange(map: CaretMap, offset: number): [number, number] {
-  const text = map.layout.text;
+export function wordRange(map: TextSegments, offset: number): [number, number] {
+  const text = map.text;
   const index = map.words.index;
   const n = text.length;
   if (n === 0) return [0, 0];
@@ -406,8 +415,8 @@ export function wordRange(map: CaretMap, offset: number): [number, number] {
 }
 
 /** The paragraph around an offset (triple-click): between hard line breaks. */
-export function paragraphRange(map: CaretMap, offset: number): [number, number] {
-  const text = map.layout.text;
+export function paragraphRange(map: TextSegments, offset: number): [number, number] {
+  const text = map.text;
   let s = Math.min(offset, text.length);
   let e = s;
   while (s > 0 && !isHardBreak(text.charCodeAt(s - 1))) s--;

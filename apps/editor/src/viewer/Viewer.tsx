@@ -20,6 +20,7 @@ import { LevelMeter } from "./LevelMeter";
 import type { MeterState } from "./meters";
 import { EngineLink } from "./link";
 import { ViewerOverlay } from "./overlay";
+import type { TextEditor } from "./text-edit/editor";
 import { t } from "../i18n";
 import { PerformanceHud, StatsFeed } from "./PerformanceHud";
 import { AutoQuality, savedQuality, saveQuality, type QualitySetting } from "./quality";
@@ -30,6 +31,8 @@ declare global {
     renderlyViewer?: EngineLink;
     /** Dev builds only: the viewer overlay (handles), for the end-to-end checks. */
     renderlyOverlay?: ViewerOverlay;
+    /** Dev builds only: the viewer's text tool (S4.4), for the end-to-end checks. */
+    renderlyTextEdit?: TextEditor;
   }
 }
 
@@ -236,13 +239,42 @@ export function Viewer({
         });
       },
       onPickCancel: () => setPicking(false),
+      fonts: () => actions.ctx.fonts?.provider ?? null,
+      onTextEditChange: () => actions.changed(),
     });
     overlay.current = created;
+    // The text tool (S4.4): its state is read live, so the context stays current.
+    const text = created.text;
+    actions.attach({
+      textEditing: {
+        get active() {
+          return text.active;
+        },
+        get clip() {
+          return text.clip;
+        },
+        selection: () => text.selection(),
+        whyNot: () => text.whyNot(text.selectedText()),
+        start: () => text.start(),
+        commit: () => text.commit(),
+        cancel: () => text.cancel(),
+        setStyle: (style, clear) => text.setStyle(style, clear),
+        toggle: (which) => text.toggle(which),
+        undo: () => text.undo(),
+        redo: () => text.redo(),
+        canUndo: () => text.session?.canUndo ?? false,
+        canRedo: () => text.session?.canRedo ?? false,
+        selectAll: () => text.selectAll(),
+      },
+    });
+    if (import.meta.env.DEV) window.renderlyTextEdit = text;
     if (import.meta.env.DEV) window.renderlyOverlay = created;
     return () => {
+      actions.attach({ textEditing: null });
       created.destroy();
       overlay.current = null;
       if (window.renderlyOverlay === created) delete window.renderlyOverlay;
+      if (window.renderlyTextEdit === text) delete window.renderlyTextEdit;
     };
   }, [store, view, actions]);
   useEffect(() => () => actions.attach({ viewer: null }), [actions]);

@@ -3,9 +3,12 @@
 //
 // An action runs against a context the panels attach themselves to (the timeline, the viewer's
 // engine link, the media bin). Shortcuts respect focus: nothing fires while typing in a field,
-// inside an open dialog or menu, or (for Space and Enter) on a focused button.
+// inside an open dialog or menu, or (for Space and Enter) on a focused button. While a text is
+// being typed on the viewer (its field is `[data-text-editor]`), only the text tool's own
+// actions, scoped to that field, run.
 
-import type { Jobs, ProjectStore, ViewStore } from "@renderly/core";
+import type { Jobs, ProjectStore, RunStyleValue, ViewStore } from "@renderly/core";
+import type { FontProvider } from "@renderly/text";
 import type { IconName } from "@renderly/ui/react";
 import type { ExportKind, ExportRange } from "../export/options";
 import { actionLabel } from "../i18n";
@@ -144,6 +147,44 @@ export interface ActionContext {
   fonts?: FontsApi | null;
   /** Speech recognition's dialogs (S4.7); attached by the editor frame. */
   speech?: SpeechUiApi | null;
+  /** Typing on a text clip in the viewer (S4.4); attached by the viewer. */
+  textEditing?: TextEditingApi | null;
+}
+
+/**
+ * The viewer's text tool (S4.4). While a text is being edited, the store runs a gesture (each key
+ * is previewed, the session commits as one undo step), so other commands are refused until it
+ * ends: style edits to the edited text go through `setStyle`, which applies them to the
+ * selection inside the session; anything else should `commit()` first.
+ */
+export interface TextEditingApi {
+  /** Whether a text is being edited. */
+  readonly active: boolean;
+  /** The text clip being edited, or null. */
+  readonly clip: string | null;
+  /** The selected range [start, end) in UTF-16 code units, or null (a bare caret or no edit). */
+  selection(): { start: number; end: number } | null;
+  /** Why the selected text clip cannot be edited now, or null when it can. */
+  whyNot(): string | null;
+  /** Starts editing the selected text clip with all its text selected; why not, or null. */
+  start(): string | null;
+  /** Ends the edit, keeping it (one undo step when anything changed). */
+  commit(): void;
+  /** Ends the edit, dropping it (no undo step, the project unchanged). */
+  cancel(): void;
+  /**
+   * Styles the selection, as `text.setStyle` with a range would (`clear` paths first), as a step
+   * of the edit's own history; why not, or null.
+   */
+  setStyle(style: RunStyleValue, clear?: readonly string[]): string | null;
+  /** Bold or italic on the selection: off when all of it has it, else on; why not, or null. */
+  toggle(which: "bold" | "italic"): string | null;
+  /** The edit's own undo and redo (typing, deleting, styling since it started). */
+  undo(): boolean;
+  redo(): boolean;
+  canUndo(): boolean;
+  canRedo(): boolean;
+  selectAll(): void;
 }
 
 /** The caption editor (S4.6): its selection, search fields and file dialogs. */
@@ -184,6 +225,8 @@ export interface FontsApi {
   remove(id: string): string | null;
   /** Looks for missing fonts again (after going online, say). */
   retry(): void;
+  /** The text engine's font provider over the project's fonts (the viewer's text tool lays text out with it). */
+  provider?: FontProvider;
 }
 
 /** Speech recognition's windows (S4.7): the models list, download consent, a transcription. */
@@ -311,6 +354,9 @@ function targetOf(event: KeyboardEvent): Element | null {
   return typeof Element !== "undefined" && event.target instanceof Element ? event.target : null;
 }
 
+/** The text tool's field: only actions scoped to it run from it (see `handleKey`). */
+export const TEXT_EDITOR = "[data-text-editor]";
+
 /** True when a shortcut must not fire for this event (see the file comment). */
 export function ignoredTarget(event: KeyboardEvent): boolean {
   const target = targetOf(event);
@@ -422,10 +468,20 @@ export class Actions {
 
   /** Runs the action bound to a key event. Returns true when one ran. */
   handleKey(event: KeyboardEvent): boolean {
-    if (event.defaultPrevented || ignoredTarget(event)) return false;
+    if (event.defaultPrevented) return false;
+    const target = targetOf(event);
+    // Typing on the viewer (S4.4): only the text tool's own keys, scoped to its field, run.
+    const textField = target?.closest(TEXT_EDITOR) ?? null;
+    if (!textField && ignoredTarget(event)) return false;
     const candidates = this.byKey.get(eventKey(event));
     if (!candidates) return false;
-    const target = targetOf(event);
+    if (textField) {
+      const own = candidates.find((a) => a.scope && textField.matches(a.scope));
+      if (!own) return false;
+      event.preventDefault();
+      this.run(own.id);
+      return true;
+    }
     // A scoped action beats a global one when focus is inside its scope.
     const scoped = candidates.find((a) => a.scope && target?.closest(a.scope));
     const action = scoped ?? candidates.find((a) => !a.scope);
