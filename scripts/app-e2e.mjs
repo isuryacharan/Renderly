@@ -28,7 +28,7 @@
 /* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
 
 import { execSync, spawn } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -702,6 +702,40 @@ async function cleanProfile(context, blocked) {
     return route.abort();
   });
   return fresh;
+}
+
+/** The preview's frame at `T` once a text has drawn (fonts arrive asynchronously): its hash. */
+function settledTextFrame(page, T) {
+  return page.evaluate(async (T) => {
+    const hash = async (bytes) =>
+      [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    const lit = (bytes) => {
+      let n = 0;
+      for (let i = 0; i < bytes.length; i += 4) if (bytes[i] > 128) n++;
+      return n;
+    };
+    const started = performance.now();
+    let last = "";
+    while (performance.now() - started < 30_000) {
+      // The viewer's engine starts on its own; wait for it like everything else.
+      if (!window.renderlyViewer) {
+        await new Promise((r) => setTimeout(r, 100));
+        continue;
+      }
+      await window.renderlyViewer.settled();
+      const bytes = await window.renderlyViewer.preview.readFrame(T);
+      const h = await hash(bytes);
+      if (lit(bytes) > 500 && h === last) {
+        window.textFrame = bytes;
+        return { hash: h, lit: lit(bytes), length: bytes.length };
+      }
+      last = h;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error("the text never settled on the preview");
+  }, T);
 }
 
 const scenarios = {
@@ -1726,6 +1760,203 @@ const scenarios = {
     ].join(", ");
     const variable = online.faces.filter((f) => f.variable).map((f) => f.family);
     return `${families.size} families (${online.files.length} files, ${online.files.reduce((n, f) => n + f.size, 0)} bytes; scripts ${scripts}; variable: ${variable.join(", ")}; one local file) saved from Google; a fresh profile with the network blocked loaded every file from the project folder with the same SHA-256 and drew the same canvas (${online.canvas.slice(0, 12)}…)`;
+  },
+
+  async "text: a new text in Geist draws with the app's own font, none added to the project"({
+    context,
+  }) {
+    // A profile with no network but the app's own server: Geist can only come from the app.
+    const blocked = [];
+    const offline = await cleanProfile(context, blocked);
+    try {
+      const lab = await openLab(offline);
+      const folder = await lab.evaluate(() => mediaLab.createProject("Geist text"));
+      await lab.close();
+      const page = await openWithFonts(offline, folder, "mirror");
+      await page.evaluate((SECOND) => {
+        const store = window.renderlyFonts["store"];
+        const sequence = window.renderlyTimeline.sequence.id;
+        for (const command of [
+          { type: "track.add", payload: { sequence, id: "t100000000000000", kind: "text" } },
+          {
+            type: "text.add",
+            payload: {
+              track: "t100000000000000",
+              id: "t200000000000000",
+              start: 0,
+              duration: 2 * SECOND,
+              content: "Default Geist",
+            },
+          },
+        ]) {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(result.error.message);
+        }
+      }, SECOND);
+      const frame = await settledTextFrame(page, 0.5 * SECOND);
+      const fonts = await page.evaluate(() => window.renderlyFonts["store"].project.fonts.length);
+      check(fonts === 0, `the project gained ${fonts} fonts`);
+      check(blocked.length === 0, `requests outside the app: ${blocked.join(", ")}`);
+      return `"Default Geist" in the default style drew ${frame.lit} lit pixels from the app's Geist with no project font`;
+    } finally {
+      await offline.close();
+    }
+  },
+
+  async "text: ten font families render the same frames offline; preview equals export"({
+    context,
+  }) {
+    // Ten families from local files (the Noto fonts in .cache/fonts and the app's own Geist and
+    // Geist Mono), so no font source is reached even online.
+    const cache = new URL("../.cache/fonts/", import.meta.url);
+    const noto = [
+      "NotoSans.ttf",
+      "NotoSansArabic.ttf",
+      "NotoSansHebrew.ttf",
+      "NotoSansDevanagari.ttf",
+      "NotoSansTamil.ttf",
+      "NotoSansThai.ttf",
+      "NotoSansJP.ttf",
+      "NotoColorEmoji.ttf",
+    ].map((f) => new URL(f, cache));
+    if (!existsSync(noto[0])) return "skipped: no fonts in .cache/fonts (pnpm fetch-fonts)";
+    const files = [
+      ...noto,
+      new URL("geist/files/geist-latin-wght-normal.woff2", FONTSOURCE),
+      GEIST_MONO_FILE,
+    ];
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(() => mediaLab.createProject("Ten text families"));
+    await lab.close();
+    const page = await openWithFonts(context, folder, "mirror");
+    for (const [i, file] of files.entries()) {
+      const chooser = page.waitForEvent("filechooser");
+      await page.evaluate(() => window.renderlyActions.run("fonts.addLocal"));
+      await (await chooser).setFiles(fileURLToPath(file));
+      await until(page, (n) => window.renderlyFonts["store"].project.fonts.length === n, i + 1, {
+        timeout: 20_000,
+      });
+    }
+    const families = await page.evaluate(() =>
+      window.renderlyFonts["store"].project.fonts.map((f) => f.family),
+    );
+    check(new Set(families).size === 10, `families: ${families.join(", ")}`);
+    // One text with a run in each family (in the order added), an outline, a shadow and an in
+    // animation, on a text track.
+    const pieces = [
+      "Hamburg ",
+      "مرحبا ",
+      "שלום ",
+      "नमस्ते ",
+      "வணக்கம் ",
+      "สวัสดี ",
+      "こんにちは ",
+      "😀 ",
+      "Geist ",
+      "Mono",
+    ];
+    const T = 0.5 * SECOND;
+    await page.evaluate(
+      ({ pieces, families, SECOND }) => {
+        const store = window.renderlyFonts["store"];
+        const sequence = window.renderlyTimeline.sequence.id;
+        const run = (command) => {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(result.error.message);
+        };
+        run({ type: "track.add", payload: { sequence, id: "t100000000000000", kind: "text" } });
+        let at = 0;
+        const runs = pieces.map((piece, i) => {
+          const r = { start: at, end: at + piece.length, style: { font: { family: families[i] } } };
+          at += piece.length;
+          return r;
+        });
+        run({
+          type: "text.add",
+          payload: {
+            track: "t100000000000000",
+            id: "t200000000000000",
+            start: 0,
+            duration: 3 * SECOND,
+            content: pieces.join(""),
+            style: {
+              size: 64,
+              strokes: [{ color: "#202020", width: 6, position: "outside" }],
+              shadow: { enabled: true },
+            },
+            runs,
+            boxMode: "fixed",
+            width: 1600,
+          },
+        });
+        run({
+          type: "text.setAnimation",
+          payload: {
+            clips: ["t200000000000000"],
+            slot: "in",
+            animation: {
+              duration: SECOND,
+              animators: [
+                {
+                  unit: "character",
+                  spread: 0.5,
+                  properties: {
+                    position: [
+                      { t: 0, v: [0, 1] },
+                      { t: 1, v: [0, 0] },
+                    ],
+                    opacity: [
+                      { t: 0, v: 0 },
+                      { t: 1, v: 1 },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        });
+      },
+      { pieces, families, SECOND },
+    );
+    const settledFrame = (page) => settledTextFrame(page, T);
+    const online = await settledFrame(page);
+    // Every character had a font (a missing one is said in a toast, once).
+    const missing = await page.evaluate(() =>
+      [...document.querySelectorAll(".r-toast")]
+        .map((t) => t.textContent)
+        .filter((t) => /in no font|No font can draw/.test(t)),
+    );
+    check(missing.length === 0, `missing characters: ${missing.join("; ")}`);
+    const versus = await page.evaluate(async (T) => {
+      const exported = await window.renderlyExports.exportPixels(T);
+      const shown = window.textFrame;
+      let max = 0;
+      for (let i = 0; i < shown.length; i++) max = Math.max(max, Math.abs(shown[i] - exported[i]));
+      return { max, sizes: [shown.length, exported.length] };
+    }, T);
+    check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+    check(versus.max === 0, `export differs from the preview by up to ${versus.max} steps`);
+    await until(page, () => document.querySelector(".r-status")?.textContent === "Saved", null, {
+      timeout: 10_000,
+    });
+    const saved = await readFolder(page, folder);
+    const fontFiles = Object.keys(saved).filter((p) => p.startsWith("fonts/"));
+    check(fontFiles.length === 10, `the folder has ${fontFiles.length} font files`);
+    const blocked = [];
+    const fresh = await cleanProfile(context, blocked);
+    let offline;
+    try {
+      const writer = await openLab(fresh);
+      await writeFolder(writer, folder, saved);
+      await writer.close();
+      const away = await openWithFonts(fresh, folder, "mirror");
+      offline = await settledFrame(away);
+    } finally {
+      await fresh.close();
+    }
+    check(offline.hash === online.hash, "the frame drawn offline differs from the online one");
+    check(blocked.length === 0, `requests outside the app offline: ${blocked.join(", ")}`);
+    return `ten families (${families.join(", ")}) in one text with an outline, a shadow and an in animation: at 0.5 s preview equals export (max 0, ${online.lit} lit pixels); in a fresh profile with the network blocked the project folder's ${fontFiles.length} font files drew the same frame (SHA-256 ${online.hash.slice(0, 12)}…); no request left the app`;
   },
 
   async "fonts: the picker scrolls the whole catalogue without jank"({ context }) {
