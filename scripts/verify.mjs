@@ -79,6 +79,8 @@ for (let i = 1; i <= repeat; i++) {
     { name: `app${pass}`, command: `pnpm test:app --browser ${browser}` },
     // The text engine against the browser's own text, its layout speed and glyph animation (S4.1).
     { name: `text${pass}`, command: `pnpm test:text --browser ${browser}` },
+    // GPU resets: real graphics-process crashes and lost contexts at random moments (0021).
+    { name: `gpu${pass}`, command: `pnpm test:gpu --browser ${browser}` },
     // Speech models (consent, download, removal) and, with the fetched models, transcription (S4.7).
     { name: `ai${pass}`, command: `pnpm test:ai --browser ${browser}` },
     // The M4 exit needs a 64-bit browser (large-v3 turbo); it skips in a 32-bit one.
@@ -127,7 +129,7 @@ if (start < 0) throw new Error(`No step matches "${from}"`);
 
 // The browser suites start their own dev servers on these ports; one left over from an earlier,
 // interrupted run would make them fail. Say so up front.
-const TEST_PORTS = [5181, 5182, 5183, 5184, 5186, 5198];
+const TEST_PORTS = [5181, 5182, 5183, 5184, 5186, 5188, 5198];
 const busy = [];
 for (const port of TEST_PORTS)
   if (
