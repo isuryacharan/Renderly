@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import "./font-commands";
+import "./text-commands";
+import "./timeline-commands";
+import "./basic-commands";
+import "./keyframe-commands";
+import { fontsInUse, fontsWithoutFace, textFontsInUse } from "./font-commands";
 import type { Command } from "./commands";
 import { newProject } from "./new-project";
 import { projectSchema, type ProjectFont } from "./schema";
@@ -130,5 +135,71 @@ describe("font commands", () => {
       parse([{ ...roboto, files: [...roboto.files, { ...roboto.files[0], file: "fonts/b.ttf" }] }]),
     ).toBe(false);
     expect(parse([{ ...local, id: project.sequences[0]?.id }])).toBe(false);
+  });
+  it("fontsInUse: the faces serving text clips' fonts, runs and keyed weights included", () => {
+    const { store, ok, fails } = setup();
+    const regular: ProjectFont = { ...roboto, id: id("fb"), axes: undefined, weight: 400 };
+    const bold: ProjectFont = {
+      ...regular,
+      id: id("fe"),
+      weight: 700,
+      files: [{ subset: "latin", file: `fonts/${id("fe")}.latin.ttf`, hash: hash("e") }],
+    };
+    const lato: ProjectFont = {
+      ...regular,
+      id: id("ff"),
+      family: "Lato",
+      files: [{ subset: "latin", file: `fonts/${id("ff")}.latin.ttf`, hash: hash("f") }],
+    };
+    for (const face of [regular, bold, local, lato]) ok({ type: "font.add", payload: face });
+    const sequence = store.project.sequences[0]?.id ?? "";
+    ok({ type: "track.add", payload: { sequence, id: id("tt"), kind: "text" } });
+    expect(fontsInUse(store.project).size).toBe(0);
+    ok({
+      type: "text.add",
+      payload: {
+        track: id("tt"),
+        id: id("tc"),
+        start: 0,
+        duration: 705_600_000,
+        content: "Hello there",
+        style: { font: { family: "roboto", weight: 600 } },
+        runs: [{ start: 6, end: 11, style: { font: { family: "My Hand", italic: true } } }],
+      },
+    });
+    // 600 is served by the nearest heavier face (700); the run by the italic local face.
+    expect(textFontsInUse(store.project)).toEqual([
+      { family: "roboto", weight: 600, italic: false },
+      { family: "My Hand", weight: 600, italic: true },
+    ]);
+    expect([...fontsInUse(store.project)].sort()).toEqual([bold.id, local.id].sort());
+    expect(fails({ type: "font.remove", payload: { ids: [bold.id] } })?.code).toBe("rejected");
+    ok({ type: "font.remove", payload: { ids: [regular.id, lato.id] } });
+    // A keyed weight asks for the faces of its keys too.
+    ok({
+      type: "font.add",
+      payload: regular,
+    });
+    ok({
+      type: "keyframe.add",
+      payload: { clips: [id("tc")], component: "text", fields: ["style.font.weight"], time: 0 },
+    });
+    ok({
+      type: "component.setMany",
+      payload: {
+        clips: [id("tc")],
+        component: "text",
+        field: "style.font.weight",
+        value: 400,
+        time: 0,
+      },
+    });
+    expect(fontsInUse(store.project).has(regular.id)).toBe(true);
+    // A family the project lacks is a font without a face.
+    ok({
+      type: "text.setStyle",
+      payload: { clips: [id("tc")], style: { font: { family: "Oswald" } } },
+    });
+    expect(fontsWithoutFace(store.project).map((f) => f.family)).toContain("Oswald");
   });
 });

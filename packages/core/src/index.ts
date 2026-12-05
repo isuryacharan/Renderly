@@ -188,7 +188,16 @@ export {
 } from "./item-commands";
 export { ImportMedia, RemoveMedia } from "./media-commands";
 export { AddLut, RemoveLuts } from "./colour-commands";
-export { AddFont, AddFontFiles, fontsInUse, RemoveFonts } from "./font-commands";
+export {
+  AddFont,
+  AddFontFiles,
+  faceFor,
+  fontsInUse,
+  fontsWithoutFace,
+  RemoveFonts,
+  textFontsInUse,
+  type UsedFont,
+} from "./font-commands";
 export { AddEffect, MoveEffect, RemoveEffect, SetEffect, UpdateEffect } from "./effect-commands";
 export {
   AddTransition,
