@@ -2,6 +2,7 @@
 // splitters resize them, by pointer or keyboard. Sizes and which side panels show come from the
 // layout store (layouts.ts), kept across reloads, with presets and saved layouts.
 
+import { PanelBoundary } from "../PanelBoundary";
 import type { Project, ViewStore } from "@renderly/core";
 import type { ProjectSession } from "@renderly/storage";
 import { Splitter, Tabs } from "@renderly/ui/react";
@@ -92,7 +93,9 @@ export function Layout({
             aria-label={t("library.tab.media")}
             hidden={current !== "media"}
           >
-            <MediaBin session={session} project={project} readOnly={readOnly} status={status} />
+            <PanelBoundary name="media">
+              <MediaBin session={session} project={project} readOnly={readOnly} status={status} />
+            </PanelBoundary>
           </div>
           {kinds.map((kind) => (
             <div
@@ -102,32 +105,34 @@ export function Layout({
               aria-label={kindLabel(kind)}
               hidden={current !== kind}
             >
-              {kind === "lut" ? (
-                <LutLibrary store={session.store} view={view} readOnly={readOnly} luts={luts} />
-              ) : kind === "preset" || kind === "sticker" ? (
-                <EffectsLibrary
-                  store={session.store}
-                  view={view}
-                  readOnly={readOnly}
-                  source={kind === "preset" ? presetSource : stickerSource}
-                  {...(kind === "preset"
-                    ? {
-                        toolbar: (
-                          <ActionTextButton id="items.exportPersonalPack">
-                            {t("library.exportPersonal")}
-                          </ActionTextButton>
-                        ),
-                      }
-                    : {})}
-                />
-              ) : (
-                <EffectsLibrary
-                  store={session.store}
-                  view={view}
-                  readOnly={readOnly}
-                  source={kind === "transition" ? transitionSource : effectSource}
-                />
-              )}
+              <PanelBoundary name={kind}>
+                {kind === "lut" ? (
+                  <LutLibrary store={session.store} view={view} readOnly={readOnly} luts={luts} />
+                ) : kind === "preset" || kind === "sticker" ? (
+                  <EffectsLibrary
+                    store={session.store}
+                    view={view}
+                    readOnly={readOnly}
+                    source={kind === "preset" ? presetSource : stickerSource}
+                    {...(kind === "preset"
+                      ? {
+                          toolbar: (
+                            <ActionTextButton id="items.exportPersonalPack">
+                              {t("library.exportPersonal")}
+                            </ActionTextButton>
+                          ),
+                        }
+                      : {})}
+                  />
+                ) : (
+                  <EffectsLibrary
+                    store={session.store}
+                    view={view}
+                    readOnly={readOnly}
+                    source={kind === "transition" ? transitionSource : effectSource}
+                  />
+                )}
+              </PanelBoundary>
             </div>
           ))}
           {/* Captions (S4.6): the caption editor; mounted like the others, so its actions work from anywhere. */}
@@ -137,12 +142,14 @@ export function Layout({
             aria-label={t("captions.tab")}
             hidden={current !== "captions"}
           >
-            <CaptionEditor
-              store={session.store}
-              view={view}
-              readOnly={readOnly}
-              projectName={project.name}
-            />
+            <PanelBoundary name="captions">
+              <CaptionEditor
+                store={session.store}
+                view={view}
+                readOnly={readOnly}
+                projectName={project.name}
+              />
+            </PanelBoundary>
           </div>
         </section>
         {sizes.showLibrary && (
@@ -155,7 +162,9 @@ export function Layout({
             onChange={set("library")}
           />
         )}
-        <Viewer store={session.store} project={project} view={view} status={status} luts={luts} />
+        <PanelBoundary name="viewer" className="r-panel editor__viewer">
+          <Viewer store={session.store} project={project} view={view} status={status} luts={luts} />
+        </PanelBoundary>
         {(sizes.showInspector || studioOpen) && (
           <Splitter
             orientation="vertical"
@@ -176,13 +185,15 @@ export function Layout({
         >
           <h2 className="r-panel__header text-body-strong">{t("editor.panel.inspector")}</h2>
           <div className="r-panel__body">
-            <Inspector
-              store={session.store}
-              project={project}
-              view={view}
-              readOnly={readOnly}
-              luts={luts}
-            />
+            <PanelBoundary name="inspector">
+              <Inspector
+                store={session.store}
+                project={project}
+                view={view}
+                readOnly={readOnly}
+                luts={luts}
+              />
+            </PanelBoundary>
           </div>
         </section>
         {studioOpen && (
@@ -196,7 +207,9 @@ export function Layout({
               <ActionButton id="studio.toggle" />
             </div>
             <div className="r-panel__body">
-              <PackStudio store={session.store} view={view} />
+              <PanelBoundary name="studio">
+                <PackStudio store={session.store} view={view} />
+              </PanelBoundary>
             </div>
           </section>
         )}
@@ -211,13 +224,15 @@ export function Layout({
         onChange={set("timeline")}
       />
       <div className="editor__timeline" style={{ height: sizes.timeline }}>
-        <Timeline
-          session={session}
-          project={project}
-          readOnly={readOnly}
-          view={view}
-          status={status}
-        />
+        <PanelBoundary name="timeline">
+          <Timeline
+            session={session}
+            project={project}
+            readOnly={readOnly}
+            view={view}
+            status={status}
+          />
+        </PanelBoundary>
       </div>
     </div>
   );

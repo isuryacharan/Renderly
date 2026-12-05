@@ -76,3 +76,16 @@ describe("automatic preview quality", () => {
     expect(auto.scale).toBe(1);
   });
 });
+
+describe("automatic preview quality on a low-spec device", () => {
+  it("starts at the device's size and still goes up to full when playback is smooth", () => {
+    const auto = new AutoQuality(0.5);
+    expect(auto.scale).toBe(0.5);
+    expect(feed(auto, 9, 0)).toEqual([1]);
+    // A reset starts at the device's size again, or at a new one.
+    auto.reset();
+    expect(auto.scale).toBe(0.5);
+    auto.reset(0.25);
+    expect(auto.scale).toBe(0.25);
+  });
+});

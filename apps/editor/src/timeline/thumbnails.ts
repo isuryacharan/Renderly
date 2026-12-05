@@ -8,7 +8,7 @@
 // coarser tile already in the cache stands in while a finer one loads.
 
 import { testSeekDelayMs } from "@renderly/engine";
-import { createDecodeClient, type DecodeClient } from "@renderly/media";
+import { budgets, createDecodeClient, type DecodeClient } from "@renderly/media";
 
 export interface ThumbRequest {
   key: string;
@@ -23,12 +23,13 @@ export interface ThumbRequest {
 }
 
 interface Decoder {
-  client: DecodeClient;
+  client: DecodeClient & { readonly failed: boolean; testKill(): void };
   media: string | null;
   busy: boolean;
 }
 
-const CACHE_MAX = 600;
+/** Bitmaps kept: 600 on a "high" device, fewer on smaller ones (the device profile, decision 0022). */
+const cacheMax = () => budgets().filmstripBitmaps;
 const QUEUE_MAX = 200;
 const DECODERS = 2;
 
@@ -83,6 +84,20 @@ export class Thumbnails {
     this.pump();
   }
 
+  /** Forgets every tile (after a graphics reset their bitmaps may be blank); they load again. */
+  clear(): void {
+    for (const bitmap of this.cache.values()) bitmap.close();
+    this.cache.clear();
+    this.failed.clear();
+  }
+
+  /** Tests only: ends a filmstrip decoder the way a crash does. */
+  testKill(): boolean {
+    const decoder = this.decoders[0];
+    decoder?.client.testKill();
+    return decoder !== undefined;
+  }
+
   close(): void {
     this.closed = true;
     this.queue = [];
@@ -107,7 +122,16 @@ export class Thumbnails {
 
   private spawn(): Decoder | undefined {
     if (this.decoders.length >= DECODERS) return undefined;
-    const decoder: Decoder = { client: createDecodeClient(), media: null, busy: false };
+    // A decoder that dies (decision 0022) leaves the pool; the next tile starts a new one.
+    const decoder: Decoder = {
+      client: createDecodeClient(() => {
+        const index = this.decoders.indexOf(decoder);
+        if (index >= 0) this.decoders.splice(index, 1);
+        if (!this.closed) this.pump();
+      }),
+      media: null,
+      busy: false,
+    };
     const delay = testSeekDelayMs();
     if (delay > 0) decoder.client.setTestSeekDelay(delay);
     this.decoders.push(decoder);
@@ -141,7 +165,8 @@ export class Thumbnails {
       }
       this.put(request.key, bitmap);
     } catch {
-      if (!this.closed) this.failed.add(request.key);
+      // A tile whose decoder died is asked for again on the next redraw, not marked failed.
+      if (!this.closed && !decoder.client.failed) this.failed.add(request.key);
       if (decoder.media !== request.media) decoder.media = null;
     } finally {
       this.inFlight.delete(request.key);
@@ -154,7 +179,7 @@ export class Thumbnails {
     this.cache.get(key)?.close();
     this.cache.delete(key);
     this.cache.set(key, bitmap);
-    while (this.cache.size > CACHE_MAX) {
+    while (this.cache.size > cacheMax()) {
       const oldest = this.cache.entries().next().value;
       if (!oldest) break;
       oldest[1].close();

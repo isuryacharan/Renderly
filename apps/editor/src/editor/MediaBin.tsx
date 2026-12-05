@@ -91,7 +91,16 @@ export function MediaBin({
 }) {
   const toast = useToast();
   const prober = useRef<Prober | null>(null);
-  const getProber = () => (prober.current ??= createProber());
+  const latestToast = useRef(toast);
+  latestToast.current = toast;
+  const getProber = () => {
+    if (prober.current) return prober.current;
+    const created = createProber();
+    // A reader that died was started again and its files read again (decision 0022).
+    created.onRestart((reason) => latestToast.current(t("app.recover.reader", { reason })));
+    if (import.meta.env.DEV) Object.assign(window, { renderlyProber: created });
+    return (prober.current = created);
+  };
   useEffect(() => () => prober.current?.close(), []);
 
   const [view, setView] = useState(() =>

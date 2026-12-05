@@ -1,6 +1,7 @@
 // The client side of a decode worker. It can run on the main thread or in another worker (the
 // render worker talks to decode workers directly over a MessagePort).
 
+import { superviseWorker } from "./supervise";
 import type { Endpoint } from "./decoder";
 import type {
   DecodeStats,
@@ -219,6 +220,8 @@ export class DecodeClient {
 export interface DecodeWorker {
   /** Talks to the decoder. Transfer it to another worker, or wrap it in a DecodeClient here. */
   port: MessagePort;
+  /** The worker itself, for its supervisor (supervise.ts). */
+  worker: Worker;
   terminate(): void;
 }
 
@@ -230,11 +233,30 @@ export function startDecodeWorker(): DecodeWorker {
   });
   const channel = new MessageChannel();
   worker.postMessage({ type: "connect" }, [channel.port1]);
-  return { port: channel.port2, terminate: () => worker.terminate() };
+  return { port: channel.port2, worker, terminate: () => worker.terminate() };
 }
 
-/** Starts a decode worker and returns a client for it on this thread. */
-export function createDecodeClient(): DecodeClient {
-  const worker = startDecodeWorker();
-  return new DecodeClient(worker.port, () => worker.terminate());
+/**
+ * Starts a decode worker and returns a client for it on this thread. When the worker dies
+ * (supervise.ts), every pending call rejects, `client.failed` turns true and `onFailure` is told:
+ * the owner starts a new client.
+ */
+export function createDecodeClient(
+  onFailure?: (reason: string) => void,
+): DecodeClient & { readonly failed: boolean; testKill(): void } {
+  const started = startDecodeWorker();
+  const watch = superviseWorker(started.worker, {
+    name: "decode",
+    onFailure: (reason) => {
+      client.terminate();
+      onFailure?.(reason);
+    },
+  });
+  const client = new DecodeClient(started.port, () => {
+    watch.dispose();
+    started.terminate();
+  });
+  Object.defineProperty(client, "failed", { get: () => watch.failed });
+  Object.defineProperty(client, "testKill", { value: () => watch.kill() });
+  return client as DecodeClient & { readonly failed: boolean; testKill(): void };
 }

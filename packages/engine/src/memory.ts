@@ -10,7 +10,19 @@ export class MemoryBudget {
   private total = 0;
   private highest = 0;
 
-  constructor(readonly ceiling: number) {}
+  constructor(private limit: number) {}
+
+  get ceiling(): number {
+    return this.limit;
+  }
+
+  /**
+   * Changes the ceiling (the device profile, decision 0022, or after an allocation failed).
+   * What is held stays; only new reservations see the new ceiling.
+   */
+  setCeiling(bytes: number): void {
+    this.limit = bytes;
+  }
 
   get used(): number {
     return this.total;

@@ -21,6 +21,25 @@ export const app = {
   "app.error.noProject": "No project was open, so there is nothing to copy.",
   "app.error.copyName": "{name} (recovered)",
 
+  // One panel failed (decision 0022): the rest of the app goes on.
+  "app.panel.failed": "This panel stopped working. Your project is safe.",
+  "app.panel.detail": "What failed: {message}",
+  "app.panel.retry": "Show it again",
+
+  // A worker died and was started again (decision 0022).
+  "app.recover.viewer":
+    "The preview stopped ({reason}) and was started again. Nothing in your project was lost.",
+  "app.recover.viewerStopped":
+    "The preview stopped several times in a short while ({reason}), so it was left off. Your project is safe; close other tabs or programs to free memory, then start it again.",
+  "app.recover.viewerRestart": "Start the preview again",
+  "app.recover.export":
+    "The export stopped because its worker failed ({reason}), so the file holds nothing yet. Try again, perhaps at a smaller size.",
+  "app.recover.reader": "The file reader stopped ({reason}) and was started again.",
+
+  // Out of memory (decision 0022).
+  "app.memory.low":
+    "This computer is low on memory, so Renderly keeps smaller pictures in memory and the preview may play at a smaller size.",
+
   // The performance HUD over the viewer.
   "app.hud.title": "Performance",
   "app.hud.waiting": "Waiting for the engine…",
@@ -33,6 +52,11 @@ export const app = {
   "app.hud.label.heap": "JS heap",
   "app.hud.label.size": "Preview",
   "app.hud.label.text": "Text",
+  "app.hud.label.device": "Device",
+  "app.hud.tier.high": "Full budgets",
+  "app.hud.tier.medium": "Reduced budgets",
+  "app.hud.tier.low": "Low-spec budgets",
+  "app.hud.tierWhy": "{tier}: {why}",
   "app.hud.fps": "{fps} fps",
   "app.hud.dropped": { one: "{count} dropped frame", other: "{count} dropped frames" },
   "app.hud.decode": "{ms} ms, {rate} a second",
@@ -75,4 +99,26 @@ export const app = {
   "app.tour.done": "Start editing",
   "app.tour.skip": "Skip the tour",
   "app.tour.reopen": "You can see the tour again from Help.",
+
+  // The graphics processor (decision record 0021): lost, unstable, gone, or off from the start.
+  "app.gpu.kind": "Graphics",
+  "app.gpu.lost": "Graphics reset. Drawing the picture again…",
+  "app.gpu.unstable":
+    "The graphics processor was reset {count} times in the last two minutes, so the preview now runs at a lower quality. Your project is safe. If this keeps happening, restart the browser.",
+  "app.gpu.gone":
+    "The picture cannot be drawn: the browser has turned graphics off for this page. Your project is saved, and editing on the timeline still works.",
+  "app.gpu.fixTitle": "To fix it:",
+  "app.gpu.fixRestart": "Restart the browser fully: close every window, then open it again.",
+  "app.gpu.fixAcceleration":
+    "Turn on graphics acceleration (Settings, System, “Use graphics acceleration when available”).",
+  "app.gpu.fixCheck":
+    "Open chrome://gpu (edge://gpu in Edge) and check that WebGL 2 says “Hardware accelerated”. Updating the graphics driver can help.",
+  "app.gpu.editorTitle": "The editor needs graphics, which this browser has turned off",
+  "app.gpu.editorBody":
+    "WebGL 2 is not available, so the picture cannot be drawn. This usually happens after the graphics processor crashed several times; the browser then turns graphics off until it is restarted.",
+  "app.gpu.stillWorks":
+    "Your projects are safe. On the home screen you can still create, rename, duplicate and delete projects and restore them from the recycle bin.",
+  "app.gpu.home": "Back to the home screen",
+  "app.gpu.homeBanner":
+    "Graphics are turned off in this browser (WebGL 2 is not available), so projects cannot be edited until it is fixed. Restart the browser fully, or turn on graphics acceleration.",
 } as const;

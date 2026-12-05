@@ -5,10 +5,10 @@
 // key's picture never changes: an item version is fixed (rule 7) and a project LUT's id names one
 // file that is never rewritten.
 
-import { createThumbnailer, type LutData, type Thumbnailer } from "@renderly/engine";
+import type { LutData } from "@renderly/engine";
+import { thumbnailer } from "./thumbnailer";
 import { transitionLibrary } from "./transitions";
 
-let worker: Thumbnailer | null = null;
 const urls = new Map<string, string>();
 const pending = new Map<string, Promise<string | null>>();
 const listeners = new Set<() => void>();
@@ -36,8 +36,6 @@ function remember(
   pending.set(key, done);
   return done;
 }
-
-const thumbnailer = () => (worker ??= createThumbnailer());
 
 /** How far in a transition is shown: before a dip has gone all the way to its colour. */
 const TRANSITION_PROGRESS = 0.3;

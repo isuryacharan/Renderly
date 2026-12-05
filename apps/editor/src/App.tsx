@@ -2,8 +2,11 @@ import { ToastProvider } from "@renderly/ui/react";
 import { useState } from "react";
 import { Editor } from "./editor/Editor";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { GpuUnavailable } from "./gpu/GpuMessage";
+import { webgl2Available } from "./gpu/webgl";
 import { Home } from "./home/Home";
 import { t } from "./i18n";
+import type { Place } from "./places";
 import type { Missing } from "./probe";
 import { useRoute } from "./route";
 import { StoreScreen } from "./store/StoreWindows";
@@ -33,8 +36,14 @@ function Routes() {
   if (route.name === "home") return <Home />;
   if (route.name === "store") return <StoreScreen pack={route.pack} />;
   return (
-    <Editor key={`${route.place}/${route.folder}`} place={route.place} folder={route.folder} />
+    <EditorRoute key={`${route.place}/${route.folder}`} place={route.place} folder={route.folder} />
   );
+}
+
+/** The editor, or what to do when the browser gives the page no WebGL 2 (checked on opening). */
+function EditorRoute({ place, folder }: { place: Place; folder: string }) {
+  const [gpu] = useState(webgl2Available);
+  return gpu ? <Editor place={place} folder={folder} /> : <GpuUnavailable />;
 }
 
 export function Unsupported({ missing }: { missing: Missing[] }) {

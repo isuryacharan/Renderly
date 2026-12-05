@@ -4,6 +4,7 @@
 // part way from the sample picture into its dusk twin, LUTs (project LUTs and pack filters) as a
 // clip's LUT stage over the sample picture: the same compositor code preview and export run.
 
+import { superviseWorker, type Supervised } from "@renderly/media";
 import type { EffectItemData } from "./effect-program";
 import type { LutData } from "./grade-shader";
 
@@ -34,7 +35,12 @@ export type ThumbnailRequest =
       intensity: number;
       width: number;
       height: number;
-    };
+    }
+  /** Test hook: loses the worker's GPU context, as a graphics-process crash would. */
+  | { type: "lose-context" };
+
+/** A request for a picture (every request but the test hook). */
+export type DrawRequest = Exclude<ThumbnailRequest, { type: "lose-context" }>;
 
 export type ThumbnailReply = {
   type: "rendered";
@@ -63,26 +69,50 @@ export interface Thumbnailer {
     intensity: number,
     options?: { width?: number; height?: number },
   ): Promise<Rendered>;
+  /** Test hook: loses the worker's GPU context, as a graphics-process crash would. */
+  loseContext(): void;
   dispose(): void;
 }
 
-/** Starts the thumbnail worker. */
+/**
+ * Starts the thumbnail worker. A worker that dies (decision 0022) answers its waiting requests
+ * with no picture and the reason, and the next request starts a new one.
+ */
 export function createThumbnailer(): Thumbnailer {
-  const worker = new Worker(new URL("./thumbnail-worker.ts", import.meta.url), {
-    type: "module",
-    name: "thumbnails",
-  });
   let next = 1;
   const waiting = new Map<number, (reply: ThumbnailReply) => void>();
-  worker.onmessage = (event: MessageEvent<ThumbnailReply>) => {
-    const done = waiting.get(event.data.id);
-    waiting.delete(event.data.id);
-    done?.(event.data);
+  let current: { worker: Worker; watch: Supervised } | null = null;
+  const start = () => {
+    const worker = new Worker(new URL("./thumbnail-worker.ts", import.meta.url), {
+      type: "module",
+      name: "thumbnails",
+    });
+    const started = {
+      worker,
+      // Compiling an item's shaders on a software GPU can take a while.
+      watch: superviseWorker(worker, {
+        name: "thumbnail",
+        timeoutMs: 60_000,
+        onFailure: (reason) => {
+          if (current === started) current = null;
+          for (const [id, done] of waiting)
+            done({ type: "rendered", id, blob: null, error: reason });
+          waiting.clear();
+        },
+      }),
+    };
+    worker.onmessage = (event: MessageEvent<ThumbnailReply>) => {
+      const done = waiting.get(event.data.id);
+      waiting.delete(event.data.id);
+      done?.(event.data);
+    };
+    return started;
   };
-  const send = (request: ThumbnailRequest) =>
+  const send = (request: DrawRequest) =>
     new Promise<Rendered>((resolve) => {
+      current ??= start();
       waiting.set(request.id, (reply) => resolve({ blob: reply.blob, error: reply.error }));
-      worker.postMessage(request);
+      current.worker.postMessage(request);
     });
   return {
     render(item, { width = 192, height = 108, seconds = 1 } = {}) {
@@ -94,8 +124,13 @@ export function createThumbnailer(): Thumbnailer {
     renderLut(lut, intensity, { width = 192, height = 108 } = {}) {
       return send({ type: "renderLut", id: next++, lut, intensity, width, height });
     },
+    loseContext() {
+      current?.worker.postMessage({ type: "lose-context" } satisfies ThumbnailRequest);
+    },
     dispose() {
-      worker.terminate();
+      current?.watch.dispose();
+      current?.worker.terminate();
+      current = null;
       for (const done of waiting.values())
         done({ type: "rendered", id: 0, blob: null, error: null });
       waiting.clear();

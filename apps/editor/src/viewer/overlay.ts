@@ -25,6 +25,7 @@ import { fitUvScale, pictureBox, viewRect, type ViewerView } from "@renderly/eng
 import type { FontProvider } from "@renderly/text";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { TextEditor } from "./text-edit/editor";
+import { onCanvasRestored } from "../gpu/canvas-loss";
 
 type Point = { x: number; y: number };
 type Handle = "move" | "rotate" | `scale-${"n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw"}`;
@@ -129,6 +130,7 @@ export class ViewerOverlay {
     this.cleanup.push(options.store.subscribe(() => this.invalidate()));
     this.cleanup.push(options.view.subscribe(() => this.invalidate()));
     this.cleanup.push(onThemeChange(() => this.invalidate()));
+    this.cleanup.push(onCanvasRestored(this.canvas, () => this.invalidate()));
     const on = <K extends keyof HTMLElementEventMap>(
       type: K,
       listener: (event: HTMLElementEventMap[K]) => void,

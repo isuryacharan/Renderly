@@ -2,7 +2,7 @@
 // never competes with the preview's decoders.
 
 import type { MixPlan } from "@renderly/audio";
-import { startDecodeWorker, type MediaInput } from "@renderly/media";
+import { startDecodeWorker, superviseWorker, type MediaInput } from "@renderly/media";
 import type { ExportResult, ExportSettings, FromExporter, ToExporter } from "./exporter";
 import type { Cut } from "./timeline";
 
@@ -25,6 +25,8 @@ export interface ExportJob {
   /** Holds the export after the frame it is on; `resume` lets it go on. */
   pause(): void;
   resume(): void;
+  /** Test hook: loses this export's GPU context, now or just before frame `atFrame`. */
+  loseContext(atFrame?: number): void;
 }
 
 export interface Exporter {
@@ -51,6 +53,8 @@ export interface Exporter {
     settings: ExportSettings,
     time: number,
   ): Promise<Uint8Array>;
+  /** Tests only: ends the export worker (or one of its decoders) the way a crash does. */
+  testKill(which: "export" | "decode"): void;
   dispose(): void;
 }
 
@@ -72,6 +76,32 @@ export function createExporter(): Exporter {
   worker.onmessage = (event: MessageEvent<FromExporter>) => {
     handlers.get(event.data.id)?.(event.data);
   };
+  // A worker that dies (decision 0022) ends every export it was running as failed, with the
+  // reason, instead of leaving it waiting: the file is left unwritten (the browser drops a write
+  // that was never closed) and the person can try again. An export can hold a software GPU for a
+  // while between frames, so the heartbeat allows 60 s.
+  let failure: string | null = null;
+  const fail = (reason: string) => {
+    if (failure !== null) return;
+    failure = reason;
+    for (const [id, handler] of [...handlers]) {
+      handler({ type: "error", id, message: reason });
+      handler({
+        type: "done",
+        id,
+        result: { ok: false, reason: "failed", message: reason, crashed: true },
+      });
+    }
+    handlers.clear();
+    worker.terminate();
+    for (const decoder of decoders) decoder.terminate();
+  };
+  const watches = [
+    superviseWorker(worker, { name: "export", onFailure: fail, timeoutMs: 60_000 }),
+    ...decoders.map((decoder) =>
+      superviseWorker(decoder.worker, { name: "export decode", onFailure: fail }),
+    ),
+  ];
 
   return {
     start({ file, sources, cuts, settings, mix, onProgress }) {
@@ -90,6 +120,8 @@ export function createExporter(): Exporter {
             resolve(message.result);
           }
         });
+        if (failure !== null)
+          resolve({ ok: false, reason: "failed", message: failure, crashed: true });
       });
       send({ type: "start", id, file, sources, cuts, settings, ...(mix ? { mix } : {}) });
       return {
@@ -97,6 +129,8 @@ export function createExporter(): Exporter {
         cancel: () => send({ type: "cancel", id }),
         pause: () => send({ type: "pause", id, paused: true }),
         resume: () => send({ type: "pause", id, paused: false }),
+        loseContext: (atFrame) =>
+          send({ type: "lose-context", id, ...(atFrame === undefined ? {} : { atFrame }) }),
       };
     },
     renderFrame(sources, cuts, settings, time) {
@@ -121,7 +155,11 @@ export function createExporter(): Exporter {
         send({ type: "render-audio", id, sources, mix, from, frames });
       });
     },
+    testKill(which) {
+      (which === "export" ? watches[0] : watches[1])?.kill();
+    },
     dispose() {
+      for (const watch of watches) watch.dispose();
       worker.terminate();
       for (const decoder of decoders) decoder.terminate();
     },

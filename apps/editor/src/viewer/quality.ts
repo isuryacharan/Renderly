@@ -24,7 +24,7 @@ const MAX_RECOVER_SECONDS = 64;
 const PROBATION_SECONDS = 10;
 
 export class AutoQuality {
-  scale: PreviewScale = 1;
+  scale: PreviewScale;
   private lastDropped = 0;
   private lastLate = 0;
   private struggling = 0;
@@ -34,9 +34,18 @@ export class AutoQuality {
   private sinceStepUp: number | null = null;
   private skipNext = false;
 
-  /** Starts over at full size (the setting changed to Auto, or a new sequence). */
-  reset(): void {
-    this.scale = 1;
+  /**
+   * `start` is the size Auto begins at: full, or less on a low-spec device (the device profile's
+   * `previewScaleStart`, decision 0022). It still goes up to full when playback is smooth.
+   */
+  constructor(private start: PreviewScale = 1) {
+    this.scale = start;
+  }
+
+  /** Starts over (the setting changed to Auto, or a new sequence); `start` replaces the old one. */
+  reset(start: PreviewScale = this.start): void {
+    this.start = start;
+    this.scale = start;
     this.struggling = this.smooth = 0;
     this.recoverAfter = RECOVER_SECONDS;
     this.sinceStepUp = null;

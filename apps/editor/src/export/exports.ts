@@ -11,7 +11,8 @@ import {
   type ProjectStore,
   type ViewStore,
 } from "@renderly/core";
-import { createExporter, type ExportSettings } from "@renderly/engine";
+import { createExporter, type Exporter, type ExportSettings } from "@renderly/engine";
+import { t } from "../i18n";
 import type { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
 import { transitionLibrary } from "../effects/transitions";
@@ -40,6 +41,15 @@ export class Exports {
   readonly jobs = new Jobs();
   /** The settings each job was started with (tests read them). */
   readonly started = new Map<number, ExportSettings>();
+  /** How to run each export again: the same snapshot into the same file (decisions 0021, 0022). */
+  private readonly again = new Map<
+    number,
+    () => { id: number; done: Promise<JobResult<ExportOutcome>> }
+  >();
+  /** The running exports' exporter jobs (the GPU checks lose their context). */
+  private readonly runningJobs = new Map<number, { loseContext(atFrame?: number): void }>();
+  /** The exporters running now, by job (tests end their workers). */
+  private readonly running = new Map<number, Exporter>();
 
   constructor(
     private readonly store: ProjectStore,
@@ -93,10 +103,12 @@ export class Exports {
     choice: ExportChoice,
     range: ExportRange | null,
     file: FileSystemFileHandle,
+    /** Running an export again: the project and snapshot it was first taken from. */
+    taken?: { project: Project; snap: ExportSnapshot | null },
   ): { id: number; done: Promise<JobResult<ExportOutcome>> } {
     // Evaluated here, once: later edits make new projects and never reach this snapshot.
-    const project = this.store.project;
-    const snap = this.snapshot();
+    const project = taken?.project ?? this.store.project;
+    const snap = taken ? taken.snap : this.snapshot();
     const ready = snap ? this.withFonts(snap, project) : null;
     const kind =
       choice.kind === "gif" ? "export-gif" : choice.kind === "audio" ? "export-audio" : "export";
@@ -119,6 +131,7 @@ export class Exports {
         const settings = toSettings(choice, withFonts, range);
         this.started.set(job.id, settings);
         const exporter = createExporter();
+        this.running.set(job.id, exporter);
         running = exporter.start({
           file,
           sources: withFonts.files,
@@ -128,6 +141,7 @@ export class Exports {
           onProgress: (p) => report({ done: p.frames, total: p.total }),
         });
         if (paused) running.pause();
+        this.runningJobs.set(job.id, running);
         return running.done
           .then((result): JobResult<ExportOutcome> => {
             if (result.ok) {
@@ -137,12 +151,29 @@ export class Exports {
                 value: { file: file.name, frames: result.frames, seconds: result.seconds },
               };
             }
+            // The GPU was reset part way: nothing is wrong with the settings; try again.
+            if (result.reason === "failed" && result.gpuLost)
+              return { ok: false, reason: "failed", message: t("export.error.gpuLost") };
+            // The export's worker died (decision 0022): no encoder is to blame, and the job says
+            // so in plain words. The file keeps what it had (the browser drops a write that was
+            // never closed), and "Try again" writes into the same file.
+            if (result.reason === "failed" && result.crashed) {
+              return {
+                ok: false,
+                reason: "failed",
+                message: t("app.recover.export", { reason: result.message }),
+              };
+            }
             // Only an encoder the failure names is remembered as failing (not a full disk).
             if (result.reason === "failed")
               rememberEncoders(blamedEncoders(encoders, result.message), "failed");
             return result;
           })
-          .finally(() => exporter.dispose());
+          .finally(() => {
+            this.runningJobs.delete(job.id);
+            this.running.delete(job.id);
+            exporter.dispose();
+          });
       })();
       return {
         done,
@@ -161,7 +192,39 @@ export class Exports {
       };
     });
     if (snap) this.started.set(job.id, toSettings(choice, snap, range));
+    this.again.set(job.id, () => this.start(choice, range, file, { project, snap }));
     return job;
+  }
+
+  /** Whether job `id` failed and can be run again (decision record 0021: after a GPU reset). */
+  canRetry(id: number): boolean {
+    return this.jobs.get(id)?.state === "failed" && this.again.has(id);
+  }
+
+  /** Runs failed export `id` again: the same snapshot into the same file. */
+  retry(id: number): { id: number; done: Promise<JobResult<ExportOutcome>> } | null {
+    const run = this.again.get(id);
+    if (!run || !this.canRetry(id)) return null;
+    this.again.delete(id);
+    return run();
+  }
+
+  /**
+   * Test hook: loses running export `id`'s GPU context, now or just before frame `atFrame`.
+   * Development builds only.
+   */
+  loseContext(id: number, atFrame?: number): boolean {
+    if (!import.meta.env.DEV) return false;
+    const job = this.runningJobs.get(id);
+    job?.loseContext(atFrame);
+    return job !== undefined;
+  }
+
+  /** Tests only: ends the worker (or a decoder) of the export running as job `id`. */
+  testKill(id: number, which: "export" | "decode" = "export"): boolean {
+    const exporter = this.running.get(id);
+    exporter?.testKill(which);
+    return exporter !== undefined;
   }
 
   /**

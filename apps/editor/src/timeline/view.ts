@@ -37,6 +37,7 @@ import {
   type Track,
   type ViewStore,
 } from "@renderly/core";
+import { budgets } from "@renderly/media";
 import { ICONS } from "@renderly/ui";
 import { colors, fonts, radius, spacing, textStyles, type ThemeId } from "@renderly/ui/tokens";
 import type { MediaStatus } from "../editor/media-status";
@@ -71,11 +72,13 @@ import {
   type Row,
   type View,
 } from "./geometry";
+import { onCanvasRestored } from "../gpu/canvas-loss";
 import { thumbKey, Thumbnails, type ThumbRequest } from "./thumbnails";
 import type { Peaks, Waveforms } from "./waveforms";
 
 /** Waveform pictures kept, and the widest clip (CSS pixels) drawn through one. */
-const WAVE_CACHE_ENTRIES = 400;
+/** Waveform pictures kept (the device profile, decision 0022: 400 on a "high" device). */
+const waveCacheEntries = () => budgets().waveformEntries;
 const WAVE_CACHE_MAX_WIDTH = 4096;
 
 export type Tool = "select" | "blade";
@@ -317,6 +320,15 @@ export class TimelineView {
     );
 
     this.cleanup.push(onThemeChange(() => this.retheme()));
+    // A graphics reset blanks the canvas (black: it is opaque) and may blank the waveform images
+    // and filmstrip bitmaps kept from before it: make them again and draw everything.
+    this.cleanup.push(
+      onCanvasRestored(this.canvas, () => {
+        this.waveCache.clear();
+        this.thumbs.clear();
+        this.invalidate();
+      }),
+    );
 
     const on = <K extends keyof HTMLElementEventMap>(
       type: K,
@@ -2022,7 +2034,7 @@ export class TimelineView {
         this.waveCache.delete(key);
       } else {
         image = this.renderWaveform(peaks, clip, clipWidth, height, view.zoom);
-        if (this.waveCache.size >= WAVE_CACHE_ENTRIES) {
+        if (this.waveCache.size >= waveCacheEntries()) {
           const oldest = this.waveCache.keys().next().value;
           if (oldest !== undefined) this.waveCache.delete(oldest);
         }

@@ -31,6 +31,7 @@ import { t } from "../i18n";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { itemLibrary } from "../items/library";
 import { SaveAsPackItem } from "./AnimationSection";
+import { onCanvasRestored } from "../gpu/canvas-loss";
 
 /** The closest two points may be moved together in the editor, as a fraction of the source. */
 const POINT_GAP = 0.01;
@@ -461,7 +462,11 @@ function SpeedCurve({
     draw();
     const resize = new ResizeObserver(draw);
     resize.observe(element);
-    return () => resize.disconnect();
+    const restored = onCanvasRestored(element, draw);
+    return () => {
+      resize.disconnect();
+      restored();
+    };
   });
 
   /** The point under a pointer position, if any. */

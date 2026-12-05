@@ -6,6 +6,7 @@
 // that drew text.
 
 import type { PreviewScale, RenderStats } from "@renderly/engine";
+import { budgets } from "@renderly/media";
 import { useSyncExternalStore } from "react";
 import { t } from "../i18n";
 
@@ -46,6 +47,18 @@ export function textRow(text: RenderStats["text"]): string {
   ].join(", ");
 }
 
+/** The device's tier and, below "high", why (decision 0022). */
+function deviceRow(tier: RenderStats["tier"]): string {
+  const reasons = budgets().reasons;
+  const name =
+    tier === "high"
+      ? t("app.hud.tier.high")
+      : tier === "medium"
+        ? t("app.hud.tier.medium")
+        : t("app.hud.tier.low");
+  return reasons.length > 0 ? t("app.hud.tierWhy", { tier: name, why: reasons.join(", ") }) : name;
+}
+
 export function PerformanceHud({
   feed,
   scale,
@@ -81,6 +94,7 @@ export function PerformanceHud({
           t("app.hud.label.gpu"),
           t("app.hud.gpu", { used: stats.memory.usedMB, ceiling: stats.memory.ceilingMB }),
         ],
+        ["device", t("app.hud.label.device"), deviceRow(stats.tier)],
         ...(heap === null
           ? []
           : [

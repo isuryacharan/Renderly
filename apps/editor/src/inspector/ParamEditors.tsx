@@ -9,6 +9,7 @@ import { IconButton, PropertyChoice, PropertyRow } from "@renderly/ui/react";
 import { useEffect, useRef, useState } from "react";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { t } from "../i18n";
+import { onCanvasRestored } from "../gpu/canvas-loss";
 
 export interface ValueGesture<T> {
   begin: () => void;
@@ -147,7 +148,11 @@ export function CurveEditor({
     draw();
     const observer = new ResizeObserver(draw);
     observer.observe(element);
-    return () => observer.disconnect();
+    const restored = onCanvasRestored(element, draw);
+    return () => {
+      observer.disconnect();
+      restored();
+    };
   });
 
   const local = (event: { clientX: number; clientY: number }) => {
@@ -404,7 +409,11 @@ export function GradientEditor({
     draw();
     const observer = new ResizeObserver(draw);
     observer.observe(element);
-    return () => observer.disconnect();
+    const restored = onCanvasRestored(element, draw);
+    return () => {
+      observer.disconnect();
+      restored();
+    };
   });
 
   const width = () => canvas.current?.clientWidth ?? 1;

@@ -25,12 +25,14 @@ import {
   type StudioRequest,
 } from "./studio";
 import { toTransform } from "./timeline";
+import { serveHeartbeat } from "@renderly/media";
 
 interface WorkerScope {
   onmessage: ((event: MessageEvent<StudioRequest>) => void) | null;
   postMessage(message: StudioReply, transfer?: Transferable[]): void;
 }
 const scope = self as unknown as WorkerScope;
+serveHeartbeat(self);
 
 const FRAME = flicksPerFrame(STUDIO_RATE);
 const SEED = 0x5eed;
@@ -120,10 +122,9 @@ function fresh(onError?: (message: string) => void): StillRenderer {
   });
 }
 
+/** Frees the renderer and its context now rather than when it is collected (browsers cap live contexts). */
 function done(r: StillRenderer): void {
   r.dispose();
-  // Frees the context now rather than when it is collected (browsers cap live contexts).
-  r.renderer.forceContextLoss();
 }
 
 function compare(a: Uint8Array, b: Uint8Array): { differing: number; largest: number } {
@@ -273,6 +274,9 @@ scope.onmessage = (event) => {
       live = new StillRenderer(request.canvas, width, height);
       live.keep(view.from);
       live.keep(view.to);
+      // After a GPU reset (decision record 0021) three.js makes its objects again on first use;
+      // the picture on screen must be drawn again.
+      request.canvas.addEventListener("webglcontextrestored", () => draw());
       draw();
       setInterval(tick, 1000 / STUDIO_RATE[0]);
       return;
