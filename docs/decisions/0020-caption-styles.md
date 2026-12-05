@@ -1,4 +1,4 @@
-# 0020. Caption styles: pack items carried in the frame graph, pages drawn as text layers
+# 0020. Caption styles: text items by key, pages drawn as text layers
 
 - Status: Proposed
 - Date: 2026-12-05
@@ -25,10 +25,10 @@ Latin text. An export may also write a subtitle file next to the video.
   applies to (all, the spoken word, words already spoken, words to come, all but the spoken one;
   emphasised words only or never) and what drives its progress (the word's own span, a letter
   sweep within it, or a fixed time from the word's start).
-- **How a style reaches the render and export workers.** A new worker message per style item
-  (like effects and stickers), or the resolved style data carried in the caption clip's
-  `GraphText` in the frame graph. Styles are small JSON; the graph already travels to both
-  workers and the golden page, and its hash already makes the renderer redraw when it changes.
+- **How a style reaches the render and export workers.** The resolved style data carried in the
+  caption clip's `GraphText` in the frame graph (no new message; built first), or the text-item
+  channel of decision 0019 (items by key and pinned hash, as text animations travel). Both work;
+  one channel for every text-related item is simpler to keep right.
 - **Fonts for other scripts.** Require the person to choose an Arabic or Devanagari font, or give
   the text engine the Noto family of each script the words use, after the style's own font, so
   the engine's fallback chain finds it.
@@ -54,13 +54,15 @@ Latin text. An export may also write a subtitle file next to the video.
   centre, left or right with a side margin, and a maximum width (a fraction of the frame) past
   which the block is scaled down to fit. The default is the bottom centre, 10% up (inside the
   action-safe area). Placement adds to the clip's transform (`placedTransform`).
-- **The style data travels in the graph.** The editor resolves each caption clip's
-  `captionStyle` reference to core's style data (`captions/caption-styles.ts`: a pack's copy is
-  used only when its hash is the pinned one; `builtin.` packs are never pinned) and passes the
-  resolver to `evaluateSequence`, in the engine link and in an export's snapshot. No worker
-  message. A style that has not loaded draws in the default style until it does; the link
-  evaluates again when it arrives. The hover preview is a field of the renderer's existing
-  override (`PreviewOverride.captionStyle`), which export never receives.
+- **Styles are text items, delivered by key (decision 0019).** The graph names each caption
+  clip's style by item key and pinned hash (`GraphCaption.item`; "" for `builtin.` packs, which
+  are never pinned). `captionStyle` is one of the engine's `TEXT_ITEM_TYPES`: the editor's item
+  library keeps caption styles with text animations, the engine link sends them by `text-item`
+  messages and an export carries them in `textItems`. `TextLayouts.captionStyle` converts the
+  item it was given (only the pinned copy) and core's `frameTextAt` draws the page in it; a style
+  not given yet draws in the default style until it arrives. The hover preview is a field of the
+  renderer's existing override (`PreviewOverride.caption`, a key and hash), which export never
+  receives.
 - **The item type.** `captionStyle` items (format reference: `docs/packs/format.md`, "Caption
   styles"): `base` (a text style patch), `emphasis`, `words` (up to 16 animators, durations in
   seconds), `pageIn` and `pageOut` (text animations), `placement`, `show`. Validated with a table
@@ -86,10 +88,12 @@ Latin text. An export may also write a subtitle file next to the video.
 - One renderer for text and captions: caption styles get every text feature, and the golden
   frames and determinism check of text cover captions (every built-in style at two times, an
   Arabic and a Hindi page, each style in the determinism check; GPU and SwiftShader).
-- Delivering styles in the graph means a style change is a new graph: cheap for JSON of a few
-  kilobytes, and it keeps the export snapshot self-contained. Agent G delivers text animation
-  items through a generic text-item channel; the two can be unified later (either way works: the
-  graph carries resolved data, a channel carries items by key).
+- One channel for text animations and caption styles: the export snapshot, the golden page and
+  the previews page give both the same way. A frame's hash names the style's key and hash, so it
+  changes with the style even where the style is not given.
+- The renderer lays a caption out once its fonts are given and loaded (an Arabic face is
+  0.8 MB); until then the frame shows no caption, as with text clips. Checks wait for the
+  caption to appear.
 - The hover preview may draw with the fonts the project already has (a style whose weight is not
   given yet falls back to a given face) until the style is applied and its fonts load.
 - A second save picker right after the first needs the browser's user activation still to be
