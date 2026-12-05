@@ -81,6 +81,11 @@ import {
 } from "./timeline";
 
 /** Where the export goes: a video container, a sound-only one, or an animated GIF. */
+/** Why an export cannot start while texts' fonts are missing (the job's failure message). */
+export function fontsMissingMessage(missing: readonly string[]): string {
+  return `The fonts of some texts are not loaded (${missing.join(", ")}), so they would be left out of the export. Try again once they have loaded.`;
+}
+
 export type ExportContainer = "mp4" | "mov" | "webm" | "mkv" | "wav" | "ogg" | "gif";
 
 /** A quality target instead of a bitrate (mediabunny scales it to the size and frame rate). */
@@ -317,12 +322,14 @@ export function serveExporter(endpoint: Endpoint): void {
       await this.compositor.effectsReady();
       // So are stickers' pictures (every frame of an animated one).
       await this.compositor.stickersReady();
-      // And texts' fonts and layouts, so no frame is written without its text.
-      await this.compositor.textReady(
+      // And texts' fonts and layouts, so no frame is written without its text: an export whose
+      // texts' fonts were not given (the editor still loading them) fails instead.
+      const missing = await this.compositor.textReady(
         this.timeline.texts.flatMap(({ runs }) =>
           runs.flatMap((run) => (run.text ? [{ text: run.text, time: 0 }] : [])),
         ),
       );
+      if (missing.length > 0) throw new Error(fontsMissingMessage(missing));
       // The first decoder opens every source once to learn sizes and rotation.
       const slot = slots[0];
       if (!slot) throw new Error("Exporter has no decoders");

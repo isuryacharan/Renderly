@@ -57,6 +57,7 @@ analysis cache (`transcriptPath`, `readTranscript`, `writeTranscript`) and `Sha2
 | `src/stitch.ts` | 30-second windows with a 5-second overlap, stitched at word level. |
 | `src/repetition.ts` | Catching and collapsing the recogniser's repetition loops. |
 | `src/recognise.ts` | Whisper through Transformers.js and ONNX Runtime Web (WebGPU, else WebAssembly). |
+| `src/memory.ts`, `src/memory-probe-worker.ts` | Whether a model fits in this browser's WebAssembly memory (a 32-bit browser gives about 1 GB: only base fits), measured once in a throwaway worker; telling an out-of-memory failure apart. |
 | `src/ai-worker.ts`, `src/protocol.ts` | The worker that downloads and recognises, and its messages. |
 | `src/analysis-cache.ts` | Transcripts in the project's `cache/analysis/speech/`. |
 | `src/speech.ts` | `SpeechService`, the public API. |

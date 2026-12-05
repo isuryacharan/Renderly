@@ -22,7 +22,8 @@ import { useActions } from "../actions/react";
 import { useMediaStates, type MediaStatus } from "../editor/media-status";
 import { t } from "../i18n";
 import { generateCommand, transcribeSources, type PlannedSource } from "./generate-captions";
-import { speech } from "./speech";
+import { failureText, startingModel, tooBigText } from "./memory";
+import { speech, useMemoryMb } from "./speech";
 
 /** What the window was opened for: a scope to start with, or a media item's clips (the bin). */
 export interface GenerateRequest {
@@ -133,10 +134,18 @@ export function GenerateCaptionsDialog({
     request.scope ??
       (media || viewNow.selection.length > 0 ? "selection" : hasRange ? "range" : "sequence"),
   );
+  const available = useMemoryMb();
+  const catalogue = models.map((m) => m.model);
   const chosenModel =
     model ??
-    (installed.find((m) => m.model.id === DEFAULT_SPEECH_MODEL) ?? installed[0])?.model.id ??
-    null;
+    startingModel(
+      installed.map((m) => m.model),
+      DEFAULT_SPEECH_MODEL,
+      available,
+    );
+  const chosenInfo = chosenModel ? speech.model(chosenModel) : undefined;
+  // A model this browser cannot hold is not run: loading it can take the whole tab down.
+  const tooBig = chosenInfo ? tooBigText(chosenInfo, catalogue, available) : null;
 
   const scopeValue: CaptionScope | null = !sequence
     ? null
@@ -185,7 +194,10 @@ export function GenerateCaptionsDialog({
     job?.progress && job.progress.total > 0
       ? Math.floor((100 * job.progress.done) / job.progress.total)
       : 0;
-  const defaultModel = speech.model(DEFAULT_SPEECH_MODEL);
+  // The model offered for download: the default, or the largest this browser can hold.
+  const defaultModel = speech.model(
+    startingModel(catalogue, DEFAULT_SPEECH_MODEL, available) ?? DEFAULT_SPEECH_MODEL,
+  );
 
   const start = () => {
     if (!sequence || !chosenModel || plan.sources.length === 0) return;
@@ -216,7 +228,10 @@ export function GenerateCaptionsDialog({
         setRun(
           result.reason === "cancelled"
             ? { state: "cancelled" }
-            : { state: "failed", message: result.message },
+            : {
+                state: "failed",
+                message: failureText(result.message, chosenInfo, catalogue, available),
+              },
         );
         return;
       }
@@ -256,7 +271,9 @@ export function GenerateCaptionsDialog({
           ) : (
             <Button
               variant="primary"
-              disabled={!chosenModel || plan.sources.length === 0 || actions.ctx.readOnly}
+              disabled={
+                !chosenModel || tooBig !== null || plan.sources.length === 0 || actions.ctx.readOnly
+              }
               onClick={start}
             >
               <Icon name="captions" />
@@ -304,6 +321,12 @@ export function GenerateCaptionsDialog({
               {t("ai.generate.downloadDefault", { name: defaultModel.name })}
             </Button>
           )}
+        </p>
+      )}
+      {tooBig && !running && (
+        <p className="r-field-message" role="status" data-too-big>
+          <Icon name="warning" />
+          {tooBig}
         </p>
       )}
       <p className="r-models__note" data-sources={plan.sources.length}>

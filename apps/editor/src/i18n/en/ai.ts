@@ -55,6 +55,12 @@ export const ai = {
   "ai.transcribe.cancelled": "Transcription cancelled. Nothing was kept.",
   "ai.transcribe.noFile": "This media item is offline, so its sound cannot be read.",
 
+  "ai.memory.tooBig":
+    "{name} is too big for this browser: it needs about {need} MB of memory to load, and this browser gives it only {available} MB.",
+  "ai.memory.ranOut": "This browser ran out of memory while loading {name}.",
+  "ai.memory.tryOther": "Use {models} instead, or a 64-bit browser.",
+  "ai.memory.tryBrowser": "A 64-bit browser can run it.",
+
   "ai.generate.title": "Generate captions",
   "ai.generate.scope": "Caption",
   "ai.generate.scope.selection": {

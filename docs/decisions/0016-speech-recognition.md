@@ -196,6 +196,26 @@ Measured (headless Edge, RTX 5060; `pnpm test:ai --only "generate captions"` and
   times by a few 20 ms frames). Cancels during the first clip, as the second starts and in the
   second's last window left the project bytes and the undo history unchanged.
 
+## A model too big for the browser (2026-12-05)
+
+The runtime makes a model's sessions in WebAssembly memory. A 32-bit browser gives one
+WebAssembly memory 1,024 MB at most (measured in a 32-bit Chrome), whatever the machine has:
+whisper-small fails there with "Can't create a session ... std::bad_alloc" or "... failed to
+allocate a buffer of size N", and large-v3 turbo can take the whole browser down. Base loads.
+
+- **Need**: twice a model's weights (`modelMemoryMb` in `packages/ai/src/memory.ts`): base
+  about 412 MB, small about 1,119 MB, turbo about 1,449 MB. It matches what was measured.
+- **Measured once**, the first time a speech window opens: a short-lived worker grows a
+  WebAssembly memory 64 MB at a time up to a little more than the largest model needs and is
+  terminated, so the address space comes back at once (a probe in the page held it until garbage
+  collection and made even base fail).
+- **The windows** (transcribe, generate captions) start on the default when it fits, else on the
+  largest downloaded model that fits; a model that does not fit is not run, and the window says
+  so in plain words with the models that fit ("Use Whisper base instead, or a 64-bit browser").
+  The download consent says the same before a model this browser cannot hold is fetched (the
+  download stays allowed). A failure that is the runtime running out of memory
+  (`isOutOfMemory`) is shown in the same words, never the runtime's message.
+
 Revisit: a smaller multilingual model if one appears with a permissive licence; hosting the
 models on the project's CDN; voice activity detection to skip non-speech more finely than the
 -60 dBFS window test; batching windows on WebGPU.

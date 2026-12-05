@@ -2,7 +2,8 @@
 // fps (the slowest layer showing something), dropped and late frames since the play started,
 // decode time (submission to output, mean over the last second), the render worker's work per
 // display refresh, the GPU memory the renderer accounts for, the page's JS heap where the browser
-// reports it, and the size the preview renders at.
+// reports it, the size the preview renders at, and text: layers, glyphs and CPU time per frame
+// that drew text.
 
 import type { PreviewScale, RenderStats } from "@renderly/engine";
 import { useSyncExternalStore } from "react";
@@ -35,6 +36,16 @@ function heapMB(): number | null {
   return memory ? Math.round(memory.usedJSHeapSize / 1048576) : null;
 }
 
+/** Text per frame that drew text: layers, glyphs (each once) and the CPU time they took. */
+export function textRow(text: RenderStats["text"]): string {
+  if (text.frames === 0) return t("app.hud.textNone");
+  return [
+    t("app.hud.textLayers", { count: Math.round(text.layers / text.frames) }),
+    t("app.hud.textGlyphs", { count: Math.round(text.glyphs / text.frames) }),
+    t("app.hud.textTime", { ms: text.frameMs.toFixed(2) }),
+  ].join(", ");
+}
+
 export function PerformanceHud({
   feed,
   scale,
@@ -64,6 +75,7 @@ export function PerformanceHud({
             max: stats.tickMaxMs.toFixed(1),
           }),
         ],
+        ["text", t("app.hud.label.text"), textRow(stats.text)],
         [
           "gpu",
           t("app.hud.label.gpu"),

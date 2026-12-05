@@ -27,6 +27,7 @@ import type { MediaStatus } from "../editor/media-status";
 import { formatBytes } from "../format";
 import { GenerateCaptionsDialog, type GenerateRequest } from "./GenerateCaptions";
 import { t } from "../i18n";
+import { failureText, startingModel, tooBigText } from "./memory";
 import {
   cancelDownload,
   downloadJob,
@@ -34,6 +35,7 @@ import {
   setModelSource,
   speech,
   startDownload,
+  useMemoryMb,
 } from "./speech";
 
 function useModels(): readonly ModelInfo[] {
@@ -304,6 +306,15 @@ export function DownloadConsentDialog({
   onClose: () => void;
 }) {
   const info = model ? speech.model(model) : undefined;
+  const available = useMemoryMb();
+  const models = useModels();
+  const tooBig = info
+    ? tooBigText(
+        info,
+        models.map((m) => m.model),
+        available,
+      )
+    : null;
   let host = modelSource();
   try {
     host = new URL(modelSource()).host || host;
@@ -325,6 +336,12 @@ export function DownloadConsentDialog({
       {info && (
         <>
           <p>{t("ai.consent.body", { size: formatBytes(modelSize(info)), host })}</p>
+          {tooBig && (
+            <p className="r-field-message" role="status" data-too-big>
+              <Icon name="warning" />
+              {tooBig}
+            </p>
+          )}
           <p>
             {t("ai.consent.licence", { licence: info.licence })}{" "}
             <a className="r-models__link" href={info.licenceUrl} target="_blank" rel="noreferrer">
@@ -369,10 +386,18 @@ export function TranscribeDialog({
   const [language, setLanguage] = useState("auto");
   const [model, setModel] = useState<string | null>(null);
   const [run, setRun] = useState<Run>({ state: "idle" });
+  const available = useMemoryMb();
+  const catalogue = models.map((m) => m.model);
   const chosen =
     model ??
-    (installed.find((m) => m.model.id === DEFAULT_SPEECH_MODEL) ?? installed[0])?.model.id ??
-    null;
+    startingModel(
+      installed.map((m) => m.model),
+      DEFAULT_SPEECH_MODEL,
+      available,
+    );
+  const chosenInfo = chosen ? speech.model(chosen) : undefined;
+  // A model this browser cannot hold is not run: loading it can take the whole tab down.
+  const tooBig = chosenInfo ? tooBigText(chosenInfo, catalogue, available) : null;
   const languages = useMemo(
     () => [
       { value: "auto", label: t("ai.transcribe.auto") },
@@ -406,7 +431,11 @@ export function TranscribeDialog({
     void done.then((result) => {
       if (result.ok) setRun({ state: "done", result: result.value });
       else if (result.reason === "cancelled") setRun({ state: "cancelled" });
-      else setRun({ state: "failed", message: result.message });
+      else
+        setRun({
+          state: "failed",
+          message: failureText(result.message, chosenInfo, catalogue, available),
+        });
     });
   };
 
@@ -425,7 +454,7 @@ export function TranscribeDialog({
               {t("ai.transcribe.cancel")}
             </Button>
           ) : (
-            <Button variant="primary" disabled={!chosen} onClick={start}>
+            <Button variant="primary" disabled={!chosen || tooBig !== null} onClick={start}>
               <Icon name="captions" />
               {t("ai.transcribe.run")}
             </Button>
@@ -450,6 +479,12 @@ export function TranscribeDialog({
       {installed.length === 0 && (
         <p className="r-models__note">
           {t("ai.transcribe.noModel")} <AiButton id="ai.models" />
+        </p>
+      )}
+      {tooBig && (
+        <p className="r-field-message" role="status" data-too-big>
+          <Icon name="warning" />
+          {tooBig}
         </p>
       )}
       {run.state === "running" && (

@@ -6,6 +6,7 @@
 // reads it by byte range as it reads a person's files.
 
 import {
+  isOutOfMemory,
   SpeechService,
   transcriptPath,
   type Device,
@@ -133,6 +134,8 @@ const lab = {
     await dir.removeEntry("project", { recursive: true }).catch(() => undefined);
   },
   transcriptPath,
+  isOutOfMemory,
+  wasmMemoryMb: () => service.memoryMb(),
   memory: () =>
     (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ??
     null,
