@@ -937,6 +937,8 @@ const scenarios = {
       t["options"].view.set({ selection: [] });
     });
     await until(page, () => window.renderlyViewer.updates > 0);
+    // A title over the clip (S4.3): the HUD counts its layer, glyphs and time.
+    await page.evaluate(() => window.renderlyActions.run("text.add"));
     await page.getByRole("button", { name: "Performance overlay" }).click();
     const hud = page.getByRole("group", { name: "Performance" });
     await hud.waitFor({ timeout: 5000 });
@@ -946,10 +948,16 @@ const scenarios = {
       () => {
         const fps = parseFloat(document.querySelector('[data-hud="fps"]')?.textContent ?? "0");
         const decode = document.querySelector('[data-hud="decode"]')?.textContent ?? "";
-        return fps > 25 && !decode.endsWith(" 0 a second");
+        const text = document.querySelector('[data-hud="text"]')?.textContent ?? "";
+        return fps > 25 && !decode.endsWith(" 0 a second") && /^1 layer, [1-9]/.test(text);
       },
       null,
       { timeout: 10_000 },
+    );
+    const textStats = await page.evaluate(() => window.renderlyViewer.stats?.text);
+    check(
+      textStats.layers > 0 && textStats.glyphs > 0 && textStats.frameMs > 0,
+      `text stats ${JSON.stringify(textStats)}`,
     );
     const values = await page.evaluate(() =>
       Object.fromEntries(

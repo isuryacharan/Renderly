@@ -37,6 +37,7 @@ import { RefreshMeter } from "./refresh-meter";
 import { LatestWins, SETTLE_MS } from "./scrub";
 import type { StickerData } from "./sticker-runtime";
 import type { TextFontData, TextItemData } from "./text-layouts";
+import { textStats } from "./text-runtime";
 import {
   runAnimates,
   runDraw,
@@ -197,15 +198,6 @@ const newLayerState = (): LayerState => ({
 });
 
 /** Text layers drawn since the last report: how many, and their mean and largest CPU time. */
-function textStats(times: number[]) {
-  const round = (v: number) => Math.round(v * 1000) / 1000;
-  return {
-    layers: times.length,
-    meanMs: round(times.length ? times.reduce((a, b) => a + b, 0) / times.length : 0),
-    maxMs: round(times.length ? Math.max(...times) : 0),
-  };
-}
-
 export function serveRenderer(scope: RendererScope): void {
   let gpu: Gpu | null = null;
   const budget = new MemoryBudget(GPU_MEMORY_CEILING);
@@ -1217,7 +1209,7 @@ export function serveRenderer(scope: RendererScope): void {
         refused: gpu?.compositor.refused ?? 0,
       },
       effects: gpu?.compositor.effectStatus() ?? [],
-      text: textStats(gpu?.compositor.textTimes() ?? []),
+      text: textStats(gpu?.compositor.textStats() ?? { times: [], glyphs: 0, frames: 0 }),
     };
     post({ type: "stats", stats });
     for (const state of layers) state.presentedSinceReport = 0;

@@ -23,6 +23,7 @@ import {
   type TextQuad,
   type TextScene,
 } from "./text-scene";
+import type { RenderStats } from "./protocol";
 import type { Transform } from "./timeline";
 
 const FLOATS = 36;
@@ -260,6 +261,36 @@ class PageTexture {
   }
 }
 
+/** What the text layers drawn since the last report cost: see `TextRuntime.takeStats`. */
+export interface TextDrawStats {
+  times: number[];
+  glyphs: number;
+  frames: number;
+}
+
+/** A report's text figures (`RenderStats.text`) from what `takeStats` gave. */
+export function textStats({ times, glyphs, frames }: TextDrawStats): RenderStats["text"] {
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  const total = times.reduce((a, b) => a + b, 0);
+  return {
+    layers: times.length,
+    glyphs,
+    frames,
+    meanMs: round(times.length ? total / times.length : 0),
+    maxMs: round(times.length ? Math.max(...times) : 0),
+    frameMs: round(frames ? total / frames : 0),
+  };
+}
+
+/** The glyphs a scene draws: its fill and colour glyphs (strokes and shadows repeat them). */
+export function sceneGlyphs(scene: Pick<TextScene, "passes">): number {
+  let n = 0;
+  for (const pass of scene.passes)
+    if (pass.kind === "fill" || pass.kind === "colour")
+      for (const quad of pass.quads) if (quad.shape !== 1) n++;
+  return n;
+}
+
 export class TextRuntime {
   readonly layouts: TextLayouts;
   private readonly atlases: FieldAtlases;
@@ -283,8 +314,11 @@ export class TextRuntime {
   private readonly over = new Pass(OVER, { tImage: { value: null } }, { premultiplied: true });
   private picture: THREE.WebGLRenderTarget | null = null;
   private readonly scratch = new Map<string, [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget]>();
-  /** Milliseconds of CPU time per text layer drawn since the last `takeTimes`. */
+  /** Since the last `takeStats`: CPU ms per text layer drawn, glyphs drawn, frames with text. */
   private times: number[] = [];
+  private glyphs = 0;
+  private frames = 0;
+  private counted = false;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -348,10 +382,20 @@ export class TextRuntime {
     return this.layouts.ready(texts, size);
   }
 
-  /** CPU milliseconds of each text layer drawn since the last call. */
-  takeTimes(): number[] {
-    const out = this.times;
+  /** A new frame starts: the next text drawn counts it as a frame with text. */
+  beginFrame(): void {
+    this.counted = false;
+  }
+
+  /**
+   * Since the last call: CPU milliseconds of each text layer drawn, the glyphs they drew (each
+   * glyph once, however many strokes, shadows and glows it has) and the frames that drew text.
+   */
+  takeStats(): TextDrawStats {
+    const out = { times: this.times, glyphs: this.glyphs, frames: this.frames };
     this.times = [];
+    this.glyphs = 0;
+    this.frames = 0;
     return out;
   }
 
@@ -403,6 +447,9 @@ export class TextRuntime {
       this.over.run(r, picture);
     }
     this.times.push(performance.now() - t0);
+    this.glyphs += sceneGlyphs(scene);
+    if (!this.counted) this.frames++;
+    this.counted = true;
     return picture;
   }
 

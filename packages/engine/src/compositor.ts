@@ -81,7 +81,7 @@ import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { StickerRuntime, type StickerData } from "./sticker-runtime";
 import type { GraphText } from "@renderly/core";
 import type { TextFontData, TextItemData } from "./text-layouts";
-import { TextRuntime } from "./text-runtime";
+import { TextRuntime, type TextDrawStats } from "./text-runtime";
 import { LruKeys } from "./scrub";
 import type { CutPair, Transform } from "./timeline";
 
@@ -423,8 +423,8 @@ export class Compositor {
   }
 
   /** CPU milliseconds of each text layer drawn since the last call (the HUD and the bench). */
-  textTimes(): number[] {
-    return this.texts.takeTimes();
+  textStats(): TextDrawStats {
+    return this.texts.takeStats();
   }
 
   stickersReady(): Promise<void> {
@@ -561,6 +561,7 @@ export class Compositor {
   /** Draws `draws` (bottom first) over the background into the composite target. */
   composite(draws: readonly LayerDraw[]): void {
     if (!this.output) return;
+    this.texts.beginFrame();
     const r = this.renderer;
     // Stickers' pictures go into their layers' targets first, as decoded frames are uploaded.
     const drawn = draws.filter((d) => !d.sticker || this.drawSticker(d));
