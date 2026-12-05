@@ -85,7 +85,84 @@ function basePack(): Files {
         { type: "sticker", path: "s/spin.json" },
         { type: "adjustment", path: "d/warm.json" },
         { type: "textAnimation", path: "x/rise.json" },
+        { type: "captionStyle", path: "k/karaoke.json" },
       ],
+    }),
+    "k/karaoke.json": JSON.stringify({
+      id: "karaoke",
+      name: "Karaoke",
+      description: "Words light up as they are spoken.",
+      tags: ["karaoke", "bold"],
+      base: {
+        font: { family: "Geist", weight: 800, axes: { wdth: 100 } },
+        size: 72,
+        letterSpacing: 0.02,
+        lineSpacing: 1.1,
+        align: "center",
+        case: "upper",
+        fill: { kind: "solid", color: "#ffffff" },
+        strokes: [{ color: "#000000", width: 6 }],
+        shadow: { enabled: true, color: "#00000099", offset: [0, 4], blur: 10 },
+        glow: { enabled: false },
+        box: { enabled: true, color: "#00000080", padding: [24, 12], radius: 8, extent: "line" },
+      },
+      emphasis: { fill: { color: "#ff5a36" }, size: 80 },
+      words: [
+        {
+          unit: "character",
+          select: "all",
+          drive: "word",
+          properties: {
+            fill: [
+              { t: 0, v: "#ffd23c00" },
+              { t: 1, v: "#ffd23cff", ease: "hold" },
+            ],
+          },
+        },
+        {
+          select: "active",
+          emphasis: "only",
+          drive: "enter",
+          duration: 0.2,
+          properties: {
+            scale: [
+              { t: 0, v: 1, ease: "easeOut" },
+              { t: 0.5, v: 1.15 },
+              { t: 1, v: 1 },
+            ],
+          },
+        },
+      ],
+      pageIn: {
+        duration: 0.25,
+        animators: [
+          {
+            unit: "all",
+            properties: {
+              opacity: [
+                { t: 0, v: 0 },
+                { t: 1, v: 1 },
+              ],
+            },
+          },
+        ],
+      },
+      pageOut: {
+        duration: 0.2,
+        animators: [
+          {
+            unit: "word",
+            properties: {
+              position: [
+                { t: 0, v: [0, 0] },
+                { t: 1, v: [0, -0.3] },
+              ],
+            },
+          },
+        ],
+      },
+      placement: { anchor: "bottom", margin: 0.12, side: "center", maxWidth: 0.8 },
+      show: "page",
     }),
     "x/rise.json": JSON.stringify({
       id: "rise",
@@ -213,6 +290,8 @@ const lottie = (change: (l: any) => void) => json("s/spin.lottie.json", change a
 const adjustment = (change: (a: any) => void) => json("d/warm.json", change as never);
 const textAnimation = (change: (a: any) => void) => json("x/rise.json", change as never);
 const animator = (change: (a: any) => void) => textAnimation((x) => change(x.animators[0]));
+const captionStyle = (change: (k: any) => void) => json("k/karaoke.json", change as never);
+const wordAnimator = (change: (a: any) => void) => captionStyle((k) => change(k.words[0]));
 /* eslint-enable @typescript-eslint/no-explicit-any */
 const text =
   (file: string, content: string | Uint8Array): Mutation =>
@@ -383,7 +462,7 @@ const INVALID: Case[] = [
     file: "pack.json",
     path: "$.items[0].type",
     message:
-      "must be one of effect, transition, filter, animation, curve, sticker, adjustment, textAnimation",
+      "must be one of effect, transition, filter, animation, curve, sticker, adjustment, textAnimation, captionStyle",
   },
   {
     name: "item file missing",
@@ -417,7 +496,7 @@ const INVALID: Case[] = [
     name: "item listed twice",
     change: pack((p) => p.items.push({ type: "effect", path: "e/effect.json" })),
     file: "pack.json",
-    path: "$.items[9].path",
+    path: "$.items[10].path",
     message: "a second time",
   },
   // ---- animation presets (S3.10) ----
@@ -708,6 +787,153 @@ const INVALID: Case[] = [
     file: "s/spin.lottie.json",
     path: "$.layers[0].sr",
     message: "stretches time",
+  },
+  // ---- caption styles (S4.8) ----
+  {
+    name: "caption style with a misspelt field",
+    change: captionStyle((k) => (k.placment = { anchor: "top" })),
+    file: "k/karaoke.json",
+    path: "$",
+    message: "placment",
+  },
+  {
+    name: "caption base style with a misspelt field",
+    change: captionStyle((k) => (k.base.colour = "#ffffff")),
+    file: "k/karaoke.json",
+    path: "$.base",
+    message: "colour",
+  },
+  {
+    name: "caption base of size 0",
+    change: captionStyle((k) => (k.base.size = 0)),
+    file: "k/karaoke.json",
+    path: "$.base.size",
+    message: "must be more than 0: the captions would not show",
+  },
+  {
+    name: "caption emphasis with a line field",
+    change: captionStyle((k) => (k.emphasis.align = "left")),
+    file: "k/karaoke.json",
+    path: "$.emphasis",
+    message: "align",
+  },
+  {
+    name: "caption colour in capitals",
+    change: captionStyle((k) => (k.emphasis.fill.color = "#FF5A36")),
+    file: "k/karaoke.json",
+    path: "$.emphasis.fill.color",
+    message: "must be a colour like",
+  },
+  {
+    name: "caption fill gradient with one stop",
+    change: captionStyle((k) => (k.base.fill.stops = [{ at: 0, color: "#ffffff" }])),
+    file: "k/karaoke.json",
+    path: "$.base.fill.stops",
+    message: "2",
+  },
+  {
+    name: "caption word animator of an unknown unit",
+    change: wordAnimator((a) => (a.unit = "line")),
+    file: "k/karaoke.json",
+    path: "$.words[0].unit",
+    message: 'must be one of "word", "character"',
+  },
+  {
+    name: "caption word animator of an unknown selection",
+    change: wordAnimator((a) => (a.select = "next")),
+    file: "k/karaoke.json",
+    path: "$.words[0].select",
+    message: 'must be one of "all", "active", "spoken", "upcoming", "notActive"',
+  },
+  {
+    name: "caption word animator of an unknown drive",
+    change: wordAnimator((a) => (a.drive = "page")),
+    file: "k/karaoke.json",
+    path: "$.words[0].drive",
+    message: 'must be one of "word", "enter"',
+  },
+  {
+    name: "caption enter drive too short",
+    change: captionStyle((k) => (k.words[1].duration = 0.01)),
+    file: "k/karaoke.json",
+    path: "$.words[1].duration",
+    message: "0.02",
+  },
+  {
+    name: "caption word animator animating nothing",
+    change: wordAnimator((a) => (a.properties = {})),
+    file: "k/karaoke.json",
+    path: "$.words[0].properties",
+    message: "must animate at least one property",
+  },
+  {
+    name: "caption word keys out of order",
+    change: wordAnimator((a) => {
+      a.properties.fill[0].t = 0.8;
+      a.properties.fill[1].t = 0.5;
+    }),
+    file: "k/karaoke.json",
+    path: "$.words[0].properties.fill[1].t",
+    message: "must not come before the key before it",
+  },
+  {
+    name: "too many caption word animators",
+    change: captionStyle((k) => (k.words = Array.from({ length: 17 }, () => k.words[0]))),
+    file: "k/karaoke.json",
+    path: "$.words",
+    message: "must have at most 16 animators",
+  },
+  {
+    name: "caption page animation without animators",
+    change: captionStyle((k) => (k.pageIn.animators = [])),
+    file: "k/karaoke.json",
+    path: "$.pageIn.animators",
+    message: "must have at least one animator",
+  },
+  {
+    name: "caption page animation without a duration",
+    change: captionStyle((k) => delete k.pageOut.duration),
+    file: "k/karaoke.json",
+    path: "$.pageOut.duration",
+    message: "required",
+  },
+  {
+    name: "caption page keys out of order",
+    change: captionStyle((k) => {
+      k.pageOut.animators[0].properties.position[0].t = 0.6;
+      k.pageOut.animators[0].properties.position[1].t = 0.4;
+    }),
+    file: "k/karaoke.json",
+    path: "$.pageOut.animators[0].properties.position[1].t",
+    message: "must not come before the key before it",
+  },
+  {
+    name: "caption page animator range backwards",
+    change: captionStyle((k) => (k.pageIn.animators[0].start = 1)),
+    file: "k/karaoke.json",
+    path: "$.pageIn.animators[0].end",
+    message: "must be after `start`",
+  },
+  {
+    name: "caption placement past the middle",
+    change: captionStyle((k) => (k.placement.margin = 0.5)),
+    file: "k/karaoke.json",
+    path: "$.placement.margin",
+    message: "0.45",
+  },
+  {
+    name: "caption placement of an unknown anchor",
+    change: captionStyle((k) => (k.placement.anchor = "center")),
+    file: "k/karaoke.json",
+    path: "$.placement.anchor",
+    message: 'must be one of "bottom", "middle", "top"',
+  },
+  {
+    name: "caption style showing lines",
+    change: captionStyle((k) => (k.show = "line")),
+    file: "k/karaoke.json",
+    path: "$.show",
+    message: 'must be one of "page", "word"',
   },
   // ---- text animations (S4.5) ----
   {
@@ -1714,6 +1940,64 @@ describe("validatePack", () => {
     expect(result.issues.map((i) => [i.severity, i.path])).toEqual([
       ["warning", "$.animators[0].properties.rotation"],
     ]);
+  });
+
+  it("warns about caption styles that do less than they say", async () => {
+    const files = basePack();
+    captionStyle((k) => {
+      k.words[0].duration = 0.5;
+      k.words[1].select = "spoken";
+      k.show = "word";
+      k.emphasis = {};
+      k.pageIn.animators[0].properties.opacity[1].v = 0.5;
+      k.pageOut.animators[0].properties.position[0] = { t: 0, v: [0, 0.2] };
+    })(files);
+    let result = await loadPackFromFiles(files);
+    expect(result.ok).toBe(true);
+    expect(result.issues.map((i) => [i.severity, i.path, i.message])).toEqual([
+      ["warning", "$.emphasis", expect.stringContaining("changes nothing")],
+      ["warning", "$.words[0].duration", 'only times an "enter" drive'],
+      ["warning", "$.words[1].select", "selects nothing when one word shows at a time"],
+      ["warning", "$.pageIn.animators[0].properties.opacity[1]", expect.stringContaining("t 1")],
+      ["warning", "$.pageOut.animators[0].properties.position[0]", expect.stringContaining("t 0")],
+    ]);
+    // An "active" selection of characters on an "enter" drive is fine.
+    const active = basePack();
+    captionStyle((k) => Object.assign(k.words[1], { unit: "character", select: "active" }))(active);
+    result = await loadPackFromFiles(active);
+    expect(result.issues).toEqual([]);
+    // A style that sets nothing is the default one.
+    const empty = basePack();
+    captionStyle((k) => {
+      for (const field of ["base", "emphasis", "words", "pageIn", "pageOut", "placement"])
+        Reflect.deleteProperty(k, field);
+    })(empty);
+    result = await loadPackFromFiles(empty);
+    expect(result.ok).toBe(true);
+    expect(result.issues.map((i) => [i.severity, i.path, i.message])).toEqual([
+      ["warning", "$", expect.stringContaining("is the default caption style")],
+    ]);
+  });
+
+  it("gives a caption style's defaults in seconds and fractions", async () => {
+    const files = basePack();
+    captionStyle((k) => {
+      delete k.words[0].drive;
+      delete k.placement.side;
+      delete k.show;
+    })(files);
+    const result = await loadPackFromFiles(files);
+    expect(result.ok).toBe(true);
+    const item = result.ok ? result.pack.items.find((i) => i.type === "captionStyle") : undefined;
+    expect(item?.type === "captionStyle" && item.def).toMatchObject({
+      words: [
+        { unit: "character", select: "all", emphasis: "any", drive: "word", duration: 0.3 },
+        {},
+      ],
+      placement: { anchor: "bottom", margin: 0.12, side: "center", sideMargin: 0.1, maxWidth: 0.8 },
+      show: "page",
+      base: { strokes: [{ color: "#000000", width: 6, join: "round", position: "outside" }] },
+    });
   });
 
   it("warns about declared AI inputs no item reads and targets never written", async () => {

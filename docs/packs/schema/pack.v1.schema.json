@@ -116,7 +116,8 @@
               "curve",
               "sticker",
               "adjustment",
-              "textAnimation"
+              "textAnimation",
+              "captionStyle"
             ]
           },
           "path": {
