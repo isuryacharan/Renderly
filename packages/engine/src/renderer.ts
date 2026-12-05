@@ -406,8 +406,11 @@ export function serveRenderer(scope: RendererScope): void {
   }
 
   /** Redraws the pictures after the targets were lost or rebuilt. */
-  /** A hover preview changed while paused: the next refresh composites it (newest wins). */
-  let previewDue = false;
+  /**
+   * Something the picture depends on changed while paused (a hover preview, a text or sticker
+   * item): the next refresh composites once for all of them (newest wins).
+   */
+  let compositeDue = false;
 
   function repaint(): void {
     if (!playing) void showExact(playhead);
@@ -937,9 +940,9 @@ export function serveRenderer(scope: RendererScope): void {
 
   function tick(now: number): void {
     const start = performance.now();
-    // Hover previews changed while paused: one composite for the newest (see "preview-effect").
-    if (previewDue) {
-      previewDue = false;
+    // Previews or items changed while paused: one composite for the newest (see "preview-effect").
+    if (compositeDue) {
+      compositeDue = false;
       if (!playing) composite();
     }
     const refresh = lastTick === null ? 0 : now - lastTick;
@@ -1432,7 +1435,9 @@ export function serveRenderer(scope: RendererScope): void {
         gpu?.compositor.setTextItem(message.key, message.item);
         gpu?.scrubCompositor.setTextItem(message.key, message.item);
         gpu?.cache.clear();
-        if (!playing) composite();
+        // On the next refresh, as for "preview-effect": a pack arriving sends all its items at
+        // once (a caption pack, six), and a composite for each held a software GPU ~30 s.
+        if (!playing) compositeDue = true;
         return;
       case "sticker-item":
         if (message.item) stickerItems.set(message.key, message.item);
@@ -1440,7 +1445,7 @@ export function serveRenderer(scope: RendererScope): void {
         gpu?.compositor.setSticker(message.key, message.item);
         gpu?.scrubCompositor.setSticker(message.key, message.item);
         gpu?.cache.clear();
-        if (!playing) composite();
+        if (!playing) compositeDue = true;
         return;
       case "preview-effect":
         override = message.override;
@@ -1449,7 +1454,7 @@ export function serveRenderer(scope: RendererScope): void {
         // Drawn on the next refresh, not now: moving across the library (or Tab through it)
         // sends a burst, and only the newest is worth a frame. Composited at once, each queued a
         // full render on the GPU; on a software GPU the page then waited seconds behind them.
-        if (!playing) previewDue = true;
+        if (!playing) compositeDue = true;
         return;
       case "matte":
         matte = message.layer;

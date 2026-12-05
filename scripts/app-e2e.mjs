@@ -251,6 +251,28 @@ async function choose(page, field, label) {
     .click();
 }
 
+/**
+ * Waits until the page draws frames again: two display frames in a row, each within 250 ms. On a
+ * software GPU the viewer's work (a first text or caption draw compiling its shaders) can hold the
+ * GPU process for seconds, and a screenshot waits behind it. The limit is the screenshot's own
+ * 30 s on CI's two cores, and 10 s on a developer's machine (the longest wait here is about 3 s),
+ * so `pnpm verify` fails a page held too long before CI does: a burst of composites held it 30 s
+ * here, just inside the screenshot's limit, and past it on CI.
+ */
+async function framesFlow(page, timeout = process.env.CI ? 30_000 : 10_000) {
+  const end = Date.now() + timeout;
+  let fast = 0;
+  while (fast < 2) {
+    const started = Date.now();
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    fast = Date.now() - started < 250 ? fast + 1 : 0;
+    if (fast < 2 && Date.now() > end)
+      throw new Error(`the page drew no steady frames within ${timeout / 1000} s`);
+  }
+}
+
 /** True when control `id` (data-a11y) looks different focused and unfocused, around its box. */
 async function ringShows(page, id) {
   const box = await page.evaluate((id) => {
@@ -263,8 +285,10 @@ async function ringShows(page, id) {
     width: Math.max(1, box.width),
     height: Math.max(1, box.height),
   };
+  await framesFlow(page);
   const focused = await page.screenshot({ clip, animations: "disabled" });
   await page.evaluate(() => document.activeElement?.blur());
+  await framesFlow(page);
   const blurred = await page.screenshot({ clip, animations: "disabled" });
   await page.evaluate((id) => document.querySelector(`[data-a11y="${id}"]`)?.focus(), id);
   return !focused.equals(blurred);
@@ -751,6 +775,12 @@ function settledTextFrame(page, T) {
 const scenarios = {
   async "accessibility: home, the editor and the export dialog"({ context }) {
     const results = [];
+    // Each part logged as it passes, so a failure (a timeout above all) shows where it stopped.
+    const started = Date.now();
+    const done = (part) => {
+      results.push(part);
+      log(`  accessibility: ${part} (${Date.now() - started} ms)`);
+    };
     const home = watch(await context.newPage());
     await home.goto(`${BASE}/`);
     await until(
@@ -758,7 +788,7 @@ const scenarios = {
       () => document.querySelector("main") !== null && window.appReadyAt !== undefined,
     );
     const h = await accessibility(home);
-    results.push(`home ${h.controls} controls`);
+    done(`home ${h.controls} controls`);
     check(h.problems.length === 0, `home:\n  ${h.problems.join("\n  ")}`);
     // The check catches a broken page: an unnamed button, a hidden focus ring, a positive tabindex.
     await home.evaluate(() => {
@@ -790,7 +820,7 @@ const scenarios = {
     });
     await until(page, () => document.querySelector('section[aria-label="Transform"]') !== null);
     const e = await accessibility(page);
-    results.push(`editor ${e.controls}`);
+    done(`editor ${e.controls}`);
     check(e.problems.length === 0, `editor:\n  ${e.problems.join("\n  ")}`);
 
     // The effects library (S3.4): its tab, tiles and their buttons; and an effect in the
@@ -806,7 +836,7 @@ const scenarios = {
     await inspectorTab(page, "Effects");
     await until(page, () => document.querySelector(".inspector__effect") !== null);
     const l = await accessibility(page);
-    results.push(`effects library and an effect ${l.controls}`);
+    done(`effects library and an effect ${l.controls}`);
     check(l.problems.length === 0, `effects library:\n  ${l.problems.join("\n  ")}`);
     // The Presets and Stickers tabs (S3.10).
     for (const name of ["Presets", "Stickers"]) {
@@ -817,7 +847,7 @@ const scenarios = {
         name === "Presets" ? "preset" : "sticker",
       );
       const p = await accessibility(page);
-      results.push(`${name} tab ${p.controls}`);
+      done(`${name} tab ${p.controls}`);
       check(p.problems.length === 0, `${name} tab:\n  ${p.problems.join("\n  ")}`);
     }
     // The Captions tab (S4.6), with a caption page selected (its word strip and tools showing).
@@ -846,7 +876,7 @@ const scenarios = {
     await page.locator(".captions__row").first().click();
     await until(page, () => document.querySelector(".captions__strip") !== null);
     const cap = await accessibility(page);
-    results.push(`Captions tab ${cap.controls}`);
+    done(`Captions tab ${cap.controls}`);
     check(cap.problems.length === 0, `Captions tab:\n  ${cap.problems.join("\n  ")}`);
     await page.getByRole("tab", { name: "Media" }).click();
     // Every other tab of the inspector, each on its own (only the shown tab's sections exist).
@@ -854,7 +884,7 @@ const scenarios = {
       if ((await inspectorTabs(page)).includes(tab)) {
         await inspectorTab(page, tab);
         const i = await accessibility(page);
-        results.push(`inspector ${tab} ${i.controls}`);
+        done(`inspector ${tab} ${i.controls}`);
         check(i.problems.length === 0, `inspector ${tab}:\n  ${i.problems.join("\n  ")}`);
       }
     }
@@ -863,7 +893,7 @@ const scenarios = {
     for (const tab of ["Text", "Animation"]) {
       await inspectorTab(page, tab);
       const i = await accessibility(page);
-      results.push(`text ${tab} ${i.controls}`);
+      done(`text ${tab} ${i.controls}`);
       check(i.problems.length === 0, `text inspector ${tab}:\n  ${i.problems.join("\n  ")}`);
     }
     // Focus out of the inspector's fields, so the export shortcut is not typed into one.
@@ -873,7 +903,7 @@ const scenarios = {
     const dialog = page.getByRole("dialog", { name: "Export" });
     await dialog.waitFor({ timeout: 5000 });
     const d = await accessibility(page);
-    results.push(`export dialog ${d.controls}`);
+    done(`export dialog ${d.controls}`);
     check(d.problems.length === 0, `export dialog:\n  ${d.problems.join("\n  ")}`);
     return `no problems; ${results.join(", ")}`;
   },
