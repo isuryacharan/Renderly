@@ -254,7 +254,176 @@ async function crashGpu(browser) {
   await cdp.detach().catch(() => {});
 }
 
+/** A seeded random source (mulberry32), so a failing run can be repeated with its seed. */
+function random(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const seed = Number(arg("seed", String(Date.now() % 1_000_000)));
+
+/** Loses the preview's GPU context now; it comes back after `restoreAfterMs` (never if < 0). */
+const losePreview = (page, restoreAfterMs) =>
+  page.evaluate((ms) => window.renderlyViewer.preview.loseContext(ms), restoreAfterMs);
+
+/** Goes to `time` and waits for the exact frame there. */
+async function seekTo(page, time) {
+  await page.evaluate(async (time) => {
+    const link = window.renderlyViewer;
+    if (link.view?.get?.().playing) await link.pause();
+    window.renderlyTimeline["options"].view.set({ playhead: time });
+    // The scrubbing below drives the preview directly, so the view may already say `time`.
+    await link.preview.seek(time);
+  }, time);
+  await page.waitForTimeout(50);
+  await settled(page);
+}
+
 const scenarios = {
+  async "context loss at random moments: start, playback, scrubbing, text, hover"({ context }) {
+    const rand = random(seed);
+    const { page, folder } = await clipProject(context, "Losses");
+    const viewer = page.locator(".viewer__canvas");
+    const T = SECOND;
+    await seekTo(page, T);
+    const reference = await viewer.screenshot();
+    const bytes = await projectBytes(page, folder);
+    const times = [];
+    const back = async (what) => {
+      await seekTo(page, T);
+      times.push(await pictureBack(page, viewer, reference, `the viewer after ${what}`));
+    };
+    const restoreAfter = () => Math.round(20 + rand() * 600);
+
+    // At start: the editor reopened and its context lost as soon as the engine exists.
+    await page.reload();
+    reloads.length = 0;
+    await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
+    await losePreview(page, restoreAfter());
+    await until(page, () => window.renderlyViewer.duration > 0, null, { timeout: 20_000 });
+    await settled(page);
+    await back("a loss at start");
+
+    // During playback: lost part way, playback carries on once it is back.
+    for (let i = 0; i < 3; i++) {
+      await page.evaluate(() => window.renderlyViewer.play());
+      await until(page, () => window.renderlyViewer.preview.readPlayhead().playing);
+      await page.waitForTimeout(Math.round(rand() * 800));
+      await losePreview(page, restoreAfter());
+      const from = await page.evaluate(() => window.renderlyViewer.preview.readPlayhead().time);
+      await until(
+        page,
+        (from) => {
+          const p = window.renderlyViewer.preview.readPlayhead();
+          return !p.playing || p.time > from + 705_600_000 / 5;
+        },
+        from,
+        { timeout: BACK_MS },
+      );
+      await back("a loss while playing");
+    }
+
+    // While scrubbing: the playhead dragged across the clips, lost part way.
+    for (let i = 0; i < 3; i++) {
+      const loseAt = Math.floor(rand() * 20);
+      for (let step = 0; step < 30; step++) {
+        if (step === loseAt) await losePreview(page, restoreAfter());
+        await page.evaluate(
+          (t) => window.renderlyViewer.preview.scrub(t),
+          Math.round((step / 30) * 5 * SECOND),
+        );
+        await page.waitForTimeout(16);
+      }
+      await page.evaluate(() => window.renderlyViewer.preview.scrubEnd());
+      await back("a loss while scrubbing");
+    }
+
+    // Text editing: a text added, typed into, lost mid-word, typed on; Escape leaves no trace.
+    await page.evaluate(() => window.renderlyActions.run("text.add"));
+    const withText = await projectBytes(page, folder);
+    // The text is drawn (once its fonts are in) before its reference is taken.
+    let textReference = null;
+    for (const started = Date.now(); Date.now() - started < 20_000;) {
+      await seekTo(page, T);
+      const shot = await viewer.screenshot();
+      if ((await compare(page, reference, shot)).mean > 0.5) {
+        textReference = shot;
+        break;
+      }
+      await page.waitForTimeout(200);
+    }
+    check(textReference !== null, "the text did not show in the viewer");
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await until(page, () => window.renderlyActions.isEnabled("text.edit"));
+    await page.keyboard.press("Enter");
+    await until(page, () => window.renderlyTextEdit?.debug().caret != null, null, {
+      timeout: 20_000,
+    });
+    await page.keyboard.type("Hello ");
+    await losePreview(page, restoreAfter());
+    await page.keyboard.type("world");
+    await until(page, () => window.renderlyTextEdit.debug().content?.endsWith("world"));
+    await page.keyboard.press("Escape");
+    await until(page, () => window.renderlyTextEdit.debug().active === false);
+    check(
+      (await projectBytes(page, folder)) === withText,
+      "the text edit left a trace after Escape",
+    );
+    await seekTo(page, T);
+    times.push(await pictureBack(page, viewer, textReference, "the viewer's text after a loss"));
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    // Undo restores everything but the revision, which counts every change (outside undo).
+    const unrevised = (text) => text.replace(/"revision":\s*\d+/, "");
+    const undone = await projectBytes(page, folder);
+    check(unrevised(undone) === unrevised(bytes), "undoing the text did not restore the project");
+    await back("a loss while editing text");
+
+    // A library hover preview on the first clip, lost while it shows.
+    const clip = await page.evaluate(() => window.renderlyTimeline.sequence.tracks[0].clips[0].id);
+    await page.evaluate(
+      (clip) => window.renderlyTimeline["options"].view.set({ selection: [clip] }),
+      clip,
+    );
+    await page
+      .getByRole("tablist", { name: "Library contents" })
+      .getByRole("tab", { name: "Effects" })
+      .click();
+    const noir = page.locator('.r-library__item[data-key="builtin.effects/noir@1.0.0"]');
+    await noir.scrollIntoViewIfNeeded();
+    await noir.hover();
+    await until(page, () => window.renderlyViewer.previewing !== null);
+    // Noir shows on the clip (its pack fetched and compiled) before the loss.
+    let hovered = null;
+    for (const started = Date.now(); Date.now() - started < 20_000;) {
+      const shot = await viewer.screenshot();
+      if ((await compare(page, reference, shot)).mean > 2) {
+        hovered = shot;
+        break;
+      }
+      await page.waitForTimeout(200);
+    }
+    check(hovered !== null, "the hover preview did not show");
+    await page.waitForTimeout(Math.round(rand() * 500));
+    await losePreview(page, restoreAfter());
+    // Back with the effect drawn again (its program made again on the new context).
+    times.push(await pictureBack(page, viewer, hovered, "the hover preview after a loss"));
+    await page.mouse.move(5, 5);
+    await until(page, () => window.renderlyViewer.previewing === null);
+    await page.evaluate(() => window.renderlyTimeline["options"].view.set({ selection: [] }));
+    await back("a loss during a hover preview");
+
+    check((await projectBytes(page, folder)) === undone, "the project changed");
+    const errors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(errors.length === 0, `engine errors: ${errors.join("; ")}`);
+    const worst = Math.max(...times);
+    return `seed ${seed}; ${times.length} losses, picture back in at most ${worst} ms`;
+  },
+
   async "gpu crash: the timeline and the viewer draw again"({ browser, context }) {
     const { page, folder } = await clipProject(context, "Crash");
     const bytes = await projectBytes(page, folder);
