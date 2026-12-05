@@ -25,6 +25,13 @@ import { hashOf, loadPackFromFiles, type CatalogueItem, type PackFiles } from "@
 import { catalogue as appCatalogue, type Catalogue } from "../effects/catalogue";
 import { t } from "../i18n";
 
+declare global {
+  interface Window {
+    /** Dev builds only: the caption style library, for the end-to-end checks. */
+    renderlyCaptionStyles?: CaptionStyleLibrary;
+  }
+}
+
 /** A caption style that is here. */
 export interface CaptionStyleEntry {
   /** pack/item@version. */
@@ -229,3 +236,5 @@ export async function applyCaptionStyle(
 
 /** The app's one caption style library. */
 export const captionStyles = new CaptionStyleLibrary();
+if (import.meta.env.DEV && typeof window !== "undefined")
+  window.renderlyCaptionStyles = captionStyles;

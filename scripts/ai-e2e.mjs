@@ -285,6 +285,493 @@ async function waitState(page, id, state, timeout = 30_000) {
   );
 }
 
+// --- the M4 exit (S4.8) ---
+
+const FONT_DIR = join(root, ".cache", "fonts");
+const M4_LANGUAGES = [
+  {
+    code: "ar",
+    name: "Arabic",
+    font: "NotoSansArabic.ttf",
+    family: "Noto Sans Arabic",
+    style: "builtin.captions/karaoke@1.0.0",
+    script: /\p{Script=Arabic}/u,
+  },
+  {
+    code: "hi",
+    name: "Hindi",
+    font: "NotoSansDevanagari.ttf",
+    family: "Noto Sans Devanagari",
+    style: "builtin.captions/word-pop@1.0.0",
+    script: /\p{Script=Devanagari}/u,
+  },
+];
+const m4Ready = () =>
+  M4_LANGUAGES.every((l) => existsSync(join(SPEECH, `${l.code}-fleurs.wav`))) &&
+  existsSync(join(root, "test-media/models/onnx-community/whisper-large-v3-turbo_timestamped")) &&
+  ["NotoSans.ttf", ...M4_LANGUAGES.map((l) => l.font)].every((f) => existsSync(join(FONT_DIR, f)));
+
+/** Picks `option` in the design system's select labelled `label` inside `scope`. */
+async function choose(page, scope, label, option) {
+  await scope.getByRole("combobox", { name: label }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
+
+/** Mean difference and share of pixels off by more than 3 steps, of two RGBA byte strings. */
+function differ(a, b, mask = null) {
+  let sum = 0;
+  let off = 0;
+  let n = 0;
+  for (let p = 0; p < a.length / 4; p++) {
+    if (mask && !mask[p]) continue;
+    let worst = 0;
+    for (let c = 0; c < 3; c++) {
+      const d = Math.abs(a[p * 4 + c] - b[p * 4 + c]);
+      sum += d;
+      worst = Math.max(worst, d);
+    }
+    if (worst > 3) off++;
+    n++;
+  }
+  return { mean: sum / Math.max(1, n * 3), outliers: off / Math.max(1, n), pixels: n };
+}
+
+/** One language of the M4 exit; a line for the log. */
+async function m4Language(context, L) {
+  const S = 705_600_000;
+  // The video: a picture track and the speech, made in the media lab.
+  const lab = await openLab(context, "/media-lab.html");
+  await until(lab, () => window.labReadyAt !== undefined, null, { timeout: 60_000 });
+  lab.setDefaultTimeout(300_000);
+  const folder = await lab.evaluate(
+    async ({ url, name, project }) => {
+      await mediaLab.makeSpeechVideo(name, url);
+      const folder = await mediaLab.createProject(project);
+      await mediaLab.open(folder);
+      await mediaLab.importOutside([name]);
+      await mediaLab.close();
+      return folder;
+    },
+    {
+      url: `${FS}/test-media/speech/${L.code}-fleurs.wav`,
+      name: `${L.code}.webm`,
+      project: `M4 ${L.code}`,
+    },
+  );
+  const page = watch(await context.newPage());
+  page.setDefaultTimeout(300_000);
+  await page.goto(`${BASE}/#/project/browser/${folder}`);
+  await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+    timeout: 30_000,
+  });
+  await until(page, () => !window.renderlyTimeline["options"].readOnly(), null, {
+    timeout: 10_000,
+  });
+  await until(page, () => window.renderlyViewer !== undefined && window.renderlyFonts, null, {
+    timeout: 30_000,
+  });
+
+  // The fonts the captions use, in the project (the caption style names Geist, which ships with
+  // the app; the words' script falls back to its Noto family).
+  await page.evaluate(() => window.renderlyFonts.ready());
+  for (const name of ["NotoSans.ttf", L.font]) {
+    const data = readFileSync(join(FONT_DIR, name)).toString("base64");
+    const problem = await page.evaluate(
+      async ([name, data]) => {
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+        const result = await window.renderlyFonts.addLocalFile(new File([bytes], name));
+        return result.ok ? null : result.reason;
+      },
+      [name, data],
+    );
+    check(problem === null, `adding ${name}: ${problem}`);
+  }
+
+  // The video on V1, whole.
+  const CLIP = "cm4c000000000000";
+  await page.evaluate(
+    ({ CLIP, S }) => {
+      const options = window.renderlyTimeline["options"];
+      const store = options.store;
+      const sequence = window.renderlyTimeline.sequence;
+      const media = store.project.media[0];
+      const frame = (S * sequence.fps[1]) / sequence.fps[0];
+      const run = (type, payload) => {
+        const result = store.dispatch({ type, payload });
+        if (!result.ok) throw new Error(`${type}: ${JSON.stringify(result.error)}`);
+      };
+      run("track.add", { sequence: sequence.id, id: "tm4v000000000000", kind: "video" });
+      run("clip.add", {
+        track: "tm4v000000000000",
+        clips: [
+          {
+            id: CLIP,
+            media: media.id,
+            start: 0,
+            duration: Math.floor(media.duration / frame) * frame,
+          },
+        ],
+      });
+      options.view.set({ selection: [CLIP] });
+    },
+    { CLIP, S },
+  );
+
+  // Auto-captions on device, in the language asked for.
+  await page.getByRole("tab", { name: "Captions" }).click();
+  await page
+    .locator(".captions__toolbar")
+    .getByRole("button", { name: "Generate captions" })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Generate captions" });
+  await dialog.waitFor();
+  await until(page, () => document.querySelector("[data-sources]")?.dataset.sources === "1");
+  await choose(page, dialog, "Language", L.name);
+  const started = Date.now();
+  await dialog.getByRole("button", { name: "Generate", exact: true }).click();
+  await dialog.waitFor({ state: "hidden", timeout: 900_000 });
+  const heardMs = Date.now() - started;
+  const caption = await page.evaluate(() => {
+    const tracks = window.renderlyTimeline.sequence.tracks;
+    const clip = tracks.filter((t) => t.captions).flatMap((t) => t.clips)[0];
+    return clip
+      ? {
+          id: clip.id,
+          start: clip.start,
+          in: clip.in,
+          speed: clip.speed,
+          words: clip.components.find((c) => c.type === "captions").words,
+        }
+      : null;
+  });
+  check(caption && caption.words.length > 20, `${caption?.words.length ?? 0} caption words`);
+  const heard = caption.words.map((w) => w.text).join(" ");
+  const reference = readFileSync(join(SPEECH, `${L.code}-fleurs.txt`), "utf8");
+  const rate = wer(reference, heard).rate;
+  const inScript = caption.words.filter((w) => L.script.test(w.text)).length / caption.words.length;
+  check(rate < 0.5, `${L.name} word error rate ${(rate * 100).toFixed(1)}%`);
+  check(inScript > 0.9, `${(inScript * 100).toFixed(0)}% of the words in ${L.name} script`);
+
+  // A time inside the second word of the first page, on the sequence's frame grid.
+  const t = await page.evaluate(
+    ({ caption, S }) => {
+      const sequence = window.renderlyTimeline.sequence;
+      const frame = (S * sequence.fps[1]) / sequence.fps[0];
+      const word = caption.words[1];
+      const at = (s) => caption.start + (s - caption.in) / caption.speed;
+      return Math.round((at(word.start) + 0.6 * (at(word.end) - at(word.start))) / frame) * frame;
+    },
+    { caption, S },
+  );
+  // Frames stay in the page (a 1080p frame is 8 MB); `kept` names them.
+  const keep = (name, how, at = t) =>
+    page.evaluate(
+      async ({ name, how, at }) => {
+        await window.renderlyViewer.settled();
+        window.m4Frames ??= {};
+        window.m4Frames[name] =
+          how === "export"
+            ? await window.renderlyExports.exportPixels(at)
+            : await window.renderlyViewer.preview.readFrame(at);
+        return name;
+      },
+      { name, how, at },
+    );
+  const compareKept = (a, b) =>
+    page.evaluate(
+      ({ a, b }) => {
+        const x = window.m4Frames[a];
+        const y = window.m4Frames[b];
+        if (x.length !== y.length) return { max: Infinity, outliers: 1, mean: Infinity };
+        let max = 0;
+        let off = 0;
+        let sum = 0;
+        for (let p = 0; p < x.length / 4; p++) {
+          let worst = 0;
+          for (let c = 0; c < 4; c++)
+            worst = Math.max(worst, Math.abs(x[p * 4 + c] - y[p * 4 + c]));
+          max = Math.max(max, worst);
+          sum += worst;
+          if (worst > 3) off++;
+        }
+        return { max, outliers: off / (x.length / 4), mean: sum / (x.length / 4) };
+      },
+      { a, b },
+    );
+  const history = () =>
+    page.evaluate(() => {
+      const store = window.renderlyTimeline["options"].store;
+      return {
+        revision: store.project.revision,
+        undo: store.undoLabels.length,
+        label: store.undoLabels[0],
+      };
+    });
+
+  // The style picker's hover preview: the picture changes, the project and the export do not.
+  await keep("default", "preview");
+  const before = await history();
+  const tile = page.locator(`.captions__style-tiles [data-style="${L.style}"]`);
+  await tile.hover();
+  await until(page, (key) => window.renderlyViewer.previewingCaptionStyle?.key === key, L.style);
+  await page.evaluate(() => window.renderlyViewer.settled());
+  let hovered = null;
+  for (let i = 0; i < 50 && !(hovered?.mean > 0.01); i++) {
+    await keep("hovered", "preview");
+    hovered = await compareKept("default", "hovered");
+  }
+  check(hovered.mean > 0.01, `the hover preview changes the picture (${JSON.stringify(hovered)})`);
+  await keep("hover export", "export");
+  const hoverExport = await compareKept("default", "hover export");
+  check(hoverExport.max === 0, `the export ignores the hover: ${JSON.stringify(hoverExport)}`);
+  const during = await history();
+  check(
+    during.revision === before.revision && during.undo === before.undo,
+    "the hover changed the project",
+  );
+  await page.mouse.move(2, 2);
+  await until(page, () => window.renderlyViewer.previewingCaptionStyle === null);
+
+  // A click applies it: one undo step.
+  await tile.click();
+  await until(
+    page,
+    ({ CLIP, key }) => {
+      const clip = window.renderlyTimeline.sequence.tracks
+        .flatMap((t) => t.clips)
+        .find((c) => c.captions !== undefined || c.components.some((k) => k.type === "captions"));
+      const ref = clip?.components.find((k) => k.type === "captionStyle");
+      void CLIP;
+      return ref && `${ref.pack}/${ref.item}@${ref.version}` === key;
+    },
+    { CLIP, key: L.style },
+  );
+  const applied = await history();
+  check(applied.undo === before.undo + 1, `${applied.undo - before.undo} undo steps`);
+  check(applied.label === "Set the caption style", `undo label ${applied.label}`);
+  await shots(page, page.locator(".captions"), `m4-${L.code}-captions-tab`);
+
+  // Preview equals export (the golden tolerance: 3 steps, all but 0.2% of pixels), and the frame
+  // is the same after showing another time (a pure function of time).
+  await keep("styled", "preview");
+  await keep("styled export", "export");
+  const parity = await compareKept("styled", "styled export");
+  check(
+    parity.max <= 3 || parity.outliers <= 0.002,
+    `preview and export: ${JSON.stringify(parity)}`,
+  );
+  await keep("elsewhere", "preview", t + 2 * S);
+  await keep("styled again", "preview");
+  const again = await compareKept("styled", "styled again");
+  check(again.max === 0, `the frame differs after showing another time: ${JSON.stringify(again)}`);
+  const styleChange = await compareKept("default", "styled");
+  check(styleChange.mean > 0.01, "the style changes the picture");
+  // Without the captions (their track hidden for a moment): where the captions are.
+  await page.evaluate(() => {
+    const store = window.renderlyTimeline["options"].store;
+    const track = window.renderlyTimeline.sequence.tracks.find((t) => t.captions);
+    store.dispatch({ type: "track.set", payload: { tracks: [track.id], hidden: true } });
+  });
+  await keep("bare", "preview");
+  await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+  check((await history()).undo === applied.undo, "hiding the caption track was undone");
+  await page.evaluate(() => window.renderlyViewer.settled());
+
+  // Export with both subtitle files next to the video.
+  await page.keyboard.press("Control+E");
+  const exportDialog = page.getByRole("dialog", { name: "Export" });
+  await exportDialog.waitFor({ timeout: 5000 });
+  await choose(page, exportDialog, "Subtitle file", "SRT and WebVTT next to the video");
+  await until(page, () => {
+    const b = [...document.querySelectorAll("dialog[open] button")].find((x) =>
+      x.textContent?.includes("Export…"),
+    );
+    return b && !b.disabled;
+  });
+  await shots(page, exportDialog, `m4-${L.code}-export-dialog`);
+  await exportDialog.getByRole("button", { name: "Export…" }).click();
+  await until(page, () => window.renderlyExports.jobs.list().length > 0);
+  await until(
+    page,
+    () => ["done", "failed", "cancelled"].includes(window.renderlyExports.jobs.list()[0].state),
+    null,
+    { timeout: 600_000 },
+  );
+  const job = await page.evaluate(() =>
+    JSON.parse(JSON.stringify(window.renderlyExports.jobs.list()[0])),
+  );
+  check(job.state === "done", `export ended ${job.state}: ${JSON.stringify(job.result)}`);
+  const saved = await page.evaluate(() => window.savedFiles ?? []);
+  const video = saved.find((n) => /\.mp4$/i.test(n));
+  const srt = saved.find((n) => n.endsWith(".srt"));
+  const vtt = saved.find((n) => n.endsWith(".vtt"));
+  check(video && srt && vtt, `files asked for: ${saved.join(", ")}`);
+  check(
+    srt.replace(/\.srt$/, "") === video.replace(/\.mp4$/i, ""),
+    "the subtitle file is named after the video",
+  );
+
+  // The encoded frame at t against the preview with and without captions, at 480×270.
+  const W = 480;
+  const H = 270;
+  const small = (name) =>
+    page.evaluate(
+      ({ name, W, H }) => {
+        const data = window.m4Frames[name];
+        const sequence = window.renderlyTimeline.sequence;
+        const w = sequence.width;
+        const h = sequence.height;
+        const fx = w / W;
+        const fy = h / H;
+        const out = new Uint8Array(W * H * 4);
+        for (let y = 0; y < H; y++)
+          for (let x = 0; x < W; x++) {
+            const sum = [0, 0, 0, 0];
+            let n = 0;
+            for (let yy = Math.floor(y * fy); yy < Math.floor((y + 1) * fy); yy++)
+              for (let xx = Math.floor(x * fx); xx < Math.floor((x + 1) * fx); xx++) {
+                const i = ((h - 1 - yy) * w + xx) * 4; // rows bottom first
+                for (let c = 0; c < 4; c++) sum[c] += data[i + c];
+                n++;
+              }
+            for (let c = 0; c < 4; c++) out[(y * W + x) * 4 + c] = Math.round(sum[c] / n);
+          }
+        let text = "";
+        for (let i = 0; i < out.length; i += 0x8000)
+          text += String.fromCharCode(...out.subarray(i, i + 0x8000));
+        return btoa(text);
+      },
+      { name, W, H },
+    );
+  const bytes = (b64) => Buffer.from(b64, "base64");
+  const styled = bytes(await small("styled"));
+  const bare = bytes(await small("bare"));
+  const fps = await page.evaluate(() => window.renderlyTimeline.sequence.fps);
+  const encoded = bytes(
+    await lab.evaluate(({ path, at, W, H }) => mediaLab.frameAt(path, at, W, H), {
+      path: video,
+      at: t / S + fps[1] / fps[0] / 2,
+      W,
+      H,
+    }),
+  );
+  const mask = new Uint8Array(W * H);
+  let captionPixels = 0;
+  for (let p = 0; p < W * H; p++) {
+    let d = 0;
+    for (let c = 0; c < 3; c++) d += Math.abs(styled[p * 4 + c] - bare[p * 4 + c]);
+    if (d > 90) {
+      mask[p] = 1;
+      captionPixels++;
+    }
+  }
+  check(captionPixels > 300, `only ${captionPixels} pixels show the caption`);
+  const toPreview = differ(encoded, styled, mask);
+  const toBare = differ(encoded, bare, mask);
+  const whole = differ(encoded, styled);
+  check(
+    toPreview.mean < toBare.mean / 3,
+    `the file's caption pixels: ${toPreview.mean.toFixed(1)} from the preview, ${toBare.mean.toFixed(1)} from no captions`,
+  );
+  check(whole.mean < 6, `the file's frame is ${whole.mean.toFixed(1)} steps from the preview`);
+
+  // The subtitle files read back as the caption pages.
+  const files = {};
+  for (const name of [srt, vtt]) {
+    await until(
+      lab,
+      async (name) => (await mediaLab.readText(name).catch(() => "")).length > 0,
+      name,
+    );
+    files[name] = await lab.evaluate((name) => mediaLab.readText(name), name);
+  }
+  await lab.close();
+  const sidecar = await page.evaluate(
+    async ({ CORE, files }) => {
+      const core = await import(CORE);
+      const pages = core.sequenceCues(window.renderlyTimeline.sequence);
+      const text = (lines) => lines.map((l) => l.map((w) => w.text).join(" ")).join("\n");
+      const problems = [];
+      for (const [name, body] of Object.entries(files)) {
+        const parsed = core.parseSubtitles(body, name);
+        if (!parsed || parsed.cues.length !== pages.length) {
+          problems.push(`${name}: ${parsed?.cues.length} cues for ${pages.length} pages`);
+          continue;
+        }
+        parsed.cues.forEach((cue, i) => {
+          const page = pages[i];
+          if (Math.abs(cue.start - page.start) > 705_600 || Math.abs(cue.end - page.end) > 705_600)
+            problems.push(`${name} cue ${i} times`);
+          if (text(cue.lines) !== text(page.lines)) problems.push(`${name} cue ${i} text`);
+        });
+      }
+      return { pages: pages.length, first: text(pages[0].lines), problems };
+    },
+    { CORE: `${FS}/packages/core/src/index.ts`, files },
+  );
+  check(sidecar.problems.length === 0, `subtitle files: ${sidecar.problems.join("; ")}`);
+
+  // Shaping: the first page's text, laid out by our engine with the project's font file, against
+  // the browser's own text drawing of the same file.
+  const shaping = await page.evaluate(
+    async ({ TEXT, url, family, text }) => {
+      const { TextEngine } = await import(TEXT);
+      const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+      const engine = await TextEngine.create({
+        load: async (key) => (key.family === family ? bytes : null),
+      });
+      const input = { text, style: { font: { family, weight: 400, italic: false }, size: 48 } };
+      await engine.prepare(input);
+      const layout = engine.layout(input);
+      const face = new FontFace("RL M4 check", bytes);
+      await face.load();
+      document.fonts.add(face);
+      const ctx = new OffscreenCanvas(8, 8).getContext("2d");
+      ctx.font = '48px "RL M4 check"';
+      const rtl = layout.lines[0].level === 1;
+      ctx.direction = rtl ? "rtl" : "ltr";
+      const browser = ctx.measureText(text).width;
+      const glyphs = layout.glyphs;
+      const first = glyphs.find((g) => g.start === 0);
+      const last = glyphs.reduce((a, g) => (g.start > a.start ? g : a), glyphs[0]);
+      return {
+        rtl,
+        lines: layout.lines.length,
+        width: layout.lines.reduce((w, l) => Math.max(w, l.width), 0),
+        browser,
+        firstX: first.x,
+        lastX: last.x,
+        glyphs: glyphs.length,
+        codePoints: [...text].length,
+        missing: layout.missing,
+      };
+    },
+    {
+      TEXT: `${FS}/packages/text/src/index.ts`,
+      url: `${FS}/.cache/fonts/${L.font}`,
+      family: L.family,
+      text: sidecar.first.replace(/\n/g, " "),
+    },
+  );
+  check(shaping.missing === 0, `${shaping.missing} characters without a glyph`);
+  check(
+    Math.abs(shaping.width - shaping.browser) <= 0.5,
+    `advance ${shaping.width.toFixed(2)} px, the browser's ${shaping.browser.toFixed(2)} px`,
+  );
+  if (L.code === "ar")
+    check(
+      shaping.rtl && shaping.firstX > shaping.lastX,
+      `right to left: level ${shaping.rtl ? 1 : 0}, first glyph at ${shaping.firstX}, last at ${shaping.lastX}`,
+    );
+  else
+    check(
+      shaping.glyphs < shaping.codePoints,
+      `${shaping.glyphs} glyphs for ${shaping.codePoints} code points: no conjuncts`,
+    );
+  await page.close();
+  return `${L.name}: ${caption.words.length} words heard in ${(heardMs / 1000).toFixed(1)} s, WER ${(rate * 100).toFixed(1)}%; hover changes ${hovered.mean.toFixed(2)} mean, export untouched; preview vs export max ${parity.max}; file vs preview ${toPreview.mean.toFixed(1)} (no captions ${toBare.mean.toFixed(1)}) on ${captionPixels} caption pixels, whole frame ${whole.mean.toFixed(1)}; ${sidecar.pages} pages round-trip in SRT and WebVTT; ${L.code === "ar" ? "right to left" : `${shaping.glyphs} glyphs for ${shaping.codePoints} code points`}, advance ${shaping.width.toFixed(2)} vs browser ${shaping.browser.toFixed(2)} px`;
+}
+
 // --- scenarios ---
 
 const scenarios = {
@@ -791,6 +1278,46 @@ const scenarios = {
     await shots(page, page.locator(".captions"), "generated-captions");
     return `${device}: ${words} words on 2 clips; cancelled ${cancelledAt.join(", ")} with the project unchanged; first run ${(firstMs / 1000).toFixed(1)} s (clip a from the cache of a cancelled run), from the cache ${cachedMs} ms; timing error median ${(median * 1000).toFixed(0)} ms, p90 ${(p90 * 1000).toFixed(0)} ms, max ${(errors.at(-1) * 1000).toFixed(0)} ms (${unmatched} unmatched)`;
   },
+
+  // The M4 exit (S4.8): a video of Arabic speech and one of Hindi (FLEURS, test media), each
+  // auto-captioned on device with large-v3 turbo, given an animated caption style from the picker
+  // (its hover preview first), exported with a subtitle file next to it, and checked:
+  // - the hover preview changes the picture but not the project, its history or the export path;
+  // - the export path's frame equals the preview's (within the golden tolerance);
+  // - the encoded file's frames show the captions where the preview has them;
+  // - the caption page's text, laid out by our text engine with the project's font, runs right to
+  //   left (Arabic) and is shaped into conjuncts (Devanagari), with the advance width the
+  //   browser's own text drawing gives for the same font file (as `pnpm test:text` checks);
+  // - the subtitle file reads back as the caption pages.
+  async "M4 exit: Arabic and Hindi captioned on device, styled, exported"({ context }) {
+    // Nothing may come from the network: models and fonts are local.
+    let outside = 0;
+    await context.route(/^https?:\/\/(?!localhost[:/])/, (route) => {
+      outside++;
+      return route.abort();
+    });
+    await context.addInitScript(() => {
+      window.showSaveFilePicker = async (options) => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("outside", { create: true });
+        window.savedFiles = [...(window.savedFiles ?? []), options.suggestedName];
+        return dir.getFileHandle(options.suggestedName, { create: true });
+      };
+    });
+    const lab = await openLab(context);
+    await until(lab, () => window.aiLabReady === true, null, { timeout: 120_000 });
+    lab.setDefaultTimeout(1_200_000);
+    await lab.evaluate((source) => aiLab.reset({ source }), LOCAL_MODELS);
+    await lab.evaluate(() => aiLab.refresh());
+    const download = await lab.evaluate(() => aiLab.download("whisper-large-v3-turbo"));
+    check(download.result.ok, `download: ${JSON.stringify(download.result)}`);
+    await lab.close();
+
+    const results = [];
+    for (const lang of M4_LANGUAGES) results.push(await m4Language(context, lang));
+    check(outside === 0, `${outside} requests left the machine`);
+    return results.join("; ");
+  },
 };
 
 async function main() {
@@ -804,6 +1331,12 @@ async function main() {
   try {
     for (const [name, run] of Object.entries(scenarios)) {
       if (only && !name.includes(only)) continue;
+      if (name.startsWith("M4 exit") && !m4Ready()) {
+        log(
+          `SKIP ${name}: needs test-media/speech/{ar,hi}-fleurs.wav (node scripts/make-speech-media.mjs), the whisper-large-v3-turbo model (node scripts/fetch-ai-models.mjs) and the Noto fonts (node scripts/fetch-fonts.mjs)`,
+        );
+        continue;
+      }
       if (
         (name.startsWith("transcribe") || name.startsWith("generate")) &&
         !(haveModels && haveSpeech)
