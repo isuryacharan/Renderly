@@ -27,3 +27,4 @@ record.
 | [0014](0014-text-model.md) | The text model: style runs, keyed styles that win over runs, staggered animators | Proposed |
 | [0015](0015-captions.md) | Captions: word-timed caption clips that follow their source | Proposed |
 | [0016](0016-speech-recognition.md) | Speech recognition: Whisper through Transformers.js on device, models downloaded on consent | Proposed |
+| [0018](0018-text-rendering.md) | Text rendering: distance-field passes placed in the frame, drawn the same on the CPU | Proposed |
