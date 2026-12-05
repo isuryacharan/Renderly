@@ -595,6 +595,18 @@ async function run(name: string, tolerance: number, images = false) {
   return result;
 }
 
+/** The largest difference between two pictures, and how many bytes differ. */
+const worst = (a: Uint8Array | undefined, b: Uint8Array | undefined) => {
+  let max = 0;
+  let count = 0;
+  for (let i = 0; i < (a?.length ?? 0); i++) {
+    const d = Math.abs((a?.[i] ?? 0) - (b?.[i] ?? 0));
+    if (d > 0) count++;
+    max = Math.max(max, d);
+  }
+  return { max, count };
+};
+
 const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) =>
   a !== undefined && b !== undefined && a.length === b.length && a.every((v, i) => v === b[i]);
 
@@ -629,6 +641,7 @@ async function determinism(frames = 12) {
     results.push({
       name,
       identical: same(cold, played[frames]),
+      worst: worst(cold, played[frames]),
       animates: !same(played[0], played[frames]),
       changesPicture: !same(cold, plain),
     });

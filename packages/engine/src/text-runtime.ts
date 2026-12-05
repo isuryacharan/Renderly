@@ -40,8 +40,9 @@ in vec4 a_grad;
 in vec4 a_misc;
 in vec4 a_mix;
 uniform vec2 u_target;
-out vec2 v_layout;
-out vec2 v_tex;
+flat out vec4 v_inverse;
+flat out vec2 v_offset;
+flat out vec4 v_rect;
 flat out vec4 v_uv;
 flat out vec4 v_edge;
 flat out vec4 v_color;
@@ -53,8 +54,15 @@ void main() {
   vec2 p = mix(a_rect.xy, a_rect.zw, corner);
   vec2 q = vec2(a_m.x * p.x + a_m.z * p.y + a_t.x, a_m.y * p.x + a_m.w * p.y + a_t.y);
   gl_Position = vec4(q.x / u_target.x * 2.0 - 1.0, 1.0 - q.y / u_target.y * 2.0, 0.0, 1.0);
-  v_layout = p;
-  v_tex = mix(a_uv.xy, a_uv.zw, corner);
+  // The fragment works out its layout position from its own pixel centre through the inverse
+  // matrix, as the CPU reference does, rather than from interpolated coordinates (which some
+  // GPUs interpolate less exactly, and differently where the atlas put the glyph).
+  float det = a_m.x * a_m.w - a_m.y * a_m.z;
+  float k = det == 0.0 ? 0.0 : 1.0 / det;
+  vec4 inv = vec4(a_m.w, -a_m.y, -a_m.z, a_m.x) * k;
+  v_inverse = inv;
+  v_offset = vec2(-(inv.x * a_t.x + inv.z * a_t.y), -(inv.y * a_t.x + inv.w * a_t.y));
+  v_rect = a_rect;
   v_uv = a_uv;
   v_edge = a_edge;
   v_color = a_color;
@@ -72,8 +80,10 @@ precision highp sampler2D;
 precision highp sampler2DArray;
 uniform sampler2DArray u_field;
 uniform sampler2D u_ramps;
-in vec2 v_layout;
-in vec2 v_tex;
+flat in vec4 v_inverse;
+flat in vec2 v_offset;
+flat in vec4 v_rect;
+uniform vec2 u_target;
 flat in vec4 v_uv;
 flat in vec4 v_edge;
 flat in vec4 v_color;
@@ -83,8 +93,11 @@ flat in vec4 v_mix;
 flat in vec2 v_shape;
 out vec4 o_color;
 
+// p counts texels from the entry's corner, so the arithmetic is the same wherever the atlas put
+// the glyph (a frame must not depend on which glyphs earlier frames added).
 float texel(ivec2 p, int page) {
-  p = clamp(p, ivec2(v_uv.xy), ivec2(v_uv.zw) - 1);
+  ivec2 size = ivec2(v_uv.zw) - ivec2(v_uv.xy);
+  p = clamp(p, ivec2(0), size - 1) + ivec2(v_uv.xy);
   return texelFetch(u_field, ivec3(p, page), 0).r;
 }
 
@@ -109,6 +122,13 @@ float ramp(float d, float soft) {
 }
 
 void main() {
+  vec2 at = vec2(gl_FragCoord.x, u_target.y - gl_FragCoord.y);
+  vec2 v_layout = vec2(
+    v_inverse.x * at.x + v_inverse.z * at.y + v_offset.x,
+    v_inverse.y * at.x + v_inverse.w * at.y + v_offset.y
+  );
+  if (v_layout.x < v_rect.x || v_layout.x >= v_rect.z || v_layout.y < v_rect.y || v_layout.y >= v_rect.w) discard;
+  vec2 v_tex = (v_layout - v_rect.xy) / (v_rect.zw - v_rect.xy) * (v_uv.zw - v_uv.xy);
   float outer = v_edge.x;
   float inner = v_edge.y;
   float soft = v_edge.z;

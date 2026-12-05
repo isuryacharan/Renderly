@@ -829,7 +829,10 @@ export const frameTextFor = (text: GraphText, t: number, size: Size): FrameText 
 // ---------------------------------------------------------------------------------------------
 // Shading: written once for the CPU (the GPU shader in text-runtime.ts says the same in GLSL)
 
-/** A glyph field's value at texel position (x, y), bilinear, kept inside the entry's texels. */
+/**
+ * A glyph field's value at texel position (x, y) counted from the entry's corner, bilinear, kept
+ * inside the entry's texels (so the result does not depend on where the atlas put the glyph).
+ */
 export function fieldAt(
   data: Uint8Array,
   pageSize: number,
@@ -843,8 +846,8 @@ export function fieldAt(
   const y0 = Math.floor(fy);
   const tx = fx - x0;
   const ty = fy - y0;
-  const cx = (i: number) => Math.min(uv[2] - 1, Math.max(uv[0], i));
-  const cy = (i: number) => Math.min(uv[3] - 1, Math.max(uv[1], i));
+  const cx = (i: number) => uv[0] + Math.min(uv[2] - uv[0] - 1, Math.max(0, i));
+  const cy = (i: number) => uv[1] + Math.min(uv[3] - uv[1] - 1, Math.max(0, i));
   const at = (i: number, j: number) => (data[cy(j) * pageSize + cx(i)] ?? 0) / 255;
   const top = at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx;
   const bottom = at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx;
@@ -917,8 +920,8 @@ export function quadAt(
     const atlas = scene.atlases[q.atlas];
     const page = atlas?.pages[q.page];
     if (!atlas || !page) return null;
-    const u = q.uv[0] + ((lx - x0) / (x1 - x0)) * (q.uv[2] - q.uv[0]);
-    const v = q.uv[1] + ((ly - y0) / (y1 - y0)) * (q.uv[3] - q.uv[1]);
+    const u = ((lx - x0) / (x1 - x0)) * (q.uv[2] - q.uv[0]);
+    const v = ((ly - y0) / (y1 - y0)) * (q.uv[3] - q.uv[1]);
     d = (fieldAt(page.data, page.size, q.uv, u, v) - 0.5) * q.scale;
   } else {
     const [bx0, by0, bx1, by1] = q.uv;
