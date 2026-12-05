@@ -3,7 +3,9 @@
 // worker receives frames directly from the decoder, never through the main thread.
 
 import { serveDecoder } from "./decoder";
+import { serveHeartbeat } from "./supervise";
 
+serveHeartbeat(self);
 self.onmessage = (event: MessageEvent<{ type: "connect" }>) => {
   const port = event.ports[0];
   if (event.data.type !== "connect" || !port) return;

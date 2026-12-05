@@ -3,6 +3,7 @@
 
 import { computePeaks, type PeaksChunk } from "./peaks";
 import { probe, type ProbeOptions, type ProbeResult } from "./probe";
+import { serveHeartbeat } from "./supervise";
 
 export type ProbeRequest =
   | { id: number; kind?: "probe"; file: Blob; options?: ProbeOptions }
@@ -14,6 +15,8 @@ export type ProbeResponse =
   | { id: number; kind?: "probe"; result: ProbeResult }
   | { id: number; kind: "peaks-chunk"; chunk: PeaksChunk }
   | { id: number; kind: "peaks-done"; length: number; error?: string };
+
+serveHeartbeat(self);
 
 const cancelled = new Set<number>();
 

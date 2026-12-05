@@ -3,6 +3,7 @@
 // and answers with a WebP still. Effects run on the picture; transitions go from the picture into
 // its dusk twin; LUTs are the layer's own LUT stage, as on a clip.
 
+import { serveHeartbeat } from "@renderly/media";
 import { flicksPerFrame, type EffectUse, type TransitionUse } from "@renderly/core";
 import { effectDataKey, type EffectItemData } from "./effect-program";
 import { StillRenderer } from "./golden";
@@ -16,6 +17,7 @@ interface WorkerScope {
   postMessage(message: ThumbnailReply): void;
 }
 const scope = self as unknown as WorkerScope;
+serveHeartbeat(self);
 
 let still: StillRenderer | null = null;
 let size = "";

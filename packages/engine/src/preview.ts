@@ -18,7 +18,17 @@ import {
   type AudioOutput,
   type MixPlan,
 } from "@renderly/audio";
-import { startDecodeWorker, type Flicks, type MediaInput, type OpenResult } from "@renderly/media";
+import {
+  budgetsFor,
+  startDecodeWorker,
+  superviseWorker,
+  UNKNOWN_DEVICE,
+  type DeviceInfo,
+  type Flicks,
+  type MediaInput,
+  type OpenResult,
+  type Supervised,
+} from "@renderly/media";
 import type { PreviewScale, Size, ViewerView } from "./layout";
 import type { FromRenderer, LoadResult, RenderStats, ToRenderer } from "./protocol";
 import type { Cut, PreviewOverride } from "./timeline";
@@ -35,10 +45,26 @@ export interface LoadedTimeline extends LoadResult {
 }
 
 /**
- * Decode workers in the pool: five for streams (current runs on every layer and the runs coming
- * up) and one kept for keyframe-only updates and seeks.
+ * Decode workers in the pool on a "high" device: five for streams (current runs on every layer
+ * and the runs coming up) and one kept for keyframe-only updates and seeks. Smaller devices get
+ * fewer (the device profile, decision 0022).
  */
 export const DECODER_POOL_SIZE = 6;
+
+/** The workers a preview runs, which a test may end (`testKill`). */
+export type PreviewWorker = "render" | "decode" | "audio";
+
+/** The GPU the render worker draws with, as it reported at start. */
+export interface GpuInfo {
+  maxTextureSize: number;
+  renderer: string;
+  software: boolean;
+}
+
+export interface PreviewOptions {
+  /** What the main thread measured of the device; its budgets size the preview. */
+  device?: DeviceInfo;
+}
 
 export interface Preview {
   /** Opens one file as a timeline of one cut. */
@@ -113,6 +139,15 @@ export interface Preview {
   loseContext(restoreAfterMs: number): void;
   onStats(listener: (stats: RenderStats) => void): void;
   onError(listener: (message: string) => void): void;
+  /**
+   * The preview cannot go on: one of its workers died (decision 0022). Called once, with the
+   * reason in words; the owner disposes it and starts a new one from the project.
+   */
+  onFailure(listener: (reason: string) => void): void;
+  /** The GPU the render worker found, once it reported it. */
+  onGpu(listener: (gpu: GpuInfo) => void): void;
+  /** Tests only: ends one of the preview's workers the way a crash does. */
+  testKill(which: PreviewWorker): void;
   readonly audio: AudioOutput;
   dispose(): void;
 }
@@ -140,13 +175,37 @@ export function testSeekDelayMs(): number {
   return value !== null && Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
 
-export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview> {
-  const audio = await createAudioOutput();
-  const decoders = Array.from({ length: DECODER_POOL_SIZE }, () => startDecodeWorker());
+export async function createPreview(
+  canvas: HTMLCanvasElement,
+  options: PreviewOptions = {},
+): Promise<Preview> {
+  const device = options.device ?? UNKNOWN_DEVICE;
+  const budgets = budgetsFor(device);
+  const failureListeners: ((reason: string) => void)[] = [];
+  let failure: string | null = null;
+  const watched: Supervised[] = [];
+  const fail = (reason: string) => {
+    if (failure !== null) return;
+    failure = reason;
+    // Requests waiting on the renderer will never be answered.
+    for (const request of pending.values()) request.reject(new Error(reason));
+    pending.clear();
+    for (const listener of failureListeners) listener(reason);
+  };
+  const audio = await createAudioOutput({ onFailure: fail });
+  const decoders = Array.from({ length: budgets.decoderPool }, () => startDecodeWorker());
   const render = new Worker(new URL("./render-worker.ts", import.meta.url), {
     type: "module",
     name: "render",
   });
+  // A long shader compile on a software GPU can hold the renderer for a while: 45 s.
+  const renderWatch = superviseWorker(render, { name: "render", onFailure: fail, timeoutMs: 45_000 });
+  const decodeWatches = decoders.map((decoder) =>
+    superviseWorker(decoder.worker, { name: "decode", onFailure: fail }),
+  );
+  watched.push(renderWatch, ...decodeWatches);
+  const gpuListeners: ((gpu: GpuInfo) => void)[] = [];
+  let gpuInfo: GpuInfo | null = null;
   const send = (message: ToRenderer, transfer: Transferable[] = []) =>
     render.postMessage(message, transfer);
 
@@ -195,6 +254,14 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
         return;
       case "ready":
         return;
+      case "gpu":
+        gpuInfo = {
+          maxTextureSize: message.maxTextureSize,
+          renderer: message.renderer,
+          software: message.software,
+        };
+        for (const listener of gpuListeners) listener(gpuInfo);
+        return;
     }
   };
 
@@ -208,6 +275,7 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
       audioClock: audio.clock,
       playhead: playheadBuffer,
       testSeekDelayMs: testSeekDelayMs(),
+      device,
       size: {
         width: Math.round(canvas.clientWidth * ratio),
         height: Math.round(canvas.clientHeight * ratio),
@@ -228,6 +296,7 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
   function request<T extends Reply>(build: (id: number) => ToRenderer): Promise<T> {
     const id = nextId++;
     return new Promise((resolve, reject) => {
+      if (failure !== null) return reject(new Error(failure));
       pending.set(id, { resolve: (message) => resolve(message as T), reject });
       send(build(id));
     });
@@ -397,7 +466,21 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
     loseContext: (restoreAfterMs) => send({ type: "lose-context", restoreAfterMs }),
     onStats: (listener) => void statsListeners.push(listener),
     onError: (listener) => void errorListeners.push(listener),
+    onFailure: (listener) => {
+      failureListeners.push(listener);
+      if (failure !== null) listener(failure);
+    },
+    onGpu: (listener) => {
+      gpuListeners.push(listener);
+      if (gpuInfo) listener(gpuInfo);
+    },
+    testKill(which) {
+      if (which === "render") renderWatch.kill();
+      else if (which === "decode") decodeWatches[0]?.kill();
+      else audio.testKill();
+    },
     dispose() {
+      for (const watch of watched) watch.dispose();
       observer.disconnect();
       render.terminate();
       for (const decoder of decoders) decoder.terminate();
