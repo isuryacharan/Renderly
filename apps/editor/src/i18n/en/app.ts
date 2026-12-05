@@ -33,7 +33,7 @@ export const app = {
     "The preview stopped several times in a short while ({reason}), so it was left off. Your project is safe; close other tabs or programs to free memory, then start it again.",
   "app.recover.viewerRestart": "Start the preview again",
   "app.recover.export":
-    "The export stopped because its worker failed ({reason}). Nothing was written; try again, perhaps at a smaller size.",
+    "The export stopped because its worker failed ({reason}), so the file holds nothing yet. Try again, perhaps at a smaller size.",
   "app.recover.reader": "The file reader stopped ({reason}) and was started again.",
 
   // Out of memory (decision 0022).
