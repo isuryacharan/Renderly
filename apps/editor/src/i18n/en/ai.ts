@@ -101,5 +101,8 @@ export const ai = {
     one: "Captions added for {count} clip.",
     other: "Captions added for {count} clips.",
   },
-  "ai.generate.fromCache": "from the analysis cache",
+  "ai.generate.doneCached": {
+    one: "Captions added for {count} clip, from the analysis cache.",
+    other: "Captions added for {count} clips, from the analysis cache.",
+  },
 } as const;

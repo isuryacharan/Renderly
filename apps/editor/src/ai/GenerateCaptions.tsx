@@ -232,11 +232,7 @@ export function GenerateCaptionsDialog({
       }
       const count = (command.payload as { clips: unknown[] }).clips.length;
       const cached = result.value.every((h) => h.result.cached);
-      toast(
-        cached
-          ? `${t("ai.generate.done", { count })} (${t("ai.generate.fromCache")})`
-          : t("ai.generate.done", { count }),
-      );
+      toast(cached ? t("ai.generate.doneCached", { count }) : t("ai.generate.done", { count }));
       actions.ctx.libraryTab?.("captions");
       onClose();
     });
