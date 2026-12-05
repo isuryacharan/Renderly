@@ -560,6 +560,7 @@ function Frame({
         <EditingDialogs store={session.store} project={project} view={view} />
         <SpeechWindows
           store={session.store}
+          view={view}
           status={status}
           jobs={exports.jobs}
           project={role === "writer" ? session.dir : null}

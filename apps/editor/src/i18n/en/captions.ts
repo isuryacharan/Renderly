@@ -3,7 +3,8 @@
 export const captions = {
   "captions.tab": "Captions",
   "captions.list": "Caption pages",
-  "captions.empty": "No captions yet. Import a subtitle file or add a caption track.",
+  "captions.empty":
+    "No captions yet. Generate them from speech, import a subtitle file or add a caption track.",
   "captions.noPages": "The caption tracks have no captions yet.",
   "captions.count": { one: "{count} caption", other: "{count} captions" },
   "captions.page": "Caption {index}, {from} to {to}",

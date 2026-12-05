@@ -1,6 +1,6 @@
 // Speech recognition's windows (S4.7, docs/design-system/components/models.md): the speech models
 // list, the consent asked before every download, and a transcription of one media item (a check
-// of the recogniser until captions are generated from it: S4.6/S4.7's second wave).
+// of the recogniser), and the "Generate captions" window (GenerateCaptions.tsx).
 //
 // Every button that does something is an action (actions/ai-actions.ts); this file attaches
 // `ctx.speech` for them and draws what the service and the jobs say.
@@ -12,13 +12,20 @@ import {
   type ModelInfo,
   type TranscribeResult,
 } from "@renderly/ai";
-import { FLICKS_PER_SECOND, type JobInfo, type Jobs, type ProjectStore } from "@renderly/core";
+import {
+  FLICKS_PER_SECOND,
+  type JobInfo,
+  type Jobs,
+  type ProjectStore,
+  type ViewStore,
+} from "@renderly/core";
 import type { Dir } from "@renderly/storage";
 import { Button, Dialog, Icon, Select, useToast, type IconName } from "@renderly/ui/react";
 import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useActions } from "../actions/react";
 import type { MediaStatus } from "../editor/media-status";
 import { formatBytes } from "../format";
+import { GenerateCaptionsDialog, type GenerateRequest } from "./GenerateCaptions";
 import { t } from "../i18n";
 import {
   cancelDownload,
@@ -104,11 +111,13 @@ function wordTime(flicks: number): string {
 
 export function SpeechWindows({
   store,
+  view,
   status,
   jobs,
   project,
 }: {
   store: ProjectStore;
+  view: ViewStore;
   status: MediaStatus;
   jobs: Jobs;
   /** The project folder, when this tab may write its analysis cache. */
@@ -119,6 +128,7 @@ export function SpeechWindows({
   const [modelsOpen, setModelsOpen] = useState(false);
   const [consent, setConsent] = useState<string | null>(null);
   const [media, setMedia] = useState<string | null>(null);
+  const [generate, setGenerate] = useState<GenerateRequest | null>(null);
 
   useEffect(() => {
     speech.refresh().catch(() => undefined);
@@ -148,6 +158,7 @@ export function SpeechWindows({
           toast(t("ai.removed", { name: speech.model(model)?.name ?? model }));
         },
         transcribe: (id) => setMedia(id),
+        generateCaptions: (request = {}) => setGenerate(request),
       },
     });
     return () => actions.attach({ speech: null });
@@ -162,6 +173,17 @@ export function SpeechWindows({
           media={media}
           onClose={() => setMedia(null)}
           store={store}
+          status={status}
+          jobs={jobs}
+          project={project}
+        />
+      )}
+      {generate && (
+        <GenerateCaptionsDialog
+          request={generate}
+          onClose={() => setGenerate(null)}
+          store={store}
+          view={view}
           status={status}
           jobs={jobs}
           project={project}

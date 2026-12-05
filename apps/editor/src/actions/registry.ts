@@ -144,6 +144,8 @@ export interface ActionContext {
   fonts?: FontsApi | null;
   /** Speech recognition's dialogs (S4.7); attached by the editor frame. */
   speech?: SpeechUiApi | null;
+  /** Shows a tab of the library panel ("media", "captions", …); attached by the layout. */
+  libraryTab?: ((tab: string) => void) | null;
 }
 
 /** The caption editor (S4.6): its selection, search fields and file dialogs. */
@@ -197,6 +199,11 @@ export interface SpeechUiApi {
   removeModel(model: string): Promise<void>;
   /** Opens the transcription window for a media item. */
   transcribe(media: string): void;
+  /**
+   * Opens the "Generate captions" window (S4.7): for a scope, or for the clips of a media item
+   * (the bin's menu).
+   */
+  generateCaptions(request?: { scope?: "selection" | "range" | "sequence"; media?: string }): void;
 }
 
 /** Pack Studio's panel: whether it shows (in the inspector's place). */

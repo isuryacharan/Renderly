@@ -535,7 +535,10 @@ export function MediaBin({
                         actionItem(actions, "media.append", { media: item.id }),
                         actionItem(actions, "media.preview", { media: item.id }),
                         ...(item.audio
-                          ? [actionItem(actions, "ai.transcribe", { media: item.id })]
+                          ? [
+                              actionItem(actions, "ai.transcribe", { media: item.id }),
+                              actionItem(actions, "ai.generateCaptions", { media: item.id }),
+                            ]
                           : []),
                         ...(state.status === "offline" && state.reason === "permission"
                           ? [actionItem(actions, "media.reconnect")]

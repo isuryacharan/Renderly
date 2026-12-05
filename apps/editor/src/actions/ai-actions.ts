@@ -84,4 +84,17 @@ export const AI_ACTIONS: readonly Action[] = [
       if (media) ctx.speech?.transcribe(media);
     },
   },
+  {
+    // The Captions tab and the palette open it for the selected clips, else the in/out range,
+    // else the whole sequence; a bin item's menu (`media`) for that item's clips in the sequence.
+    id: "ai.generateCaptions",
+    label: "Generate captions",
+    group: "Timeline",
+    icon: "captions",
+    enabled: (ctx) => !!ctx.speech && !ctx.readOnly,
+    run: (ctx, args) => {
+      const media = typeof args?.["media"] === "string" ? args["media"] : undefined;
+      ctx.speech?.generateCaptions(media ? { media } : {});
+    },
+  },
 ];
