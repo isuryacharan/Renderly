@@ -2265,6 +2265,335 @@ const scenarios = {
     return `ten families (${families.join(", ")}) in one text with an outline, a shadow and an in animation: at 0.5 s preview equals export (max 0, ${online.lit} lit pixels); in a fresh profile with the network blocked the project folder's ${fontFiles.length} font files drew the same frame (SHA-256 ${online.hash.slice(0, 12)}…); no request left the app`;
   },
 
+  async "text animations: builtin.text by the inspector after a hover that changes nothing; right to left; emoji in colour; preview equals export; a pinned pack offline"({
+    context,
+  }) {
+    const cache = new URL("../.cache/fonts/", import.meta.url);
+    const fontFiles = ["NotoSansArabic.ttf", "NotoColorEmoji.ttf"].map((f) => new URL(f, cache));
+    if (!existsSync(fontFiles[0])) return "skipped: no fonts in .cache/fonts (pnpm fetch-fonts)";
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(() => mediaLab.createProject("Text animations"));
+    await lab.close();
+    const page = await openWithFonts(context, folder, "mirror");
+    for (const [i, file] of fontFiles.entries()) {
+      const chooser = page.waitForEvent("filechooser");
+      await page.evaluate(() => window.renderlyActions.run("fonts.addLocal"));
+      await (await chooser).setFiles(fileURLToPath(file));
+      await until(page, (n) => window.renderlyFonts["store"].project.fonts.length === n, i + 1, {
+        timeout: 20_000,
+      });
+    }
+    const families = await page.evaluate(() =>
+      window.renderlyFonts["store"].project.fonts.map((f) => f.family),
+    );
+    const arabic = families.find((f) => /arabic/i.test(f));
+    const emoji = families.find((f) => /emoji/i.test(f));
+    check(arabic && emoji, `families: ${families.join(", ")}`);
+    // Two lines of Arabic (read right to left, top line first) with an emoji in its own run.
+    const line0 = "مرحبا بالعالم ";
+    const smile = "😀";
+    const content = `${line0}${smile}\nسلام عليكم`;
+    const CLIP = "t200000000000000";
+    await page.evaluate(
+      ({ content, arabic, emoji, from, CLIP, SECOND }) => {
+        const store = window.renderlyFonts["store"];
+        const sequence = window.renderlyTimeline.sequence.id;
+        const run = (command) => {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(result.error.message);
+        };
+        run({ type: "track.add", payload: { sequence, id: "t100000000000000", kind: "text" } });
+        run({
+          type: "text.add",
+          payload: {
+            track: "t100000000000000",
+            id: CLIP,
+            start: 0,
+            duration: 3 * SECOND,
+            content,
+            style: { size: 120, font: { family: arabic } },
+            runs: [{ start: from, end: from + 2, style: { font: { family: emoji } } }],
+          },
+        });
+        window.renderlyTimeline["options"].view.set({ selection: [CLIP], playhead: SECOND / 2 });
+      },
+      { content, arabic, emoji, from: line0.length, CLIP, SECOND },
+    );
+    const T = 0.5 * SECOND;
+    /** The preview at `t` once settled: hash, lit pixels, their mean x, and coloured pixels. */
+    const frameAt = (t) =>
+      page.evaluate(async (t) => {
+        await window.renderlyViewer.settled();
+        const bytes = await window.renderlyViewer.preview.readFrame(t);
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        const width = window.renderlyTimeline.sequence.width;
+        let lit = 0;
+        let sumX = 0;
+        let coloured = 0;
+        for (let i = 0; i < bytes.length; i += 4) {
+          const [r, g, b] = [bytes[i], bytes[i + 1], bytes[i + 2]];
+          if (Math.max(r, g, b) > 128) {
+            lit++;
+            sumX += (i / 4) % width;
+          }
+          if (Math.max(r, g, b) - Math.min(r, g, b) > 80) coloured++;
+        }
+        return {
+          hash: [...digest].map((x) => x.toString(16).padStart(2, "0")).join(""),
+          lit,
+          x: lit ? sumX / lit / width : 0,
+          coloured,
+        };
+      }, t);
+    /** Polls the preview at `t` until `test` holds (fonts, packs and hovers arrive later). */
+    const frameWhen = async (t, test, what, timeout = 20_000) => {
+      const deadline = Date.now() + timeout;
+      for (;;) {
+        const frame = await frameAt(t);
+        if (test(frame)) return frame;
+        if (Date.now() > deadline)
+          throw new Failure(`${what}: not reached (last ${JSON.stringify(frame)})`);
+        await page.waitForTimeout(100);
+      }
+    };
+    const project = () =>
+      page.evaluate(() => {
+        const store = window.renderlyFonts["store"];
+        return {
+          revision: store.project.revision,
+          undo: store.undoLabels.length,
+          bytes: JSON.stringify({ ...store.project, revision: 0 }),
+          packs: store.project.packs,
+          animation: store.project.sequences[0].tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === "t200000000000000")
+            ?.components.find((c) => c.type === "textAnimation"),
+        };
+      });
+    /** The preview at `t` against the export path's frame there: the largest difference. */
+    const versusExport = async (t) => {
+      await settledTextFrame(page, t);
+      return page.evaluate(async (t) => {
+        const exported = await window.renderlyExports.exportPixels(t);
+        const shown = window.textFrame;
+        let max = shown.length === exported.length ? 0 : 255;
+        for (let i = 0; i < shown.length; i++)
+          max = Math.max(max, Math.abs(shown[i] - exported[i]));
+        return max;
+      }, t);
+    };
+
+    // --- 1. The text as it is, then a hover over builtin.text items: no command, no revision. ---
+    log("  text animations: step 1");
+    const plain = await frameWhen(T, (f) => f.lit > 2000 && f.coloured > 200, "the plain text");
+    await settledTextFrame(page, T);
+    const before = await project();
+    await inspectorTab(page, "Animation");
+    const field = page.locator("#inspector-text-anim-in");
+    await field.click();
+    const list = page.locator(`[id="${await field.getAttribute("aria-controls")}"]`);
+    const typewriter = list.locator('[data-value="pack:builtin.text/typewriter-in@1.0.0"]');
+    const slide = list.locator('[data-value="pack:builtin.text/slide-in@1.0.0"]');
+    await typewriter.waitFor({ timeout: 20_000 });
+    const options = await list.locator('[data-value^="pack:builtin.text/"]').count();
+    await typewriter.hover();
+    const hoverTypewriter = await frameWhen(
+      T,
+      (f) => f.hash !== plain.hash && f.lit < plain.lit,
+      "the typewriter hover on the picture",
+    );
+    const preview = await typewriter.locator("video").getAttribute("src");
+    check(/typewriter-in/.test(preview ?? ""), `the highlighted option plays ${preview}`);
+    await slide.hover();
+    const hoverSlide = await frameWhen(
+      T,
+      (f) => f.hash !== plain.hash && f.hash !== hoverTypewriter.hash,
+      "the slide hover on the picture",
+    );
+    // The open picker with its stills and the highlighted preview, for the eye (both themes).
+    await shots(page, page, "text-animation-picker");
+    await page.keyboard.press("Escape");
+    const afterHover = await frameWhen(T, (f) => f.hash === plain.hash, "the picture back");
+    const hovered = await project();
+    check(hovered.revision === before.revision, `hovering changed the revision`);
+    check(hovered.undo === before.undo, `hovering added ${hovered.undo - before.undo} undo steps`);
+    check(hovered.bytes === before.bytes, "hovering changed the project");
+    check(afterHover.lit === plain.lit, "the picture after the hover differs");
+
+    // --- 2. Typewriter in from the inspector: one undo step, builtin.text not pinned. ---
+    log("  text animations: step 2");
+    // Two options are called Typewriter (the app's inline one and builtin.text's): by its value.
+    await field.click();
+    await typewriter.click();
+    const applied = await (async () => {
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const now = await project();
+        if (now.animation?.in?.pack === "builtin.text") return now;
+        if (Date.now() > deadline) throw new Failure("typewriter in was not applied");
+        await page.waitForTimeout(100);
+      }
+    })();
+    check(applied.undo === before.undo + 1, `applying took ${applied.undo - before.undo} steps`);
+    check(applied.animation.in.item === "typewriter-in", `in: ${applied.animation.in.item}`);
+    check(
+      !applied.packs.some((p) => p.id === "builtin.text"),
+      "builtin.text was pinned in the project",
+    );
+    // It animates: the text grows from the right of the top line (Arabic reads right to left).
+    const early = await frameWhen(0.1 * SECOND, (f) => f.lit > 0, "typewriter at 0.1 s");
+    const middle = await frameWhen(T, (f) => f.lit > early.lit, "typewriter at 0.5 s");
+    const done = await frameWhen(2 * SECOND, (f) => f.lit > middle.lit, "typewriter done");
+    check(early.x > plain.x + 0.05, `typewriter starts at the right: ${early.x} vs ${plain.x}`);
+    const typewriterExport = await versusExport(0.3 * SECOND);
+    check(typewriterExport === 0, `typewriter: export differs by ${typewriterExport}`);
+
+    // --- 3. Slide in and the wave loop on the same two lines: preview equals export. ---
+    log("  text animations: step 3");
+    const setAnimation = (slot, item, seconds) =>
+      page.evaluate(
+        ({ slot, item, seconds, SECOND }) => {
+          const result = window.renderlyFonts["store"].dispatch({
+            type: "text.setAnimation",
+            payload: {
+              clips: ["t200000000000000"],
+              slot,
+              animation: item
+                ? {
+                    duration: Math.round(seconds * SECOND),
+                    pack: "builtin.text",
+                    item,
+                    version: "1.0.0",
+                  }
+                : null,
+            },
+          });
+          if (!result.ok) throw new Error(result.error.message);
+        },
+        { slot, item, seconds, SECOND },
+      );
+    await setAnimation("in", "slide-in", 0.7);
+    const slid = await frameWhen(0.3 * SECOND, (f) => f.hash !== plain.hash, "slide in moves");
+    const slideExport = await versusExport(0.3 * SECOND);
+    check(slideExport === 0, `slide: export differs by ${slideExport}`);
+    await setAnimation("in", null);
+    await setAnimation("loop", "wave-loop", 1);
+    const waved = await frameWhen(1.15 * SECOND, (f) => f.hash !== plain.hash, "the wave moves");
+    const waveExport = await versusExport(1.15 * SECOND);
+    check(waveExport === 0, `wave: export differs by ${waveExport}`);
+    await setAnimation("loop", null);
+
+    // --- 4. Emoji in colour, preview equals export. ---
+    log("  text animations: step 4");
+    const coloured = await frameWhen(2 * SECOND, (f) => f.hash === plain.hash, "the plain text");
+    const emojiExport = await versusExport(2 * SECOND);
+    check(emojiExport === 0, `emoji: export differs by ${emojiExport}`);
+
+    // --- 5. A pack only this check has, pinned, animates after a reload offline. ---
+    log("  text animations: step 5");
+    const PACK = {
+      "pack.json": JSON.stringify({
+        format: "renderly-pack",
+        formatVersion: 1,
+        id: "test.textdrop",
+        version: "1.0.0",
+        name: "Text drop",
+        author: { name: "Tests" },
+        license: "MIT",
+        items: [{ type: "textAnimation", path: "text-animations/drop-in.json" }],
+      }),
+      "text-animations/drop-in.json": JSON.stringify({
+        id: "drop-in",
+        name: "Test drop",
+        kind: "in",
+        duration: 1,
+        animators: [
+          {
+            unit: "word",
+            spread: 0.5,
+            properties: {
+              position: [
+                { t: 0, v: [0, -1.5], ease: "easeOut" },
+                { t: 1, v: [0, 0] },
+              ],
+              opacity: [
+                { t: 0, v: 0 },
+                { t: 1, v: 1 },
+              ],
+            },
+          },
+        ],
+      }),
+    };
+    const problems = await page.evaluate((files) => window.renderlyEffects.add(files), PACK);
+    check(problems.length === 0, `the test pack is valid: ${problems}`);
+    await choose(page, field, "Test drop");
+    const pinned = await (async () => {
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const now = await project();
+        if (now.animation?.in?.pack === "test.textdrop") return now;
+        if (Date.now() > deadline) throw new Failure("the test pack's animation was not applied");
+        await page.waitForTimeout(100);
+      }
+    })();
+    const pin = pinned.packs.find((p) => p.id === "test.textdrop");
+    check(pin?.hash?.startsWith("sha256-"), `the pack is pinned: ${JSON.stringify(pinned.packs)}`);
+    const D = 0.7 * SECOND;
+    const dropped = await frameWhen(D, (f) => f.hash !== plain.hash, "the test drop animates");
+    const online = await settledTextFrame(page, D);
+    check(online.hash === dropped.hash, "the test drop frame is not stable");
+    // Copied into the project folder when first used, and saved.
+    let saved = {};
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      saved = await readFolder(page, folder).catch(() => ({}));
+      const json = saved["project.json"] ? atob(saved["project.json"]) : "";
+      if (
+        saved["packs/test.textdrop@1.0.0/text-animations/drop-in.json"] !== undefined &&
+        json.includes("test.textdrop") &&
+        (await page.evaluate(() => document.querySelector(".r-status")?.textContent)) === "Saved"
+      )
+        break;
+      if (Date.now() > deadline) throw new Failure("the pack was not copied into the folder");
+      await page.waitForTimeout(200);
+    }
+    saved = await readFolder(page, folder);
+    log("  text animations: offline");
+    const blocked = [];
+    const fresh = await cleanProfile(context, blocked);
+    let offline;
+    try {
+      const writer = await openLab(fresh);
+      await writeFolder(writer, folder, saved);
+      await writer.close();
+      const away = await openWithFonts(fresh, folder, "mirror");
+      await away.evaluate(() => window.renderlyProjectPacks?.settled());
+      await until(
+        away,
+        () => window.renderlyItems?.textAnimation("test.textdrop/drop-in@1.0.0") !== undefined,
+        null,
+        { timeout: 20_000 },
+      );
+      await away.evaluate(
+        (playhead) => window.renderlyTimeline["options"].view.set({ playhead }),
+        D,
+      );
+      offline = await settledTextFrame(away, D);
+    } finally {
+      await fresh.close();
+    }
+    check(offline.hash === online.hash, "the test drop drawn offline differs from the online one");
+    check(blocked.length === 0, `requests outside the app offline: ${blocked.join(", ")}`);
+    return [
+      `${options} builtin.text in-animations listed; hovering typewriter then slide changed the picture (${plain.lit} → ${hoverTypewriter.lit} and ${hoverSlide.lit} lit pixels) with 0 revisions, 0 undo steps and the project unchanged, and Escape put it back byte for byte`,
+      `typewriter in applied in 1 undo step (builtin.text not pinned): ${early.lit} → ${middle.lit} → ${done.lit} lit pixels at 0.1, 0.5 and 2 s, starting at the right (mean x ${early.x.toFixed(2)} against ${plain.x.toFixed(2)})`,
+      `two Arabic lines, export equals preview: typewriter max ${typewriterExport}, slide max ${slideExport} (${slid.lit} lit), wave max ${waveExport} (${waved.lit} lit)`,
+      `emoji in colour: ${coloured.coloured} coloured pixels, export max ${emojiExport}`,
+      `test.textdrop@1.0.0 pinned (${pin.hash.slice(0, 19)}…), copied into packs/, drew the same frame in a fresh profile offline (SHA-256 ${online.hash.slice(0, 12)}…); no request left the app`,
+    ].join("; ");
+  },
+
   async "fonts: the picker scrolls the whole catalogue without jank"({ context }) {
     const mirror = await startMirror(buildMirror());
     try {

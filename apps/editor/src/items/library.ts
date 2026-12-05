@@ -335,3 +335,11 @@ function categoryOf(entry: ItemEntry): string {
 
 /** The app's one item library. */
 export const itemLibrary = new ItemLibrary();
+
+declare global {
+  interface Window {
+    /** Development builds: the item library, for browser checks. */
+    renderlyItems?: ItemLibrary;
+  }
+}
+if (import.meta.env.DEV && typeof window !== "undefined") window.renderlyItems = itemLibrary;
