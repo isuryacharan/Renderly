@@ -19,3 +19,4 @@ export * from "./sdf";
 export * from "./atlas";
 export * from "./instances";
 export { TextEngine } from "./engine";
+export * from "./caret";
