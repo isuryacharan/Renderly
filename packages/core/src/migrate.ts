@@ -248,6 +248,15 @@ export function upgrade14to15(document: Record<string, unknown>): Record<string,
   return "fonts" in document ? { ...document } : { ...document, fonts: [] };
 }
 
+/**
+ * 15 → 16 (S4.8, caption styles): nothing stored changes. A caption clip may now name its style
+ * (a `captionStyle` component: a pack item, pinned unless `builtin.`); older caption clips have
+ * none and draw in the default caption style.
+ */
+export function upgrade15to16(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -263,6 +272,7 @@ const UPGRADES: Record<number, Upgrade> = {
   12: upgrade12to13,
   13: upgrade13to14,
   14: upgrade14to15,
+  15: upgrade15to16,
 };
 
 export function migrate(raw: unknown): MigrateResult {

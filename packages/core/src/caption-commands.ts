@@ -25,7 +25,9 @@ import {
   type CaptionWordValue,
   type CaptionPagingValue,
 } from "./captions";
+import { CaptionStyleRef, type CaptionStyleRefValue } from "./caption-style";
 import { CommandError, defineCommand } from "./commands";
+import { dropUnusedPack, pinPack } from "./effect-commands";
 import { Flicks, Id, type Clip, type Project } from "./schema";
 import { AddClips } from "./timeline-commands";
 
@@ -312,6 +314,74 @@ export const SetCaptionEmphasis = defineCommand({
     }
   },
 });
+
+/**
+ * Sets the caption style (S4.8) of caption clips, or of every caption clip of a sequence ("apply
+ * to all captions"), or clears it (`style: null`: the default style). The style's pack is pinned
+ * like an effect's (`hash` needed for every pack but `builtin.` ones); a pack nothing uses any
+ * more is dropped from the project's list. One undo step.
+ */
+export const SetCaptionStyle = defineCommand({
+  type: "captions.setStyle",
+  payload: z
+    .strictObject({
+      clips: z.array(Id).min(1).optional(),
+      /** Every caption clip of this sequence, on unlocked tracks. */
+      sequence: Id.optional(),
+      style: CaptionStyleRef.nullable(),
+      hash: z
+        .string()
+        .regex(/^sha256-[A-Za-z0-9+/=]+$/, "must be a sha256 content hash")
+        .optional(),
+    })
+    .refine((p) => (p.clips === undefined) !== (p.sequence === undefined), {
+      message: "needs either `clips` or `sequence`",
+      path: ["clips"],
+    }),
+  label: ({ style, sequence }) =>
+    sequence
+      ? style
+        ? "Apply the caption style to all captions"
+        : "Clear the style of all captions"
+      : style
+        ? "Set the caption style"
+        : "Clear the caption style",
+  apply: (project, { clips, sequence, style, hash }) => {
+    let ids = clips ?? [];
+    if (sequence !== undefined) {
+      const found = project.sequences.find((s) => s.id === sequence);
+      if (!found) throw new CommandError("not-found", `No sequence ${sequence}`, "sequence");
+      ids = found.tracks
+        .filter((t) => isCaptionTrack(t) && !t.locked)
+        .flatMap((t) => t.clips.map((c) => c.id));
+      if (ids.length === 0)
+        throw new CommandError("rejected", "The sequence has no captions to style", "sequence");
+    }
+    if (style) pinPack(project, style.pack, style.version, hash);
+    const released = new Set<string>();
+    for (const id of ids) {
+      const { clip } = captionClip(project, id, "clips");
+      const list = clip.components as Record<string, unknown>[];
+      const at = list.findIndex((c) => c["type"] === "captionStyle");
+      const old = at >= 0 ? (list[at] as { pack: string; version: string }) : undefined;
+      if (old) released.add(`${old.pack}@${old.version}`);
+      if (at >= 0) list.splice(at, 1);
+      if (style) list.push({ type: "captionStyle", ...style });
+    }
+    for (const key of released) {
+      const at = key.lastIndexOf("@");
+      dropUnusedPack(project, key.slice(0, at), key.slice(at + 1));
+    }
+  },
+});
+
+/** A caption clip's style reference, if it names one. */
+export function captionStyleOf(clip: Pick<Clip, "components">): CaptionStyleRefValue | undefined {
+  const found = (clip.components as Record<string, unknown>[]).find(
+    (c) => c["type"] === "captionStyle",
+  ) as (CaptionStyleRefValue & { type: string }) | undefined;
+  return found ? { pack: found.pack, item: found.item, version: found.version } : undefined;
+}
 
 /**
  * Finds and replaces text across caption clips, page by page (so a match may span words); each

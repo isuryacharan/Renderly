@@ -1,0 +1,42 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "builtin.captions",
+  "version": "1.0.0",
+  "name": "Renderly caption styles",
+  "description": "Animated caption styles that ship with Renderly: they highlight, pop and follow the spoken word.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "Apache-2.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "captionStyle",
+      "path": "styles/karaoke.json"
+    },
+    {
+      "type": "captionStyle",
+      "path": "styles/word-pop.json"
+    },
+    {
+      "type": "captionStyle",
+      "path": "styles/active-box.json"
+    },
+    {
+      "type": "captionStyle",
+      "path": "styles/one-word.json"
+    },
+    {
+      "type": "captionStyle",
+      "path": "styles/emphasis-bounce.json"
+    },
+    {
+      "type": "captionStyle",
+      "path": "styles/lower-third.json"
+    }
+  ]
+}

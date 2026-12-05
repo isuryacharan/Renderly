@@ -10,7 +10,13 @@
 // the order given (the editor lists the project's fonts first, then stand-ins for scripts no
 // project font covers).
 
-import type { AnimatorValue, GraphText } from "@renderly/core";
+import {
+  captionPageTimes,
+  type AnimatorValue,
+  type CaptionStyleValue,
+  type GraphText,
+} from "@renderly/core";
+import { captionStyleFromItem, type CaptionStyleItemData } from "./caption-styles";
 import {
   fontKeyId,
   TextEngine,
@@ -28,6 +34,7 @@ import {
   frameTextFor,
   glyphStates,
   inputKey,
+  placedTransform,
   textInput,
   textScene,
   textView,
@@ -51,8 +58,8 @@ export interface TextItemData {
   def: unknown;
 }
 
-/** The item types delivered as `TextItemData` (S4.8 adds "captionStyle"). */
-export const TEXT_ITEM_TYPES: readonly string[] = ["textAnimation"];
+/** The item types delivered as `TextItemData`. */
+export const TEXT_ITEM_TYPES: readonly string[] = ["textAnimation", "captionStyle"];
 
 /**
  * The text-related items of a pack the validator accepted, by key (`pack/item@version`), as the
@@ -182,6 +189,24 @@ export class TextLayouts {
   readonly animators = (key: string, hash: string): readonly AnimatorValue[] | undefined =>
     (this.item(key, "textAnimation", hash) as { animators?: AnimatorValue[] } | undefined)
       ?.animators;
+
+  /** Caption styles converted from their items, once per item given. */
+  private readonly captionStyles = new WeakMap<object, CaptionStyleValue>();
+
+  /**
+   * A caption style item's style (S4.8; the `captionStyle` of core's `frameTextAt`), or undefined
+   * when it was not given: the caption then draws in the default style.
+   */
+  readonly captionStyle = (key: string, hash: string): CaptionStyleValue | undefined => {
+    const def = this.item(key, "captionStyle", hash) as CaptionStyleItemData | undefined;
+    if (!def) return undefined;
+    let style = this.captionStyles.get(def);
+    if (!style) {
+      style = captionStyleFromItem(def);
+      this.captionStyles.set(def, style);
+    }
+    return style;
+  };
 
   private reset(): void {
     this.generation++;
@@ -344,12 +369,27 @@ export class TextLayouts {
   /** Resolves once the text engine has loaded and every text in `texts` (at time 0) is laid out. */
   async ready(texts: readonly { text: GraphText; time: number }[], size: Size): Promise<void> {
     // Each round starts what is missing (the engine, then each text's fonts) and waits for it.
+    // A caption clip (S4.8) shows a page at a time: each page is asked for, once per set of fonts
+    // (what loads depends on the requested fonts only, see `layout`).
+    const inputs: TextInput[] = [];
+    const seen = new Set<string>();
+    for (const { text, time } of texts) {
+      const times = text.caption ? captionPageTimes(text.caption, text.duration) : [time];
+      for (const t of times) {
+        const input = textInput(frameTextFor(text, t, size, this.captionStyle));
+        if (!input) continue;
+        const fonts = [...new Set((input.runs ?? []).map((r) => faceId(r.style.font)))]
+          .sort()
+          .join("/");
+        if (text.caption && seen.has(fonts)) continue;
+        seen.add(fonts);
+        inputs.push(input);
+      }
+    }
     for (let round = 0; round < 8; round++) {
       let waiting = false;
-      for (const { text, time } of texts) {
-        const input = textInput(frameTextFor(text, time, size));
-        if (input && this.given(input) && this.layout(input) === "waiting") waiting = true;
-      }
+      for (const input of inputs)
+        if (this.given(input) && this.layout(input) === "waiting") waiting = true;
       if (!waiting) return;
       const pending: Promise<unknown>[] = [...this.preparing.values()];
       if (this.engine) pending.push(this.engine);
@@ -368,13 +408,20 @@ export class TextLayouts {
     size: Size,
     atlases: FieldAtlases,
   ): TextScene | Exclude<TextReadiness, "ready"> | null {
-    const frame = frameTextFor(text, time, size);
+    const frame = frameTextFor(text, time, size, this.captionStyle);
     const input = textInput(frame);
     if (!input) return null;
     const layout = this.layout(input);
     if (layout === "waiting" || layout === "failed") return layout;
     const states = glyphStates(layout, frame, this.animators);
     atlases.colourRasteriser = this.colour?.rasterise ?? null;
-    return textScene(layout, frame, states, textView(layout, transform, size), size, atlases);
+    return textScene(
+      layout,
+      frame,
+      states,
+      textView(layout, placedTransform(frame, layout, transform, size), size),
+      size,
+      atlases,
+    );
   }
 }

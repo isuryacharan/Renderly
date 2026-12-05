@@ -1037,6 +1037,34 @@ body {
   width: 56px;
 }
 
+/* The caption style picker (S4.8): library tiles; the clip's style is ringed in the accent. */
+.captions__styles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.captions__styles-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+.captions__styles-title {
+  flex: 1;
+  margin: 0;
+  color: var(--text-secondary);
+}
+.captions__style-tiles {
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+}
+.captions__style-tiles .r-library__apply[aria-pressed="true"] .r-library__thumb {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 0 0 3px var(--selection-edge);
+}
+.captions__style-tiles .r-library__apply[aria-pressed="true"] .r-library__name {
+  color: var(--accent-text);
+}
+
 /* Inspector: a text clip's words (S4.3), a multi-line field over the property rows. */
 .inspector__text-content {
   display: grid;

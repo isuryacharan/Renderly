@@ -379,7 +379,9 @@ export function textsChange(timeline: Timeline, a: Flicks, b: Flicks): boolean {
       (run.keys !== undefined ||
         run.transform.effects.length > 0 ||
         run.text?.keys !== undefined ||
-        run.text?.animation !== undefined)
+        run.text?.animation !== undefined ||
+        // A caption clip shows another page, or another spoken word, as time passes (S4.8).
+        run.text?.caption !== undefined)
     );
   });
 }
@@ -474,12 +476,17 @@ export interface PreviewOverride {
    * visible at); left out, the playhead's.
    */
   text?: { slot: TextAnimationSlot; use: TextAnimationUseValue; time?: Flicks };
+  /**
+   * A caption clip shown in another caption style (S4.8): a hovered style in the picker, by its
+   * item key and pinned hash ("" for the app's own), given to the renderer like any text item.
+   */
+  caption?: { key: string; hash: string };
 }
 
 /**
  * `draws` at timeline time `t` with the override's effect added to the draw it names (after the
  * clip's own effects, as a newly added effect would be), timed from that clip's start, or with a
- * text animation slot replaced. The same compositor then draws it: the override is data for the
+ * text animation slot or caption style replaced. The same compositor then draws it: the override is data for the
  * one render path, not a path of its own.
  */
 export function withOverride<
@@ -495,6 +502,15 @@ export function withOverride<
   return draws.map((draw) => {
     if (draw.layer !== override.layer || (draw.adjustment === true) !== override.adjustment)
       return draw;
+    const style = override.caption;
+    const caption = draw.text?.text.caption;
+    if (style) {
+      if (!draw.text || !caption) return draw;
+      return {
+        ...draw,
+        text: { ...draw.text, text: { ...draw.text.text, caption: { ...caption, item: style } } },
+      };
+    }
     const shown = override.text;
     if (shown) {
       if (!draw.text) return draw;

@@ -34,6 +34,7 @@ import {
 import { ActionButton, ActionTextButton, useActionsRegistry } from "../actions/react";
 import { t } from "../i18n";
 import { exportSubtitles, FORMAT_EXTENSIONS, importSubtitles, saveText } from "./io";
+import { CaptionStylePicker } from "./CaptionStylePicker";
 import { WordStrip } from "./WordStrip";
 
 /** Row layout (CSS pixels): padding, the time line, then one line per caption line. */
@@ -247,6 +248,8 @@ export function CaptionEditor({
     list.current?.focus();
   }, [editing, pages, texts, store, toast]);
 
+  // The style picker's clip (S4.8): the selected page's, else the first caption clip.
+  const styleClip = (entry && clips.get(entry.clip)) ?? [...clips.values()][0];
   // The actions read the panel's state through refs, always the latest.
   const state = useRef({
     entry,
@@ -256,8 +259,18 @@ export function CaptionEditor({
     replace,
     pagingShown,
     startEdit,
+    styleClip: styleClip?.id ?? null,
   });
-  state.current = { entry, selectedWord, selectedIndex, find, replace, pagingShown, startEdit };
+  state.current = {
+    entry,
+    selectedWord,
+    selectedIndex,
+    find,
+    replace,
+    pagingShown,
+    startEdit,
+    styleClip: styleClip?.id ?? null,
+  };
   const picker = useRef<HTMLInputElement>(null);
   const [exporting, setExporting] = useState(false);
   useEffect(() => {
@@ -272,12 +285,13 @@ export function CaptionEditor({
         edit: () => state.current.startEdit(state.current.selectedIndex),
         search: () => ({ find: state.current.find, replace: state.current.replace }),
         paging: () => state.current.pagingShown,
+        styleClip: () => state.current.styleClip,
       },
     });
     return () => actions.attach({ captions: null });
   }, [actions]);
   // Buttons follow the selection and the search field.
-  useEffect(() => actions.changed(), [actions, entry, selectedWord, find, pages]);
+  useEffect(() => actions.changed(), [actions, entry, selectedWord, find, pages, styleClip]);
 
   const importFile = async (file: File) => {
     if (!sequence) return;
@@ -523,6 +537,7 @@ export function CaptionEditor({
             />
             <ActionButton id="captions.repaginate" />
           </div>
+          <CaptionStylePicker store={store} clip={styleClip} readOnly={readOnly} />
         </>
       )}
       <input

@@ -11,7 +11,7 @@ import { textComponentProblems } from "./text";
 import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 15;
+export const CURRENT_VERSION = 16;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -430,6 +430,22 @@ function buildProjectSchema() {
                   });
               }
               const type = (component as { type: string }).type;
+              if (type === "captionStyle") {
+                // A caption clip's style (version 16): on caption clips only, its pack pinned.
+                const style = component as { pack: string; version: string };
+                if (!captions)
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "type"],
+                    message: "is a caption style: it goes on a caption clip",
+                  });
+                if (!style.pack.startsWith("builtin.") && !packKeys.has(packKey(style)))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "pack"],
+                    message: `refers to ${style.pack}@${style.version}, which is not in the project's packs`,
+                  });
+              }
               if (type === "text" || type === "textAnimation") {
                 for (const problem of textComponentProblems(component, track.kind))
                   ctx.addIssue({

@@ -361,6 +361,144 @@ export const textAnimationSchema = z.strictObject({
     .max(16, "must have at most 16 animators"),
 });
 
+// ---- caption styles (S4.8; core's caption-style.ts, which says flicks where these say seconds) ----
+
+/** Lengths of a text style, in style units (1/1080 of the frame's shorter side). */
+const StyleLength = z.number().min(0).max(4000);
+
+/** A text style patch's fields (core's `RunStyle`, text-schema.ts): all optional, objects merged. */
+const runStyleFields = {
+  font: z
+    .strictObject({
+      family: z.string().min(1).max(128).optional(),
+      weight: z.number().min(1).max(1000).optional(),
+      italic: z.boolean().optional(),
+      /** Variable-font axis values by four-character tag ("wght", "wdth"). */
+      axes: z
+        .record(
+          z.string().regex(/^[A-Za-z0-9 ]{4}$/, "must be a four-character axis tag"),
+          z.number(),
+        )
+        .optional(),
+    })
+    .optional(),
+  /** Font size in style units. */
+  size: z.number().min(0).max(4000).optional(),
+  /** Extra space after each character, as a share of the font size. */
+  letterSpacing: z.number().min(-1).max(4).optional(),
+  case: z.enum(["none", "upper", "lower", "title"]).optional(),
+  fill: z
+    .strictObject({
+      kind: z.enum(["solid", "linear", "radial"]).optional(),
+      color: TextColour.optional(),
+      stops: z
+        .array(z.strictObject({ at: z.number().min(0).max(1), color: TextColour }))
+        .min(2)
+        .max(16)
+        .optional(),
+      /** Degrees clockwise from left-to-right, for a linear gradient. */
+      angle: z.number().optional(),
+    })
+    .optional(),
+  /** Drawn in order, the first under the others; replaces the base's strokes. */
+  strokes: z
+    .array(
+      z.strictObject({
+        color: TextColour.default("#000000"),
+        width: StyleLength.default(4),
+        join: z.enum(["miter", "round", "bevel"]).default("round"),
+        position: z.enum(["outside", "center", "inside"]).default("outside"),
+      }),
+    )
+    .max(8)
+    .optional(),
+  shadow: z
+    .strictObject({
+      enabled: z.boolean().optional(),
+      color: TextColour.optional(),
+      /** [x right, y down] in style units. */
+      offset: z.tuple([z.number(), z.number()]).optional(),
+      blur: StyleLength.optional(),
+    })
+    .optional(),
+  glow: z
+    .strictObject({
+      enabled: z.boolean().optional(),
+      color: TextColour.optional(),
+      radius: StyleLength.optional(),
+      strength: z.number().min(0).max(1).optional(),
+    })
+    .optional(),
+  box: z
+    .strictObject({
+      enabled: z.boolean().optional(),
+      color: TextColour.optional(),
+      /** [horizontal, vertical] in style units. */
+      padding: z.tuple([StyleLength, StyleLength]).optional(),
+      radius: StyleLength.optional(),
+      extent: z.enum(["block", "line"]).optional(),
+    })
+    .optional(),
+};
+
+/** A caption style's base text style patch (core's `StylePatch`): a run's fields plus line ones. */
+const captionBaseSchema = z.strictObject({
+  ...runStyleFields,
+  /** Line height as a multiple of the font size. */
+  lineSpacing: z.number().min(0.25).max(8).optional(),
+  align: z.enum(["left", "center", "right", "justify"]).optional(),
+});
+
+/**
+ * An animator bound to word timing (core's `CaptionAnimator`). The active word is the last word
+ * of the page that has started; spoken words come before it, upcoming ones after. Each selected
+ * unit runs `properties` over its progress: over its word's own time (`drive` "word"; a character
+ * takes its share of its word), or over `duration` seconds from its word's start ("enter").
+ */
+export const captionStyleAnimatorSchema = z.strictObject({
+  unit: z.enum(["word", "character"]).default("word"),
+  select: z.enum(["all", "active", "spoken", "upcoming", "notActive"]).default("all"),
+  emphasis: z.enum(["any", "only", "none"]).default("any"),
+  drive: z.enum(["word", "enter"]).default("word"),
+  /** Seconds an "enter" drive runs. */
+  duration: z.number().min(0.02).max(10).default(0.3),
+  properties: textAnimatorSchema.shape.properties,
+});
+
+/** Text animators over the first (in) or last (out) `duration` seconds of each caption page. */
+const captionPageAnimationSchema = z.strictObject({
+  duration: z.number().min(0.02).max(10),
+  animators: z
+    .array(textAnimatorSchema)
+    .min(1, "must have at least one animator")
+    .max(16, "must have at most 16 animators"),
+});
+
+/**
+ * A caption style (S4.8): how a caption clip's pages are drawn. `base` is over the default caption
+ * text style, `emphasis` over the base for emphasised words; `words` animate by word timing,
+ * `pageIn` and `pageOut` each page's start and end; `placement` is in fractions of the frame.
+ */
+export const captionStyleSchema = z.strictObject({
+  ...itemCommon,
+  base: captionBaseSchema.optional(),
+  emphasis: z.strictObject(runStyleFields).optional(),
+  words: z.array(captionStyleAnimatorSchema).max(16, "must have at most 16 animators").optional(),
+  pageIn: captionPageAnimationSchema.optional(),
+  pageOut: captionPageAnimationSchema.optional(),
+  placement: z
+    .strictObject({
+      anchor: z.enum(["bottom", "middle", "top"]).default("bottom"),
+      margin: z.number().min(0).max(0.45).default(0.1),
+      side: z.enum(["center", "left", "right"]).default("center"),
+      sideMargin: z.number().min(0).max(0.45).default(0.1),
+      maxWidth: z.number().min(0.1).max(1).default(0.9),
+    })
+    .optional(),
+  /** The whole page, or only the word being spoken. */
+  show: z.enum(["page", "word"]).default("page"),
+});
+
 export const ITEM_TYPES = [
   "effect",
   "transition",
@@ -370,6 +508,7 @@ export const ITEM_TYPES = [
   "sticker",
   "adjustment",
   "textAnimation",
+  "captionStyle",
 ] as const;
 export type ItemType = (typeof ITEM_TYPES)[number];
 
@@ -382,6 +521,7 @@ export const itemSchemas = {
   sticker: stickerSchema,
   adjustment: adjustmentSchema,
   textAnimation: textAnimationSchema,
+  captionStyle: captionStyleSchema,
 } as const;
 
 export const packSchema = z.strictObject({
@@ -429,6 +569,8 @@ export type StickerItem = z.output<typeof stickerSchema>;
 export type AdjustmentItem = z.output<typeof adjustmentSchema>;
 export type TextAnimationItem = z.output<typeof textAnimationSchema>;
 export type TextAnimatorDef = z.output<typeof textAnimatorSchema>;
+export type CaptionStyleItem = z.output<typeof captionStyleSchema>;
+export type CaptionStyleAnimatorDef = z.output<typeof captionStyleAnimatorSchema>;
 export type ShaderItem = EffectItem | TransitionItem;
 export type Target = EffectItem["targets"][number];
 export type Pass = EffectItem["passes"][number];

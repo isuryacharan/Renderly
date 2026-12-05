@@ -77,7 +77,7 @@ retro-vhs/                     the pack's root folder (or the root of a .zip)
 | `homepage` | no | An `https://` address. |
 | `requires.renderly` | no | Versions of Renderly the pack works with, such as `">=1.0"` (see [versions](#versions-and-licences)). |
 | `requires.inputs` | no | Every AI input any item reads (`personMask`, `depth`, `face`, `pose`). |
-| `items` | yes | 1 to 500 entries of `{ "type", "path": "….json" }`; `type` is one of `effect`, `transition`, `filter`, `animation`, `curve`, `sticker`, `adjustment`, `textAnimation`. |
+| `items` | yes | 1 to 500 entries of `{ "type", "path": "….json" }`; `type` is one of `effect`, `transition`, `filter`, `animation`, `curve`, `sticker`, `adjustment`, `textAnimation`, `captionStyle`. |
 
 Unknown fields are errors in every file of the format, so a misspelt field never goes unnoticed.
 
@@ -473,6 +473,119 @@ end where it starts, and about a seed on an order that is not random.
       }
     }
   ]
+}
+```
+
+### Caption styles
+
+Item type `captionStyle`: how a caption clip's pages are drawn. A caption clip holds words with
+times; at any moment its page on screen is laid out and drawn as text, styled by the clip's
+caption style. Everything is a pure function of time and the word timing, so preview and export
+agree.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `base` | the default caption style | A text style patch over the default caption text style: Geist weight 600, 64 units, white, a 5-unit black outline outside the letters and a soft shadow, centred. |
+| `emphasis` | none | A style patch over the base for words marked as emphasised. Same fields as `base` without `lineSpacing` and `align`, which shape whole lines. |
+| `words` | none | 0 to 16 animators bound to word timing (below). |
+| `pageIn`, `pageOut` | none | Text animators over the first (`pageIn`) or last (`pageOut`) `duration` seconds of each page. |
+| `placement` | lower centre | Where the block sits in the frame (below). |
+| `show` | `"page"` | `"page"` shows the whole page; `"word"` shows only the word being spoken. |
+
+A style patch has any of these fields; objects merge field by field over the style below them,
+lists replace. Lengths are style units, 1/1080 of the frame's shorter side (pixels at 1080p).
+Colours are lowercase `"#rrggbb"` or `"#rrggbbaa"`.
+
+| Field | Value |
+|---|---|
+| `font` | `{ "family", "weight" (1 to 1000), "italic", "axes": { "wdth": 100, … } }` |
+| `size` | Font size, 0 to 4000 (`base.size` must be more than 0) |
+| `letterSpacing` | Extra space after each character, as a share of the font size, -1 to 4 |
+| `lineSpacing` | Line height as a multiple of the font size, 0.25 to 8 (`base` only) |
+| `align` | `"left"`, `"center"`, `"right"` or `"justify"` (`base` only) |
+| `case` | `"none"`, `"upper"`, `"lower"` or `"title"` |
+| `fill` | `{ "kind": "solid" \| "linear" \| "radial", "color", "stops": [{ "at", "color" }, …] (2 to 16), "angle" }` |
+| `strokes` | Up to 8 of `{ "color", "width", "join": "miter" \| "round" \| "bevel", "position": "outside" \| "center" \| "inside" }`, drawn in order |
+| `shadow` | `{ "enabled", "color", "offset": [x, y], "blur" }` |
+| `glow` | `{ "enabled", "color", "radius", "strength" (0 to 1) }` |
+| `box` | `{ "enabled", "color", "padding": [horizontal, vertical], "radius", "extent": "block" \| "line" }` |
+
+#### Word animators
+
+At any moment the active word is the last word of the page that has started; it stays active
+through the pause before the next word. Words before it are spoken, words after it upcoming. A
+word animator selects some units and runs its `properties` over each unit's progress, from 0 to 1.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `unit` | `"word"` | `"word"` or `"character"`. |
+| `select` | `"all"` | Which words: `"all"`, `"active"`, `"spoken"`, `"upcoming"` or `"notActive"` (every word but the active one). |
+| `emphasis` | `"any"` | `"only"` keeps emphasised words of the selection, `"none"` the others. |
+| `drive` | `"word"` | `"word"`: progress runs over the word's own time (0 before it, 1 after it); a character takes its share of its word in reading order, so a highlight sweeps through the word. `"enter"`: progress runs over `duration` seconds from the word's start (0 before it). |
+| `duration` | `0.3` | Seconds, 0.02 to 10: how long an `"enter"` drive runs. |
+| `properties` | | As a text animator's `properties` (see Text animations): 1 to 64 keys per property over the unit's progress. |
+
+#### Page animations
+
+`pageIn` and `pageOut` each hold `duration` (seconds, 0.02 to 10) and `animators`: 1 to 16 text
+animators, written exactly as a text animation's, whose slot is the page's first or last
+`duration`.
+
+#### Placement
+
+All in fractions of the frame. The defaults keep the block inside the title-safe area (the middle
+90% of the frame).
+
+| Field | Default | Meaning |
+|---|---|---|
+| `anchor` | `"bottom"` | `"bottom"`, `"middle"` or `"top"`. |
+| `margin` | `0.1` | Distance from that edge, as a share of the frame's height, 0 to 0.45. |
+| `side` | `"center"` | `"center"`, `"left"` or `"right"`. |
+| `sideMargin` | `0.1` | Distance from the left or right edge, as a share of the frame's width, 0 to 0.45. |
+| `maxWidth` | `0.9` | The widest the block may be, as a share of the frame's width, 0.1 to 1; a wider block is scaled down to fit. |
+
+The validator refuses keys that go back in time and a `base.size` of 0. It warns about a
+`duration` on a word animator whose drive is not `"enter"`, a `pageIn` animator that does not end
+(or a `pageOut` animator that does not start) as the text was set, a `"spoken"` or `"upcoming"`
+selection when `show` is `"word"` (it selects nothing), an empty `emphasis`, and a style that sets
+nothing at all (it is the default caption style).
+
+```json
+{
+  "id": "highlight",
+  "name": "Highlight",
+  "description": "Bold captions with a yellow highlight that sweeps through each word as it is spoken.",
+  "tags": ["highlight", "bold"],
+  "base": {
+    "font": { "weight": 800 },
+    "size": 72,
+    "box": { "enabled": true, "color": "#00000080", "padding": [24, 12], "extent": "line" }
+  },
+  "emphasis": { "fill": { "color": "#ff7a3c" } },
+  "words": [
+    {
+      "unit": "character",
+      "drive": "word",
+      "properties": {
+        "fill": [{ "t": 0, "v": "#ffd23c00" }, { "t": 1, "v": "#ffd23cff" }]
+      }
+    },
+    {
+      "select": "active",
+      "drive": "enter",
+      "duration": 0.2,
+      "properties": {
+        "scale": [{ "t": 0, "v": 1, "ease": "easeOut" }, { "t": 0.5, "v": 1.1 }, { "t": 1, "v": 1 }]
+      }
+    }
+  ],
+  "pageIn": {
+    "duration": 0.2,
+    "animators": [
+      { "unit": "all", "properties": { "opacity": [{ "t": 0, "v": 0, "ease": "easeOut" }, { "t": 1, "v": 1 }] } }
+    ]
+  },
+  "placement": { "anchor": "bottom", "margin": 0.12, "maxWidth": 0.8 }
 }
 ```
 

@@ -9,6 +9,9 @@
 // - Effects: 2.5 s of a clip with the item at its defaults, timed by the clip (they animate).
 // - Transitions: 0.5 s of one clip, the item over 1.5 s into a second clip, 0.5 s of it.
 // - Filters (LUT packs, .cube only): 2.5 s of a clip through the LUT at its starting intensity.
+// - Caption styles (S4.8): 2.5 s of a clip with a caption of eight timed words (one emphasised)
+//   in the style, drawn in Noto Sans from .cache/fonts (the golden page's font; the style's own
+//   family is not on this page), the same way as golden-captions.ts.
 // - Text animations (S4.5): two lines over a clip, one Latin and one right to left ("Hello
 //   there", then Arabic), in Noto Sans and Noto Sans Arabic from .cache/fonts: an in animation
 //   from 0.25 s, an out animation ending at 2.25 s, a loop over the whole preview (two cycles).
@@ -38,6 +41,7 @@ import {
   type ReferenceLayer,
 } from "@renderly/engine";
 import { loadPackFromFiles, type TransitionItem } from "@renderly/packs";
+import { captionText, pageCaptionStyle, timedWords } from "./golden-captions";
 import {
   ALL_FORMATS,
   BufferTarget,
@@ -103,6 +107,8 @@ interface Entry {
   data: EffectItemData;
   /** A filter item (a LUT pack): its table and starting intensity; `data` is unused. */
   filter?: { lut: LutData; intensity: number };
+  /** A caption style: the caption it is shown on (its item is `text`); `data` is unused. */
+  caption?: GraphText;
   /** A text animation (S4.5): the item as the renderer is given it; `data` is unused. */
   text?: TextItemData;
   /** Its place in its pack. */
@@ -156,8 +162,21 @@ async function addPack(files: PackFileMap, builtin: boolean): Promise<string[]> 
     items.set(key, { data: data as unknown as EffectItemData, text, index });
     keys.push(key);
   });
+  // Caption styles (S4.8): eight timed words, one emphasised, in the style (the emphasis's own
+  // font left out: the page has the Noto fonts only, as in golden-captions.ts).
+  pack.pack.items.forEach((item, index) => {
+    if (item.type !== "captionStyle") return;
+    const key = `${id}/${item.def.id}@${version}`;
+    const style = pageCaptionStyle(key, item.def);
+    const data = { pack: id, version, hash: "", item: item.def, passFiles: [], shaders: {} };
+    const caption = captionText(timedWords(CAPTION_WORDS, 0.3, 0.27, [6]), style);
+    items.set(key, { data: data as unknown as EffectItemData, text: style.item, caption, index });
+    keys.push(key);
+  });
   return keys;
 }
+
+const CAPTION_WORDS = ["Every", "word", "is", "timed", "to", "the", "spoken", "voice."];
 
 /** The fonts text previews are drawn in (none when .cache/fonts is missing). */
 let textFonts: TextFontData[] = [];
@@ -292,6 +311,15 @@ const plain = (image: Image): ReferenceLayer => ({ image, transform: toTransform
 function frameLayers(entry: Entry, i: number): ReferenceLayer[] {
   const { data, index } = entry;
   const a = footage[index % footage.length] as Image[];
+  if (entry.caption)
+    return [
+      plain(a[i] as Image),
+      {
+        image: a[i] as Image,
+        transform: toTransform({}),
+        text: { text: entry.caption, time: i * FRAME, scene: null },
+      },
+    ];
   if (entry.filter)
     return [
       {
@@ -471,9 +499,14 @@ async function checkItem(key: string, timeFrames = true): Promise<ItemCheck> {
   if (!entry) throw new Error(`No item ${key}`);
   const kind: string = entry.filter
     ? "filter"
-    : entry.text
-      ? "textAnimation"
-      : (entry.data.kind ?? "effect");
+    : entry.caption
+      ? "captionStyle"
+      : entry.text
+        ? "textAnimation"
+        : (entry.data.kind ?? "effect");
+  // Caption styles are checked by the golden page's determinism cases, not here.
+  if (entry.caption)
+    return { key, kind, errors: [], determinism: null, endpoints: null, frameTime: null };
   const errors: string[] = [];
   const make = (width = WIDTH, height = HEIGHT) =>
     rendererFor(entry, width, height, (_key, message) => {

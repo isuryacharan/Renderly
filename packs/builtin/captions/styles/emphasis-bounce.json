@@ -1,0 +1,37 @@
+{
+  "id": "emphasis-bounce",
+  "name": "Bounce on emphasis",
+  "description": "Emphasised words jump and grow as they are spoken.",
+  "category": "emphasis",
+  "tags": ["bounce", "emphasis"],
+  "base": {
+    "font": { "family": "Geist", "weight": 700 },
+    "size": 66,
+    "strokes": [{ "color": "#000000", "width": 6, "position": "outside" }]
+  },
+  "emphasis": {
+    "font": { "weight": 900 },
+    "fill": { "color": "#ff5a5f" }
+  },
+  "words": [
+    {
+      "emphasis": "only",
+      "drive": "enter",
+      "duration": 0.5,
+      "properties": {
+        "position": [
+          { "t": 0, "v": [0, 0], "ease": "easeOut" },
+          { "t": 0.3, "v": [0, -0.35], "ease": "easeIn" },
+          { "t": 0.6, "v": [0, 0], "ease": "easeOut" },
+          { "t": 0.8, "v": [0, -0.08], "ease": "easeIn" },
+          { "t": 1, "v": [0, 0] }
+        ],
+        "scale": [
+          { "t": 0, "v": 1, "ease": "easeOut" },
+          { "t": 0.3, "v": 1.25, "ease": "easeInOut" },
+          { "t": 0.6, "v": 1 }
+        ]
+      }
+    }
+  ]
+}

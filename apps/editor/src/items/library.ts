@@ -20,6 +20,7 @@ import {
   type CurveItem,
   type PackFiles,
   type StickerItem,
+  type CaptionStyleItem,
   type TextAnimationItem,
 } from "@renderly/packs";
 import { catalogue as appCatalogue, type Catalogue } from "../effects/catalogue";
@@ -54,6 +55,9 @@ export type ItemEntry = PresetEntry | StickerEntry;
 /** A text animation (S4.5): offered in a text clip's in, out or loop slot. */
 export type TextAnimationEntry = ItemBase & { kind: "textAnimation"; def: TextAnimationItem };
 
+/** A caption style (S4.8): a look for caption clips, chosen in the Captions tab. */
+export type CaptionStyleEntry = ItemBase & { kind: "captionStyle"; def: CaptionStyleItem };
+
 /** A text animation a slot can choose, as the inspector's picker lists it. */
 export interface TextChoice {
   key: string;
@@ -77,6 +81,7 @@ const PRESET_KINDS: readonly string[] = ["animation", "curve", "adjustment"];
 export class ItemLibrary {
   private readonly items = new Map<string, ItemEntry>();
   private readonly texts = new Map<string, TextAnimationEntry>();
+  private readonly captions = new Map<string, CaptionStyleEntry>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
 
@@ -99,7 +104,11 @@ export class ItemLibrary {
     if (!loaded.ok) return;
     const { id: pack, version } = loaded.pack.manifest;
     const wanted = loaded.pack.items.filter(
-      (i) => PRESET_KINDS.includes(i.type) || i.type === "sticker" || i.type === "textAnimation",
+      (i) =>
+        PRESET_KINDS.includes(i.type) ||
+        i.type === "sticker" ||
+        i.type === "textAnimation" ||
+        i.type === "captionStyle",
     );
     if (wanted.length === 0) return;
     const bytes = Object.fromEntries(
@@ -115,6 +124,8 @@ export class ItemLibrary {
       const base = { key, pack, version, hash, builtin, personal };
       if (item.type === "textAnimation") {
         this.texts.set(key, { ...base, kind: "textAnimation", def: item.def });
+      } else if (item.type === "captionStyle") {
+        this.captions.set(key, { ...base, kind: "captionStyle", def: item.def });
       } else if (item.type === "sticker") {
         const file = bytes[item.file];
         if (!file) continue;
@@ -163,9 +174,31 @@ export class ItemLibrary {
    */
   textItems(): Record<string, TextItemData> {
     const out: Record<string, TextItemData> = {};
-    for (const [key, entry] of this.texts)
+    for (const [key, entry] of [...this.texts, ...this.captions])
       out[key] = { type: entry.kind, hash: entry.hash, def: entry.def };
     return out;
+  }
+
+  /** Caption styles that are here (loaded), S4.8. */
+  captionStyles(): CaptionStyleEntry[] {
+    return [...this.captions.values()];
+  }
+
+  /** A loaded caption style by its key (pack/item@version). */
+  captionStyle(key: string): CaptionStyleEntry | undefined {
+    return this.captions.get(key);
+  }
+
+  /** Makes sure a caption style's pack is here (fetched once if needed): the entry, or why not. */
+  async loadCaptionStyle(key: string): Promise<CaptionStyleEntry | string> {
+    const here = this.captions.get(key);
+    if (here) return here;
+    const listed = this.catalogue.item(key);
+    if (!listed) return "That caption style is not in the library.";
+    const loaded = await this.catalogue.load(listed.pack, listed.version);
+    if (!loaded.ok) return `${listed.name} could not be loaded: ${loaded.reasons.join("; ")}.`;
+    await this.install(loaded.files, { builtin: loaded.pack.builtin });
+    return this.captions.get(key) ?? `${listed.name} cannot be used here.`;
   }
 
   /**
@@ -303,7 +336,12 @@ export class ItemLibrary {
   async loadKinds(kinds: readonly string[]): Promise<void> {
     const packs = new Map<string, CatalogueItem>();
     for (const item of this.catalogue.items())
-      if (kinds.includes(item.kind) && !this.items.has(item.key) && !this.texts.has(item.key))
+      if (
+        kinds.includes(item.kind) &&
+        !this.items.has(item.key) &&
+        !this.texts.has(item.key) &&
+        !this.captions.has(item.key)
+      )
         packs.set(`${item.pack}@${item.version}`, item);
     await Promise.all([...packs.values()].map((item) => this.load(item.key)));
   }

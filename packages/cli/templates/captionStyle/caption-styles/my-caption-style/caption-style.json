@@ -1,0 +1,44 @@
+{
+  "id": "my-caption-style",
+  "name": "My caption style",
+  "description": "Bold captions with a yellow highlight that sweeps through each word as it is spoken.",
+  "tags": ["highlight", "bold"],
+  "base": {
+    "font": { "weight": 800 },
+    "size": 72
+  },
+  "emphasis": {
+    "fill": { "color": "#ff7a3c" }
+  },
+  "words": [
+    {
+      "unit": "character",
+      "select": "all",
+      "drive": "word",
+      "properties": {
+        "fill": [
+          { "t": 0, "v": "#ffd23c00" },
+          { "t": 1, "v": "#ffd23cff" }
+        ]
+      }
+    }
+  ],
+  "pageIn": {
+    "duration": 0.2,
+    "animators": [
+      {
+        "unit": "all",
+        "properties": {
+          "opacity": [
+            { "t": 0, "v": 0, "ease": "easeOut" },
+            { "t": 1, "v": 1 }
+          ]
+        }
+      }
+    ]
+  },
+  "placement": {
+    "anchor": "bottom",
+    "margin": 0.1
+  }
+}

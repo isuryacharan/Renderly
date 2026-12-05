@@ -30,10 +30,19 @@ import {
   type TransitionWindow,
 } from "./transitions";
 import type { BackgroundSettings, Clip, Project, Sequence } from "./schema";
+import {
+  captionFrameAt,
+  captionGraphOf,
+  captionStyleOfGraph,
+  captionTextStyle,
+  type CaptionStyleResolver,
+  type GraphCaption,
+} from "./caption-frame";
 import { baseStyleAt, resolveSpans, type TextComponent, type TextSpan } from "./text";
 import {
   activeTextAnimations,
   type ActiveTextAnimation,
+  type FrameCaption,
   type TextAnimationSlots,
 } from "./text-animation";
 import type { TEXT_ALIGNS } from "./text-schema";
@@ -360,6 +369,11 @@ export interface GraphText {
   duration: number;
   /** Pinned packs of the animations' items: id, version, content hash. */
   packs?: { id: string; version: string; hash: string }[];
+  /**
+   * A caption clip (S4.8): its words, timing and caption style. `content` is then "" and `style`
+   * the base text style; `frameTextAt` shows the page on screen at each time.
+   */
+  caption?: GraphCaption;
 }
 
 /**
@@ -383,10 +397,38 @@ export interface FrameText {
   unit: number;
   /** The animations running now, with their progress (text-animation.ts). */
   animations: ActiveTextAnimation[];
+  /** A caption page (S4.8): its words' times and ranges, the word animators and placement. */
+  caption?: FrameCaption;
 }
 
-/** A text graph clip resolved at clip time `t` on a frame `width` by `height`. */
-export function frameTextAt(text: GraphText, t: number, width: number, height: number): FrameText {
+/**
+ * A text graph clip resolved at clip time `t` on a frame `width` by `height`. A caption clip's
+ * style item is found by `captionStyle` (the renderer's items); without it, the default style.
+ */
+export function frameTextAt(
+  text: GraphText,
+  t: number,
+  width: number,
+  height: number,
+  captionStyle?: CaptionStyleResolver,
+): FrameText {
+  if (text.caption) {
+    const style = captionStyleOfGraph(text.caption, captionStyle);
+    const base = captionTextStyle(text.caption, text.style, style);
+    const page = captionFrameAt(text.caption, style, base, t);
+    return {
+      content: page?.content ?? "",
+      spans: page?.spans ?? [],
+      align: base.align,
+      lineSpacing: base.lineSpacing,
+      boxMode: "auto",
+      width: text.width,
+      box: base.box,
+      unit: Math.min(width, height) / 1080,
+      animations: page?.animations ?? [],
+      ...(page ? { caption: page.caption } : {}),
+    };
+  }
   const base = baseStyleAt(text, t);
   return {
     content: text.content,
@@ -590,6 +632,17 @@ function transitionsOf(
 
 /** A text clip's text for the graph, or undefined when the clip has no `text` component. */
 function textOf(clip: Clip, project: Project): GraphText | undefined {
+  const caption = captionGraphOf(clip, project.packs);
+  if (caption)
+    return {
+      content: "",
+      style: caption.style,
+      runs: [],
+      boxMode: "auto",
+      width: 960,
+      duration: clip.duration,
+      caption: caption.caption,
+    };
   const text = componentOf<TextComponent>(clip, "text");
   if (!text) return undefined;
   const animation = componentOf<TextAnimationSlots>(clip, "textAnimation");
@@ -889,7 +942,11 @@ function clipAtTime(clips: readonly GraphClip[], t: number): GraphClip | undefin
   return undefined;
 }
 
-export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
+export function frameAt(
+  graph: SequenceGraph,
+  t: number,
+  captionStyle?: CaptionStyleResolver,
+): FrameGraph {
   const layers: FrameLayer[] = [];
   graph.layers.forEach((layer, index) => {
     const clip = clipAtTime(layer.clips, t);
@@ -921,7 +978,7 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
       media: clip.media,
       ...(clip.sticker ? { sticker: clip.sticker } : {}),
       ...(clip.text
-        ? { text: frameTextAt(clip.text, t - clip.start, graph.width, graph.height) }
+        ? { text: frameTextAt(clip.text, t - clip.start, graph.width, graph.height, captionStyle) }
         : {}),
       // A text has no source: its look at a time is in `text` (and the transform, effects).
       sourceTime: clip.text ? 0 : sourceTimeOf(clip, t),

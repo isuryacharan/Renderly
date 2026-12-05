@@ -98,12 +98,15 @@ export {
   type TextFontData,
   type TextItemData,
 } from "./text-layouts";
+// Caption styles (S4.8): pack items to core's style data.
+export { captionStyleFromItem, type CaptionStyleItemData } from "./caption-styles";
 export {
   FieldAtlases,
   frameTextFor,
   glyphStates,
   layoutUnits,
   applyCase,
+  placedTransform,
   textInput,
   textScene,
   textView,

@@ -17,7 +17,7 @@ const issues = (result: Awaited<ReturnType<typeof loadPackFromFiles>>) =>
   result.issues.map((i) => `${i.file} ${i.path} ${i.message}`);
 
 describe("built-in packs of the new item types", () => {
-  it.each(["presets", "stickers", "text"])(
+  it.each(["presets", "stickers", "text", "captions"])(
     "builtin.%s validates with no errors or warnings",
     async (name) => {
       const result = await loadPackFromFiles(readFolder(join(REPO, "packs", "builtin", name)), {
@@ -59,7 +59,7 @@ describe("built-in packs of the new item types", () => {
 });
 
 describe("CLI templates (packages/cli/templates)", () => {
-  it.each([...NEW_TYPES, "textAnimation"])("has a %s template", (type) => {
+  it.each([...NEW_TYPES, "textAnimation", "captionStyle"])("has a %s template", (type) => {
     expect(existsSync(join(TEMPLATES, type, "pack.json"))).toBe(true);
   });
 

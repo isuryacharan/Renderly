@@ -19,6 +19,7 @@
 // should end where they start). The properties' keys are evaluated at u.
 
 import { curveProgress, keyToColour, colourToKey, isHexColour, NAMED_EASINGS } from "./keyframes";
+import type { CaptionAnimatorValue, CaptionPlacementValue } from "./caption-style";
 import type {
   AnimatorEaseValue,
   AnimatorValue,
@@ -41,6 +42,11 @@ export interface GlyphUnit {
   height: number;
   /** Its font size in layout pixels: what an animator's em are of. */
   size: number;
+  /**
+   * The UTF-16 offset of its cluster in the content, when the layout gives it: caption animators
+   * (S4.8) find a glyph's caption word by it.
+   */
+  offset?: number;
 }
 
 /** The glyphs of a laid-out text and how many units of each kind it has. */
@@ -83,6 +89,33 @@ export interface ActiveTextAnimation {
   /** A pack item, `pack/item@version`, and its pinned content hash ("" for `builtin.` packs). */
   item?: string;
   hash?: string;
+}
+
+/** A caption word as a frame shows it (S4.8). */
+export interface FrameCaptionWord {
+  /** Its UTF-16 range in the frame's content. */
+  start: number;
+  end: number;
+  /** Its time, in the caption clip's source time (flicks). */
+  from: number;
+  to: number;
+  emphasis: boolean;
+}
+
+/**
+ * A caption page at a time (S4.8): its words, where the spoken word is, the style's word-timing
+ * animators and its placement. `time` is the source time now (0 when no animator reads it, so a
+ * still caption's frames hash alike).
+ */
+export interface FrameCaption {
+  words: FrameCaptionWord[];
+  time: number;
+  /** Index into `words` of the active word: the last one that has started. */
+  active: number;
+  animators: CaptionAnimatorValue[];
+  placement: CaptionPlacementValue;
+  /** The style's item and hash (so a frame's hash follows the style even where it is not given). */
+  item?: string;
 }
 
 export const IDENTITY_MATRIX: Matrix = [1, 0, 0, 1, 0, 0];
@@ -362,6 +395,7 @@ export function textGlyphStates(
   units: TextUnits,
   active: readonly ActiveTextAnimation[],
   resolve?: (item: string, hash: string) => readonly AnimatorValue[] | undefined,
+  caption?: FrameCaption,
 ): GlyphState[] {
   const states: GlyphState[] = units.glyphs.map(() => ({
     matrix: [...IDENTITY_MATRIX] as Matrix,
@@ -379,6 +413,17 @@ export function textGlyphStates(
     shadow: null as number[] | null,
     box: null as number[] | null,
   }));
+  const apply = (g: number, effect: UnitEffect) => {
+    const state = states[g] as GlyphState;
+    const colour = colours[g] as (typeof colours)[number];
+    if (effect.matrix) state.matrix = multiply(effect.matrix, state.matrix);
+    state.opacity *= effect.opacity;
+    state.blur += effect.blur;
+    for (const field of ["fill", "stroke", "shadow", "box"] as const) {
+      const value = effect[field];
+      if (value) colour[field] = over(colour[field], value);
+    }
+  };
   for (const animation of active) {
     const animators =
       animation.animators ??
@@ -397,20 +442,14 @@ export function textGlyphStates(
           geo[i] as UnitGeometry,
         ),
       );
-      units.glyphs.forEach((glyph, g) => {
-        const effect = effects[unitIndex(glyph, animator.unit, count)] as UnitEffect;
-        const state = states[g] as GlyphState;
-        const colour = colours[g] as (typeof colours)[number];
-        if (effect.matrix) state.matrix = multiply(effect.matrix, state.matrix);
-        state.opacity *= effect.opacity;
-        state.blur += effect.blur;
-        for (const field of ["fill", "stroke", "shadow", "box"] as const) {
-          const value = effect[field];
-          if (value) colour[field] = over(colour[field], value);
-        }
-      });
+      units.glyphs.forEach((glyph, g) =>
+        apply(g, effects[unitIndex(glyph, animator.unit, count)] as UnitEffect),
+      );
     }
   }
+  // Caption animators (S4.8) after the page's in and out animations.
+  for (const animator of caption?.animators ?? [])
+    captionEffects(units, caption as FrameCaption, animator, apply);
   states.forEach((state, g) => {
     const colour = colours[g] as (typeof colours)[number];
     for (const field of ["fill", "stroke", "shadow", "box"] as const) {
@@ -419,4 +458,141 @@ export function textGlyphStates(
     }
   });
   return states;
+}
+
+// --- caption animators (S4.8) ---
+
+/** The caption word a glyph belongs to (by its content offset), or -1 (a space between words). */
+function captionWordOf(glyph: GlyphUnit, words: readonly FrameCaptionWord[]): number {
+  if (glyph.offset === undefined) return Math.min(words.length - 1, Math.max(0, glyph.word));
+  let lo = 0;
+  let hi = words.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const word = words[mid] as FrameCaptionWord;
+    if (glyph.offset < word.start) hi = mid - 1;
+    else if (glyph.offset >= word.end) lo = mid + 1;
+    else return mid;
+  }
+  return -1;
+}
+
+/** Whether a caption animator acts on word `w` (by where the active word is, and emphasis). */
+function selects(animator: CaptionAnimatorValue, caption: FrameCaption, w: number): boolean {
+  const word = caption.words[w];
+  if (!word) return false;
+  if (animator.emphasis === "only" && !word.emphasis) return false;
+  if (animator.emphasis === "none" && word.emphasis) return false;
+  switch (animator.select) {
+    case "all":
+      return true;
+    case "active":
+      return w === caption.active;
+    case "spoken":
+      return w < caption.active;
+    case "upcoming":
+      return w > caption.active;
+    case "notActive":
+      return w !== caption.active;
+  }
+}
+
+/**
+ * A unit's progress for a caption animator: over its word's own time ("word"; a character takes
+ * its share of the word in reading order, `rank` of `count`), or over `duration` from its word's
+ * start ("enter"). 0 before the word starts.
+ */
+export function captionUnitProgress(
+  animator: Pick<CaptionAnimatorValue, "drive" | "duration">,
+  word: Pick<FrameCaptionWord, "from" | "to">,
+  time: number,
+  rank = 0,
+  count = 1,
+): number {
+  if (animator.drive === "enter") return clamp01((time - word.from) / animator.duration);
+  const p =
+    word.to > word.from
+      ? clamp01((time - word.from) / (word.to - word.from))
+      : time >= word.from
+        ? 1
+        : 0;
+  return count > 1 ? clamp01(p * count - rank) : p;
+}
+
+interface Bounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  size: number;
+}
+
+/**
+ * A word-timing animator's effect on every glyph it selects (caption-style.ts `CaptionAnimator`):
+ * a pure function of the caption's time and its words' times.
+ */
+function captionEffects(
+  units: TextUnits,
+  caption: FrameCaption,
+  animator: CaptionAnimatorValue,
+  apply: (g: number, effect: UnitEffect) => void,
+): void {
+  const words = caption.words;
+  if (words.length === 0) return;
+  const owner = units.glyphs.map((g) => captionWordOf(g, words));
+  // Each word's characters (grapheme indices), for a character's share of its word.
+  const first = words.map(() => Infinity);
+  const last = words.map(() => -Infinity);
+  units.glyphs.forEach((g, i) => {
+    const w = owner[i] as number;
+    if (w < 0) return;
+    first[w] = Math.min(first[w] as number, g.character);
+    last[w] = Math.max(last[w] as number, g.character);
+  });
+  // Geometry per unit: per word, or per character.
+  const unitKey = (g: GlyphUnit, w: number) => (animator.unit === "word" ? w : g.character);
+  const boxes = new Map<number, Bounds>();
+  units.glyphs.forEach((g, i) => {
+    const w = owner[i] as number;
+    if (w < 0) return;
+    const k = unitKey(g, w);
+    const b = boxes.get(k) ?? {
+      left: Infinity,
+      top: Infinity,
+      right: -Infinity,
+      bottom: -Infinity,
+      size: 0,
+    };
+    b.left = Math.min(b.left, g.x);
+    b.top = Math.min(b.top, g.y);
+    b.right = Math.max(b.right, g.x + g.width);
+    b.bottom = Math.max(b.bottom, g.y + g.height);
+    b.size = Math.max(b.size, g.size);
+    boxes.set(k, b);
+  });
+  const effects = new Map<number, UnitEffect>();
+  const properties = { properties: animator.properties } as AnimatorValue;
+  units.glyphs.forEach((g, i) => {
+    const w = owner[i] as number;
+    if (w < 0 || !selects(animator, caption, w)) return;
+    const k = unitKey(g, w);
+    let effect = effects.get(k);
+    if (!effect) {
+      const b = boxes.get(k) as Bounds;
+      const geo = { cx: (b.left + b.right) / 2, cy: (b.top + b.bottom) / 2, size: b.size };
+      const character = animator.unit === "character";
+      const count = character ? (last[w] as number) - (first[w] as number) + 1 : 1;
+      const rank = character ? g.character - (first[w] as number) : 0;
+      const u = captionUnitProgress(
+        animator,
+        words[w] as FrameCaptionWord,
+        caption.time,
+        rank,
+        count,
+      );
+      effect = unitEffect(properties, u, geo);
+      effects.set(k, effect);
+    }
+    apply(i, effect);
+  });
 }

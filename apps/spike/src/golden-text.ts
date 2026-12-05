@@ -25,6 +25,15 @@ import {
   type TextAnimationUseValue,
 } from "@renderly/core";
 import { fileMapSource, loadPackFromFiles, packContentHash } from "@renderly/packs";
+import {
+  ARABIC as ARABIC_WORDS,
+  builtinCaptionStyles,
+  captionItems,
+  captionText,
+  ENGLISH,
+  HINDI,
+  timedWords,
+} from "./golden-captions";
 
 const S = 705_600_000;
 
@@ -52,6 +61,7 @@ const FILES: Record<string, string> = {
   "Noto Sans": "NotoSans.ttf",
   "Noto Sans Arabic": "NotoSansArabic.ttf",
   "Noto Sans Hebrew": "NotoSansHebrew.ttf",
+  "Noto Sans Devanagari": "NotoSansDevanagari.ttf",
 };
 
 async function fonts(): Promise<TextFontData[] | null> {
@@ -182,6 +192,10 @@ export async function textGolden(
   const layouts = new TextLayouts();
   layouts.setFonts(given);
   for (const [key, item] of Object.entries(textItems)) layouts.setItem(key, item);
+  // Caption styles (S4.8), given as text items like the editor gives them.
+  const styles = builtinCaptionStyles();
+  const captionsGiven = captionItems(styles);
+  for (const [key, item] of Object.entries(captionsGiven)) layouts.setItem(key, item);
   const size = { width, height };
   const clip: ReferenceLayer = { image: base, transform: toTransform({}) };
 
@@ -331,6 +345,33 @@ export async function textGolden(
       [`builtin.text: ${def.id}`]: (n: number) => textLayer(t, frame(n)),
     });
   }
+  // Caption styles (S4.8): every built-in style at two times, Arabic and Hindi captions, and
+  // each in the determinism check over words a few frames long (frame 12 falls inside a word,
+  // not on a page start, where some styles have not appeared yet).
+  const english = timedWords(ENGLISH, 0.3, 0.25, [3]);
+  for (const [id, style] of Object.entries(styles)) {
+    const t = captionText(english, style);
+    cases[`caption: ${id} at 0.35 s`] = await over(t, 0.35 * S);
+    cases[`caption: ${id} at 0.8 s`] = await over(t, 0.8 * S);
+    const moving = captionText(timedWords(ENGLISH, 0.07, 0.065, [2]), style);
+    determinism[`caption: ${id}`] = (n: number) => textLayer(moving, frame(n));
+  }
+  const karaoke = styles["karaoke"];
+  const pop = styles["word-pop"];
+  if (karaoke && pop) {
+    cases["caption: Arabic karaoke at 0.4 s"] = await over(
+      captionText(timedWords(ARABIC_WORDS, 0.3, 0.25), karaoke),
+      0.4 * S,
+    );
+    cases["caption: Hindi word pop at 0.7 s"] = await over(
+      captionText(timedWords(HINDI, 0.3, 0.25, [2]), pop),
+      0.7 * S,
+    );
+    const arabic = captionText(timedWords(ARABIC_WORDS, 0.09, 0.085), karaoke);
+    const hindi = captionText(timedWords(HINDI, 0.09, 0.085), pop);
+    determinism["caption: Arabic karaoke"] = (n: number) => textLayer(arabic, frame(n));
+    determinism["caption: Hindi word pop"] = (n: number) => textLayer(hindi, frame(n));
+  }
   // Right to left on two lines: typewriter, slide and wave against the CPU reference (the order
   // itself is measured in packages/engine/src/text-items.test.ts and the timeline scenario).
   Object.assign(cases, {
@@ -357,7 +398,8 @@ export async function textGolden(
   if (emoji) {
     const withEmoji = new TextLayouts();
     withEmoji.setFonts([...given, emoji]);
-    for (const [key, item] of Object.entries(textItems)) withEmoji.setItem(key, item);
+    for (const [key, item] of Object.entries({ ...textItems, ...captionsGiven }))
+      withEmoji.setItem(key, item);
     const emojiLayer = async (t: GraphText, time: number, input: TransformInput = {}) => {
       const transform = toTransform(input);
       await withEmoji.ready([{ text: t, time }], size);
@@ -379,7 +421,7 @@ export async function textGolden(
       ),
     });
   }
-  return { fonts: given, cases, determinism, textItems, emoji };
+  return { fonts: given, cases, determinism, textItems: { ...textItems, ...captionsGiven }, emoji };
 }
 
 async function emojiFont(): Promise<TextFontData | null> {

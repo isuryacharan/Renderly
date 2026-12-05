@@ -101,6 +101,36 @@ export function exportSubtitles(
   });
 }
 
+/**
+ * The subtitle file written next to an exported video (S4.8): the sequence's caption pages as
+ * cues, limited to the exported `range` and timed from its start (the video's time 0); null when
+ * no caption falls inside it. Word times are left out (SRT has none; a player shows pages).
+ */
+export function sidecarSubtitles(
+  sequence: Sequence,
+  format: SubtitleFormat,
+  range: { from: number; to: number } | null,
+): string | null {
+  const from = range?.from ?? 0;
+  const to = range?.to ?? Number.MAX_SAFE_INTEGER;
+  const shift = (t: number | undefined) =>
+    t === undefined ? undefined : Math.min(to, Math.max(from, t)) - from;
+  const cues = sequenceCues(sequence)
+    .filter((c) => c.end > from && c.start < to)
+    .map((c) => ({
+      start: shift(c.start) ?? 0,
+      end: shift(c.end) ?? 0,
+      lines: c.lines.map((line) =>
+        line.map((w) => {
+          const word = { text: w.text, ...(w.emphasis ? { emphasis: true } : {}) };
+          return word;
+        }),
+      ),
+    }));
+  if (cues.length === 0) return null;
+  return writeSubtitles(format, cues, { width: sequence.width, height: sequence.height });
+}
+
 interface SavePicker {
   showSaveFilePicker?(options: object): Promise<FileSystemFileHandle>;
 }
