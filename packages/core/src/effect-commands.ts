@@ -49,7 +49,10 @@ export function dropUnusedPack(project: Draft<Project>, pack: string, version: s
           (c.sticker?.pack === pack && c.sticker.version === version) ||
           (c.components as Component[]).some(
             (e) =>
-              ((e["type"] === "effect" || e["type"] === "transitionOut") &&
+              ((e["type"] === "effect" ||
+                e["type"] === "transitionOut" ||
+                // A caption clip's style (version 16).
+                e["type"] === "captionStyle") &&
                 e["pack"] === pack &&
                 e["version"] === version) ||
               // A text's animation slots (version 13).

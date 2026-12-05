@@ -30,10 +30,17 @@ import {
   type TransitionWindow,
 } from "./transitions";
 import type { BackgroundSettings, Clip, Project, Sequence } from "./schema";
+import {
+  captionFrameAt,
+  captionGraphOf,
+  type CaptionStyleResolver,
+  type GraphCaption,
+} from "./caption-frame";
 import { baseStyleAt, resolveSpans, type TextComponent, type TextSpan } from "./text";
 import {
   activeTextAnimations,
   type ActiveTextAnimation,
+  type FrameCaption,
   type TextAnimationSlots,
 } from "./text-animation";
 import type { TEXT_ALIGNS } from "./text-schema";
@@ -360,6 +367,11 @@ export interface GraphText {
   duration: number;
   /** Pinned packs of the animations' items: id, version, content hash. */
   packs?: { id: string; version: string; hash: string }[];
+  /**
+   * A caption clip (S4.8): its words, timing and caption style. `content` is then "" and `style`
+   * the base text style; `frameTextAt` shows the page on screen at each time.
+   */
+  caption?: GraphCaption;
 }
 
 /**
@@ -383,10 +395,28 @@ export interface FrameText {
   unit: number;
   /** The animations running now, with their progress (text-animation.ts). */
   animations: ActiveTextAnimation[];
+  /** A caption page (S4.8): its words' times and ranges, the word animators and placement. */
+  caption?: FrameCaption;
 }
 
 /** A text graph clip resolved at clip time `t` on a frame `width` by `height`. */
 export function frameTextAt(text: GraphText, t: number, width: number, height: number): FrameText {
+  if (text.caption) {
+    const base = text.style;
+    const page = captionFrameAt(text.caption, base, t);
+    return {
+      content: page?.content ?? "",
+      spans: page?.spans ?? [],
+      align: base.align,
+      lineSpacing: base.lineSpacing,
+      boxMode: "auto",
+      width: text.width,
+      box: base.box,
+      unit: Math.min(width, height) / 1080,
+      animations: page?.animations ?? [],
+      ...(page ? { caption: page.caption } : {}),
+    };
+  }
   const base = baseStyleAt(text, t);
   return {
     content: text.content,
@@ -433,6 +463,11 @@ export interface SequenceGraph {
 export interface EvaluateOptions {
   /** False for media that cannot be read now (offline, or no decoder): its clips draw nothing. */
   available?: (media: string) => boolean;
+  /**
+   * The style of a caption clip's `captionStyle` item (S4.8), when it is at hand; a clip whose
+   * style is not found draws in the default caption style.
+   */
+  captionStyle?: CaptionStyleResolver;
 }
 
 interface TransformComponent {
@@ -589,7 +624,22 @@ function transitionsOf(
 }
 
 /** A text clip's text for the graph, or undefined when the clip has no `text` component. */
-function textOf(clip: Clip, project: Project): GraphText | undefined {
+function textOf(
+  clip: Clip,
+  project: Project,
+  captionStyle?: CaptionStyleResolver,
+): GraphText | undefined {
+  const caption = captionGraphOf(clip, captionStyle);
+  if (caption)
+    return {
+      content: "",
+      style: caption.style,
+      runs: [],
+      boxMode: "auto",
+      width: 960,
+      duration: clip.duration,
+      caption: caption.caption,
+    };
   const text = componentOf<TextComponent>(clip, "text");
   if (!text) return undefined;
   const animation = componentOf<TextAnimationSlots>(clip, "textAnimation");
@@ -748,7 +798,7 @@ export function evaluateSequence(
     for (const clip of track.clips) {
       if (!clip.enabled) continue;
       if (track.kind === "text") {
-        const text = textOf(clip, project);
+        const text = textOf(clip, project, options.captionStyle);
         if (!text) continue;
         const keys = keysOf(clip);
         clips.push({
