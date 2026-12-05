@@ -315,6 +315,52 @@ const jobState = (page, id) =>
   page.evaluate((id) => JSON.parse(JSON.stringify(window.renderlyExports.jobs.get(id))), id);
 
 const scenarios = {
+  async "library thumbnails drawn through a loss are never kept blank"({ context }) {
+    const { page } = await clipProject(context, "Thumbnails");
+    const result = await page.evaluate(async () => {
+      const { thumbnailer } = await import("/src/effects/thumbnailer.ts");
+      const worker = thumbnailer();
+      // An inverting LUT: its thumbnail is the sample picture inverted, nowhere black.
+      const size = 2;
+      const data = new Float32Array(size * size * size * 3);
+      for (let b = 0, i = 0; b < size; b++)
+        for (let g = 0; g < size; g++)
+          for (let r = 0; r < size; r++, i += 3) data.set([1 - r, 1 - g, 1 - b], i);
+      const lut = { size, data };
+      const mean = async (blob) => {
+        const bitmap = await createImageBitmap(blob);
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const g = canvas.getContext("2d", { willReadFrequently: true });
+        g.drawImage(bitmap, 0, 0);
+        const pixels = g.getImageData(0, 0, bitmap.width, bitmap.height).data;
+        let sum = 0;
+        for (let i = 0; i < pixels.length; i += 4) sum += pixels[i] + pixels[i + 1] + pixels[i + 2];
+        return sum / (pixels.length / 4) / 3;
+      };
+      const plain = await worker.renderLut(lut, 1);
+      const levels = [await mean(plain.blob)];
+      // Lost between pictures, and lost just as one is asked for: each still a real picture.
+      for (let i = 0; i < 4; i++) {
+        worker.loseContext();
+        const next = await worker.renderLut(lut, 1);
+        levels.push(next.blob ? await mean(next.blob) : null);
+      }
+      return levels;
+    });
+    const [first, ...after] = result;
+    check(first > 40, `the first thumbnail is too dark to tell (${first})`);
+    for (const level of after)
+      check(
+        level === null || Math.abs(level - first) < 1,
+        `a thumbnail after a loss is not the same picture (${level} against ${first})`,
+      );
+    check(
+      after.some((level) => level !== null),
+      "no thumbnail came after a loss",
+    );
+    return `mean levels ${result.map((l) => (l === null ? "none" : l.toFixed(1))).join(", ")}`;
+  },
+
   async "an export whose context is lost fails cleanly, and runs again correctly"({ context }) {
     const { page } = await clipProject(context, "Export loss");
     const first = await startExport(page, "lost.mp4");

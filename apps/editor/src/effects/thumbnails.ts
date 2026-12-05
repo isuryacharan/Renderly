@@ -7,10 +7,9 @@
 // and kept for the page's life as an object URL keyed by `pack/item@version` (a version never
 // changes, rule 7, so its picture never does).
 
-import { createThumbnailer, type Thumbnailer } from "@renderly/engine";
+import { thumbnailer } from "./thumbnailer";
 import { effectLibrary } from "./library";
 
-let worker: Thumbnailer | null = null;
 const urls = new Map<string, string>();
 const pending = new Map<string, Promise<string | null>>();
 const listeners = new Set<() => void>();
@@ -31,16 +30,17 @@ export function requestThumbnail(key: string): Promise<string | null> {
   if (running) return running;
   const item = effectLibrary.get(key);
   if (!item) return Promise.resolve(null);
-  worker ??= createThumbnailer();
-  const job = worker.render(item).then(({ blob }) => {
-    pending.delete(key);
-    if (!blob) return null;
-    const url = URL.createObjectURL(blob);
-    urls.set(key, url);
-    version++;
-    for (const listener of listeners) listener();
-    return url;
-  });
+  const job = thumbnailer()
+    .render(item)
+    .then(({ blob }) => {
+      pending.delete(key);
+      if (!blob) return null;
+      const url = URL.createObjectURL(blob);
+      urls.set(key, url);
+      version++;
+      for (const listener of listeners) listener();
+      return url;
+    });
   pending.set(key, job);
   return job;
 }

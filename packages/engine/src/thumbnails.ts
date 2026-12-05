@@ -34,7 +34,12 @@ export type ThumbnailRequest =
       intensity: number;
       width: number;
       height: number;
-    };
+    }
+  /** Test hook: loses the worker's GPU context, as a graphics-process crash would. */
+  | { type: "lose-context" };
+
+/** A request for a picture (every request but the test hook). */
+export type DrawRequest = Exclude<ThumbnailRequest, { type: "lose-context" }>;
 
 export type ThumbnailReply = {
   type: "rendered";
@@ -63,6 +68,8 @@ export interface Thumbnailer {
     intensity: number,
     options?: { width?: number; height?: number },
   ): Promise<Rendered>;
+  /** Test hook: loses the worker's GPU context, as a graphics-process crash would. */
+  loseContext(): void;
   dispose(): void;
 }
 
@@ -79,7 +86,7 @@ export function createThumbnailer(): Thumbnailer {
     waiting.delete(event.data.id);
     done?.(event.data);
   };
-  const send = (request: ThumbnailRequest) =>
+  const send = (request: DrawRequest) =>
     new Promise<Rendered>((resolve) => {
       waiting.set(request.id, (reply) => resolve({ blob: reply.blob, error: reply.error }));
       worker.postMessage(request);
@@ -93,6 +100,9 @@ export function createThumbnailer(): Thumbnailer {
     },
     renderLut(lut, intensity, { width = 192, height = 108 } = {}) {
       return send({ type: "renderLut", id: next++, lut, intensity, width, height });
+    },
+    loseContext() {
+      worker.postMessage({ type: "lose-context" } satisfies ThumbnailRequest);
     },
     dispose() {
       worker.terminate();

@@ -2,6 +2,11 @@
 // renders one item at a time over the sample picture with the real compositor and pack runtime,
 // and answers with a WebP still. Effects run on the picture; transitions go from the picture into
 // its dusk twin; LUTs are the layer's own LUT stage, as on a clip.
+//
+// GPU contexts (decision record 0021): the worker's context is given back after IDLE_MS without a
+// request, so an idle library holds none. A picture drawn while the context was lost would be
+// blank: it is drawn again on a new context, up to ATTEMPTS times, and otherwise answered with no
+// picture (the library shows none and asks again later), never a blank one.
 
 import { flicksPerFrame, type EffectUse, type TransitionUse } from "@renderly/core";
 import { effectDataKey, type EffectItemData } from "./effect-program";
@@ -9,13 +14,19 @@ import { StillRenderer } from "./golden";
 import type { ReferenceLayer } from "./reference";
 import { samplePicture, samplePictureTo } from "./sample-picture";
 import { toTransform } from "./timeline";
-import type { ThumbnailReply, ThumbnailRequest } from "./thumbnails";
+import type { DrawRequest, ThumbnailReply, ThumbnailRequest } from "./thumbnails";
 
 interface WorkerScope {
   onmessage: ((event: MessageEvent<ThumbnailRequest>) => void) | null;
   postMessage(message: ThumbnailReply): void;
 }
 const scope = self as unknown as WorkerScope;
+
+/** Without a request for this long, the renderer and its GPU context are given back. */
+const IDLE_MS = 30_000;
+/** Tries at drawing one thumbnail when the context is lost while drawing it. */
+const ATTEMPTS = 3;
+let idle: ReturnType<typeof setTimeout> | null = null;
 
 let still: StillRenderer | null = null;
 let size = "";
@@ -30,6 +41,14 @@ const FRAME = flicksPerFrame(RATE);
 const WINDOW = 30;
 /** The one LUT slot thumbnails use: each LUT thumbnail replaces the last. */
 const LUT_ID = "thumbnail-lut";
+
+/** Gives the renderer and its GPU context back. */
+function release(): void {
+  still?.dispose();
+  still = null;
+  size = "";
+  known.clear();
+}
 
 function renderer(width: number, height: number): StillRenderer {
   if (`${width}x${height}` !== size || !still) {
@@ -53,7 +72,7 @@ async function withItem(r: StillRenderer, item: EffectItemData): Promise<string>
   return key;
 }
 
-function layersFor(request: ThumbnailRequest): ReferenceLayer[] {
+function layersFor(request: DrawRequest): ReferenceLayer[] {
   const { width, height } = request;
   const picture = samplePicture(width, height);
   if (request.type === "renderLut") {
@@ -110,12 +129,35 @@ function layersFor(request: ThumbnailRequest): ReferenceLayer[] {
   ];
 }
 
-async function render(request: ThumbnailRequest) {
+async function render(request: DrawRequest) {
+  if (idle !== null) clearTimeout(idle);
+  idle = setTimeout(release, IDLE_MS);
   const { width, height } = request;
-  const r = renderer(width, height);
-  const key = request.type === "renderLut" ? null : await withItem(r, request.item);
-  const pixels = r.render(layersFor(request));
-  const error = key ? (failures.get(key) ?? null) : null;
+  for (let attempt = 1; ; attempt++) {
+    const r = renderer(width, height);
+    const key = request.type === "renderLut" ? null : await withItem(r, request.item);
+    const pixels = r.render(layersFor(request));
+    if (!r.renderer.getContext().isContextLost()) {
+      await answer(request, pixels, key ? (failures.get(key) ?? null) : null);
+      return;
+    }
+    // Lost while drawing: the pixels are blank. Start again on a new context, after a moment
+    // for the graphics process to come back.
+    release();
+    if (attempt >= ATTEMPTS) {
+      scope.postMessage({ type: "rendered", id: request.id, blob: null, error: null });
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
+  }
+}
+
+async function answer(
+  request: DrawRequest,
+  pixels: Uint8Array,
+  error: string | null,
+) {
+  const { width, height } = request;
   // Rows come bottom first: flip them into a canvas for the encoder.
   const canvas = new OffscreenCanvas(width, height);
   const g = canvas.getContext("2d");
@@ -131,6 +173,10 @@ async function render(request: ThumbnailRequest) {
 
 scope.onmessage = (event) => {
   const request = event.data;
+  if (request.type === "lose-context") {
+    still?.renderer.getContext().getExtension("WEBGL_lose_context")?.loseContext();
+    return;
+  }
   if (
     request.type !== "render" &&
     request.type !== "renderTransition" &&

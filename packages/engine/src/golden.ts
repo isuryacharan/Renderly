@@ -163,6 +163,8 @@ export class StillRenderer {
     this.copy.dispose();
     this.compositor.dispose();
     this.renderer.dispose();
+    // Give the GPU context back now rather than when it is collected: a page has only so many.
+    if (!this.renderer.getContext().isContextLost()) this.renderer.forceContextLoss();
   }
 }
 
