@@ -14,6 +14,9 @@
 //   are saved in the project folder and load from it, byte for byte, in a fresh profile with the
 //   network blocked, drawing the same canvas; a missing font is named and stood in for; the
 //   picker scrolls the whole catalogue (frame times); with --network, ten families from Google;
+// - the text editor (S4.3, S4.5): text added by key and button, its words, a font from the picker
+//   saved into the project, size, a gradient, strokes, shadow, box, keys through the property
+//   row, a preset and an in animation, each one undo step that undo takes back byte for byte;
 // - offline: a production build served by `vite preview`, loaded once, then with the network off
 //   it reloads (still cross-origin isolated), every built file comes from the service worker, and
 //   a project is created and edited and the edit survives another offline reload.
@@ -813,6 +816,14 @@ const scenarios = {
         results.push(`inspector ${tab} ${i.controls}`);
         check(i.problems.length === 0, `inspector ${tab}:\n  ${i.problems.join("\n  ")}`);
       }
+    }
+    // A text clip (S4.3): its Text and Animation tabs.
+    await page.evaluate(() => window.renderlyActions.run("text.add"));
+    for (const tab of ["Text", "Animation"]) {
+      await inspectorTab(page, tab);
+      const i = await accessibility(page);
+      results.push(`text ${tab} ${i.controls}`);
+      check(i.problems.length === 0, `text inspector ${tab}:\n  ${i.problems.join("\n  ")}`);
     }
     // Focus out of the inspector's fields, so the export shortcut is not typed into one.
     await page.getByRole("tab", { name: "Media" }).focus();
@@ -1671,6 +1682,276 @@ const scenarios = {
         await fresh2.close();
       }
       return `Geist (variable; Latin from the picker, Cyrillic added) from the local mirror (${mirrorRequests} requests) and Geist Mono from a WOFF2 file: ${online.files.length} files, ${online.files.reduce((n, f) => n + f.size, 0)} bytes; in a fresh profile with the network blocked every file loaded from the project folder with the same SHA-256 and the canvas render was identical (${online.canvas.slice(0, 12)}…, each row differs from the fallback font); without one file, "Geist is missing" with Geist Mono shown in its place`;
+    } finally {
+      await mirror.close();
+    }
+  },
+
+  async "text editor: add, words, font, size, fill, strokes, shadow, box, keys, preset, animation; one undo step each"({
+    context,
+  }) {
+    const mirror = await startMirror(buildMirror());
+    try {
+      const lab = await openLab(context);
+      const folder = await lab.evaluate(() => mediaLab.createProject("Text editor"));
+      await lab.close();
+      const page = await openWithFonts(context, folder, "mirror");
+      const S = SECOND;
+      /** The project (bytes without the revision, which is outside undo) and the selected text. */
+      const state = () =>
+        page.evaluate(() => {
+          const store = window.renderlyFonts["store"];
+          const project = store.project;
+          const tracks = project.sequences[0].tracks;
+          const selected = window.renderlyTimeline["options"].view.get().selection;
+          const clip = tracks.flatMap((t) => t.clips).find((c) => c.id === selected[0]);
+          return {
+            undo: store.undoLabels.length,
+            labels: store.undoLabels,
+            bytes: JSON.stringify({ ...project, revision: 0 }),
+            fonts: project.fonts,
+            textTracks: tracks.filter((t) => t.kind === "text").length,
+            selected,
+            clip,
+            text: clip?.components.find((c) => c.type === "text"),
+            animation: clip?.components.find((c) => c.type === "textAnimation"),
+          };
+        });
+      const waitFor = async (what, test, timeout = 10_000) => {
+        const deadline = Date.now() + timeout;
+        for (;;) {
+          const now = await state();
+          if (test(now)) return now;
+          if (Date.now() > deadline)
+            throw new Failure(`${what}: not reached; text ${JSON.stringify(now.text)}`);
+          await page.waitForTimeout(100);
+        }
+      };
+      // Every edit: one undo step, and the bytes before it kept for the undo check at the end.
+      const before = [];
+      const steps = [];
+      const step = async (name, run, test, timeout) => {
+        const was = await state();
+        await run();
+        const now = await waitFor(name, test, timeout);
+        check(
+          now.undo === was.undo + 1,
+          `${name}: ${now.undo - was.undo} undo steps (${now.labels.slice(was.undo).join(", ")})`,
+        );
+        before.push(was.bytes);
+        steps.push(name);
+        return now;
+      };
+      const field = (label) => page.locator(`.inspector input[aria-label="${label} value"]`);
+      const type = async (label, value) => {
+        await field(label).fill(String(value));
+        await field(label).press("Enter");
+      };
+      const setPlayhead = (t) =>
+        page.evaluate((t) => window.renderlyTimeline["options"].view.set({ playhead: t }), t);
+
+      // Add by key (T), then by the toolbar button at the same time (a second text track).
+      await page.evaluate(() => document.activeElement?.blur());
+      await step(
+        "add by key",
+        () => page.keyboard.press("t"),
+        (s) => s.text?.content === "Your text" && s.textTracks === 1,
+      );
+      await step(
+        "add by button",
+        () => page.getByRole("button", { name: "Add text at the playhead" }).click(),
+        (s) => s.text !== undefined && s.textTracks === 2,
+      );
+      await inspectorTab(page, "Text");
+      check(
+        (await inspectorTabs(page)).join(",") === "Text,Video,Animation,Effects",
+        `a text clip's tabs: ${(await inspectorTabs(page)).join(", ")}`,
+      );
+      const words = page.locator(".inspector textarea");
+      await step(
+        "words",
+        async () => {
+          await words.fill("Hello\nworld");
+          await words.press("Tab");
+        },
+        (s) => s.text?.content === "Hello\nworld",
+      );
+
+      // The font: from the picker (the local mirror), saved into the project with the text.
+      await step(
+        "font",
+        async () => {
+          await page.locator("#inspector-text-font").click();
+          const dialog = page.getByRole("dialog", { name: "Choose a font" });
+          await dialog.getByRole("searchbox", { name: "Search fonts" }).fill("geist");
+          await dialog.locator('[data-family="Geist"] .r-font-picker__choose').click();
+          const weight = dialog.locator('input[aria-label="Weight value"]');
+          await weight.fill("700");
+          await weight.press("Enter");
+          await dialog.getByRole("button", { name: "Use this font" }).click();
+        },
+        (s) => s.fonts.length === 1 && s.text?.style.font.weight === 700,
+        20_000,
+      );
+      check(
+        !(await page.evaluate(() => !!document.querySelector("dialog[open]"))),
+        "the font dialog stayed open",
+      );
+      const saved = await state();
+      check(saved.fonts[0].family === "Geist", `the project font is ${saved.fonts[0].family}`);
+      const files = await readFolder(page, folder);
+      check(
+        saved.fonts[0].files.every((f) => files[f.file] !== undefined),
+        `font files not in the folder: ${saved.fonts[0].files.map((f) => f.file).join(", ")}`,
+      );
+      check(
+        mirror.requests.some((r) => r.startsWith("geist/")),
+        "nothing was asked of the local mirror",
+      );
+
+      await step(
+        "size",
+        () => type("Size", 120),
+        (s) => s.text?.style.size === 120,
+      );
+      await step(
+        "gradient fill",
+        () =>
+          page
+            .getByRole("group", { name: "Fill kind" })
+            .getByRole("button", { name: "Linear" })
+            .click(),
+        (s) => s.text?.style.fill.kind === "linear" && s.text.style.fill.stops.length === 2,
+      );
+      for (const n of [1, 2])
+        await step(
+          `stroke ${n}`,
+          () => page.getByRole("button", { name: "Add a stroke", exact: true }).click(),
+          (s) => s.text?.style.strokes.length === n,
+        );
+      await step(
+        "stroke 2 width",
+        async () => {
+          const width = page
+            .getByRole("group", { name: "Stroke 2" })
+            .locator('input[aria-label="Width value"]');
+          await width.fill("14");
+          await width.press("Enter");
+        },
+        (s) => s.text?.style.strokes[1]?.width === 14,
+      );
+      await step(
+        "shadow",
+        () =>
+          page
+            .locator('section[aria-label="Shadow"]')
+            .getByRole("group", { name: "Shadow" })
+            .getByRole("button", { name: "On" })
+            .click(),
+        (s) => s.text?.style.shadow.enabled === true,
+      );
+      await step(
+        "box",
+        () =>
+          page
+            .locator('section[aria-label="Background box"]')
+            .getByRole("group", { name: "Box" })
+            .getByRole("button", { name: "On" })
+            .click(),
+        (s) => s.text?.style.box.enabled === true,
+      );
+      await step(
+        "box padding",
+        () => type("Padding X", 40),
+        (s) => s.text?.style.box.padding[0] === 40,
+      );
+      // The Text tab in parts: the inspector panel scrolled to its top, middle and end.
+      const panel = page.locator('section[aria-label="Inspector"]');
+      for (const [part, at] of [
+        ["top", 0],
+        ["middle", 0.5],
+        ["end", 1],
+      ]) {
+        await panel.locator(".r-panel__body").evaluate((body, at) => {
+          body.scrollTop = (body.scrollHeight - body.clientHeight) * at;
+        }, at);
+        await shots(page, panel, `text-inspector-${part}`);
+      }
+      const a11y = await accessibility(page);
+      check(a11y.problems.length === 0, `accessibility: ${a11y.problems.join("; ")}`);
+
+      // The size keyed at 0.5 s (the row's diamond) and 3 s (typed there: a second key).
+      await setPlayhead(S / 2);
+      await step(
+        "size key at 0.5 s",
+        () => page.getByRole("button", { name: "Add a Size keyframe" }).click(),
+        (s) => s.text?.keys?.["style.size"]?.length === 1,
+      );
+      await setPlayhead(3 * S);
+      await step(
+        "size key at 3 s",
+        () => type("Size", 200),
+        (s) => s.text?.keys?.["style.size"]?.length === 2,
+      );
+      const keyed = await state();
+      const keys = keyed.text.keys["style.size"];
+      check(
+        keys[0].t === S / 2 && keys[0].v === 120 && keys[1].t === 3 * S && keys[1].v === 200,
+        `size keys ${JSON.stringify(keys)}`,
+      );
+      // The row shows the keys: the playhead is on one; the previous one is a step back.
+      await until(page, () =>
+        [...document.querySelectorAll(".inspector button[aria-label]")].some(
+          (b) =>
+            b.getAttribute("aria-label") === "Remove the Size keyframe (right-click for easing)",
+        ),
+      );
+      check(
+        await page.getByRole("button", { name: "Previous Size keyframe" }).isEnabled(),
+        "no previous size key to go to",
+      );
+      check(
+        await field("Size")
+          .inputValue()
+          .then((v) => Number(v) === 200),
+        "size not 200 at 3 s",
+      );
+
+      await step(
+        "preset",
+        () =>
+          page
+            .locator('section[aria-label="Style presets"]')
+            .getByRole("button", { name: "Outline", exact: true })
+            .click(),
+        (s) => s.text?.style.strokes.length === 1 && s.text.style.strokes[0].width === 8,
+      );
+
+      // Text clips on the timeline: their words as the name, the text icon, the text fill.
+      await shots(page, page.locator("section.timeline"), "text-timeline");
+      // An in animation from the slot, then its duration.
+      await inspectorTab(page, "Animation");
+      await step(
+        "in animation",
+        () => choose(page, page.locator("#inspector-text-anim-in"), "Rise by word"),
+        (s) => s.animation?.in?.animators?.[0]?.unit === "word",
+      );
+      await step(
+        "in duration",
+        () => type("In duration", 1.2),
+        (s) => s.animation?.in?.duration === Math.round(1.2 * S),
+      );
+      await shots(page, page.locator('section[aria-label="Inspector"]'), "text-animation");
+      const a11yAnim = await accessibility(page);
+      check(a11yAnim.problems.length === 0, `accessibility: ${a11yAnim.problems.join("; ")}`);
+
+      // Undo, one step at a time, gives back the bytes before each edit.
+      for (let i = before.length - 1; i >= 0; i--) {
+        await page.evaluate(() => window.renderlyFonts["store"].undo());
+        const now = await state();
+        check(now.bytes === before[i], `undoing "${steps[i]}" did not restore the project`);
+      }
+      return `${steps.length} edits (${steps.join(", ")}), each one undo step; undo restored the bytes before each; Geist 700 from the local mirror saved in the project folder (${saved.fonts[0].files.length} files) with the text taking it in the same step; size keys at 0.5 s (120) and 3 s (200); no accessibility problem with the Text and Animation tabs`;
     } finally {
       await mirror.close();
     }

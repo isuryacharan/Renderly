@@ -927,14 +927,14 @@ function StrokesSection({
                   />
                 </div>
                 <ColourRow
-                  label={t("text.stroke.colour", { n: i + 1 })}
+                  label={t("text.stroke.colour")}
                   value={stroke.color}
                   onChange={(hex) => setNow(`strokes.${i}.color`, hex)}
                   keyframe={keyframe([`strokes.${i}.color`])}
                   readOnly={readOnly}
                 />
                 <PropertyRow
-                  label={t("text.stroke.width", { n: i + 1 })}
+                  label={t("text.stroke.width")}
                   keyframe={keyframe([`strokes.${i}.width`])}
                   value={stroke.width}
                   min={0}
@@ -946,7 +946,7 @@ function StrokesSection({
                   {...handlers(`strokes.${i}.width`)}
                 />
                 <ChoiceRow
-                  label={t("text.stroke.position", { n: i + 1 })}
+                  label={t("text.stroke.position")}
                   value={stroke.position}
                   options={STROKE_POSITIONS.map((value) => ({
                     value,
@@ -956,7 +956,7 @@ function StrokesSection({
                   readOnly={readOnly}
                 />
                 <ChoiceRow
-                  label={t("text.stroke.join", { n: i + 1 })}
+                  label={t("text.stroke.join")}
                   value={stroke.join}
                   options={STROKE_JOINS.map((value) => ({ value, label: JOIN_LABELS[value] }))}
                   onChange={(value) => setNow(`strokes.${i}.join`, value)}
