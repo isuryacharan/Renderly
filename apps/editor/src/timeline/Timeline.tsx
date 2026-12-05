@@ -27,6 +27,7 @@ import { TimelineView } from "./view";
 import { applyEffect, applyOnNewAdjustment, currentSequence } from "../effects/apply";
 import { transitionLibrary } from "../effects/transitions";
 import { transitionFields } from "../actions/transition-actions";
+import { addStyledId } from "../actions/text-actions";
 import { Waveforms } from "./waveforms";
 import { LevelMeter } from "../viewer/LevelMeter";
 
@@ -223,10 +224,9 @@ export function Timeline({
               tooltip={t("text.addMenu")}
               className="r-button r-button--icon r-button--sm"
               disabled={!actions.isEnabled("text.add")}
-              items={TEXT_STYLE_PRESETS.map((preset) => ({
-                ...actionItem(actions, "text.addStyled", { preset: preset.id }),
-                label: preset.name,
-              }))}
+              items={TEXT_STYLE_PRESETS.map((preset) =>
+                actionItem(actions, addStyledId(preset.id)),
+              )}
             />
           </div>
           <div

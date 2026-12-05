@@ -49,6 +49,7 @@ import {
 } from "@renderly/ui/react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { ActionTextButton, useActions } from "../actions/react";
+import { applyStyleId } from "../actions/text-actions";
 import type { FontChoice, TextSelection } from "../actions/registry";
 import { fontCatalogue } from "../fonts/catalogue";
 import { defaultChoice, FontPicker } from "../fonts/FontPicker";
@@ -302,7 +303,7 @@ export function TextSection({
       <PropertySection title={t("text.presets")}>
         <div className="inspector__toggles" role="group" aria-label={t("text.presets")}>
           {TEXT_STYLE_PRESETS.map((preset) => (
-            <ActionTextButton key={preset.id} id="text.applyPreset" args={{ preset: preset.id }}>
+            <ActionTextButton key={preset.id} id={applyStyleId(preset.id)}>
               {preset.name}
             </ActionTextButton>
           ))}

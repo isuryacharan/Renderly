@@ -71,15 +71,15 @@ describe("text actions", () => {
 
   it("add a text in a preset's style, and apply a preset to the selected texts", () => {
     const { view, actions, textOf } = setup();
-    actions.run("text.addStyled", { preset: "outline" });
+    actions.run("text.addStyled.outline");
     const [id] = view.get().selection as [string];
     expect(textOf(id)?.style.strokes).toHaveLength(1);
-    expect(actions.isEnabled("text.applyPreset")).toBe(true);
-    actions.run("text.applyPreset", { preset: "lower-third" });
+    expect(actions.isEnabled("text.style.lower-third")).toBe(true);
+    actions.run("text.style.lower-third");
     expect(textOf(id)?.style.box.enabled).toBe(true);
     expect(textOf(id)?.style.align).toBe("left");
     view.set({ selection: [] });
-    expect(actions.isEnabled("text.applyPreset")).toBe(false);
+    expect(actions.isEnabled("text.style.lower-third")).toBe(false);
   });
 
   it("offer only valid presets and inline animations", () => {

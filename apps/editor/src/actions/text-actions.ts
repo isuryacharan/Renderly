@@ -22,8 +22,10 @@ const sequenceOf = (ctx: ActionContext) => {
   const id = ctx.view.get().sequence;
   return ctx.store.project.sequences.find((s) => s.id === id) ?? ctx.store.project.sequences[0];
 };
-const presetArg = (args?: Record<string, unknown>) =>
-  TEXT_STYLE_PRESETS.find((p) => p.id === args?.["preset"]);
+/** The action that adds a text in a style preset. */
+export const addStyledId = (preset: string) => `text.addStyled.${preset}`;
+/** The action that gives the selected texts a style preset. */
+export const applyStyleId = (preset: string) => `text.style.${preset}`;
 
 /** Selected text clips on unlocked tracks. */
 export function selectedTexts(ctx: ActionContext): string[] {
@@ -99,34 +101,31 @@ export const TEXT_ACTIONS: readonly Action[] = [
     enabled: (ctx) => writable(ctx) && sequenceOf(ctx) !== undefined,
     run: (ctx) => addText(ctx),
   },
-  {
-    id: "text.addStyled",
-    label: "Add text in a style",
-    group: "Timeline",
-    icon: "text",
-    needsArgs: true,
-    enabled: (ctx) => writable(ctx) && sequenceOf(ctx) !== undefined,
-    run: (ctx, args) => {
-      const preset = presetArg(args);
-      if (preset) addText(ctx, preset.style);
+  // One action per style preset: add a text in it, or give it to the selected texts.
+  ...TEXT_STYLE_PRESETS.flatMap((preset): Action[] => [
+    {
+      id: addStyledId(preset.id),
+      label: `Add text: ${preset.name}`,
+      group: "Timeline",
+      icon: "text",
+      enabled: (ctx) => writable(ctx) && sequenceOf(ctx) !== undefined,
+      run: (ctx) => addText(ctx, preset.style),
     },
-  },
-  {
-    id: "text.applyPreset",
-    label: "Apply a text style",
-    group: "Edit",
-    icon: "text",
-    needsArgs: true,
-    enabled: (ctx) => writable(ctx) && selectedTexts(ctx).length > 0,
-    run: (ctx, args) => {
-      const preset = presetArg(args);
-      const clips = selectedTexts(ctx);
-      if (!preset || clips.length === 0) return;
-      const result = ctx.store.dispatch({
-        type: "text.setStyle",
-        payload: { clips, style: preset.style, time: ctx.view.get().playhead },
-      });
-      if (!result.ok) ctx.notify?.(result.error.message, "danger");
+    {
+      id: applyStyleId(preset.id),
+      label: `Text style: ${preset.name}`,
+      group: "Edit",
+      icon: "text",
+      enabled: (ctx) => writable(ctx) && selectedTexts(ctx).length > 0,
+      run: (ctx) => {
+        const clips = selectedTexts(ctx);
+        if (clips.length === 0) return;
+        const result = ctx.store.dispatch({
+          type: "text.setStyle",
+          payload: { clips, style: preset.style, time: ctx.view.get().playhead },
+        });
+        if (!result.ok) ctx.notify?.(result.error.message, "danger");
+      },
     },
-  },
+  ]),
 ];
