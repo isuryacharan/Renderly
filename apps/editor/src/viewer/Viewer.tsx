@@ -90,6 +90,9 @@ async function pickKeyColour(
 /** The master meter shows the left and right sides. */
 const masterLevels = (state: MeterState) => state.master;
 
+/** Tries at starting the engine when it finds no GPU context although WebGL is there. */
+const START_ATTEMPTS = 4;
+
 /** The quality menu: each entry is an action (see app-actions.ts). */
 const QUALITIES: { setting: QualitySetting; action: string }[] = [
   { setting: "auto", action: "viewer.qualityAuto" },
@@ -148,6 +151,9 @@ export function Viewer({
   // The GPU context (decision record 0021): lost and back, lost again and again, or gone.
   const [health] = useState(() => new GpuHealth());
   const [gpu, setGpu] = useState<GpuState>("ok");
+  // A canvas goes to the engine's worker for good, so starting the engine again (after a start
+  // that found no GPU context: the graphics process restarting) needs a new canvas element.
+  const [attempt, setAttempt] = useState(0);
   const chosen: PreviewScale = quality === "auto" ? autoScale : quality;
   // After repeated losses the preview asks less of the graphics processor: at most 1/2 size.
   const scale: PreviewScale = gpu !== "gone" && health.lowerQuality && chosen === 1 ? 0.5 : chosen;
@@ -320,9 +326,11 @@ export function Viewer({
     // machine (software rendering) does, so a check that acts before the engine is up shows on a
     // fast one.
     const slowStart = Number(new URLSearchParams(location.search).get("slow-start") ?? 0);
+    let retry = 0;
     createPreview(element)
       .then(async (preview) => {
         if (cancelled) return preview.dispose();
+        if (attempt > 0) setGpu(health.state);
         created = new EngineLink(
           preview,
           store,
@@ -343,15 +351,24 @@ export function Viewer({
         if (cancelled) return;
         // No GPU context for the renderer: the browser has turned graphics off for the page.
         if (!webgl2Available()) setGpu("gone");
-        else setFailed(error instanceof Error ? error.message : String(error));
+        // WebGL is there, so the graphics process was most likely restarting: try again with a
+        // new canvas, a little later each time.
+        else if (attempt < START_ATTEMPTS - 1) {
+          setGpu("lost");
+          retry = window.setTimeout(() => setAttempt(attempt + 1), 500 * (attempt + 1));
+        } else {
+          setGpu("ok");
+          setFailed(error instanceof Error ? error.message : String(error));
+        }
       });
     return () => {
       cancelled = true;
+      clearTimeout(retry);
       actions.attach({ link: null });
       created?.dispose();
       if (window.renderlyViewer === created) delete window.renderlyViewer;
     };
-  }, [store, view, status, actions, luts]);
+  }, [store, view, status, actions, luts, attempt]);
 
   // How the picture sits: fitted or zoomed, panned, on the viewer colour of the theme.
   useEffect(() => {
@@ -451,6 +468,7 @@ export function Viewer({
         }}
       >
         <canvas
+          key={attempt}
           ref={canvas}
           className="viewer__canvas"
           role="img"

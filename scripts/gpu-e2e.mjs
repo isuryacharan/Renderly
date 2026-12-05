@@ -315,6 +315,59 @@ const jobState = (page, id) =>
   page.evaluate((id) => JSON.parse(JSON.stringify(window.renderlyExports.jobs.get(id))), id);
 
 const scenarios = {
+  async "gpu crash while a new project opens (the reported flow)"({ browser, context }) {
+    const page = watch(await context.newPage());
+    await page.goto(`${BASE}/`);
+    await page.getByRole("button", { name: "New project" }).first().click();
+    await page.keyboard.type("Fresh");
+    await page.keyboard.press("Enter");
+    await until(page, () => location.hash.startsWith("#/project/"));
+    // The graphics process stops while the editor and its engine start.
+    await crashGpu(browser);
+    await until(page, () => window.renderlyViewer?.preview !== undefined, null, {
+      timeout: 20_000,
+    }).catch(async (error) => {
+      await page.screenshot({ path: out("new-project-no-engine.png") });
+      const said = await page.evaluate(
+        () => document.querySelector(".editor__viewer")?.textContent ?? "",
+      );
+      throw new Error(`${error.message}; the viewer says: ${said}`);
+    });
+    await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+      timeout: 20_000,
+    });
+    // The ruler and the empty track area are drawn: not black.
+    const timeline = page.locator(".timeline__canvas");
+    const started = Date.now();
+    let dark = 1;
+    while (Date.now() - started < BACK_MS) {
+      const shot = await timeline.screenshot();
+      dark = await page.evaluate(async (base64) => {
+        const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const g = canvas.getContext("2d", { willReadFrequently: true });
+        g.drawImage(bitmap, 0, 0);
+        const p = g.getImageData(0, 0, bitmap.width, bitmap.height).data;
+        let black = 0;
+        for (let i = 0; i < p.length; i += 4) if (p[i] + p[i + 1] + p[i + 2] < 6) black++;
+        return black / (p.length / 4);
+      }, shot.toString("base64"));
+      if (dark < 0.05) break;
+      await page.waitForTimeout(100);
+    }
+    check(dark < 0.05, `${(dark * 100).toFixed(0)}% of the timeline is black`);
+    // A second crash, as the owner saw: still no reload, still drawn, editing still saved.
+    await crashGpu(browser);
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.renderlyActions.run("text.add"));
+    await until(page, () => document.querySelector(".r-status")?.textContent === "Saved", null, {
+      timeout: 10_000,
+    });
+    await page.screenshot({ path: out("new-project-after-crashes.png") });
+    return `timeline ${(dark * 100).toFixed(1)}% black after the crash; a text added and saved after a second crash`;
+  },
+
   async "library thumbnails drawn through a loss are never kept blank"({ context }) {
     const { page } = await clipProject(context, "Thumbnails");
     const result = await page.evaluate(async () => {

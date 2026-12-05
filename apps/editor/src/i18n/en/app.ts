@@ -93,7 +93,7 @@ export const app = {
   "app.gpu.editorBody":
     "WebGL 2 is not available, so the picture cannot be drawn. This usually happens after the graphics processor crashed several times; the browser then turns graphics off until it is restarted.",
   "app.gpu.stillWorks":
-    "Your projects are safe. On the home screen you can still create, open the list of, rename, duplicate and delete projects and restore backups.",
+    "Your projects are safe. On the home screen you can still create, rename, duplicate and delete projects and restore them from the recycle bin.",
   "app.gpu.home": "Back to the home screen",
   "app.gpu.homeBanner":
     "Graphics are turned off in this browser (WebGL 2 is not available), so projects cannot be edited until it is fixed. Restart the browser fully, or turn on graphics acceleration.",
