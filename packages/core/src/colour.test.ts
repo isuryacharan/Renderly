@@ -22,7 +22,7 @@ const LUT = id("kt1");
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 12,
+    version: 16,
     id: id("pj"),
     name: "Colour",
     revision: 0,

@@ -16,10 +16,12 @@
     "@renderly/core": "workspace:*",
     "@renderly/media": "workspace:*",
     "@renderly/packs": "workspace:*",
+    "@renderly/text": "workspace:*",
     "mediabunny": "^1.66.4",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@types/node": "^26.6.6",
     "@types/three": "^0.187.0",
     "typescript": "~6.0.3"
   }

@@ -13,6 +13,7 @@
 
 import type { LutData } from "./grade-shader";
 import type { StickerData } from "./sticker-runtime";
+import type { TextFontData, TextItemData } from "./text-layouts";
 import {
   cutEnd,
   LaneMix,
@@ -114,6 +115,10 @@ export interface ExportSettings {
   effects?: Record<string, PackItemData>;
   /** Sticker items the sticker clips name, by pack/item@version (S3.10). */
   stickers?: Record<string, StickerData>;
+  /** Fonts text clips use (S4.3), carried in the export's snapshot. */
+  fonts?: TextFontData[];
+  /** Text-related pack items texts name (S4.5 text animations, S4.8 caption styles), by key. */
+  textItems?: Record<string, TextItemData>;
 }
 
 export type ExportResult =
@@ -301,6 +306,9 @@ export function serveExporter(endpoint: Endpoint): void {
         this.compositor.setEffectItem(key, item);
       for (const [key, item] of Object.entries(settings.stickers ?? {}))
         this.compositor.setSticker(key, item);
+      this.compositor.setTextFonts(settings.fonts ?? []);
+      for (const [key, item] of Object.entries(settings.textItems ?? {}))
+        this.compositor.setTextItem(key, item);
       this.presenter = new Presenter(this.renderer);
     }
 
@@ -309,6 +317,12 @@ export function serveExporter(endpoint: Endpoint): void {
       await this.compositor.effectsReady();
       // So are stickers' pictures (every frame of an animated one).
       await this.compositor.stickersReady();
+      // And texts' fonts and layouts, so no frame is written without its text.
+      await this.compositor.textReady(
+        this.timeline.texts.flatMap(({ runs }) =>
+          runs.flatMap((run) => (run.text ? [{ text: run.text, time: 0 }] : [])),
+        ),
+      );
       // The first decoder opens every source once to learn sizes and rotation.
       const slot = slots[0];
       if (!slot) throw new Error("Exporter has no decoders");

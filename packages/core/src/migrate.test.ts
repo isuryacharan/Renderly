@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import "./caption-style";
+import "./captions";
 import { createId } from "./ids";
 import {
   migrate,
@@ -15,9 +17,14 @@ import {
   upgrade9to10,
   upgrade10to11,
   upgrade11to12,
+  upgrade12to13,
+  upgrade13to14,
+  upgrade14to15,
+  upgrade15to16,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
+import { CURRENT_VERSION } from "./schema";
 
 const fixture = readFileSync(
   join(import.meta.dirname, "..", "fixtures", "holiday-edit.project.json"),
@@ -120,12 +127,100 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 11 projects to exactly the current fixture", () => {
-    for (const old of [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11]) {
+  const v12 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v12.project.json"),
+    "utf8",
+  );
+
+  const v13 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v13.project.json"),
+    "utf8",
+  );
+
+  const v14 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v14.project.json"),
+    "utf8",
+  );
+
+  const v15 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v15.project.json"),
+    "utf8",
+  );
+
+  it("upgrade version 1 to 15 projects to exactly the current fixture", () => {
+    for (const old of [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
       expect(serialiseProject(result.project)).toBe(fixture);
     }
+  });
+
+  it("15 → 16 changes nothing stored, without touching the input", () => {
+    const document = JSON.parse(v15) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade15to16(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("a version 15 caption clip upgrades and draws in the default caption style", () => {
+    const document = JSON.parse(v15) as {
+      sequences: { id: string; tracks: Record<string, unknown>[] }[];
+    };
+    const sequence = document.sequences[0];
+    if (!sequence) throw new Error("fixture has no sequence");
+    sequence.tracks.push({
+      id: "cap0000000000000",
+      kind: "text",
+      captions: true,
+      clips: [
+        {
+          id: "capc000000000000",
+          start: 0,
+          duration: 705_600_000,
+          in: 0,
+          speed: 1,
+          enabled: true,
+          components: [
+            {
+              type: "captions",
+              words: [{ start: 0, end: 352_800_000, text: "Hello" }],
+            },
+          ],
+        },
+      ],
+    });
+    const result = parseProject(JSON.stringify(document));
+    if (!result.ok) throw new Error(JSON.stringify(result));
+    expect(result.project.version).toBe(16);
+    const clip = result.project.sequences[0]?.tracks.at(-1)?.clips[0];
+    expect(clip?.components.some((c) => (c as { type: string }).type === "captionStyle")).toBe(
+      false,
+    );
+  });
+
+  it("14 → 15 adds an empty fonts list, without touching the input", () => {
+    const document = JSON.parse(v14) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    const upgraded = upgrade14to15(document);
+    expect(upgraded).toEqual({ ...document, fonts: [] });
+    expect(JSON.stringify(document)).toBe(before);
+    // A document that already lists fonts keeps them.
+    const withFonts = { ...document, fonts: [{ id: "x" }] };
+    expect(upgrade14to15(withFonts)).toEqual(withFonts);
+  });
+
+  it("13 → 14 changes nothing stored, without touching the input", () => {
+    const document = JSON.parse(v13) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade13to14(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("12 → 13 changes nothing stored, without touching the input", () => {
+    const document = JSON.parse(v12) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade12to13(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
   });
 
   it("11 → 12 changes nothing stored, without touching the input", () => {
@@ -361,10 +456,10 @@ describe("invalid documents fail with a path and a reason", () => {
   });
 
   it("refuses a project from a newer version instead of half-loading it", () => {
-    expect(migrate(changed("version", setTo(13)))).toEqual({
+    expect(migrate(changed("version", setTo(CURRENT_VERSION + 1)))).toEqual({
       ok: false,
       reason: "newer",
-      version: 13,
+      version: CURRENT_VERSION + 1,
     });
   });
 

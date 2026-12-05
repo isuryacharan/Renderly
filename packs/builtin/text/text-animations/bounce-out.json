@@ -1,0 +1,48 @@
+{
+  "id": "bounce-out",
+  "name": "Bounce out",
+  "description": "Letters hop up and fall away below.",
+  "category": "out",
+  "tags": ["bounce", "letters"],
+  "kind": "out",
+  "duration": 0.8,
+  "animators": [
+    {
+      "unit": "character",
+      "order": "forward",
+      "spread": 0.5,
+      "properties": {
+        "position": [
+          {
+            "t": 0,
+            "v": [0, 0],
+            "ease": "easeOut"
+          },
+          {
+            "t": 0.35,
+            "v": [0, -0.5],
+            "ease": "easeIn"
+          },
+          {
+            "t": 1,
+            "v": [0, 1.2]
+          }
+        ],
+        "opacity": [
+          {
+            "t": 0,
+            "v": 1
+          },
+          {
+            "t": 0.7,
+            "v": 1
+          },
+          {
+            "t": 1,
+            "v": 0
+          }
+        ]
+      }
+    }
+  ]
+}

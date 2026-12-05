@@ -1,0 +1,72 @@
+{
+  "id": "lower-third",
+  "name": "Clean lower third",
+  "description": "Calm captions on a dark panel at the lower left, sliding in page by page.",
+  "category": "clean",
+  "tags": ["clean", "lower-third", "box"],
+  "base": {
+    "font": { "family": "Geist", "weight": 500 },
+    "size": 46,
+    "align": "left",
+    "lineSpacing": 1.3,
+    "strokes": [],
+    "shadow": { "enabled": false },
+    "box": {
+      "enabled": true,
+      "color": "#101014d9",
+      "padding": [28, 16],
+      "radius": 6,
+      "extent": "block"
+    }
+  },
+  "emphasis": {
+    "fill": { "color": "#ffc861" }
+  },
+  "placement": {
+    "anchor": "bottom",
+    "margin": 0.08,
+    "side": "left",
+    "sideMargin": 0.06,
+    "maxWidth": 0.6
+  },
+  "words": [
+    {
+      "select": "upcoming",
+      "properties": {
+        "opacity": [{ "t": 0, "v": 0.55 }]
+      }
+    }
+  ],
+  "pageIn": {
+    "duration": 0.25,
+    "animators": [
+      {
+        "unit": "all",
+        "properties": {
+          "opacity": [
+            { "t": 0, "v": 0, "ease": "easeOut" },
+            { "t": 1, "v": 1 }
+          ],
+          "position": [
+            { "t": 0, "v": [-0.4, 0], "ease": "easeOut" },
+            { "t": 1, "v": [0, 0] }
+          ]
+        }
+      }
+    ]
+  },
+  "pageOut": {
+    "duration": 0.2,
+    "animators": [
+      {
+        "unit": "all",
+        "properties": {
+          "opacity": [
+            { "t": 0, "v": 1, "ease": "easeIn" },
+            { "t": 1, "v": 0 }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -120,6 +120,23 @@ body {
   inset: 0;
   touch-action: none;
 }
+/* The text tool's field (S4.4): it takes keys, input methods and the clipboard at the caret; the
+   caret and selection the person sees are drawn on the overlay. */
+.viewer__text-field {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1em;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  overflow: hidden;
+  resize: none;
+  opacity: 0;
+  pointer-events: none;
+  white-space: pre;
+}
 .viewer__message {
   position: absolute;
   inset: auto 0 50%;
@@ -883,4 +900,196 @@ body {
   gap: var(--space-4);
   min-height: var(--control-sm);
   font-size: 12px;
+}
+
+/* --- caption editor (S4.6) --- */
+
+.captions {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: var(--space-8);
+}
+.captions__toolbar,
+.captions__search,
+.captions__paging,
+.captions__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+.captions__search > .r-field {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.captions__count {
+  margin-left: auto;
+  color: var(--text-secondary);
+}
+.captions__empty {
+  margin: 0;
+}
+/* The list: rows placed absolutely at their offsets; only those in view are in the DOM. */
+.captions__list {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 120px;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.captions__list:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.captions__rows {
+  position: relative;
+}
+.captions__row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-8) var(--space-6) var(--space-12);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+  cursor: default;
+}
+.captions__row:hover {
+  background: var(--surface-hover);
+}
+.captions__row--selected,
+.captions__row--selected:hover {
+  background: var(--accent-subtle);
+}
+/* The page on screen during playback: an accent bar at the left edge. */
+.captions__row--current::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: var(--space-4);
+  bottom: var(--space-4);
+  width: 3px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+.captions__row--match .captions__time {
+  color: var(--accent-text);
+}
+.captions__time {
+  color: var(--text-secondary);
+}
+.captions__text {
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+}
+.captions__line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+}
+.captions__em {
+  color: var(--accent-text);
+}
+.captions__textarea {
+  width: 100%;
+  resize: none;
+  padding: var(--space-4) var(--space-6);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--focus);
+  color: var(--text);
+  font: inherit;
+  unicode-bidi: plaintext;
+}
+.captions__textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.captions__hint,
+.captions__note {
+  color: var(--text-tertiary);
+}
+.captions__selected {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.captions__strip {
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+.captions__strip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.captions__paging .r-field {
+  width: 56px;
+}
+
+/* The caption style picker (S4.8): library tiles; the clip's style is ringed in the accent. */
+.captions__styles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.captions__styles-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+.captions__styles-title {
+  flex: 1;
+  margin: 0;
+  color: var(--text-secondary);
+}
+.captions__style-tiles {
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+}
+.captions__style-tiles .r-library__apply[aria-pressed="true"] .r-library__thumb {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 0 0 3px var(--selection-edge);
+}
+.captions__style-tiles .r-library__apply[aria-pressed="true"] .r-library__name {
+  color: var(--accent-text);
+}
+
+/* Inspector: a text clip's words (S4.3), a multi-line field over the property rows. */
+.inspector__text-content {
+  display: grid;
+  gap: var(--space-4);
+  padding-bottom: var(--space-4);
+}
+.inspector__textarea {
+  width: 100%;
+  min-height: 0;
+  padding: var(--space-4) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text);
+  resize: vertical;
+}
+.inspector__textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.inspector__textarea:disabled {
+  color: var(--text-tertiary);
+}
+/* The font field opens the font picker; it looks like the other choice fields. */
+.inspector__font-button {
+  min-width: 0;
 }

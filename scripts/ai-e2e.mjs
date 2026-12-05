@@ -1,0 +1,1443 @@
+// Speech recognition (S4.7) in a real browser:
+// - models (a tiny test model served by the test, no network): consent first ("Not now" fetches
+//   nothing), download with progress into OPFS, a file that does not match its hash refused with
+//   nothing kept, a download cancelled half way with nothing kept, removal;
+// - transcription (whisper-base from test-media/models, served by the dev server: run
+//   `node scripts/fetch-ai-models.mjs` and `node scripts/make-speech-media.mjs` first): words and
+//   their word error rate, the same media again from the analysis cache, a range from the cache,
+//   and a cancelled transcription keeping nothing;
+// - the transcription window in the editor on an imported recording, in dark and light.
+// Every wait is for a condition. Screenshots go to test-results/ai-e2e/.
+//
+//   pnpm test:ai                      installed Edge
+//   pnpm test:ai --browser chrome     installed Chrome
+//   pnpm test:ai --only models        scenarios whose name contains "models"
+//   PORT=5441 pnpm test:ai            on another port (5441 by default)
+
+/* global aiLab, mediaLab -- the labs' test hooks, used inside page.evaluate() */
+
+import { execSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const arg = (name, fallback) => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 ? process.argv[i + 1] : fallback;
+};
+const channel = arg("browser", "msedge");
+const only = arg("only", null);
+const PORT = Number(process.env.PORT ?? 5441);
+const BASE = `http://localhost:${PORT}`;
+const root = fileURLToPath(new URL("..", import.meta.url));
+const OUT = join(root, "test-results", "ai-e2e");
+const FS = `${BASE}/@fs/${root.replace(/\\/g, "/").replace(/\/$/, "")}`;
+const LOCAL_MODELS = `${FS}/test-media/models/`;
+const SPEECH = join(root, "test-media", "speech");
+const FAKE_SOURCE = "https://models.test/";
+
+const log = (...parts) => console.log(new Date().toISOString().slice(11, 19), ...parts);
+const up = () =>
+  fetch(`${BASE}/`).then(
+    () => true,
+    () => false,
+  );
+
+let running = null;
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+  process.once(
+    signal,
+    () => void (running ? stop(running) : Promise.resolve()).then(() => process.exit(130)),
+  );
+
+async function startServer() {
+  if (await up())
+    throw new Error(`Port ${PORT} is already in use, probably by a server from an earlier run.`);
+  const server = spawn(`pnpm --filter @renderly/editor exec vite --port ${PORT} --strictPort`, {
+    detached: process.platform !== "win32",
+    cwd: root,
+    shell: true,
+    stdio: "ignore",
+  });
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    if (await up()) return server;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error("The dev server did not start");
+}
+
+async function stop(server) {
+  if (process.platform === "win32") {
+    try {
+      execSync(`taskkill /pid ${server.pid} /T /F`, { stdio: "ignore" });
+    } catch {
+      // already gone
+    }
+  } else {
+    try {
+      process.kill(-server.pid, "SIGTERM");
+    } catch {
+      server.kill();
+    }
+  }
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline && (await up()))
+    await new Promise((resolve) => setTimeout(resolve, 200));
+}
+
+/** Waits for `fn` to be true in the page, checking every 100 ms; says what it waited for. */
+function until(target, fn, arg, options = {}) {
+  return target.waitForFunction(fn, arg, { polling: 100, ...options }).catch((error) => {
+    const condition = String(fn).replace(/\s+/g, " ").slice(0, 160);
+    throw new Error(
+      `${error instanceof Error ? error.message : String(error)} — waiting for: ${condition}`,
+    );
+  });
+}
+
+class Failure extends Error {}
+const pageErrors = [];
+function check(condition, message) {
+  if (!condition) throw new Failure(message);
+}
+
+function watch(page) {
+  page.on("pageerror", (error) => {
+    log("page error:", error.message);
+    pageErrors.push(error.message);
+  });
+  return page;
+}
+
+const setTheme = (page, theme) =>
+  page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+
+async function shots(page, target, name) {
+  for (const theme of ["dark", "light"]) {
+    await setTheme(page, theme);
+    await target.screenshot({ path: join(OUT, `${name}-${theme}.png`) });
+  }
+  await setTheme(page, "dark");
+}
+
+// --- word error rate ---
+
+/** Words for scoring: lower case, letters, marks and digits only (any script). */
+export const normalise = (text) =>
+  text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[’']/g, "")
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+/** Word error rate (substitutions, deletions and insertions over reference words), 0 to 1+. */
+export function wer(reference, heard) {
+  const ref = normalise(reference);
+  const hyp = normalise(heard);
+  let previous = Array.from({ length: hyp.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= ref.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= hyp.length; j++)
+      row[j] = Math.min(
+        previous[j] + 1,
+        row[j - 1] + 1,
+        previous[j - 1] + (ref[i - 1] === hyp[j - 1] ? 0 : 1),
+      );
+    previous = row;
+  }
+  return { rate: previous[hyp.length] / Math.max(1, ref.length), words: ref.length };
+}
+
+// --- test models: a few small files, served by the test ---
+
+function fakeModel(id, sizes) {
+  const files = sizes.map((size, i) => {
+    const bytes = Buffer.alloc(size);
+    for (let k = 0; k < size; k++) bytes[k] = (k * 31 + i * 7 + id.length) & 255;
+    return { path: i === 0 ? "config.json" : `weights-${i}.bin`, bytes };
+  });
+  return {
+    entry: {
+      id,
+      name: `Test model ${id.split(".").pop()}`,
+      repo: `test/${id}`,
+      revision: "0123456789abcdef0123456789abcdef01234567",
+      licence: "MIT",
+      licenceUrl: "https://models.test/licence",
+      dtype: {},
+      files: files.map((f) => ({
+        path: f.path,
+        size: f.bytes.length,
+        sha256: createHash("sha256").update(f.bytes).digest("hex"),
+      })),
+    },
+    files: new Map(files.map((f) => [f.path, f.bytes])),
+  };
+}
+
+const FAKES = {
+  tiny: fakeModel("test.tiny", [200, 300_000, 700_000]),
+  slow: fakeModel("test.slow", [200, ...Array(12).fill(400_000)]),
+  bad: fakeModel("test.bad", [200, 500_000]),
+};
+
+/** Serves the test models at FAKE_SOURCE: `slow` one file every 300 ms, `bad` with a changed byte. */
+async function serveFakes(context, requests) {
+  await context.route(`${FAKE_SOURCE}**`, async (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url.pathname);
+    const match = url.pathname.match(/^\/test\/([^/]+)\/resolve\/[^/]+\/(.+)$/);
+    const fake = Object.values(FAKES).find((f) => f.entry.id === match?.[1]);
+    let body = fake?.files.get(match?.[2] ?? "");
+    if (!body) return route.fulfill({ status: 404, body: "" });
+    if (fake === FAKES.slow) await new Promise((resolve) => setTimeout(resolve, 300));
+    if (fake === FAKES.bad && match[2] !== "config.json") {
+      body = Buffer.from(body);
+      body[1000] ^= 1;
+    }
+    await route.fulfill({
+      status: 200,
+      body,
+      headers: {
+        "access-control-allow-origin": "*",
+        "cross-origin-resource-policy": "cross-origin",
+        "content-type": "application/octet-stream",
+      },
+    });
+  });
+}
+
+/** What the model store holds for a model: its files, by path under ai-models/<id>/. */
+const storeFiles = (page, id) =>
+  page.evaluate(async (id) => {
+    const out = [];
+    const root = await navigator.storage.getDirectory();
+    let dir;
+    try {
+      dir = await (await root.getDirectoryHandle("ai-models")).getDirectoryHandle(id);
+    } catch {
+      return out;
+    }
+    const walk = async (d, prefix) => {
+      for await (const entry of d.values())
+        if (entry.kind === "directory") await walk(entry, `${prefix}${entry.name}/`);
+        else out.push(`${prefix}${entry.name}`);
+    };
+    await walk(dir, "");
+    return out;
+  }, id);
+
+async function openLab(context, path = "/ai-lab.html") {
+  const page = watch(await context.newPage());
+  await page.goto(`${BASE}${path}`);
+  return page;
+}
+
+/** A project (made in the media lab) open in the editor, with `wav` imported when given. */
+async function editorWith(context, wav) {
+  const lab = await openLab(context, "/media-lab.html");
+  await until(lab, () => window.labReadyAt !== undefined, null, { timeout: 60_000 });
+  const folder = await lab.evaluate(
+    async ({ url, name }) => {
+      if (url) {
+        const outside = await (
+          await navigator.storage.getDirectory()
+        ).getDirectoryHandle("outside", { create: true });
+        const writable = await (
+          await outside.getFileHandle(name, { create: true })
+        ).createWritable();
+        await (await fetch(url)).body.pipeTo(writable);
+      }
+      const folder = await mediaLab.createProject("Speech");
+      await mediaLab.open(folder);
+      if (url) await mediaLab.importOutside([name]);
+      await mediaLab.close();
+      return folder;
+    },
+    { url: wav ? `${FS}/test-media/speech/${wav}` : null, name: wav },
+  );
+  await lab.close();
+  const page = watch(await context.newPage());
+  await page.goto(`${BASE}/#/project/browser/${folder}`);
+  await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+    timeout: 30_000,
+  });
+  await until(page, () => !window.renderlyTimeline["options"].readOnly(), null, {
+    timeout: 10_000,
+  });
+  return page;
+}
+
+const modelRow = (page, id) => page.locator(`.r-model[data-model="${id}"]`);
+async function waitState(page, id, state, timeout = 30_000) {
+  await until(
+    page,
+    ({ id, state }) =>
+      document.querySelector(`.r-model[data-model="${id}"] .r-model__state`)?.dataset.state ===
+      state,
+    { id, state },
+    { timeout },
+  );
+}
+
+// --- the M4 exit (S4.8) ---
+
+const FONT_DIR = join(root, ".cache", "fonts");
+const M4_LANGUAGES = [
+  {
+    code: "ar",
+    name: "Arabic",
+    font: "NotoSansArabic.ttf",
+    family: "Noto Sans Arabic",
+    style: "builtin.captions/karaoke@1.0.0",
+    script: /\p{Script=Arabic}/u,
+  },
+  {
+    code: "hi",
+    name: "Hindi",
+    font: "NotoSansDevanagari.ttf",
+    family: "Noto Sans Devanagari",
+    style: "builtin.captions/word-pop@1.0.0",
+    script: /\p{Script=Devanagari}/u,
+  },
+];
+const m4Ready = () =>
+  M4_LANGUAGES.every((l) => existsSync(join(SPEECH, `${l.code}-fleurs.wav`))) &&
+  existsSync(join(root, "test-media/models/onnx-community/whisper-large-v3-turbo_timestamped")) &&
+  ["NotoSans.ttf", ...M4_LANGUAGES.map((l) => l.font)].every((f) => existsSync(join(FONT_DIR, f)));
+
+/** Picks `option` in the design system's select labelled `label` inside `scope`. */
+async function choose(page, scope, label, option) {
+  await scope.getByRole("combobox", { name: label }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
+
+/** Mean difference and share of pixels off by more than 3 steps, of two RGBA byte strings. */
+function differ(a, b, mask = null) {
+  let sum = 0;
+  let off = 0;
+  let n = 0;
+  for (let p = 0; p < a.length / 4; p++) {
+    if (mask && !mask[p]) continue;
+    let worst = 0;
+    for (let c = 0; c < 3; c++) {
+      const d = Math.abs(a[p * 4 + c] - b[p * 4 + c]);
+      sum += d;
+      worst = Math.max(worst, d);
+    }
+    if (worst > 3) off++;
+    n++;
+  }
+  return { mean: sum / Math.max(1, n * 3), outliers: off / Math.max(1, n), pixels: n };
+}
+
+/** One language of the M4 exit; a line for the log. */
+async function m4Language(context, L) {
+  const S = 705_600_000;
+  // The video: a picture track and the speech, made in the media lab.
+  const lab = await openLab(context, "/media-lab.html");
+  await until(lab, () => window.labReadyAt !== undefined, null, { timeout: 60_000 });
+  lab.setDefaultTimeout(300_000);
+  const folder = await lab.evaluate(
+    async ({ url, name, project }) => {
+      await mediaLab.makeSpeechVideo(name, url);
+      const folder = await mediaLab.createProject(project);
+      await mediaLab.open(folder);
+      await mediaLab.importOutside([name]);
+      await mediaLab.close();
+      return folder;
+    },
+    {
+      url: `${FS}/test-media/speech/${L.code}-fleurs.wav`,
+      name: `${L.code}.webm`,
+      project: `M4 ${L.code}`,
+    },
+  );
+  const page = watch(await context.newPage());
+  page.setDefaultTimeout(300_000);
+  await page.goto(`${BASE}/#/project/browser/${folder}`);
+  await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+    timeout: 30_000,
+  });
+  await until(page, () => !window.renderlyTimeline["options"].readOnly(), null, {
+    timeout: 10_000,
+  });
+  await until(page, () => window.renderlyViewer !== undefined && window.renderlyFonts, null, {
+    timeout: 30_000,
+  });
+
+  // The fonts the captions use, in the project (the caption style names Geist, which ships with
+  // the app; the words' script falls back to its Noto family).
+  await page.evaluate(() => window.renderlyFonts.ready());
+  for (const name of ["NotoSans.ttf", L.font]) {
+    const data = readFileSync(join(FONT_DIR, name)).toString("base64");
+    const problem = await page.evaluate(
+      async ([name, data]) => {
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+        const result = await window.renderlyFonts.addLocalFile(new File([bytes], name));
+        return result.ok ? null : result.reason;
+      },
+      [name, data],
+    );
+    check(problem === null, `adding ${name}: ${problem}`);
+  }
+
+  // The video on V1, whole.
+  const CLIP = "cm4c000000000000";
+  await page.evaluate(
+    ({ CLIP, S }) => {
+      const options = window.renderlyTimeline["options"];
+      const store = options.store;
+      const sequence = window.renderlyTimeline.sequence;
+      const media = store.project.media[0];
+      const frame = (S * sequence.fps[1]) / sequence.fps[0];
+      const run = (type, payload) => {
+        const result = store.dispatch({ type, payload });
+        if (!result.ok) throw new Error(`${type}: ${JSON.stringify(result.error)}`);
+      };
+      run("track.add", { sequence: sequence.id, id: "tm4v000000000000", kind: "video" });
+      run("clip.add", {
+        track: "tm4v000000000000",
+        clips: [
+          {
+            id: CLIP,
+            media: media.id,
+            start: 0,
+            duration: Math.floor(media.duration / frame) * frame,
+          },
+        ],
+      });
+      options.view.set({ selection: [CLIP] });
+    },
+    { CLIP, S },
+  );
+
+  // Auto-captions on device, in the language asked for.
+  await page.getByRole("tab", { name: "Captions" }).click();
+  await page
+    .locator(".captions__toolbar")
+    .getByRole("button", { name: "Generate captions" })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Generate captions" });
+  await dialog.waitFor();
+  await until(page, () => document.querySelector("[data-sources]")?.dataset.sources === "1");
+  await choose(page, dialog, "Language", L.name);
+  const started = Date.now();
+  await dialog.getByRole("button", { name: "Generate", exact: true }).click();
+  // Say what the dialog shows while it works, so a run that never ends says where it stopped.
+  let lastSaid = "";
+  for (;;) {
+    try {
+      await dialog.waitFor({ state: "hidden", timeout: 30_000 });
+      break;
+    } catch (error) {
+      if (Date.now() - started > 900_000) throw error;
+      const now = (await dialog.innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
+      if (now !== lastSaid) log(`  ${L.name}: ${now}`);
+      lastSaid = now;
+      const failed = /could not be generated[^.]*\.?[^.]*/.exec(now);
+      check(!failed, `${L.name}: ${failed?.[0]}`);
+    }
+  }
+  const heardMs = Date.now() - started;
+  const caption = await page.evaluate(() => {
+    const tracks = window.renderlyTimeline.sequence.tracks;
+    const clip = tracks.filter((t) => t.captions).flatMap((t) => t.clips)[0];
+    return clip
+      ? {
+          id: clip.id,
+          start: clip.start,
+          in: clip.in,
+          speed: clip.speed,
+          words: clip.components.find((c) => c.type === "captions").words,
+        }
+      : null;
+  });
+  check(caption && caption.words.length > 20, `${caption?.words.length ?? 0} caption words`);
+  const heard = caption.words.map((w) => w.text).join(" ");
+  const reference = readFileSync(join(SPEECH, `${L.code}-fleurs.txt`), "utf8");
+  const rate = wer(reference, heard).rate;
+  const inScript = caption.words.filter((w) => L.script.test(w.text)).length / caption.words.length;
+  check(rate < 0.5, `${L.name} word error rate ${(rate * 100).toFixed(1)}%`);
+  check(inScript > 0.9, `${(inScript * 100).toFixed(0)}% of the words in ${L.name} script`);
+
+  // A time inside the second word of the first page, on the sequence's frame grid.
+  const t = await page.evaluate(
+    ({ caption, S }) => {
+      const sequence = window.renderlyTimeline.sequence;
+      const frame = (S * sequence.fps[1]) / sequence.fps[0];
+      const word = caption.words[1];
+      const at = (s) => caption.start + (s - caption.in) / caption.speed;
+      return Math.round((at(word.start) + 0.6 * (at(word.end) - at(word.start))) / frame) * frame;
+    },
+    { caption, S },
+  );
+  // Frames stay in the page (a 1080p frame is 8 MB); `kept` names them.
+  const keep = (name, how, at = t) =>
+    page.evaluate(
+      async ({ name, how, at }) => {
+        await window.renderlyViewer.settled();
+        window.m4Frames ??= {};
+        window.m4Frames[name] =
+          how === "export"
+            ? await window.renderlyExports.exportPixels(at)
+            : await window.renderlyViewer.preview.readFrame(at);
+        return name;
+      },
+      { name, how, at },
+    );
+  const compareKept = (a, b) =>
+    page.evaluate(
+      ({ a, b }) => {
+        const x = window.m4Frames[a];
+        const y = window.m4Frames[b];
+        if (x.length !== y.length) return { max: Infinity, outliers: 1, mean: Infinity };
+        let max = 0;
+        let off = 0;
+        let sum = 0;
+        for (let p = 0; p < x.length / 4; p++) {
+          let worst = 0;
+          for (let c = 0; c < 4; c++)
+            worst = Math.max(worst, Math.abs(x[p * 4 + c] - y[p * 4 + c]));
+          max = Math.max(max, worst);
+          sum += worst;
+          if (worst > 3) off++;
+        }
+        return { max, outliers: off / (x.length / 4), mean: sum / (x.length / 4) };
+      },
+      { a, b },
+    );
+  const history = () =>
+    page.evaluate(() => {
+      const store = window.renderlyTimeline["options"].store;
+      return {
+        revision: store.project.revision,
+        undo: store.undoLabels.length,
+        label: store.undoLabels[0],
+      };
+    });
+
+  // The frame without the captions (their track hidden for a moment), then the caption in the
+  // default style once it is on screen and stable (the renderer lays it out when its fonts are
+  // ready: wait for that, never for a fixed time).
+  const unhidden = await history();
+  await page.evaluate(() => {
+    const store = window.renderlyTimeline["options"].store;
+    const track = window.renderlyTimeline.sequence.tracks.find((t) => t.captions);
+    store.dispatch({ type: "track.set", payload: { tracks: [track.id], hidden: true } });
+  });
+  await keep("bare", "preview");
+  await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+  check((await history()).undo === unhidden.undo, "hiding the caption track was undone");
+  /** Reads `name` until it differs from `from` and two reads in a row agree (up to 60 s). */
+  const settledKeep = async (name, how, from = "bare") => {
+    const started = Date.now();
+    let last = null;
+    while (Date.now() - started < 60_000) {
+      await keep(name, how);
+      const off = await compareKept(from, name);
+      if (off.mean > 0.01 && last && (await compareKept(name, `${name} last`)).max === 0)
+        return off;
+      last = off;
+      await page.evaluate(
+        (name) => (window.m4Frames[`${name} last`] = window.m4Frames[name]),
+        name,
+      );
+    }
+    return last;
+  };
+  const shown = await settledKeep("default", "preview");
+  check(shown.mean > 0.01, `no caption on screen at ${t / S} s: ${JSON.stringify(shown)}`);
+  const shownExport = await settledKeep("default export", "export");
+  check(
+    shownExport.mean > 0.01,
+    `no caption in the exported frame at ${t / S} s: ${JSON.stringify(shownExport)}`,
+  );
+
+  // The style picker's hover preview: the picture changes, the project and the export do not.
+  const before = await history();
+  const tile = page.locator(`.captions__style-tiles [data-style="${L.style}"]`);
+  await tile.hover();
+  await until(page, (key) => window.renderlyViewer.previewingCaptionStyle?.key === key, L.style);
+  await page.evaluate(() => window.renderlyViewer.settled());
+  let hovered = null;
+  for (let i = 0; i < 50 && !(hovered?.mean > 0.01); i++) {
+    await keep("hovered", "preview");
+    hovered = await compareKept("default", "hovered");
+  }
+  check(hovered.mean > 0.01, `the hover preview changes the picture (${JSON.stringify(hovered)})`);
+  await keep("hover export", "export");
+  const hoverExport = await compareKept("default export", "hover export");
+  check(hoverExport.max === 0, `the export ignores the hover: ${JSON.stringify(hoverExport)}`);
+  const during = await history();
+  check(
+    during.revision === before.revision && during.undo === before.undo,
+    "the hover changed the project",
+  );
+  await page.mouse.move(2, 2);
+  await until(page, () => window.renderlyViewer.previewingCaptionStyle === null);
+
+  // A click applies it: one undo step.
+  await tile.click();
+  await until(
+    page,
+    ({ CLIP, key }) => {
+      const clip = window.renderlyTimeline.sequence.tracks
+        .flatMap((t) => t.clips)
+        .find((c) => c.captions !== undefined || c.components.some((k) => k.type === "captions"));
+      const ref = clip?.components.find((k) => k.type === "captionStyle");
+      void CLIP;
+      return ref && `${ref.pack}/${ref.item}@${ref.version}` === key;
+    },
+    { CLIP, key: L.style },
+  );
+  const applied = await history();
+  check(applied.undo === before.undo + 1, `${applied.undo - before.undo} undo steps`);
+  check(applied.label === "Set the caption style", `undo label ${applied.label}`);
+  await shots(page, page.locator(".captions"), `m4-${L.code}-captions-tab`);
+
+  // Preview equals export (the golden tolerance: 3 steps, all but 0.2% of pixels), and the frame
+  // is the same after showing another time (a pure function of time).
+  await keep("styled", "preview");
+  await keep("styled export", "export");
+  const parity = await compareKept("styled", "styled export");
+  check(
+    parity.max <= 3 || parity.outliers <= 0.002,
+    `preview and export: ${JSON.stringify(parity)}`,
+  );
+  await keep("elsewhere", "preview", t + 2 * S);
+  await keep("styled again", "preview");
+  const again = await compareKept("styled", "styled again");
+  check(again.max === 0, `the frame differs after showing another time: ${JSON.stringify(again)}`);
+  const styleChange = await compareKept("default", "styled");
+  check(styleChange.mean > 0.01, "the style changes the picture");
+
+  // Export with both subtitle files next to the video.
+  await page.keyboard.press("Control+E");
+  const exportDialog = page.getByRole("dialog", { name: "Export" });
+  await exportDialog.waitFor({ timeout: 5000 });
+  await choose(page, exportDialog, "Subtitle file", "SRT and WebVTT next to the video");
+  await until(page, () => {
+    const b = [...document.querySelectorAll("dialog[open] button")].find((x) =>
+      x.textContent?.includes("Export…"),
+    );
+    return b && !b.disabled;
+  });
+  await shots(page, exportDialog, `m4-${L.code}-export-dialog`);
+  await exportDialog.getByRole("button", { name: "Export…" }).click();
+  await until(page, () => window.renderlyExports.jobs.list().length > 0);
+  await until(
+    page,
+    () => ["done", "failed", "cancelled"].includes(window.renderlyExports.jobs.list()[0].state),
+    null,
+    { timeout: 600_000 },
+  );
+  const job = await page.evaluate(() =>
+    JSON.parse(JSON.stringify(window.renderlyExports.jobs.list()[0])),
+  );
+  check(job.state === "done", `export ended ${job.state}: ${JSON.stringify(job.result)}`);
+  const saved = await page.evaluate(() => window.savedFiles ?? []);
+  const video = saved.find((n) => /\.mp4$/i.test(n));
+  const srt = saved.find((n) => n.endsWith(".srt"));
+  const vtt = saved.find((n) => n.endsWith(".vtt"));
+  check(video && srt && vtt, `files asked for: ${saved.join(", ")}`);
+  check(
+    srt.replace(/\.srt$/, "") === video.replace(/\.mp4$/i, ""),
+    "the subtitle file is named after the video",
+  );
+
+  // The encoded frame at t against the preview with and without captions, at 480×270.
+  const W = 480;
+  const H = 270;
+  const small = (name) =>
+    page.evaluate(
+      ({ name, W, H }) => {
+        const data = window.m4Frames[name];
+        const sequence = window.renderlyTimeline.sequence;
+        const w = sequence.width;
+        const h = sequence.height;
+        const fx = w / W;
+        const fy = h / H;
+        const out = new Uint8Array(W * H * 4);
+        for (let y = 0; y < H; y++)
+          for (let x = 0; x < W; x++) {
+            const sum = [0, 0, 0, 0];
+            let n = 0;
+            for (let yy = Math.floor(y * fy); yy < Math.floor((y + 1) * fy); yy++)
+              for (let xx = Math.floor(x * fx); xx < Math.floor((x + 1) * fx); xx++) {
+                const i = ((h - 1 - yy) * w + xx) * 4; // rows bottom first
+                for (let c = 0; c < 4; c++) sum[c] += data[i + c];
+                n++;
+              }
+            for (let c = 0; c < 4; c++) out[(y * W + x) * 4 + c] = Math.round(sum[c] / n);
+          }
+        let text = "";
+        for (let i = 0; i < out.length; i += 0x8000)
+          text += String.fromCharCode(...out.subarray(i, i + 0x8000));
+        return btoa(text);
+      },
+      { name, W, H },
+    );
+  const bytes = (b64) => Buffer.from(b64, "base64");
+  const styled = bytes(await small("styled"));
+  const bare = bytes(await small("bare"));
+  const fps = await page.evaluate(() => window.renderlyTimeline.sequence.fps);
+  const encoded = bytes(
+    await lab.evaluate(({ path, at, W, H }) => mediaLab.frameAt(path, at, W, H), {
+      path: video,
+      at: t / S + fps[1] / fps[0] / 2,
+      W,
+      H,
+    }),
+  );
+  const mask = new Uint8Array(W * H);
+  let captionPixels = 0;
+  for (let p = 0; p < W * H; p++) {
+    let d = 0;
+    for (let c = 0; c < 3; c++) d += Math.abs(styled[p * 4 + c] - bare[p * 4 + c]);
+    if (d > 90) {
+      mask[p] = 1;
+      captionPixels++;
+    }
+  }
+  check(captionPixels > 300, `only ${captionPixels} pixels show the caption`);
+  const toPreview = differ(encoded, styled, mask);
+  const toBare = differ(encoded, bare, mask);
+  const whole = differ(encoded, styled);
+  check(
+    toPreview.mean < toBare.mean / 3,
+    `the file's caption pixels: ${toPreview.mean.toFixed(1)} from the preview, ${toBare.mean.toFixed(1)} from no captions`,
+  );
+  check(whole.mean < 6, `the file's frame is ${whole.mean.toFixed(1)} steps from the preview`);
+
+  // The subtitle files read back as the caption pages.
+  const files = {};
+  for (const name of [srt, vtt]) {
+    await until(
+      lab,
+      async (name) => (await mediaLab.readText(name).catch(() => "")).length > 0,
+      name,
+    );
+    files[name] = await lab.evaluate((name) => mediaLab.readText(name), name);
+  }
+  await lab.close();
+  const sidecar = await page.evaluate(
+    async ({ CORE, files }) => {
+      const core = await import(CORE);
+      const pages = core.sequenceCues(window.renderlyTimeline.sequence);
+      const text = (lines) => lines.map((l) => l.map((w) => w.text).join(" ")).join("\n");
+      const problems = [];
+      for (const [name, body] of Object.entries(files)) {
+        const parsed = core.parseSubtitles(body, name);
+        if (!parsed || parsed.cues.length !== pages.length) {
+          problems.push(`${name}: ${parsed?.cues.length} cues for ${pages.length} pages`);
+          continue;
+        }
+        parsed.cues.forEach((cue, i) => {
+          const page = pages[i];
+          if (Math.abs(cue.start - page.start) > 705_600 || Math.abs(cue.end - page.end) > 705_600)
+            problems.push(`${name} cue ${i} times`);
+          if (text(cue.lines) !== text(page.lines)) problems.push(`${name} cue ${i} text`);
+        });
+      }
+      return { pages: pages.length, first: text(pages[0].lines), problems };
+    },
+    { CORE: `${FS}/packages/core/src/index.ts`, files },
+  );
+  check(sidecar.problems.length === 0, `subtitle files: ${sidecar.problems.join("; ")}`);
+
+  // Shaping: the first page's text, laid out by our engine with the project's font file, against
+  // the browser's own text drawing of the same file.
+  const shaping = await page.evaluate(
+    async ({ TEXT, url, family, text }) => {
+      const { TextEngine } = await import(TEXT);
+      const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+      const engine = await TextEngine.create({
+        load: async (key) => (key.family === family ? bytes : null),
+      });
+      const input = { text, style: { font: { family, weight: 400, italic: false }, size: 48 } };
+      await engine.prepare(input);
+      const layout = engine.layout(input);
+      const face = new FontFace("RL M4 check", bytes);
+      await face.load();
+      document.fonts.add(face);
+      const ctx = new OffscreenCanvas(8, 8).getContext("2d");
+      ctx.font = '48px "RL M4 check"';
+      const rtl = layout.lines[0].level === 1;
+      ctx.direction = rtl ? "rtl" : "ltr";
+      const browser = ctx.measureText(text).width;
+      const glyphs = layout.glyphs;
+      const first = glyphs.find((g) => g.start === 0);
+      const last = glyphs.reduce((a, g) => (g.start > a.start ? g : a), glyphs[0]);
+      return {
+        rtl,
+        lines: layout.lines.length,
+        width: layout.lines.reduce((w, l) => Math.max(w, l.width), 0),
+        browser,
+        firstX: first.x,
+        lastX: last.x,
+        glyphs: glyphs.length,
+        codePoints: [...text].length,
+        missing: layout.missing,
+      };
+    },
+    {
+      TEXT: `${FS}/packages/text/src/index.ts`,
+      url: `${FS}/.cache/fonts/${L.font}`,
+      family: L.family,
+      text: sidecar.first.replace(/\n/g, " "),
+    },
+  );
+  check(shaping.missing === 0, `${shaping.missing} characters without a glyph`);
+  check(
+    Math.abs(shaping.width - shaping.browser) <= 0.5,
+    `advance ${shaping.width.toFixed(2)} px, the browser's ${shaping.browser.toFixed(2)} px`,
+  );
+  if (L.code === "ar")
+    check(
+      shaping.rtl && shaping.firstX > shaping.lastX,
+      `right to left: level ${shaping.rtl ? 1 : 0}, first glyph at ${shaping.firstX}, last at ${shaping.lastX}`,
+    );
+  else
+    check(
+      shaping.glyphs < shaping.codePoints,
+      `${shaping.glyphs} glyphs for ${shaping.codePoints} code points: no conjuncts`,
+    );
+  await page.close();
+  return `${L.name}: ${caption.words.length} words heard in ${(heardMs / 1000).toFixed(1)} s, WER ${(rate * 100).toFixed(1)}%; hover changes ${hovered.mean.toFixed(2)} mean, export untouched; preview vs export max ${parity.max}; file vs preview ${toPreview.mean.toFixed(1)} (no captions ${toBare.mean.toFixed(1)}) on ${captionPixels} caption pixels, whole frame ${whole.mean.toFixed(1)}; ${sidecar.pages} pages round-trip in SRT and WebVTT; ${L.code === "ar" ? "right to left" : `${shaping.glyphs} glyphs for ${shaping.codePoints} code points`}, advance ${shaping.width.toFixed(2)} vs browser ${shaping.browser.toFixed(2)} px`;
+}
+
+// --- scenarios ---
+
+const scenarios = {
+  async "models: consent, download, a bad copy refused, cancel, removal"({ context }) {
+    const requests = [];
+    await serveFakes(context, requests);
+    await context.addInitScript(
+      ({ models, source }) => {
+        window.__renderlyTestModels = models;
+        localStorage.setItem("renderly:ai:v1", JSON.stringify({ version: 1, source }));
+      },
+      { models: Object.values(FAKES).map((f) => f.entry), source: FAKE_SOURCE },
+    );
+    const page = await editorWith(context, null);
+    await page.getByRole("button", { name: "Speech models" }).click();
+    const dialog = page.getByRole("dialog", { name: "Speech models" });
+    await dialog.waitFor();
+    await waitState(page, "test.tiny", "absent");
+
+    // Consent: the dialog names the size, the licence and the source; "Not now" fetches nothing.
+    await modelRow(page, "test.tiny")
+      .getByRole("button", { name: /Download/ })
+      .click();
+    const consent = page.getByRole("dialog", { name: "Download Test model tiny?" });
+    const confirm = (name) =>
+      page
+        .getByRole("dialog", { name: `Download ${name}?` })
+        .getByRole("button", { name: "Download", exact: true })
+        .click();
+    await consent.waitFor();
+    const text = await consent.innerText();
+    check(/1\.0 MB/.test(text), `consent names the size: ${text}`);
+    check(/MIT licence/.test(text) && /models\.test/.test(text), `consent: ${text}`);
+    await shots(page, consent, "consent");
+    await consent.getByRole("button", { name: "Not now" }).click();
+    await consent.waitFor({ state: "hidden" });
+    check(requests.length === 0, `"Not now" fetched ${requests.length} files`);
+    check((await storeFiles(page, "test.tiny")).length === 0, "nothing stored before consent");
+
+    // Agreed: downloaded, checked and marked complete.
+    await modelRow(page, "test.tiny")
+      .getByRole("button", { name: /Download/ })
+      .click();
+    await consent.waitFor();
+    await consent.getByRole("button", { name: "Download", exact: true }).click();
+    await waitState(page, "test.tiny", "installed");
+    const stored = await storeFiles(page, "test.tiny");
+    check(
+      stored.length === 4 && stored.some((f) => f.endsWith("/complete.json")),
+      `stored ${stored.join(", ")}`,
+    );
+    check(requests.length === 3, `${requests.length} requests for 3 files`);
+    await shots(page, dialog, "models");
+
+    // A file that is not the reviewed copy: refused, nothing kept.
+    await modelRow(page, "test.bad")
+      .getByRole("button", { name: /Download/ })
+      .click();
+    await confirm("Test model bad");
+    await page
+      .getByText(/Test model bad could not be downloaded: .*not the reviewed copy/)
+      .waitFor();
+    await waitState(page, "test.bad", "absent");
+    const bad = await storeFiles(page, "test.bad");
+    check(bad.length === 0, `a bad copy left ${bad.join(", ")}`);
+
+    // Cancelled half way: progress shown, then nothing kept.
+    await modelRow(page, "test.slow")
+      .getByRole("button", { name: /Download/ })
+      .click();
+    await confirm("Test model slow");
+    await waitState(page, "test.slow", "downloading");
+    await until(
+      page,
+      () =>
+        Number(
+          document
+            .querySelector('.r-model[data-model="test.slow"] [role="progressbar"]')
+            ?.getAttribute("aria-valuenow") ?? 0,
+        ) >= 20,
+      null,
+      { timeout: 30_000 },
+    );
+    await modelRow(page, "test.slow").getByRole("button", { name: "Cancel download" }).click();
+    await waitState(page, "test.slow", "absent");
+    const slow = await storeFiles(page, "test.slow");
+    check(slow.length === 0, `a cancelled download left ${slow.join(", ")}`);
+    const slowRequests = requests.filter((r) => r.includes("test.slow")).length;
+    check(slowRequests < 13, `cancel stopped the download (${slowRequests} of 13 files fetched)`);
+
+    // Removal.
+    await modelRow(page, "test.tiny").getByRole("button", { name: "Remove" }).click();
+    await waitState(page, "test.tiny", "absent");
+    check((await storeFiles(page, "test.tiny")).length === 0, "a removed model left files");
+
+    // With no model downloaded, "Generate captions" offers the default model through consent.
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.evaluate(() => window.renderlyActions.run("ai.generateCaptions"));
+    const generate = page.getByRole("dialog", { name: "Generate captions" });
+    await generate.waitFor();
+    check(
+      await generate.getByRole("button", { name: "Generate", exact: true }).isDisabled(),
+      "Generate is off without a model",
+    );
+    await shots(page, generate, "generate-no-model");
+    await generate.getByRole("button", { name: "Download Whisper large v3 turbo" }).click();
+    const offer = page.getByRole("dialog", { name: "Download Whisper large v3 turbo?" });
+    await offer.waitFor();
+    await offer.getByRole("button", { name: "Not now" }).click();
+    await offer.waitFor({ state: "hidden" });
+    await generate.getByRole("button", { name: "Close" }).click();
+    return `consent fetched nothing; 3 files checked; bad copy refused; cancel after ${slowRequests} of 13 files; removed`;
+  },
+
+  async "transcribe: words, cache hit, range, cancel"({ context }) {
+    const page = await openLab(context);
+    await until(page, () => window.aiLabReady === true, null, { timeout: 120_000 });
+    page.setDefaultTimeout(1_200_000);
+    await page.evaluate((source) => aiLab.reset({ source }), LOCAL_MODELS);
+    await page.evaluate(() => aiLab.refresh());
+    const download = await page.evaluate(() => aiLab.download("whisper-base"));
+    check(download.result.ok, `download: ${JSON.stringify(download.result)}`);
+    await page.evaluate(
+      (url) => aiLab.stage(url, "en-short.wav"),
+      `${FS}/test-media/speech/en-short.wav`,
+    );
+    await page.evaluate(
+      (url) => aiLab.stage(url, "en-talk.wav"),
+      `${FS}/test-media/speech/en-talk.wav`,
+    );
+    const webgpu = await page.evaluate(() => aiLab.webgpu());
+
+    const first = await page.evaluate(() =>
+      aiLab.transcribe({ name: "en-short.wav", model: "whisper-base", language: "auto" }),
+    );
+    check(first.result.words, `transcription failed: ${JSON.stringify(first.result)}`);
+    const heard = first.result.words.map((w) => w.text).join(" ");
+    const score = wer(readFileSync(join(SPEECH, "en-short.txt"), "utf8"), heard);
+    check(first.result.language === "en", `language ${first.result.language}`);
+    check(score.rate < 0.15, `word error rate ${(score.rate * 100).toFixed(1)}%`);
+    const ordered = first.result.words.every(
+      (w, i, all) => w.end >= w.start && (i === 0 || w.start >= all[i - 1].start),
+    );
+    check(ordered, "word times run forward");
+    check(
+      first.result.words.every((w) => w.confidence >= 0 && w.confidence <= 1),
+      "confidences are 0 to 1",
+    );
+    const progressed = first.progress.length > 2 && first.progress.at(-1) > 59;
+    check(progressed, `progress ${first.progress.join(", ")}`);
+
+    const again = await page.evaluate(() =>
+      aiLab.transcribe({ name: "en-short.wav", model: "whisper-base", language: "auto" }),
+    );
+    check(again.result.cached === true, "the second run is from the cache");
+    check(again.ms < 100, `the cache answered in ${again.ms.toFixed(1)} ms`);
+    check(
+      JSON.stringify(again.result.words) === JSON.stringify(first.result.words),
+      "the cache gives the same words",
+    );
+    const SECOND = 705_600_000;
+    const range = await page.evaluate(
+      (r) => aiLab.transcribe({ name: "en-short.wav", model: "whisper-base", range: r }),
+      { start: 10 * SECOND, end: 20 * SECOND },
+    );
+    check(
+      range.result.cached &&
+        range.result.words.length > 10 &&
+        range.result.words.every((w) => w.start >= 10 * SECOND && w.start < 20 * SECOND),
+      "a range is answered from the whole file's transcript",
+    );
+
+    // Cancelled half way: nothing kept, the model is free again, and it still works after.
+    const before = await page.evaluate(() => aiLab.cacheFiles());
+    const cancelled = await page.evaluate(() =>
+      aiLab.transcribe({
+        name: "en-talk.wav",
+        model: "whisper-base",
+        language: "en",
+        cancelAfterSeconds: 40,
+      }),
+    );
+    check(
+      cancelled.result.ok === false && cancelled.result.reason === "cancelled",
+      `cancel: ${JSON.stringify(cancelled.result)}`,
+    );
+    const after = await page.evaluate(() => aiLab.cacheFiles());
+    check(
+      JSON.stringify(after) === JSON.stringify(before),
+      `a cancelled job kept files: ${after.filter((f) => !before.includes(f)).join(", ")}`,
+    );
+    const models = await page.evaluate(() => aiLab.refresh());
+    check(
+      models.every((m) => m.inUse === 0),
+      "no model in use after the cancel",
+    );
+    const third = await page.evaluate(() =>
+      aiLab.transcribe({
+        name: "en-short.wav",
+        model: "whisper-base",
+        language: "en",
+        cache: false,
+      }),
+    );
+    check(third.result.words?.length > 100, "a transcription after the cancel works");
+    return `${webgpu ? "WebGPU" : "WASM"}: ${first.result.words.length} words in ${(first.ms / 1000).toFixed(1)} s, WER ${(score.rate * 100).toFixed(1)}%, cache ${again.ms.toFixed(1)} ms, cancelled after 40 s of 655 with no new cache file (${after.length} before and after)`;
+  },
+
+  async "transcribe window: in the editor, in dark and light"({ context }) {
+    // The model from the previous scenario is in another context: download it here.
+    const lab = await openLab(context);
+    await until(lab, () => window.aiLabReady === true, null, { timeout: 120_000 });
+    await lab.evaluate((source) => aiLab.reset({ source }), LOCAL_MODELS);
+    await lab.evaluate(() => aiLab.refresh());
+    const download = await lab.evaluate(() => aiLab.download("whisper-base"));
+    check(download.result.ok, `download: ${JSON.stringify(download.result)}`);
+    await lab.close();
+    const page = await editorWith(context, "en-short.wav");
+    page.setDefaultTimeout(300_000);
+    await page.getByRole("button", { name: /More actions for en-short/ }).click();
+    await page.getByRole("menuitem", { name: "Transcribe speech" }).click();
+    const dialog = page.getByRole("dialog", { name: "Transcribe speech" });
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: "Transcribe", exact: true }).click();
+    const result = dialog.locator("[data-words]");
+    await result.waitFor({ timeout: 300_000 });
+    const words = Number(await result.getAttribute("data-words"));
+    check(words > 150, `${words} words shown`);
+    check(
+      (await dialog.getByRole("list", { name: "Words heard" }).getByRole("listitem").count()) ===
+        words,
+      "every word is listed",
+    );
+    await shots(page, dialog, "transcribe");
+    await dialog.getByRole("button", { name: "Transcribe", exact: true }).click();
+    await dialog.getByText("From the analysis cache").waitFor();
+    return `${words} words, again from the cache`;
+  },
+
+  async "generate captions: two clips in one step, timing, follow, undo, cancel, cache"({
+    context,
+  }) {
+    const S = 705_600_000;
+    // The model, and the whole recording heard at speed 1 in the lab: the known timing the
+    // captions are compared with.
+    const lab = await openLab(context);
+    await until(lab, () => window.aiLabReady === true, null, { timeout: 120_000 });
+    lab.setDefaultTimeout(600_000);
+    await lab.evaluate((source) => aiLab.reset({ source }), LOCAL_MODELS);
+    await lab.evaluate(() => aiLab.refresh());
+    const download = await lab.evaluate(() => aiLab.download("whisper-base"));
+    check(download.result.ok, `download: ${JSON.stringify(download.result)}`);
+    await lab.evaluate(
+      (url) => aiLab.stage(url, "en-short.wav"),
+      `${FS}/test-media/speech/en-short.wav`,
+    );
+    const reference = await lab.evaluate(() =>
+      aiLab.transcribe({
+        name: "en-short.wav",
+        model: "whisper-base",
+        language: "en",
+        cache: false,
+      }),
+    );
+    check(reference.result.words?.length > 100, "the reference transcription worked");
+    const device = reference.result.device;
+    await lab.close();
+
+    // Two clips on one sound track: a (media 2-25 s at 0 s, trimmed) and b (media 25-58 s at
+    // 1.5×, so 22 s long, at 24 s).
+    const page = await editorWith(context, "en-short.wav");
+    page.setDefaultTimeout(300_000);
+    const A = "ca00000000000000";
+    const B = "cb00000000000000";
+    await page.evaluate(
+      ({ A, B, S }) => {
+        const options = window.renderlyTimeline["options"];
+        const store = options.store;
+        const sequence = window.renderlyTimeline.sequence.id;
+        const media = store.project.media[0].id;
+        const run = (type, payload) => {
+          const result = store.dispatch({ type, payload });
+          if (!result.ok) throw new Error(`${type}: ${JSON.stringify(result.error)}`);
+        };
+        run("track.add", { sequence, id: "tsp0000000000000", kind: "audio" });
+        run("clip.add", {
+          track: "tsp0000000000000",
+          clips: [
+            { id: A, media, start: 0, duration: 23 * S, in: 2 * S },
+            { id: B, media, start: 24 * S, duration: 33 * S, in: 25 * S },
+          ],
+        });
+        run("clip.speed", { clips: [B], speed: 1.5 });
+        options.view.set({ selection: [A, B] });
+      },
+      { A, B, S },
+    );
+    const snapshot = () =>
+      page.evaluate(() => {
+        const store = window.renderlyTimeline["options"].store;
+        return {
+          json: JSON.stringify({ ...store.project, revision: 0 }),
+          undo: store.undoLabels.length,
+          label: store.undoLabels[0],
+        };
+      });
+    const captionClips = () =>
+      page.evaluate(() => {
+        const store = window.renderlyTimeline["options"].store;
+        const tracks = store.project.sequences[0].tracks;
+        const all = tracks.flatMap((t) => t.clips);
+        const group = (c) => c.components.find((k) => k.type === "link")?.group;
+        return tracks
+          .filter((t) => t.captions)
+          .flatMap((t) =>
+            t.clips.map((c) => ({
+              track: t.id,
+              source: all.find((s) => s.id !== c.id && group(s) && group(s) === group(c))?.id,
+              start: c.start,
+              in: c.in,
+              duration: c.duration,
+              speed: c.speed,
+              words: c.components.find((k) => k.type === "captions").words,
+            })),
+          );
+      });
+
+    await page.getByRole("tab", { name: "Captions" }).click();
+    const dialog = page.getByRole("dialog", { name: "Generate captions" });
+    const open = async () => {
+      await page
+        .locator(".captions__toolbar")
+        .getByRole("button", { name: "Generate captions" })
+        .click();
+      await dialog.waitFor();
+      await until(page, () => document.querySelector("[data-sources]")?.dataset.sources === "2");
+      // English, from the language list.
+      await dialog.getByRole("combobox", { name: "Language" }).click();
+      await page.getByRole("option", { name: "English", exact: true }).click();
+    };
+    // Cancels at three points: during the first clip, as the second starts (between clips), and
+    // in the second clip's last window. Each leaves the project and its history as they were.
+    const before = await snapshot();
+    const cancels = [
+      ["during the first clip", "Clip 1/2", 0],
+      ["between the clips", "Clip 2/2", 0],
+      ["in the last window", "Clip 2/2", 60],
+    ];
+    const cancelledAt = [];
+    for (const [where, clip, min] of cancels) {
+      await open();
+      await dialog.getByRole("button", { name: "Generate", exact: true }).click();
+      await dialog.getByRole("button", { name: "Cancel" }).waitFor();
+      // Polled every 10 ms in the page: the point is reached, or the job ended first.
+      const seen = await (
+        await page.waitForFunction(
+          ({ clip, min }) => {
+            const box = [...document.querySelectorAll("dialog[open]")].find((d) =>
+              d.textContent.includes("Generate captions"),
+            );
+            const running = [...(box?.querySelectorAll("button") ?? [])].some((b) =>
+              b.textContent?.trim().endsWith("Cancel"),
+            );
+            const text = box?.querySelector(".r-job__detail")?.textContent ?? "";
+            const percent = Number(
+              box?.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow") ?? 0,
+            );
+            if (!running) return { ended: true, text, percent };
+            return text.includes(clip) && percent >= min ? { ended: false, text, percent } : null;
+          },
+          { clip, min },
+          { polling: 10, timeout: 300_000 },
+        )
+      ).jsonValue();
+      check(!seen.ended, `the job ended before the point ${where}`);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await dialog.getByText("Cancelled. No captions were added.").waitFor();
+      const after = await snapshot();
+      check(after.json === before.json, `a cancel ${where} changed the project`);
+      check(after.undo === before.undo, `a cancel ${where} added an undo step`);
+      cancelledAt.push(`${where} (${seen.percent}%)`);
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await dialog.waitFor({ state: "hidden" });
+    }
+
+    // The real run: one undo step, the Captions tab shows the pages.
+    await open();
+    let started = Date.now();
+    await dialog.getByRole("button", { name: "Generate", exact: true }).click();
+    await dialog.waitFor({ state: "hidden", timeout: 600_000 });
+    const firstMs = Date.now() - started;
+    const done = await snapshot();
+    check(done.undo === before.undo + 1, `${done.undo - before.undo} undo steps`);
+    check(done.label === "Generate captions for 2 clips", `undo label ${done.label}`);
+    const first = await captionClips();
+    check(first.length === 2, `${first.length} caption clips`);
+    check(new Set(first.map((c) => c.track)).size === 1, "one caption track for one sound track");
+    await until(page, () => document.querySelectorAll(".captions__row").length > 5);
+    check(
+      (await page.getByRole("tab", { name: "Captions" }).getAttribute("aria-selected")) === "true",
+      "the Captions tab shows",
+    );
+
+    // Timing: every caption word against the same word in the whole-file reference, at the
+    // timeline time each clip puts it (start + (media - in) / speed).
+    const norm = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
+    const ref = reference.result.words.map((w) => ({ text: norm(w.text), start: w.start }));
+    const errors = [];
+    let unmatched = 0;
+    for (const clip of first) {
+      const source =
+        clip.source === A
+          ? { start: 0, in: 2 * S, speed: 1 }
+          : { start: 24 * S, in: 25 * S, speed: 1.5 };
+      check(
+        clip.start === source.start && clip.in === source.in && clip.speed === source.speed,
+        `caption clip of ${clip.source} shares its time base`,
+      );
+      for (const word of clip.words) {
+        const at = clip.start + (word.start - clip.in) / clip.speed;
+        const candidates = ref.filter((r) => r.text === norm(word.text));
+        if (candidates.length === 0) {
+          unmatched++;
+          continue;
+        }
+        const best = candidates.reduce((a, b) =>
+          Math.abs(b.start - word.start) < Math.abs(a.start - word.start) ? b : a,
+        );
+        const expected = source.start + (best.start - source.in) / source.speed;
+        errors.push(Math.abs(at - expected) / S);
+      }
+    }
+    errors.sort((a, b) => a - b);
+    const median = errors[Math.floor(errors.length / 2)];
+    const p90 = errors[Math.floor(errors.length * 0.9)];
+    const words = first.reduce((n, c) => n + c.words.length, 0);
+    check(words > 80, `${words} caption words`);
+    check(unmatched / words < 0.15, `${unmatched} of ${words} words not in the reference`);
+    // Tolerance: a range is heard in other 30-second windows than the whole file, and Whisper's
+    // word times (cross-attention alignment on 20 ms frames) then move by a few frames; at 1.5×
+    // a media error shows two thirds as large on the timeline. 0.1 s median, 0.3 s for 90%.
+    check(median <= 0.1 && p90 <= 0.3, `timing error median ${median} s, p90 ${p90} s`);
+
+    // Captions follow their clips.
+    await page.evaluate(
+      ({ A, B, S }) => {
+        const store = window.renderlyTimeline["options"].store;
+        for (const command of [
+          { type: "clip.move", payload: { clips: [B], delta: 2 * S } },
+          { type: "clip.trim", payload: { clips: [A], edge: "end", delta: -5 * S } },
+        ]) {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(JSON.stringify(result.error));
+        }
+      },
+      { A, B, S },
+    );
+    const moved = await captionClips();
+    const capA = moved.find((c) => c.source === A);
+    const capB = moved.find((c) => c.source === B);
+    check(capB.start === 26 * S, `b's captions moved to ${capB.start / S} s`);
+    check(
+      capA.duration === 18 * S && capA.start === 0,
+      `a's captions trimmed to ${capA.duration / S} s`,
+    );
+
+    // Undo: the move, the trim, then every caption in one step.
+    await page.evaluate(() => {
+      const store = window.renderlyTimeline["options"].store;
+      store.undo();
+      store.undo();
+      store.undo();
+    });
+    const undone = await snapshot();
+    check(undone.json === before.json, "undo removed every caption");
+
+    // Again from the bin's menu: every transcript comes from the analysis cache.
+    await page.getByRole("tab", { name: "Media" }).click();
+    await page.getByRole("button", { name: /More actions for en-short/ }).click();
+    await page.getByRole("menuitem", { name: "Generate captions" }).click();
+    await dialog.waitFor();
+    await until(page, () => document.querySelector("[data-sources]")?.dataset.sources === "2");
+    check(
+      (await dialog.getByRole("combobox", { name: "Caption" }).innerText()).includes(
+        "The clips of en-short.wav",
+      ),
+      "the bin opens it for the item's clips",
+    );
+    await dialog.getByRole("combobox", { name: "Language" }).click();
+    await page.getByRole("option", { name: "English", exact: true }).click();
+    await shots(page, dialog, "generate-captions");
+    started = Date.now();
+    await dialog.getByRole("button", { name: "Generate", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    const cachedMs = Date.now() - started;
+    await page.getByText(/Captions added for 2 clips, from the analysis cache/).waitFor();
+    const second = await captionClips();
+    const wordsOf = (clips, source) =>
+      JSON.stringify(clips.find((c) => c.source === source)?.words);
+    check(
+      wordsOf(second, A) === wordsOf(first, A) && wordsOf(second, B) === wordsOf(first, B),
+      "the cached run gives the same captions",
+    );
+    await shots(page, page.locator(".captions"), "generated-captions");
+    return `${device}: ${words} words on 2 clips; cancelled ${cancelledAt.join(", ")} with the project unchanged; first run ${(firstMs / 1000).toFixed(1)} s (clip a from the cache of a cancelled run), from the cache ${cachedMs} ms; timing error median ${(median * 1000).toFixed(0)} ms, p90 ${(p90 * 1000).toFixed(0)} ms, max ${(errors.at(-1) * 1000).toFixed(0)} ms (${unmatched} unmatched)`;
+  },
+
+  // The M4 exit (S4.8): a video of Arabic speech and one of Hindi (FLEURS, test media), each
+  // auto-captioned on device with large-v3 turbo, given an animated caption style from the picker
+  // (its hover preview first), exported with a subtitle file next to it, and checked:
+  // - the hover preview changes the picture but not the project, its history or the export path;
+  // - the export path's frame equals the preview's (within the golden tolerance);
+  // - the encoded file's frames show the captions where the preview has them;
+  // - the caption page's text, laid out by our text engine with the project's font, runs right to
+  //   left (Arabic) and is shaped into conjuncts (Devanagari), with the advance width the
+  //   browser's own text drawing gives for the same font file (as `pnpm test:text` checks);
+  // - the subtitle file reads back as the caption pages.
+  async "M4 exit: Arabic and Hindi captioned on device, styled, exported"({ context }) {
+    // Nothing may come from the network: models and fonts are local.
+    let outside = 0;
+    await context.route(/^https?:\/\/(?!localhost[:/])/, (route) => {
+      outside++;
+      return route.abort();
+    });
+    await context.addInitScript(() => {
+      window.showSaveFilePicker = async (options) => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("outside", { create: true });
+        window.savedFiles = [...(window.savedFiles ?? []), options.suggestedName];
+        return dir.getFileHandle(options.suggestedName, { create: true });
+      };
+    });
+    const lab = await openLab(context);
+    await until(lab, () => window.aiLabReady === true, null, { timeout: 120_000 });
+    // The runtime holds the model in WebAssembly memory while it makes a session: a 32-bit
+    // browser (this machine's Chrome is one) cannot reserve more than about 1 GB, so turbo never
+    // loads there ("std::bad_alloc"). Such a browser skips this check; verify runs it in Edge too.
+    const wasmMb = await lab.evaluate(() => {
+      let mb = 0;
+      try {
+        const memory = new WebAssembly.Memory({ initial: 1, maximum: 65536 });
+        while (mb < 2048) {
+          memory.grow(1024);
+          mb += 64;
+        }
+      } catch {
+        // as far as it went
+      }
+      return mb;
+    });
+    if (wasmMb < 2048)
+      return `skipped: this browser gives WebAssembly only ${wasmMb} MB (a 32-bit build?), too little for large-v3 turbo`;
+    check(
+      await lab.evaluate(() => aiLab.webgpu()),
+      "no WebGPU adapter: large-v3 turbo on WebAssembly is too slow for this check",
+    );
+    lab.setDefaultTimeout(1_200_000);
+    await lab.evaluate((source) => aiLab.reset({ source }), LOCAL_MODELS);
+    await lab.evaluate(() => aiLab.refresh());
+    const download = await lab.evaluate(() => aiLab.download("whisper-large-v3-turbo"));
+    check(download.result.ok, `download: ${JSON.stringify(download.result)}`);
+    await lab.close();
+
+    const results = [];
+    for (const lang of M4_LANGUAGES) results.push(await m4Language(context, lang));
+    check(outside === 0, `${outside} requests left the machine`);
+    return results.join("; ");
+  },
+};
+
+async function main() {
+  mkdirSync(OUT, { recursive: true });
+  const haveModels = existsSync(join(root, "test-media", "models", "onnx-community"));
+  const haveSpeech = existsSync(join(SPEECH, "en-short.wav"));
+  log(`starting the dev server on ${PORT}; browser: ${channel}`);
+  running = await startServer();
+  // Headless Chrome offers pages no WebGPU adapter unless asked (Edge does by default); without
+  // one, recognition falls back to WebAssembly, where large-v3 turbo takes over 15 minutes for
+  // the M4 exit's two minutes of speech.
+  const browser = await chromium.launch({
+    channel,
+    headless: true,
+    args: ["--enable-unsafe-webgpu"],
+  });
+  let failed = 0;
+  try {
+    for (const [name, run] of Object.entries(scenarios)) {
+      if (only && !name.includes(only)) continue;
+      if (name.startsWith("M4 exit") && !m4Ready()) {
+        log(
+          `SKIP ${name}: needs test-media/speech/{ar,hi}-fleurs.wav (node scripts/make-speech-media.mjs), the whisper-large-v3-turbo model (node scripts/fetch-ai-models.mjs) and the Noto fonts (node scripts/fetch-fonts.mjs)`,
+        );
+        continue;
+      }
+      if (
+        (name.startsWith("transcribe") || name.startsWith("generate")) &&
+        !(haveModels && haveSpeech)
+      ) {
+        log(
+          `SKIP ${name}: run node scripts/fetch-ai-models.mjs and node scripts/make-speech-media.mjs first`,
+        );
+        continue;
+      }
+      const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+      const started = Date.now();
+      pageErrors.length = 0;
+      try {
+        const detail = await run({ context });
+        check(pageErrors.length === 0, `uncaught page errors: ${pageErrors.join("; ")}`);
+        log(`PASS ${name} (${Date.now() - started} ms)${detail ? ` — ${detail}` : ""}`);
+      } catch (error) {
+        failed++;
+        for (const [i, page] of context.pages().entries())
+          await page.screenshot({ path: join(OUT, `failure-${i}.png`) }).catch(() => undefined);
+        log(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await browser.close();
+    await stop(running);
+    running = null;
+  }
+  log(failed === 0 ? "all checks passed" : `${failed} check(s) failed`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await main();

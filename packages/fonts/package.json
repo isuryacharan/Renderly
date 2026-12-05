@@ -1,0 +1,24 @@
+{
+  "name": "@renderly/fonts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Fonts: the catalogue snapshot, font files loaded on demand by script from the catalogue or a mirror, WOFF and WOFF2 to sfnt, project fonts by shelf, substitution. No DOM: runs in workers and tests.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./catalogue/google-fonts.json": "./catalogue/google-fonts.json"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@renderly/core": "workspace:*",
+    "@renderly/text": "workspace:*",
+    "woff2-encoder": "2.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "~6.0.3"
+  }
+}

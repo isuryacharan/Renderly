@@ -5,7 +5,8 @@
 // - `frameAt` is the frame graph at one time: which media, at which source time, on which layer,
 //   with which transform. Its `hash` is stable: two times that show the same thing hash the same.
 //
-// Scope so far: video tracks only (text and effect tracks draw nothing yet), no compound clips.
+// Scope so far: video, effect and text tracks (text clips carry their text for the renderer, which
+// lays it out), no compound clips.
 // Hidden tracks and disabled clips draw nothing. Layer 0 is the bottom video track. Clips at a
 // speed other than 1, constant or curved, carry their timing (timemap.ts), and their source time
 // is read through it; freeze frames (speed 0) show `in` throughout.
@@ -29,6 +30,22 @@ import {
   type TransitionWindow,
 } from "./transitions";
 import type { BackgroundSettings, Clip, Project, Sequence } from "./schema";
+import {
+  captionFrameAt,
+  captionGraphOf,
+  captionStyleOfGraph,
+  captionTextStyle,
+  type CaptionStyleResolver,
+  type GraphCaption,
+} from "./caption-frame";
+import { baseStyleAt, resolveSpans, type TextComponent, type TextSpan } from "./text";
+import {
+  activeTextAnimations,
+  type ActiveTextAnimation,
+  type FrameCaption,
+  type TextAnimationSlots,
+} from "./text-animation";
+import type { TEXT_ALIGNS } from "./text-schema";
 import type { Rate } from "./time";
 
 /** How a picture of another shape fills the frame at scale 1 (the transform's `fit`). */
@@ -209,6 +226,8 @@ export interface GraphClip {
   sticker?: string;
   /** An adjustment layer's clip: no media (`media` is ""); its transform carries the grade. */
   adjustment?: true;
+  /** A text clip (version 13): no media (`media` is ""); its text, resolved per frame. */
+  text?: GraphText;
   /** The transform without animation (and where nothing is keyed). */
   transform: LayerTransform;
   /** Keyframes of the transform's fields, when it is animated. */
@@ -332,13 +351,106 @@ function effectsAt(transform: LayerTransform, t: number): LayerTransform {
   };
 }
 
+/**
+ * A text clip's text as the graph keeps it (the `text` and `textAnimation` components): `frameAt`
+ * resolves it at each time into a `FrameText`.
+ */
+export interface GraphText {
+  content: string;
+  style: TextComponent["style"];
+  runs: TextComponent["runs"];
+  boxMode: TextComponent["boxMode"];
+  width: number;
+  /** Keys of style values, by path ("style.size"), in clip time. */
+  keys?: Record<string, Key[]>;
+  /** The in, out and loop animations, when the clip has any. */
+  animation?: TextAnimationSlots;
+  /** The clip's length: where an out animation ends. */
+  duration: number;
+  /** Pinned packs of the animations' items: id, version, content hash. */
+  packs?: { id: string; version: string; hash: string }[];
+  /**
+   * A caption clip (S4.8): its words, timing and caption style. `content` is then "" and `style`
+   * the base text style; `frameTextAt` shows the page on screen at each time.
+   */
+  caption?: GraphCaption;
+}
+
+/**
+ * Everything the renderer needs to draw a text clip at one time, besides the clip's transform
+ * (on the `FrameLayer`): lay out `content` with the `spans`' styles, place it, then animate its
+ * glyphs with `textGlyphStates(units, animations, resolve)`.
+ */
+export interface FrameText {
+  content: string;
+  /** Styles in order, covering the content, keyed values applied (text.ts `resolveSpans`). */
+  spans: TextSpan[];
+  /** Line layout, from the text's own style at this time. */
+  align: (typeof TEXT_ALIGNS)[number];
+  lineSpacing: number;
+  /** "auto": as wide as the longest line; "fixed": lines wrap within `width` style units. */
+  boxMode: "auto" | "fixed";
+  width: number;
+  /** The text's own background box at this time (runs may add boxes of their own). */
+  box: TextComponent["style"]["box"];
+  /** Frame pixels per style unit: the frame's shorter side / 1080. */
+  unit: number;
+  /** The animations running now, with their progress (text-animation.ts). */
+  animations: ActiveTextAnimation[];
+  /** A caption page (S4.8): its words' times and ranges, the word animators and placement. */
+  caption?: FrameCaption;
+}
+
+/**
+ * A text graph clip resolved at clip time `t` on a frame `width` by `height`. A caption clip's
+ * style item is found by `captionStyle` (the renderer's items); without it, the default style.
+ */
+export function frameTextAt(
+  text: GraphText,
+  t: number,
+  width: number,
+  height: number,
+  captionStyle?: CaptionStyleResolver,
+): FrameText {
+  if (text.caption) {
+    const style = captionStyleOfGraph(text.caption, captionStyle);
+    const base = captionTextStyle(text.caption, text.style, style);
+    const page = captionFrameAt(text.caption, style, base, t);
+    return {
+      content: page?.content ?? "",
+      spans: page?.spans ?? [],
+      align: base.align,
+      lineSpacing: base.lineSpacing,
+      boxMode: "auto",
+      width: text.width,
+      box: base.box,
+      unit: Math.min(width, height) / 1080,
+      animations: page?.animations ?? [],
+      ...(page ? { caption: page.caption } : {}),
+    };
+  }
+  const base = baseStyleAt(text, t);
+  return {
+    content: text.content,
+    spans: resolveSpans(text, t),
+    align: base.align,
+    lineSpacing: base.lineSpacing,
+    boxMode: text.boxMode,
+    width: text.width,
+    box: base.box,
+    unit: Math.min(width, height) / 1080,
+    animations: activeTextAnimations(text.animation, t, text.duration, text.packs),
+  };
+}
+
 export interface GraphLayer {
   track: string;
   /**
    * "video" layers draw their clips' media; "adjustment" layers (effect tracks) grade everything
-   * below them where their clips are, mixed in by the clip's opacity.
+   * below them where their clips are, mixed in by the clip's opacity; "text" layers (text tracks)
+   * draw their clips' text.
    */
-  kind: "video" | "adjustment";
+  kind: "video" | "adjustment" | "text";
   muted: boolean;
   /** Sorted by start, never overlapping. */
   clips: GraphClip[];
@@ -518,6 +630,49 @@ function transitionsOf(
   return out;
 }
 
+/** A text clip's text for the graph, or undefined when the clip has no `text` component. */
+function textOf(clip: Clip, project: Project): GraphText | undefined {
+  const caption = captionGraphOf(clip, project.packs);
+  if (caption)
+    return {
+      content: "",
+      style: caption.style,
+      runs: [],
+      boxMode: "auto",
+      width: 960,
+      duration: clip.duration,
+      caption: caption.caption,
+    };
+  const text = componentOf<TextComponent>(clip, "text");
+  if (!text) return undefined;
+  const animation = componentOf<TextAnimationSlots>(clip, "textAnimation");
+  const slots: TextAnimationSlots = {};
+  for (const slot of ["in", "out", "loop"] as const) {
+    const use = animation?.[slot];
+    if (use) slots[slot] = use;
+  }
+  const keys = Object.fromEntries(
+    Object.entries(text.keys ?? {}).filter(
+      ([path, list]) => path.startsWith("style.") && list.length > 0,
+    ),
+  );
+  const pinned = Object.values(slots)
+    .filter((use) => use.pack !== undefined)
+    .map((use) => project.packs.find((p) => p.id === use.pack && p.version === use.version))
+    .filter((p) => p !== undefined);
+  return {
+    content: text.content,
+    style: text.style,
+    runs: text.runs,
+    boxMode: text.boxMode,
+    width: text.width,
+    ...(Object.keys(keys).length > 0 ? { keys } : {}),
+    ...(Object.keys(slots).length > 0 ? { animation: slots } : {}),
+    duration: clip.duration,
+    ...(pinned.length > 0 ? { packs: pinned.map((p) => ({ ...p })) } : {}),
+  };
+}
+
 function transformOf(clip: Clip, effects: EffectUse[] = []): LayerTransform {
   const c = componentOf<TransformComponent>(clip, "transform");
   const crop = componentOf<CropComponent>(clip, "crop");
@@ -641,10 +796,27 @@ export function evaluateSequence(
   const layers: GraphLayer[] = [];
   const skipped: SequenceGraph["skipped"] = [];
   for (const track of sequence.tracks) {
-    if ((track.kind !== "video" && track.kind !== "effect") || track.hidden) continue;
+    if (track.kind === "audio" || track.hidden) continue;
     const clips: GraphClip[] = [];
     for (const clip of track.clips) {
       if (!clip.enabled) continue;
+      if (track.kind === "text") {
+        const text = textOf(clip, project);
+        if (!text) continue;
+        const keys = keysOf(clip);
+        clips.push({
+          clip: clip.id,
+          media: "",
+          in: 0,
+          out: clip.duration,
+          start: clip.start,
+          duration: clip.duration,
+          text,
+          transform: transformOf(clip, effectsOf(clip, project, sequence.fps)),
+          ...(keys ? { keys } : {}),
+        });
+        continue;
+      }
       if (track.kind === "effect") {
         const keys = keysOf(clip);
         clips.push({
@@ -690,7 +862,7 @@ export function evaluateSequence(
       track.kind === "video" ? transitionsOf(project, sequence as Sequence, track, clips) : [];
     layers.push({
       track: track.id,
-      kind: track.kind === "effect" ? "adjustment" : "video",
+      kind: track.kind === "effect" ? "adjustment" : track.kind === "text" ? "text" : "video",
       muted: track.muted,
       clips,
       ...(transitions.length > 0 ? { transitions } : {}),
@@ -716,6 +888,8 @@ export interface FrameLayer {
   media: string;
   /** A sticker clip's item (`media` is ""): it shows the sticker at `sourceTime`. */
   sticker?: string;
+  /** A text clip's text at this time (`media` is ""). */
+  text?: FrameText;
   sourceTime: number;
   transform: LayerTransform;
   /** Time since the clip started, in flicks: what its effects animate with. */
@@ -768,7 +942,11 @@ function clipAtTime(clips: readonly GraphClip[], t: number): GraphClip | undefin
   return undefined;
 }
 
-export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
+export function frameAt(
+  graph: SequenceGraph,
+  t: number,
+  captionStyle?: CaptionStyleResolver,
+): FrameGraph {
   const layers: FrameLayer[] = [];
   graph.layers.forEach((layer, index) => {
     const clip = clipAtTime(layer.clips, t);
@@ -799,7 +977,11 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
       clip: clip.clip,
       media: clip.media,
       ...(clip.sticker ? { sticker: clip.sticker } : {}),
-      sourceTime: sourceTimeOf(clip, t),
+      ...(clip.text
+        ? { text: frameTextAt(clip.text, t - clip.start, graph.width, graph.height, captionStyle) }
+        : {}),
+      // A text has no source: its look at a time is in `text` (and the transform, effects).
+      sourceTime: clip.text ? 0 : sourceTimeOf(clip, t),
       transform: transformAt(clip.transform, clip.keys, t - clip.start),
       clipTime: t - clip.start,
       ...(transition ? { transition } : {}),
@@ -819,6 +1001,7 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
       l.layer,
       l.media,
       l.sticker ?? null,
+      l.text ?? null,
       l.sourceTime,
       l.transform,
       l.transform.effects.length > 0 ? l.clipTime : null,
@@ -852,6 +1035,7 @@ export function graphHash(graph: SequenceGraph): string {
       l.clips.map((c) => [
         c.media,
         c.sticker ?? null,
+        c.text ?? null,
         c.in,
         c.out,
         c.start,

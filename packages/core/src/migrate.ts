@@ -223,6 +223,40 @@ export function upgrade11to12(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 12 → 13 (S4.3, S4.5, text): nothing stored changes. Text tracks may now hold text clips (no
+ * source, a `text` component and optionally a `textAnimation` component); older projects have
+ * none, and their text tracks were always empty.
+ */
+export function upgrade12to13(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
+/**
+ * 13 → 14 (S4.6, captions): nothing stored changes. Text tracks may now be caption tracks
+ * (`captions: true`) holding caption clips (a `captions` component); older projects have none.
+ */
+export function upgrade13to14(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
+/**
+ * 14 → 15 (S4.2, fonts): projects gain a `fonts` list, the faces kept in the project's fonts/
+ * folder. Older projects have none.
+ */
+export function upgrade14to15(document: Record<string, unknown>): Record<string, unknown> {
+  return "fonts" in document ? { ...document } : { ...document, fonts: [] };
+}
+
+/**
+ * 15 → 16 (S4.8, caption styles): nothing stored changes. A caption clip may now name its style
+ * (a `captionStyle` component: a pack item, pinned unless `builtin.`); older caption clips have
+ * none and draw in the default caption style.
+ */
+export function upgrade15to16(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -235,6 +269,10 @@ const UPGRADES: Record<number, Upgrade> = {
   9: upgrade9to10,
   10: upgrade10to11,
   11: upgrade11to12,
+  12: upgrade12to13,
+  13: upgrade13to14,
+  14: upgrade14to15,
+  15: upgrade15to16,
 };
 
 export function migrate(raw: unknown): MigrateResult {

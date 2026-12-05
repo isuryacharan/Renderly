@@ -23,6 +23,7 @@ import {
 } from "@renderly/engine";
 import {
   hashOf,
+  loadPackFromFiles,
   matchesPin,
   packBytes,
   pinKey,
@@ -139,7 +140,13 @@ export class EffectLibrary {
     await itemLibrary.install(files, { builtin });
     const loaded = await loadEffectPack(files, { builtin });
     if (!loaded.ok) return loaded.problems;
-    const first = loaded.items[0];
+    // A pack with no effects (text animations, stickers, presets) is kept too, so a project that
+    // pins one of its items finds it here and copies it into its folder.
+    const first =
+      loaded.items[0] ??
+      (await loadPackFromFiles(files, builtin ? { allowBuiltin: true } : {}).then((p) =>
+        p.ok ? { pack: p.pack.manifest.id, version: p.pack.manifest.version } : null,
+      ));
     if (!first) return [];
     const pin = { id: first.pack, version: first.version, hash: await hashOf(files) };
     if (this.files.has(pinKey(pin))) return []; // this very copy is already here

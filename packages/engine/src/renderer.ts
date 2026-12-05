@@ -36,6 +36,7 @@ import type { FromRenderer, LayerStats, LoadResult, RenderStats, ToRenderer } fr
 import { RefreshMeter } from "./refresh-meter";
 import { LatestWins, SETTLE_MS } from "./scrub";
 import type { StickerData } from "./sticker-runtime";
+import type { TextFontData, TextItemData } from "./text-layouts";
 import {
   runAnimates,
   runDraw,
@@ -44,6 +45,7 @@ import {
   frameDraws,
   adjustmentsChange,
   stickersAt,
+  textsChange,
   shownTime,
   sourceTime,
   timelineDuration,
@@ -194,6 +196,16 @@ const newLayerState = (): LayerState => ({
   heldFor: null,
 });
 
+/** Text layers drawn since the last report: how many, and their mean and largest CPU time. */
+function textStats(times: number[]) {
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  return {
+    layers: times.length,
+    meanMs: round(times.length ? times.reduce((a, b) => a + b, 0) / times.length : 0),
+    maxMs: round(times.length ? Math.max(...times) : 0),
+  };
+}
+
 export function serveRenderer(scope: RendererScope): void {
   let gpu: Gpu | null = null;
   const budget = new MemoryBudget(GPU_MEMORY_CEILING);
@@ -206,6 +218,7 @@ export function serveRenderer(scope: RendererScope): void {
     layers: [],
     adjustments: [],
     stickers: [],
+    texts: [],
     transitions: [],
     duration: 0,
   };
@@ -238,6 +251,9 @@ export function serveRenderer(scope: RendererScope): void {
   const effectItems = new Map<string, PackItemData>();
   /** Sticker items clips name (S3.10), kept to give a new compositor after a context loss. */
   const stickerItems = new Map<string, StickerData>();
+  let textFonts: TextFontData[] = [];
+  /** Text-related pack items (S4.5 text animations, S4.8 caption styles), kept likewise. */
+  const textItems = new Map<string, TextItemData>();
   /** An effect that cannot run is reported once (both compositors would report it). */
   const effectErrors = new Set<string>();
   const reportEffect = (key: string, message: string) => {
@@ -360,6 +376,12 @@ export function serveRenderer(scope: RendererScope): void {
       gpu.compositor.setSticker(key, item);
       gpu.scrubCompositor.setSticker(key, item);
     }
+    gpu.compositor.setTextFonts(textFonts);
+    gpu.scrubCompositor.setTextFonts(textFonts);
+    for (const [key, item] of textItems) {
+      gpu.compositor.setTextItem(key, item);
+      gpu.scrubCompositor.setTextItem(key, item);
+    }
     gpu.compositor.setMatte(matte);
     gpu.scrubCompositor.setMatte(matte);
     setCanvasBackground(canvasBackground);
@@ -392,8 +414,11 @@ export function serveRenderer(scope: RendererScope): void {
   }
 
   /** Redraws the pictures after the targets were lost or rebuilt. */
-  /** A hover preview changed while paused: the next refresh composites it (newest wins). */
-  let previewDue = false;
+  /**
+   * Something the picture depends on changed while paused (a hover preview, a text or sticker
+   * item): the next refresh composites once for all of them (newest wins).
+   */
+  let compositeDue = false;
 
   function repaint(): void {
     if (!playing) void showExact(playhead);
@@ -923,9 +948,9 @@ export function serveRenderer(scope: RendererScope): void {
 
   function tick(now: number): void {
     const start = performance.now();
-    // Hover previews changed while paused: one composite for the newest (see "preview-effect").
-    if (previewDue) {
-      previewDue = false;
+    // Previews or items changed while paused: one composite for the newest (see "preview-effect").
+    if (compositeDue) {
+      compositeDue = false;
       if (!playing) composite();
     }
     const refresh = lastTick === null ? 0 : now - lastTick;
@@ -1039,7 +1064,8 @@ export function serveRenderer(scope: RendererScope): void {
       changed ||
       animated ||
       adjustmentsChange(timeline, composedAt, playhead) ||
-      stickersAt(timeline, composedAt, playhead)
+      stickersAt(timeline, composedAt, playhead) ||
+      textsChange(timeline, composedAt, playhead)
     )
       composite();
     if (audioSession) checkSync();
@@ -1194,6 +1220,7 @@ export function serveRenderer(scope: RendererScope): void {
         refused: gpu?.compositor.refused ?? 0,
       },
       effects: gpu?.compositor.effectStatus() ?? [],
+      text: textStats(gpu?.compositor.textTimes() ?? []),
     };
     post({ type: "stats", stats });
     for (const state of layers) state.presentedSinceReport = 0;
@@ -1225,6 +1252,7 @@ export function serveRenderer(scope: RendererScope): void {
       layers: [],
       adjustments: [],
       stickers: [],
+      texts: [],
       transitions: [],
       duration: 0,
     };
@@ -1287,7 +1315,11 @@ export function serveRenderer(scope: RendererScope): void {
     await opening;
     // Adjustment layers read no source: they always stay.
     const usable = cuts.filter(
-      (cut) => cut.adjustment || cut.sticker !== undefined || sources[cut.source]?.info,
+      (cut) =>
+        cut.adjustment ||
+        cut.sticker !== undefined ||
+        cut.text !== undefined ||
+        sources[cut.source]?.info,
     );
     const next = toTimeline(usable);
     const key = (run: Run) =>
@@ -1398,13 +1430,30 @@ export function serveRenderer(scope: RendererScope): void {
         gpu?.cache.clear();
         if (!playing) composite();
         return;
+      case "text-fonts":
+        textFonts = message.fonts;
+        gpu?.compositor.setTextFonts(textFonts);
+        gpu?.scrubCompositor.setTextFonts(textFonts);
+        gpu?.cache.clear();
+        if (!playing) composite();
+        return;
+      case "text-item":
+        if (message.item) textItems.set(message.key, message.item);
+        else textItems.delete(message.key);
+        gpu?.compositor.setTextItem(message.key, message.item);
+        gpu?.scrubCompositor.setTextItem(message.key, message.item);
+        gpu?.cache.clear();
+        // On the next refresh, as for "preview-effect": a pack arriving sends all its items at
+        // once (a caption pack, six), and a composite for each held a software GPU ~30 s.
+        if (!playing) compositeDue = true;
+        return;
       case "sticker-item":
         if (message.item) stickerItems.set(message.key, message.item);
         else stickerItems.delete(message.key);
         gpu?.compositor.setSticker(message.key, message.item);
         gpu?.scrubCompositor.setSticker(message.key, message.item);
         gpu?.cache.clear();
-        if (!playing) composite();
+        if (!playing) compositeDue = true;
         return;
       case "preview-effect":
         override = message.override;
@@ -1413,7 +1462,7 @@ export function serveRenderer(scope: RendererScope): void {
         // Drawn on the next refresh, not now: moving across the library (or Tab through it)
         // sends a burst, and only the newest is worth a frame. Composited at once, each queued a
         // full render on the GPU; on a software GPU the page then waited seconds behind them.
-        if (!playing) previewDue = true;
+        if (!playing) compositeDue = true;
         return;
       case "matte":
         matte = message.layer;

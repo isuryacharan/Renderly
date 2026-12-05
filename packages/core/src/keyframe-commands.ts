@@ -16,6 +16,7 @@ import {
   type Key,
   type KeyValue,
 } from "./keyframes";
+import { getPath, hasPath, setPath } from "./paths";
 import { Flicks, Id, type Clip, type Project } from "./schema";
 
 type DClip = Draft<Clip>;
@@ -94,12 +95,13 @@ function fieldTarget(
     ? componentOn(clip, type)
     : (clip.components as Component[]).find((c) => c["type"] === type);
   if (!component) return null;
+  // A field may be a path into the component ("style.size" of a text, paths.ts).
   return {
     component,
-    has: (field) => field in component,
-    get: (field) => component[field],
+    has: (field) => field !== "keys" && field !== "type" && hasPath(component, field),
+    get: (field) => getPath(component, field),
     set: (field, value) => {
-      component[field] = value;
+      setPath(component, field, value);
     },
   };
 }

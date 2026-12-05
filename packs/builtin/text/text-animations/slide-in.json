@@ -1,0 +1,40 @@
+{
+  "id": "slide-in",
+  "name": "Slide in",
+  "description": "Each line slides in from the left as it fades in, top line first.",
+  "category": "in",
+  "tags": ["slide", "lines"],
+  "kind": "in",
+  "duration": 0.7,
+  "animators": [
+    {
+      "unit": "line",
+      "order": "forward",
+      "spread": 0.4,
+      "properties": {
+        "position": [
+          {
+            "t": 0,
+            "v": [-1.5, 0],
+            "ease": "easeOut"
+          },
+          {
+            "t": 1,
+            "v": [0, 0]
+          }
+        ],
+        "opacity": [
+          {
+            "t": 0,
+            "v": 0,
+            "ease": "easeOut"
+          },
+          {
+            "t": 1,
+            "v": 1
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -44,6 +44,16 @@ export function manifest(): string {
   );
 }
 
+/**
+ * Whether a bundle item belongs to the speech recognition runtime (S4.7), loaded on demand. Worker
+ * chunks come from their own build and reach this bundle as assets, so they are told by name.
+ */
+function speechRuntime(item: { fileName: string } | undefined): boolean {
+  return (
+    !!item && /(^|\/)(ort-wasm[^/]*\.(wasm|mjs)|transformers\.web-[^/]*\.js)$/.test(item.fileName)
+  );
+}
+
 export function pwa(): Plugin {
   return {
     name: "renderly-pwa",
@@ -70,9 +80,13 @@ export function pwa(): Plugin {
           "icon.svg",
           // Pack archives and previews are fetched when used, not at install (packs/plugin.ts):
           // only the catalogue's index is part of the app.
+          // The speech recognition runtime (~27 MB of WebAssembly and its JavaScript) is fetched the
+          // first time something is transcribed, and kept by the worker from then on.
           ...Object.keys(bundle).filter(
             (name) =>
-              !name.endsWith(".map") && (!name.startsWith("packs/") || name === "packs/index.json"),
+              !name.endsWith(".map") &&
+              (!name.startsWith("packs/") || name === "packs/index.json") &&
+              !speechRuntime(bundle[name]),
           ),
         ]),
       ].sort();

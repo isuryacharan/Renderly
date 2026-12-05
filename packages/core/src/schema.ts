@@ -7,9 +7,11 @@
 import { z } from "zod";
 import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
+import { textComponentProblems } from "./text";
+import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 12;
+export const CURRENT_VERSION = 16;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -156,6 +158,11 @@ function trackSchema() {
     solo: z.boolean().default(false),
     /** Clips on a magnetic track stay contiguous (S1.3). */
     magnetic: z.boolean().default(false),
+    /**
+     * A caption track (version 13, S4.6): a text track whose clips are caption clips (captions.ts).
+     * Left out on every other track.
+     */
+    captions: z.literal(true).optional(),
     clips: z.array(clipSchema()).default([]),
   });
 }
@@ -183,6 +190,49 @@ export const Lut = z.strictObject({
   name: z.string().min(1),
   size: z.int().min(2).max(65),
   file: z.string().regex(/^luts\/[^/]+\.cube$/, "must be luts/<name>.cube"),
+});
+
+/** Font categories of the catalogue; substitution keeps a missing font's category (S4.2). */
+export const FONT_CATEGORIES = [
+  "Display",
+  "Handwriting",
+  "Monospace",
+  "Sans Serif",
+  "Serif",
+] as const;
+
+/**
+ * One file of a project font (version 13): sfnt bytes (TrueType or OpenType) kept in the project
+ * folder at `file`. A catalogue font is split by script, so one face may have several files, each
+ * covering the characters in `unicodeRange` (CSS syntax); a local font is one file, `subset` "all".
+ */
+export const FontFile = z.strictObject({
+  /** Which part of the font: a catalogue subset ("latin", "arabic", "japanese-12") or "all". */
+  subset: z.string().regex(/^[a-z0-9-]+$/, "must be lowercase letters, digits and hyphens"),
+  unicodeRange: z.string().optional(),
+  file: z.string().regex(/^fonts\/[^/]+\.(ttf|otf)$/, "must be fonts/<name>.ttf or .otf"),
+  /** SHA-256 of the file, so a copy from anywhere else can be checked against the saved one. */
+  hash: z.string().regex(/^sha256-[0-9a-f]{64}$/, "must be sha256-<64 hex digits>"),
+});
+
+/**
+ * A font face the project uses (version 13): a family in one style, saved in the project folder
+ * so the project renders the same offline and years later. A variable face lists its axes'
+ * ranges; `weight` is then its default instance.
+ */
+export const ProjectFontFace = z.strictObject({
+  id: Id,
+  family: z.string().min(1),
+  /** "google": from the font catalogue (its own or a mirror); "local": a file the user added. */
+  source: z.enum(["google", "local"]),
+  weight: z.int().min(1).max(1000),
+  italic: z.boolean(),
+  axes: z
+    .record(z.string().regex(/^[A-Za-z0-9]{4}$/), z.tuple([z.number(), z.number()]))
+    .optional(),
+  /** The catalogue's category, which a substitute keeps when the font is missing. */
+  category: z.enum(FONT_CATEGORIES).optional(),
+  files: z.array(FontFile).min(1),
 });
 
 export const Marker = z.strictObject({
@@ -232,6 +282,8 @@ function buildProjectSchema() {
       packs: z.array(PackRef).default([]),
       media: z.array(Media).default([]),
       luts: z.array(Lut).default([]),
+      /** Fonts the project uses (version 13), kept in its fonts/ folder. */
+      fonts: z.array(ProjectFontFace).default([]),
       sequences: z.array(sequenceSchema()).min(1),
     })
     .superRefine((project, ctx) => {
@@ -260,6 +312,30 @@ function buildProjectSchema() {
         packKeys.add(packKey(pack));
       });
       project.luts.forEach((l, i) => claim(l.id, ["luts", i]));
+      const faces = new Map<string, number>();
+      const fontFiles = new Set<string>();
+      project.fonts.forEach((face, i) => {
+        claim(face.id, ["fonts", i]);
+        const style = `${face.family.toLowerCase()}/${face.weight}/${face.italic}`;
+        if (faces.has(style))
+          ctx.addIssue({
+            code: "custom",
+            path: ["fonts", i],
+            message: `repeats the face at fonts[${faces.get(style)}]`,
+          });
+        else faces.set(style, i);
+        const subsets = new Set<string>();
+        face.files.forEach((file, f) => {
+          if (subsets.has(file.subset) || fontFiles.has(file.file))
+            ctx.addIssue({
+              code: "custom",
+              path: ["fonts", i, "files", f],
+              message: "repeats a subset or file",
+            });
+          subsets.add(file.subset);
+          fontFiles.add(file.file);
+        });
+      });
       const sequenceIds = new Set(project.sequences.map((s) => s.id));
       project.media.forEach((m, i) => claim(m.id, ["media", i]));
       project.sequences.forEach((sequence, s) => {
@@ -267,6 +343,12 @@ function buildProjectSchema() {
         sequence.markers.forEach((marker, m) => claim(marker.id, ["sequences", s, "markers", m]));
         sequence.tracks.forEach((track, t) => {
           claim(track.id, ["sequences", s, "tracks", t]);
+          if (track.captions && track.kind !== "text")
+            ctx.addIssue({
+              code: "custom",
+              path: ["sequences", s, "tracks", t, "captions"],
+              message: "only a text track can be a caption track",
+            });
           track.clips.forEach((clip, c) => {
             const path = ["sequences", s, "tracks", t, "clips", c];
             claim(clip.id, path);
@@ -299,13 +381,32 @@ function buildProjectSchema() {
                   message: `refers to ${sticker.pack}@${sticker.version}, which is not in the project's packs`,
                 });
             }
-            const adjustment =
+            const sourceless =
               clip.media === undefined && clip.sequence === undefined && clip.sticker === undefined;
-            if (adjustment !== (track.kind === "effect")) {
+            const captions = (clip.components as { type: string }[]).some(
+              (c) => c.type === "captions",
+            );
+            if (captions !== (track.captions === true) || (track.captions && !sourceless)) {
               ctx.addIssue({
                 code: "custom",
                 path,
-                message: adjustment
+                message: track.captions
+                  ? "is on a caption track: only caption clips go there"
+                  : "is a caption clip: it goes on a caption track",
+              });
+            } else if (track.kind === "text") {
+              // A text track holds text clips (version 13): no source.
+              if (!sourceless)
+                ctx.addIssue({
+                  code: "custom",
+                  path,
+                  message: "is on a text track: only text clips go there",
+                });
+            } else if (sourceless !== (track.kind === "effect")) {
+              ctx.addIssue({
+                code: "custom",
+                path,
+                message: sourceless
                   ? "is an adjustment layer: it goes on an effect track"
                   : "is on an effect track: only adjustment layers go there",
               });
@@ -328,7 +429,48 @@ function buildProjectSchema() {
                     message: `refers to ${transition.pack}@${transition.version}, which is not in the project's packs`,
                   });
               }
-              if ((component as { type: string }).type === "effect") {
+              const type = (component as { type: string }).type;
+              if (type === "captionStyle") {
+                // A caption clip's style (version 16): on caption clips only, its pack pinned.
+                const style = component as { pack: string; version: string };
+                if (!captions)
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "type"],
+                    message: "is a caption style: it goes on a caption clip",
+                  });
+                if (!style.pack.startsWith("builtin.") && !packKeys.has(packKey(style)))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "pack"],
+                    message: `refers to ${style.pack}@${style.version}, which is not in the project's packs`,
+                  });
+              }
+              if (type === "text" || type === "textAnimation") {
+                for (const problem of textComponentProblems(component, track.kind))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, ...problem.path],
+                    message: problem.message,
+                  });
+                if (type === "textAnimation")
+                  for (const slot of TEXT_ANIMATION_SLOTS) {
+                    const use = (component as Record<string, { pack?: string; version?: string }>)[
+                      slot
+                    ];
+                    if (
+                      use?.pack !== undefined &&
+                      !use.pack.startsWith("builtin.") &&
+                      !packKeys.has(packKey({ pack: use.pack, version: use.version ?? "" }))
+                    )
+                      ctx.addIssue({
+                        code: "custom",
+                        path: [...path, "components", k, slot, "pack"],
+                        message: `refers to ${use.pack}@${use.version ?? ""}, which is not in the project's packs`,
+                      });
+                  }
+              }
+              if (type === "effect") {
                 const effect = component as { id: string; pack: string; version: string };
                 if (effectIds.has(effect.id))
                   ctx.addIssue({
@@ -379,6 +521,9 @@ export type Clip = Track["clips"][number];
 export type MediaItem = z.infer<typeof Media>;
 export type BackgroundSettings = z.infer<typeof Background>;
 export type ProjectLut = z.infer<typeof Lut>;
+export type ProjectFont = z.infer<typeof ProjectFontFace>;
+export type ProjectFontFile = z.infer<typeof FontFile>;
+export type FontCategory = (typeof FONT_CATEGORIES)[number];
 export type ProjectPack = z.infer<typeof PackRef>;
 export type StickerRefValue = z.infer<typeof StickerRef>;
 export type SequenceMarker = z.infer<typeof Marker>;

@@ -10,7 +10,7 @@
 // from its pack, so its pack is pinned like an effect's (unless it is the app's own).
 
 import { effectItemKey } from "@renderly/core";
-import { stickerMime, type StickerData } from "@renderly/engine";
+import { stickerMime, type StickerData, type TextItemData } from "@renderly/engine";
 import {
   hashOf,
   loadPackFromFiles,
@@ -20,6 +20,8 @@ import {
   type CurveItem,
   type PackFiles,
   type StickerItem,
+  type CaptionStyleItem,
+  type TextAnimationItem,
 } from "@renderly/packs";
 import { catalogue as appCatalogue, type Catalogue } from "../effects/catalogue";
 import type { LibraryEntry } from "../effects/library";
@@ -50,6 +52,23 @@ export type StickerEntry = ItemBase & { kind: "sticker"; def: StickerItem; data:
 
 export type ItemEntry = PresetEntry | StickerEntry;
 
+/** A text animation (S4.5): offered in a text clip's in, out or loop slot. */
+export type TextAnimationEntry = ItemBase & { kind: "textAnimation"; def: TextAnimationItem };
+
+/** A caption style (S4.8): a look for caption clips, chosen in the Captions tab. */
+export type CaptionStyleEntry = ItemBase & { kind: "captionStyle"; def: CaptionStyleItem };
+
+/** A text animation a slot can choose, as the inspector's picker lists it. */
+export interface TextChoice {
+  key: string;
+  name: string;
+  description: string;
+  builtin: boolean;
+  /** URLs of its still and looping preview, when the catalogue has them. */
+  thumbnail?: string;
+  preview?: string;
+}
+
 /** Library categories of presets, so the Presets tab groups them by what they do. */
 export function presetCategory(entry: { kind: string; category?: string; curveKind?: string }) {
   if (entry.kind === "animation") return `animation-${entry.category ?? "combo"}`;
@@ -61,6 +80,8 @@ const PRESET_KINDS: readonly string[] = ["animation", "curve", "adjustment"];
 
 export class ItemLibrary {
   private readonly items = new Map<string, ItemEntry>();
+  private readonly texts = new Map<string, TextAnimationEntry>();
+  private readonly captions = new Map<string, CaptionStyleEntry>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
 
@@ -70,6 +91,29 @@ export class ItemLibrary {
       "items" | "item" | "load" | "pack" | "url"
     > = appCatalogue,
   ) {}
+
+  /** Installs of a loaded catalogue pack still running, by `id@version`. */
+  private readonly installing = new Map<string, Promise<void>>();
+
+  /**
+   * Installs a pack the catalogue loaded, once however many callers ask at the same moment (Tab
+   * across six caption styles asks six times before the pack is here); each install sends every
+   * item to the renderer again.
+   */
+  private installLoaded(
+    pack: string,
+    version: string,
+    files: PackFiles,
+    options: { builtin: boolean },
+  ): Promise<void> {
+    const key = `${pack}@${version}`;
+    let running = this.installing.get(key);
+    if (!running) {
+      running = this.install(files, options).finally(() => this.installing.delete(key));
+      this.installing.set(key, running);
+    }
+    return running;
+  }
 
   /**
    * Keeps the new item types of a pack (one that does not validate, or has none, adds nothing).
@@ -83,7 +127,11 @@ export class ItemLibrary {
     if (!loaded.ok) return;
     const { id: pack, version } = loaded.pack.manifest;
     const wanted = loaded.pack.items.filter(
-      (i) => PRESET_KINDS.includes(i.type) || i.type === "sticker",
+      (i) =>
+        PRESET_KINDS.includes(i.type) ||
+        i.type === "sticker" ||
+        i.type === "textAnimation" ||
+        i.type === "captionStyle",
     );
     if (wanted.length === 0) return;
     const bytes = Object.fromEntries(
@@ -97,7 +145,11 @@ export class ItemLibrary {
     for (const item of wanted) {
       const key = effectItemKey({ pack, item: item.def.id, version });
       const base = { key, pack, version, hash, builtin, personal };
-      if (item.type === "sticker") {
+      if (item.type === "textAnimation") {
+        this.texts.set(key, { ...base, kind: "textAnimation", def: item.def });
+      } else if (item.type === "captionStyle") {
+        this.captions.set(key, { ...base, kind: "captionStyle", def: item.def });
+      } else if (item.type === "sticker") {
         const file = bytes[item.file];
         if (!file) continue;
         this.items.set(key, {
@@ -127,6 +179,97 @@ export class ItemLibrary {
     return [...this.items.values()].filter(
       (i): i is PresetEntry => i.kind !== "sticker" && (kind === undefined || i.kind === kind),
     );
+  }
+
+  /** Text animations that are here (loaded) for a slot (S4.5). */
+  textAnimations(slot: "in" | "out" | "loop"): TextAnimationEntry[] {
+    return [...this.texts.values()].filter((entry) => entry.def.kind === slot);
+  }
+
+  /** A loaded text animation by its key (pack/item@version). */
+  textAnimation(key: string): TextAnimationEntry | undefined {
+    return this.texts.get(key);
+  }
+
+  /**
+   * Every text-related item here as the renderer is given it, by key (the preview and an export
+   * get them all: they are small JSON). A project draws only the copy whose hash it pins.
+   */
+  textItems(): Record<string, TextItemData> {
+    const out: Record<string, TextItemData> = {};
+    for (const [key, entry] of [...this.texts, ...this.captions])
+      out[key] = { type: entry.kind, hash: entry.hash, def: entry.def };
+    return out;
+  }
+
+  /** Caption styles that are here (loaded), S4.8. */
+  captionStyles(): CaptionStyleEntry[] {
+    return [...this.captions.values()];
+  }
+
+  /** A loaded caption style by its key (pack/item@version). */
+  captionStyle(key: string): CaptionStyleEntry | undefined {
+    return this.captions.get(key);
+  }
+
+  /** Makes sure a caption style's pack is here (fetched once if needed): the entry, or why not. */
+  async loadCaptionStyle(key: string): Promise<CaptionStyleEntry | string> {
+    const here = this.captions.get(key);
+    if (here) return here;
+    const listed = this.catalogue.item(key);
+    if (!listed) return "That caption style is not in the library.";
+    const loaded = await this.catalogue.load(listed.pack, listed.version);
+    if (!loaded.ok) return `${listed.name} could not be loaded: ${loaded.reasons.join("; ")}.`;
+    await this.installLoaded(listed.pack, listed.version, loaded.files, {
+      builtin: loaded.pack.builtin,
+    });
+    return this.captions.get(key) ?? `${listed.name} cannot be used here.`;
+  }
+
+  /**
+   * The text animations a slot can choose (S4.5): catalogue items (listed before their pack is
+   * here, with their still and preview), then loaded ones the catalogue does not list (installed
+   * or pinned packs).
+   */
+  textChoices(slot: "in" | "out" | "loop"): TextChoice[] {
+    const out = new Map<string, TextChoice>();
+    const media = (path: string | undefined) => (path ? this.catalogue.url(path) : undefined);
+    for (const item of this.catalogue.items()) {
+      if (item.kind !== "textAnimation" || item.variant !== slot) continue;
+      const thumbnail = media(item.thumbnail);
+      const preview = media(item.preview);
+      out.set(item.key, {
+        key: item.key,
+        name: item.name,
+        description: item.description ?? "",
+        builtin: item.pack.startsWith("builtin."),
+        ...(thumbnail ? { thumbnail } : {}),
+        ...(preview ? { preview } : {}),
+      });
+    }
+    for (const entry of this.textAnimations(slot))
+      if (!out.has(entry.key))
+        out.set(entry.key, {
+          key: entry.key,
+          name: entry.def.name,
+          description: entry.def.description ?? "",
+          builtin: entry.builtin,
+        });
+    return [...out.values()];
+  }
+
+  /** Makes sure a text animation's pack is here (fetched once if needed): the entry, or why not. */
+  async loadText(key: string): Promise<TextAnimationEntry | string> {
+    const here = this.texts.get(key);
+    if (here) return here;
+    const listed = this.catalogue.item(key);
+    if (!listed) return "That text animation is not in the library.";
+    const loaded = await this.catalogue.load(listed.pack, listed.version);
+    if (!loaded.ok) return `${listed.name} could not be loaded: ${loaded.reasons.join("; ")}.`;
+    await this.installLoaded(listed.pack, listed.version, loaded.files, {
+      builtin: loaded.pack.builtin,
+    });
+    return this.texts.get(key) ?? `${listed.name} cannot be used here.`;
   }
 
   /** Stickers that are here (loaded). */
@@ -209,7 +352,9 @@ export class ItemLibrary {
         ok: false,
         message: `${listed.name} could not be loaded: ${loaded.reasons.join("; ")}.`,
       };
-    await this.install(loaded.files, { builtin: loaded.pack.builtin });
+    await this.installLoaded(listed.pack, listed.version, loaded.files, {
+      builtin: loaded.pack.builtin,
+    });
     const item = this.items.get(key);
     return item
       ? { ok: true, item }
@@ -220,7 +365,12 @@ export class ItemLibrary {
   async loadKinds(kinds: readonly string[]): Promise<void> {
     const packs = new Map<string, CatalogueItem>();
     for (const item of this.catalogue.items())
-      if (kinds.includes(item.kind) && !this.items.has(item.key))
+      if (
+        kinds.includes(item.kind) &&
+        !this.items.has(item.key) &&
+        !this.texts.has(item.key) &&
+        !this.captions.has(item.key)
+      )
         packs.set(`${item.pack}@${item.version}`, item);
     await Promise.all([...packs.values()].map((item) => this.load(item.key)));
   }
@@ -252,3 +402,11 @@ function categoryOf(entry: ItemEntry): string {
 
 /** The app's one item library. */
 export const itemLibrary = new ItemLibrary();
+
+declare global {
+  interface Window {
+    /** Development builds: the item library, for browser checks. */
+    renderlyItems?: ItemLibrary;
+  }
+}
+if (import.meta.env.DEV && typeof window !== "undefined") window.renderlyItems = itemLibrary;

@@ -12,11 +12,16 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
+    "@renderly/ai": "workspace:*",
     "@renderly/core": "workspace:*",
     "@renderly/engine": "workspace:*",
+    "@renderly/fonts": "workspace:*",
     "@renderly/media": "workspace:*",
     "@renderly/packs": "workspace:*",
     "@renderly/storage": "workspace:*",
+    "@renderly/text": "workspace:*",
     "@renderly/ui": "workspace:*",
     "mediabunny": "^1.66.4",
     "react": "^19.3.1",

@@ -22,3 +22,12 @@ record.
 | [0009](0009-item-types.md) | More item types: sticker clips, a Lottie subset drawn by our own code, presets as plain data | Proposed |
 | [0010](0010-registry.md) | The pack registry: checks run by `renderly-pack`, an additive publish, an Ed25519-signed index | Proposed |
 | [0011](0011-pack-studio.md) | Pack Studio: a session-only developer mode on the real compositor | Proposed |
+| [0012](0012-text-engine.md) | Text engine: HarfBuzz shaping, our own layout, bitmap and distance-field glyph atlases | Proposed |
+| [0013](0013-fonts.md) | Fonts: a catalogue snapshot, WOFF2 decoded to sfnt per script, saved in the project | Proposed |
+| [0014](0014-text-model.md) | The text model: style runs, keyed styles that win over runs, staggered animators | Proposed |
+| [0015](0015-captions.md) | Captions: word-timed caption clips that follow their source | Proposed |
+| [0016](0016-speech-recognition.md) | Speech recognition: Whisper through Transformers.js on device, models downloaded on consent | Proposed |
+| [0017](0017-text-editing.md) | Text editing on the viewer: a gesture per session, visual arrow keys, a hidden field | Proposed |
+| [0018](0018-text-rendering.md) | Text rendering: distance-field passes placed in the frame, drawn the same on the CPU | Proposed |
+| [0019](0019-text-items.md) | Text items from packs: delivered by item key, a starter pack, colour emoji from the browser | Proposed |
+| [0020](0020-caption-styles.md) | Caption styles: text items by key, pages drawn as text layers | Proposed |

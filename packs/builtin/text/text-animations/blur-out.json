@@ -1,0 +1,40 @@
+{
+  "id": "blur-out",
+  "name": "Blur out",
+  "description": "Words lose focus as they fade out.",
+  "category": "out",
+  "tags": ["blur", "focus", "words"],
+  "kind": "out",
+  "duration": 0.8,
+  "animators": [
+    {
+      "unit": "word",
+      "order": "forward",
+      "spread": 0.5,
+      "properties": {
+        "blur": [
+          {
+            "t": 0,
+            "v": 0,
+            "ease": "easeIn"
+          },
+          {
+            "t": 1,
+            "v": 0.4
+          }
+        ],
+        "opacity": [
+          {
+            "t": 0,
+            "v": 1,
+            "ease": "easeIn"
+          },
+          {
+            "t": 1,
+            "v": 0
+          }
+        ]
+      }
+    }
+  ]
+}

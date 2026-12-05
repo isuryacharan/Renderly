@@ -77,6 +77,19 @@ for (let i = 1; i <= repeat; i++) {
     { name: `export${pass}`, command: `pnpm test:export --browser ${browser}` },
     // Accessibility, tour, HUD, error screen, the M2 exit, and offline from a production build.
     { name: `app${pass}`, command: `pnpm test:app --browser ${browser}` },
+    // The text engine against the browser's own text, its layout speed and glyph animation (S4.1).
+    { name: `text${pass}`, command: `pnpm test:text --browser ${browser}` },
+    // Speech models (consent, download, removal) and, with the fetched models, transcription (S4.7).
+    { name: `ai${pass}`, command: `pnpm test:ai --browser ${browser}` },
+    // The M4 exit needs a 64-bit browser (large-v3 turbo); it skips in a 32-bit one.
+    ...(browser === "msedge"
+      ? []
+      : [
+          {
+            name: `M4 exit in Edge${pass}`,
+            command: `pnpm test:ai --browser msedge --only "M4 exit"`,
+          },
+        ]),
   );
   if (slowSeek > 0)
     steps.push({
@@ -101,6 +114,11 @@ steps.push({
 steps.push({
   name: "accessibility, software GPU",
   command: `pnpm test:app --browser ${browser} --software --only accessibility`,
+});
+// CI compares text with the browser's on a software GPU: once more that way.
+steps.push({
+  name: "text, software GPU",
+  command: `pnpm test:text --browser ${browser} --software`,
 });
 steps.push({ name: "build", command: "pnpm build" });
 

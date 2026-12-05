@@ -5,6 +5,7 @@ export {
   IDENTITY,
   frameDraws,
   stickerDraws,
+  textDraws,
   runTransformAt,
   toTimeline,
   toTransform,
@@ -89,6 +90,30 @@ export {
   type ReferenceTransition,
 } from "./reference";
 export { blurPlan, hexColor } from "./blend";
+// Text clips (S4.3, S4.5): fonts as data, layouts, scenes (shared by the GPU and the reference).
+export {
+  TEXT_ITEM_TYPES,
+  TextLayouts,
+  textItemsOf,
+  type TextFontData,
+  type TextItemData,
+} from "./text-layouts";
+// Caption styles (S4.8): pack items to core's style data.
+export { captionStyleFromItem, type CaptionStyleItemData } from "./caption-styles";
+export {
+  FieldAtlases,
+  frameTextFor,
+  glyphStates,
+  layoutUnits,
+  applyCase,
+  placedTransform,
+  textInput,
+  textScene,
+  textView,
+  type TextPass,
+  type TextQuad,
+  type TextScene,
+} from "./text-scene";
 // The mix (S2.4), for callers that plan it: the editor and the tests.
 export {
   OUTPUT_SAMPLE_RATE,

@@ -13,6 +13,7 @@ import { execSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { chromium } from "playwright-core";
+import { speechBenchmark } from "./bench-speech.mjs";
 
 const root = join(import.meta.dirname, "..");
 const arg = (name, fallback) => {
@@ -117,6 +118,18 @@ async function openPage(context, path) {
 }
 
 const scenarios = {
+  /**
+   * S4.7: speech recognition of a 10-minute talk (WebGPU and WebAssembly), Hindi and Arabic, per
+   * model size; the editor's own dev server on SPEECH_PORT (default PORT + 1). See bench-speech.mjs.
+   */
+  async speech(context) {
+    return speechBenchmark(context, {
+      root,
+      port: Number(process.env.SPEECH_PORT ?? PORT + 1),
+      quick,
+      log,
+    });
+  },
   /** Cold start: navigation to a usable preview (workers, audio worklet, GL context). */
   async coldStart(context) {
     const page = await openPage(context, PREVIEW);
@@ -452,6 +465,145 @@ const scenarios = {
     };
   },
 
+  /**
+   * Text (S4.3, S4.5): 4K60 played under three text clips, each animated per character for the
+   * whole run (a loop), with an outline, a shadow and a glow: the text drawn on every refresh.
+   * Reports drops and the renderer's CPU time per text layer (building and submitting its passes;
+   * the GPU's own time shows as drops). Fonts: Noto Sans from .cache/fonts, given as data.
+   */
+  async text(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 8 : 20;
+    const result = await page.evaluate(
+      async ({ seconds, F }) => {
+        const R = window.previewResults;
+        const bytes = new Uint8Array(
+          await (await fetch("/__text-fonts/NotoSans.ttf")).arrayBuffer(),
+        );
+        window.preview.setTextFonts([
+          {
+            key: { family: "Noto Sans", weight: 400, italic: false },
+            files: [{ subset: "", bytes }],
+          },
+        ]);
+        const style = (size, color) => ({
+          font: { family: "Noto Sans", weight: 400, italic: false },
+          size,
+          letterSpacing: 0,
+          lineSpacing: 1.2,
+          align: "center",
+          case: "none",
+          fill: { kind: "solid", color, stops: [], angle: 90 },
+          strokes: [{ color: "#000000", width: 8, join: "round", position: "outside" }],
+          shadow: { enabled: true, color: "#000000b3", offset: [6, 6], blur: 16 },
+          glow: { enabled: true, color: "#ffd060", radius: 24, strength: 0.6 },
+          box: {
+            enabled: false,
+            color: "#000000b3",
+            padding: [24, 12],
+            radius: 8,
+            extent: "block",
+          },
+        });
+        const duration = (seconds + 2) * F;
+        const loop = {
+          duration: 2 * F,
+          animators: [
+            {
+              unit: "character",
+              order: "forward",
+              seed: 0,
+              start: 0,
+              end: 1,
+              spread: 0.7,
+              properties: {
+                position: [
+                  { t: 0, v: [0, 0], ease: "easeInOut" },
+                  { t: 0.5, v: [0, -0.3], ease: "easeInOut" },
+                  { t: 1, v: [0, 0], ease: "linear" },
+                ],
+                rotation: [
+                  { t: 0, v: 0, ease: "linear" },
+                  { t: 0.5, v: 12, ease: "linear" },
+                  { t: 1, v: 0, ease: "linear" },
+                ],
+              },
+            },
+          ],
+        };
+        const text = (content, size, color, y) => ({
+          source: -1,
+          in: 0,
+          out: duration,
+          start: 0,
+          muted: true,
+          transform: { y },
+          text: {
+            content,
+            style: style(size, color),
+            runs: [],
+            boxMode: "auto",
+            width: 1600,
+            duration,
+            animation: { loop },
+          },
+        });
+        const cuts = [
+          {
+            source: 0,
+            in: 100 * F,
+            out: 100 * F + duration,
+            start: 0,
+            layer: 0,
+          },
+          { ...text("Renderly title, animated", 150, "#ffffff", -0.3), layer: 1 },
+          { ...text("A second line of moving text", 110, "#7fe0ff", 0), layer: 2 },
+          { ...text("And a third, smaller caption below", 80, "#ffe07f", 0.3), layer: 3 },
+        ];
+        await window.preview.load(
+          [{ url: "/__test-media/file/a_4k60_h264_120mbps_7min.mp4" }],
+          cuts,
+        );
+        // The text engine and the fonts load on first use: wait for the text to report frames.
+        const started = performance.now();
+        while (performance.now() - started < 20_000 && !(R.history.at(-1)?.text?.layers > 0)) {
+          window.preview.seek(F);
+          await new Promise((r) => setTimeout(r, 300));
+        }
+        R.history.length = 0;
+        window.preview.play(0);
+        await new Promise((r) => setTimeout(r, seconds * 1000));
+        const h = R.history;
+        const l = h.at(-1);
+        await R.pause();
+        const playing = h.slice(2).filter((x) => x.playing);
+        const layers = playing.reduce((n, x) => n + x.text.layers, 0);
+        return {
+          presented: l.presented,
+          dropped: l.dropped,
+          fpsMin: Math.min(...playing.map((x) => x.fps)),
+          outOfSync: l.sync.outOfSync,
+          tickMaxMs: l.tickMaxMs,
+          textLayers: layers,
+          textMeanMs:
+            Math.round(
+              (playing.reduce((s, x) => s + x.text.meanMs * x.text.layers, 0) /
+                Math.max(1, layers)) *
+                1000,
+            ) / 1000,
+          textMaxMs: Math.max(...playing.map((x) => x.text.maxMs)),
+        };
+      },
+      { seconds, F },
+    );
+    await page.close();
+    return {
+      seconds,
+      ...result,
+      droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+    };
+  },
+
   /** A 4-second drag with a seek request on every display frame, after a warm-up drag. */
   async scrub(context) {
     const page = await openPage(context, PREVIEW);
@@ -738,6 +890,12 @@ function compare(r) {
       r.graded.fpsMin >= 59 && r.graded.droppedPercent < 0.1,
     ),
     row(
+      "Text: 4K60 under three animated text clips with outline, shadow and glow (S4.3)",
+      "60 fps, < 0.1% dropped",
+      `${r.text.fpsMin} fps min, ${r.text.droppedPercent}% dropped, ${r.text.outOfSync} out of sync; CPU per text layer ${r.text.textMeanMs} ms mean, ${r.text.textMaxMs} ms max`,
+      r.text.fpsMin >= 59 && r.text.droppedPercent < 0.1,
+    ),
+    row(
       "Export, 1080p30, no AI effects",
       "faster than real time",
       `${r.export.timesRealTime}× real time`,
@@ -773,12 +931,51 @@ function compare(r) {
           x.underruns === 0 && (x.outOfSync === 0 || (x.file.startsWith("a_4k") && x.speed > 1)),
       ),
     ),
+    ...speechRows(r.speech),
     row(
       "Cold start to interactive",
       "< 2 s on a warm cache",
       `${r.coldStart.readyMs} ms (spike page)`,
       r.coldStart.readyMs < 2000,
     ),
+  ];
+}
+
+/** S4.7: a 10-minute talk captioned faster than real time; every run reported. */
+function speechRows(speech) {
+  const runs = speech?.runs ?? [];
+  const talk = runs.find((x) => x.recording === "en-talk" && x.device === "webgpu" && !x.error);
+  const describe = (x) =>
+    x.error
+      ? `${x.model} ${x.recording} ${x.device}: ${x.error}`
+      : `${x.model} ${x.recording} ${x.device}: ${x.timesRealTime}× real time, WER ${x.wordErrorRate}%, cache ${x.cacheHitMs} ms`;
+  return [
+    {
+      measure: "A 10-minute talk captioned with WebGPU (S4.7)",
+      target: "faster than real time; a cache hit < 100 ms",
+      value: speech?.error ?? (talk ? describe(talk) : "not run"),
+      pass: talk ? talk.timesRealTime > 1 && talk.cacheHit && talk.cacheHitMs < 100 : false,
+    },
+    {
+      measure: "Captions generated end to end in the editor, Whisper base (S4.7)",
+      target: "faster than real time; again from the cache < 1 s with the same words",
+      value: !speech?.captions
+        ? "not run"
+        : speech.captions.error
+          ? speech.captions.error
+          : `${speech.captions.recording} (${speech.captions.mediaSeconds} s): ${(speech.captions.ms / 1000).toFixed(1)} s, ${speech.captions.timesRealTime}× real time, ${speech.captions.words} words on ${speech.captions.pages} pages; from the cache ${speech.captions.cachedMs} ms${speech.captions.cachedEqual ? ", the same words" : ", DIFFERENT words"}`,
+      pass: speech?.captions?.ms
+        ? speech.captions.timesRealTime > 1 &&
+          speech.captions.cachedMs < 1000 &&
+          speech.captions.cachedEqual
+        : false,
+    },
+    {
+      measure: "Speech recognition per model, device and language (S4.7)",
+      target: "reported",
+      value: runs.map(describe).join("; ") || "not run",
+      pass: null,
+    },
   ];
 }
 
@@ -789,7 +986,11 @@ async function main() {
   const browser = await chromium.launch({
     channel,
     headless: true,
-    args: ["--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"],
+    args: [
+      "--ignore-gpu-blocklist",
+      "--autoplay-policy=no-user-gesture-required",
+      "--enable-unsafe-webgpu",
+    ],
   });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {

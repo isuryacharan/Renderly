@@ -10,6 +10,14 @@
 // - Pack Studio (S3.6): a pack folder opened, hot reload on save, compile and validation errors
 //   with their file and line while the last good version draws, the determinism check passing
 //   and failing, a transition's ends, the frame time, and no revision or cached pack;
+// - fonts (S4.2): fonts added from the picker (a local mirror on the next port up) and from a file
+//   are saved in the project folder and load from it, byte for byte, in a fresh profile with the
+//   network blocked, drawing the same canvas; a missing font is named and stood in for; the
+//   picker scrolls the whole catalogue (frame times); with --network, ten families from Google;
+// - the text editor (S4.3, S4.5): text added by key and button, its words, a font from the picker
+//   saved into the project, size, a gradient, strokes, shadow, box, the size of a range selected
+//   in the viewer's text editor, keys through the property
+//   row, a preset and an in animation, each one undo step that undo takes back byte for byte;
 // - offline: a production build served by `vite preview`, loaded once, then with the network off
 //   it reloads (still cross-origin isolated), every built file comes from the service worker, and
 //   a project is created and edited and the edit survives another offline reload.
@@ -18,12 +26,13 @@
 //   pnpm test:app                    installed Edge
 //   pnpm test:app --browser chrome   installed Chrome
 //   pnpm test:app --only offline     scenarios whose name contains "offline"
-//   PORT=5350 pnpm test:app          on another port
+//   PORT=5350 pnpm test:app          on another port (the fonts mirror takes PORT + 1)
+//   pnpm test:app --only fonts --network   also the ten families fetched from Google
 
 /* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
 
 import { execSync, spawn } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -120,8 +129,15 @@ function check(condition, message) {
   if (!condition) throw new Failure(message);
 }
 
-const setTheme = (page, theme) =>
-  page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+/** Sets the theme and waits for its colour transitions to end, so a picture shows the theme. */
+const setTheme = async (page, theme) => {
+  await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+  await until(page, () =>
+    document
+      .getAnimations()
+      .every((a) => !(a instanceof CSSTransition) || a.playState !== "running"),
+  );
+};
 
 /** A screenshot of `target` in dark and in light. */
 async function shots(page, target, name) {
@@ -235,6 +251,28 @@ async function choose(page, field, label) {
     .click();
 }
 
+/**
+ * Waits until the page draws frames again: two display frames in a row, each within 250 ms. On a
+ * software GPU the viewer's work (a first text or caption draw compiling its shaders) can hold the
+ * GPU process for seconds, and a screenshot waits behind it. The limit is the screenshot's own
+ * 30 s on CI's two cores, and 10 s on a developer's machine (the longest wait here is about 3 s),
+ * so `pnpm verify` fails a page held too long before CI does: a burst of composites held it 30 s
+ * here, just inside the screenshot's limit, and past it on CI.
+ */
+async function framesFlow(page, timeout = process.env.CI ? 30_000 : 10_000) {
+  const end = Date.now() + timeout;
+  let fast = 0;
+  while (fast < 2) {
+    const started = Date.now();
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+    fast = Date.now() - started < 250 ? fast + 1 : 0;
+    if (fast < 2 && Date.now() > end)
+      throw new Error(`the page drew no steady frames within ${timeout / 1000} s`);
+  }
+}
+
 /** True when control `id` (data-a11y) looks different focused and unfocused, around its box. */
 async function ringShows(page, id) {
   const box = await page.evaluate((id) => {
@@ -247,8 +285,10 @@ async function ringShows(page, id) {
     width: Math.max(1, box.width),
     height: Math.max(1, box.height),
   };
+  await framesFlow(page);
   const focused = await page.screenshot({ clip, animations: "disabled" });
   await page.evaluate(() => document.activeElement?.blur());
+  await framesFlow(page);
   const blurred = await page.screenshot({ clip, animations: "disabled" });
   await page.evaluate((id) => document.querySelector(`[data-a11y="${id}"]`)?.focus(), id);
   return !focused.equals(blurred);
@@ -414,9 +454,333 @@ async function accessibility(page) {
   return { problems, controls: total };
 }
 
+// --- Fonts (S4.2) ---
+
+/** `--network`: also run the fonts scenario that fetches ten families from Google (not in CI). */
+const NETWORK = process.argv.includes("--network");
+/** The local font mirror: the next port up, so a run stays inside its own port range. */
+const MIRROR_PORT = PORT + 1;
+const MIRROR = `http://localhost:${MIRROR_PORT}/fonts/`;
+const FONTSOURCE = new URL("../packages/ui/node_modules/@fontsource-variable/", import.meta.url);
+const GEIST_MONO_FILE = new URL("geist-mono/files/geist-mono-latin-wght-normal.woff2", FONTSOURCE);
+/** The ten-family scenario: nine catalogue styles ([family, style, scripts]) and one local file. */
+const TEN_FAMILIES = [
+  ["Roboto", { weight: 400, italic: false }],
+  ["Inter", { weight: 700, italic: false }, ["latin", "cyrillic", "greek"]],
+  ["Merriweather", { weight: 400, italic: true }],
+  ["Playfair Display", { weight: 400, italic: false }],
+  ["Noto Sans Devanagari", { weight: 400, italic: false }],
+  ["Noto Naskh Arabic", { weight: 400, italic: false }],
+  ["Noto Sans Hebrew", { weight: 400, italic: false }],
+  ["Noto Sans Thai", { weight: 400, italic: false }],
+  ["Kosugi Maru", { weight: 400, italic: false }],
+];
+
+/**
+ * The local mirror's files, laid out as the Renderly mirror is (`<slug>/<variant>.css` and
+ * `<slug>/preview.css`, stylesheets in the catalogue servers' own form): Geist, made from the
+ * fontsource copy the design system already installs, so nothing is fetched from outside.
+ */
+function buildMirror() {
+  const files = new Map();
+  const dir = new URL("geist/", FONTSOURCE);
+  const rules = (italic) => {
+    const css = readFileSync(new URL(italic ? "wght-italic.css" : "wght.css", dir), "utf8");
+    const out = [];
+    for (const [, name, range] of css.matchAll(
+      /\/\* geist-([a-z-]+)-wght-(?:normal|italic) \*\/[\s\S]*?unicode-range: ([^;]+);/g,
+    )) {
+      const file = `geist/${name}-${italic ? "italic" : "normal"}.woff2`;
+      files.set(
+        file,
+        readFileSync(
+          new URL(`files/geist-${name}-wght-${italic ? "italic" : "normal"}.woff2`, dir),
+        ),
+      );
+      out.push(
+        `/* ${name} */\n@font-face {\n  font-family: 'Geist';\n  font-style: ${italic ? "italic" : "normal"};\n  font-weight: 100 900;\n  font-display: swap;\n  src: url(${MIRROR}${file}) format('woff2');\n  unicode-range: ${range};\n}\n`,
+      );
+    }
+    return out;
+  };
+  const upright = rules(false);
+  files.set("geist/variable.css", upright.join(""));
+  files.set("geist/variable-italic.css", rules(true).join(""));
+  files.set("geist/preview.css", upright.filter((r) => r.startsWith("/* latin */")).join(""));
+  return files;
+}
+
+/** Serves the mirror's files (CORS and CORP, as a font server must for this page); logs requests. */
+async function startMirror(files) {
+  const { createServer } = await import("node:http");
+  const requests = [];
+  const server = createServer((request, response) => {
+    const path = decodeURIComponent(new URL(request.url, MIRROR).pathname).replace(
+      /^\/fonts\//,
+      "",
+    );
+    requests.push(path);
+    const body = files.get(path);
+    const headers = {
+      "access-control-allow-origin": "*",
+      "cross-origin-resource-policy": "cross-origin",
+    };
+    if (body === undefined) {
+      response.writeHead(404, headers).end();
+      return;
+    }
+    const type = path.endsWith(".css") ? "text/css" : "font/woff2";
+    response.writeHead(200, { ...headers, "content-type": type }).end(body);
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(MIRROR_PORT, "localhost", resolve);
+  });
+  return {
+    requests,
+    // `close` alone waits for the browser's kept-alive connections, which stay open while the
+    // page does (about ten minutes in Chrome); the mirror is done with them, so end them.
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}
+
+/** Opens a project with the font source set (and the local mirror's address on the page). */
+async function openWithFonts(context, folder, source) {
+  const page = watch(await context.newPage());
+  await page.addInitScript((source) => {
+    const key = "renderly:fonts:v1";
+    if (!localStorage.getItem(key))
+      localStorage.setItem(key, JSON.stringify({ version: 1, source, favourites: [], recent: [] }));
+  }, source);
+  await page.goto(`${BASE}/?font-mirror=${encodeURIComponent(MIRROR)}#/project/browser/${folder}`);
+  await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+    timeout: 20_000,
+  });
+  await until(page, () => !window.renderlyTimeline["options"].readOnly(), null, {
+    timeout: 10_000,
+  });
+  await until(page, () => window.renderlyFonts !== undefined);
+  await page.evaluate(() => window.renderlyFonts.ready());
+  return page;
+}
+
+/**
+ * Every project font file as loaded (where from, its SHA-256 against the recorded one) and a
+ * canvas drawn with every face through `FontFace`: a row per file in its script, the picture's
+ * SHA-256, and whether each row differs from the same text in the browser's fallback font.
+ */
+function fontSnapshot(page) {
+  return page.evaluate(async () => {
+    const SAMPLES = {
+      latin: "Hamburgefonstiv 0123",
+      "latin-ext": "ĄĘŁŃŚŹŻ őű",
+      cyrillic: "Съешь же ещё",
+      "cyrillic-ext": "Ґґ Ѣѣ Ѳѳ",
+      greek: "Ξεσκεπάζω ψυχή",
+      vietnamese: "Tiếng Việt ở đây",
+      devanagari: "नमस्ते दुनिया",
+      arabic: "مرحبا بالعالم",
+      hebrew: "שלום עולם",
+      thai: "สวัสดีชาวโลก",
+      japanese: "こんにちは世界",
+      all: "Hamburgefonstiv 0123",
+    };
+    const hex = async (bytes) =>
+      [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    const fonts = window.renderlyFonts;
+    const faces = fonts["store"].project.fonts;
+    const files = [];
+    const rows = [];
+    for (const face of faces) {
+      const loaded = await fonts.files(face);
+      for (const file of face.files) {
+        const got = loaded.find((l) => l.file.hash === file.hash);
+        files.push({
+          face: face.family,
+          subset: file.subset,
+          file: file.file,
+          from: got?.from ?? null,
+          recorded: file.hash,
+          hash: got ? `sha256-${await hex(got.bytes)}` : null,
+          size: got?.bytes.length ?? 0,
+        });
+      }
+      const name = await fonts.cssFamily(face);
+      const subsets = [...new Set(face.files.map((f) => f.subset.replace(/-\d+$/, "")))];
+      for (const subset of subsets)
+        rows.push({ face, name, text: SAMPLES[subset] ?? SAMPLES.latin, subset });
+    }
+    await document.fonts.ready;
+    const height = 44;
+    const canvas = new OffscreenCanvas(900, Math.max(1, rows.length) * height);
+    const g = canvas.getContext("2d", { willReadFrequently: true });
+    const drawRow = (row, family, y) => {
+      g.font = `${row.face.italic ? "italic " : ""}${row.face.weight} 30px "${family}"`;
+      g.fillStyle = "#000";
+      g.textBaseline = "middle";
+      g.fillText(row.text, 8, y + height / 2);
+    };
+    const rowPixels = (y) => g.getImageData(0, y, canvas.width, height).data;
+    const differs = [];
+    rows.forEach((row, i) => {
+      const y = i * height;
+      g.fillStyle = "#fff";
+      g.fillRect(0, y, canvas.width, height);
+      drawRow(row, "renderly-no-such-font", y);
+      const fallback = rowPixels(y);
+      g.fillStyle = "#fff";
+      g.fillRect(0, y, canvas.width, height);
+      drawRow(row, row.name, y);
+      const drawn = rowPixels(y);
+      let changed = 0;
+      for (let p = 0; p < drawn.length; p += 4) if (drawn[p] !== fallback[p]) changed++;
+      differs.push({ face: row.face.family, subset: row.subset, changed });
+    });
+    const picture = g.getImageData(0, 0, canvas.width, canvas.height).data;
+    return {
+      faces: faces.map((f) => ({ family: f.family, variable: Boolean(f.axes) })),
+      files,
+      rows: differs,
+      canvas: await hex(picture),
+    };
+  });
+}
+
+/** The offline snapshot must equal the online one: the same files, bytes and picture. */
+function compareSnapshots(online, offline) {
+  check(
+    offline.files.length === online.files.length,
+    `offline ${offline.files.length} files, online ${online.files.length}`,
+  );
+  for (const file of online.files) {
+    const away = offline.files.find((f) => f.file === file.file);
+    check(away !== undefined, `offline, ${file.file} is not in the project`);
+    check(away.from === "project", `offline, ${file.file} came from ${away.from}`);
+    check(
+      away.hash === file.hash && away.hash === file.recorded,
+      `offline, ${file.file} has ${away.hash}, online ${file.hash}, recorded ${file.recorded}`,
+    );
+  }
+  const plain = online.rows.filter((r) => r.changed === 0);
+  check(
+    plain.length === 0,
+    `rows drawn in the fallback font: ${plain.map((r) => `${r.face} ${r.subset}`).join(", ")}`,
+  );
+  check(offline.canvas === online.canvas, "the canvas drawn offline differs from the online one");
+}
+
+/** A project folder's files (base64 by path), read from browser storage. */
+function readFolder(page, folder) {
+  return page.evaluate(async (folder) => {
+    const opfs = await navigator.storage.getDirectory();
+    const projects = await opfs.getDirectoryHandle("projects");
+    const out = {};
+    const walk = async (dir, prefix) => {
+      for await (const entry of dir.values()) {
+        if (entry.kind === "directory") await walk(entry, `${prefix}${entry.name}/`);
+        else {
+          const file = await entry.getFile().catch(() => null);
+          if (!file || entry.name.endsWith(".crswap")) continue;
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          let text = "";
+          for (let i = 0; i < bytes.length; i += 0x8000)
+            text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          out[prefix + entry.name] = btoa(text);
+        }
+      }
+    };
+    await walk(await projects.getDirectoryHandle(folder), "");
+    return out;
+  }, folder);
+}
+
+/** Writes a project folder into another profile's browser storage. */
+function writeFolder(page, folder, files) {
+  return page.evaluate(
+    async ({ folder, files }) => {
+      const opfs = await navigator.storage.getDirectory();
+      const projects = await opfs.getDirectoryHandle("projects", { create: true });
+      const root = await projects.getDirectoryHandle(folder, { create: true });
+      for (const [path, base64] of Object.entries(files)) {
+        const parts = path.split("/");
+        let dir = root;
+        for (const part of parts.slice(0, -1))
+          dir = await dir.getDirectoryHandle(part, { create: true });
+        const text = atob(base64);
+        const bytes = new Uint8Array(text.length);
+        for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+        const writable = await (
+          await dir.getFileHandle(parts.at(-1), { create: true })
+        ).createWritable();
+        await writable.write(bytes);
+        await writable.close();
+      }
+    },
+    { folder, files },
+  );
+}
+
+/** A fresh profile: empty storage, and no network but the app's own server (blocked URLs kept). */
+async function cleanProfile(context, blocked) {
+  const fresh = await context.browser().newContext({ viewport: { width: 1600, height: 900 } });
+  await fresh.route("**/*", (route) => {
+    const url = route.request().url();
+    if (url.startsWith(BASE)) return route.continue();
+    blocked.push(url);
+    return route.abort();
+  });
+  return fresh;
+}
+
+/** The preview's frame at `T` once a text has drawn (fonts arrive asynchronously): its hash. */
+function settledTextFrame(page, T) {
+  return page.evaluate(async (T) => {
+    const hash = async (bytes) =>
+      [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    const lit = (bytes) => {
+      let n = 0;
+      for (let i = 0; i < bytes.length; i += 4) if (bytes[i] > 128) n++;
+      return n;
+    };
+    const started = performance.now();
+    let last = "";
+    while (performance.now() - started < 30_000) {
+      // The viewer's engine starts on its own; wait for it like everything else.
+      if (!window.renderlyViewer) {
+        await new Promise((r) => setTimeout(r, 100));
+        continue;
+      }
+      await window.renderlyViewer.settled();
+      const bytes = await window.renderlyViewer.preview.readFrame(T);
+      const h = await hash(bytes);
+      if (lit(bytes) > 500 && h === last) {
+        window.textFrame = bytes;
+        return { hash: h, lit: lit(bytes), length: bytes.length };
+      }
+      last = h;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error("the text never settled on the preview");
+  }, T);
+}
+
 const scenarios = {
   async "accessibility: home, the editor and the export dialog"({ context }) {
     const results = [];
+    // Each part logged as it passes, so a failure (a timeout above all) shows where it stopped.
+    const started = Date.now();
+    const done = (part) => {
+      results.push(part);
+      log(`  accessibility: ${part} (${Date.now() - started} ms)`);
+    };
     const home = watch(await context.newPage());
     await home.goto(`${BASE}/`);
     await until(
@@ -424,7 +788,7 @@ const scenarios = {
       () => document.querySelector("main") !== null && window.appReadyAt !== undefined,
     );
     const h = await accessibility(home);
-    results.push(`home ${h.controls} controls`);
+    done(`home ${h.controls} controls`);
     check(h.problems.length === 0, `home:\n  ${h.problems.join("\n  ")}`);
     // The check catches a broken page: an unnamed button, a hidden focus ring, a positive tabindex.
     await home.evaluate(() => {
@@ -456,7 +820,7 @@ const scenarios = {
     });
     await until(page, () => document.querySelector('section[aria-label="Transform"]') !== null);
     const e = await accessibility(page);
-    results.push(`editor ${e.controls}`);
+    done(`editor ${e.controls}`);
     check(e.problems.length === 0, `editor:\n  ${e.problems.join("\n  ")}`);
 
     // The effects library (S3.4): its tab, tiles and their buttons; and an effect in the
@@ -472,7 +836,7 @@ const scenarios = {
     await inspectorTab(page, "Effects");
     await until(page, () => document.querySelector(".inspector__effect") !== null);
     const l = await accessibility(page);
-    results.push(`effects library and an effect ${l.controls}`);
+    done(`effects library and an effect ${l.controls}`);
     check(l.problems.length === 0, `effects library:\n  ${l.problems.join("\n  ")}`);
     // The Presets and Stickers tabs (S3.10).
     for (const name of ["Presets", "Stickers"]) {
@@ -483,18 +847,54 @@ const scenarios = {
         name === "Presets" ? "preset" : "sticker",
       );
       const p = await accessibility(page);
-      results.push(`${name} tab ${p.controls}`);
+      done(`${name} tab ${p.controls}`);
       check(p.problems.length === 0, `${name} tab:\n  ${p.problems.join("\n  ")}`);
     }
+    // The Captions tab (S4.6), with a caption page selected (its word strip and tools showing).
+    await page.getByRole("tab", { name: "Captions", exact: true }).click();
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const S = 705_600_000;
+      store.dispatch({
+        type: "captions.addTrack",
+        payload: { sequence: t.sequence.id, id: "captrack00000000" },
+      });
+      const text = "Captions are checked for names too".split(" ");
+      store.dispatch({
+        type: "captions.add",
+        payload: {
+          track: "captrack00000000",
+          id: "capc1p0000000000",
+          start: 0,
+          duration: 4 * S,
+          words: text.map((w, i) => ({ start: (i * S) / 2, end: ((i + 1) * S) / 2, text: w })),
+          paginate: true,
+        },
+      });
+    });
+    await page.locator(".captions__row").first().click();
+    await until(page, () => document.querySelector(".captions__strip") !== null);
+    const cap = await accessibility(page);
+    done(`Captions tab ${cap.controls}`);
+    check(cap.problems.length === 0, `Captions tab:\n  ${cap.problems.join("\n  ")}`);
     await page.getByRole("tab", { name: "Media" }).click();
     // Every other tab of the inspector, each on its own (only the shown tab's sections exist).
     for (const tab of ["Animation", "Colour", "Transition", "Audio", "Speed", "Video"]) {
       if ((await inspectorTabs(page)).includes(tab)) {
         await inspectorTab(page, tab);
         const i = await accessibility(page);
-        results.push(`inspector ${tab} ${i.controls}`);
+        done(`inspector ${tab} ${i.controls}`);
         check(i.problems.length === 0, `inspector ${tab}:\n  ${i.problems.join("\n  ")}`);
       }
+    }
+    // A text clip (S4.3): its Text and Animation tabs.
+    await page.evaluate(() => window.renderlyActions.run("text.add"));
+    for (const tab of ["Text", "Animation"]) {
+      await inspectorTab(page, tab);
+      const i = await accessibility(page);
+      done(`text ${tab} ${i.controls}`);
+      check(i.problems.length === 0, `text inspector ${tab}:\n  ${i.problems.join("\n  ")}`);
     }
     // Focus out of the inspector's fields, so the export shortcut is not typed into one.
     await page.getByRole("tab", { name: "Media" }).focus();
@@ -503,7 +903,7 @@ const scenarios = {
     const dialog = page.getByRole("dialog", { name: "Export" });
     await dialog.waitFor({ timeout: 5000 });
     const d = await accessibility(page);
-    results.push(`export dialog ${d.controls}`);
+    done(`export dialog ${d.controls}`);
     check(d.problems.length === 0, `export dialog:\n  ${d.problems.join("\n  ")}`);
     return `no problems; ${results.join(", ")}`;
   },
@@ -1242,6 +1642,1114 @@ const scenarios = {
     const pixels = /: (\d+) pixels, by up to (\d+) steps/.exec(leak);
     const ms = /([\d.]+) ms per frame/.exec(time)?.[1];
     return `open → effect on the sample ${onScreenMs} ms (Studio's own clock ${Math.round(studioMs)} ms); a saved shader on screen ${hotMs} ms after the write (${watching}), ${pollMs} ms when polling; the folder back after a page reload; compile and validation errors named with file and line while the last good version drew; Retro VHS and Soft Wipe pass determinism, the leaky pack fails it (${pixels?.[1]} pixels, up to ${pixels?.[2]} steps); Soft Wipe ends pass; frame time ${ms} ms on the sample; ${a11y.controls} controls with Studio open, no accessibility problem; revision unchanged; nothing cached`;
+  },
+  async "fonts: a project's fonts load from its folder offline, byte for byte; a missing one is stood in for"({
+    context,
+  }) {
+    const mirror = await startMirror(buildMirror());
+    try {
+      const lab = await openLab(context);
+      const folder = await lab.evaluate(() => mediaLab.createProject("Fonts offline"));
+      await lab.close();
+      const page = await openWithFonts(context, folder, "mirror");
+      // The picker: search, choose Geist (from the mirror), add it.
+      await page.getByRole("button", { name: "Fonts", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Fonts" });
+      await dialog.getByRole("searchbox", { name: "Search fonts" }).fill("geist");
+      await dialog.locator('[data-family="Geist"] .r-font-picker__choose').click();
+      await dialog.getByRole("button", { name: "Add to the project" }).click();
+      await until(page, () => window.renderlyFonts["store"].project.fonts.length === 1, null, {
+        timeout: 20_000,
+      });
+      // Another script of the same face (font.addFiles), and a local file (WOFF2 → sfnt).
+      const more = await page.evaluate(() =>
+        window.renderlyFonts.addCatalogueFace(
+          "Geist",
+          { weight: 400, italic: false },
+          { subsets: ["cyrillic"] },
+        ),
+      );
+      check(more.ok, `adding Cyrillic failed: ${more.reason}`);
+      const chooser = page.waitForEvent("filechooser");
+      await dialog.getByRole("button", { name: "Add a font file" }).click();
+      await (await chooser).setFiles(fileURLToPath(GEIST_MONO_FILE));
+      await until(page, () => window.renderlyFonts["store"].project.fonts.length === 2, null, {
+        timeout: 10_000,
+      });
+      await until(page, () => document.querySelectorAll('[data-font-state="ok"]').length === 2);
+      await shots(page, dialog, "fonts-dialog");
+      const a11y = await accessibility(page);
+      check(a11y.problems.length === 0, `accessibility: ${a11y.problems.join("; ")}`);
+      await until(page, () => document.querySelector(".r-status")?.textContent === "Saved", null, {
+        timeout: 10_000,
+      });
+      const online = await fontSnapshot(page);
+      check(
+        online.files.every((f) => f.from === "project" && f.hash === f.recorded),
+        `online, fonts did not load from the project: ${JSON.stringify(online.files)}`,
+      );
+      const files = await readFolder(page, folder);
+      const fontFiles = Object.keys(files).filter((p) => p.startsWith("fonts/"));
+      check(fontFiles.length === 3, `the folder has ${fontFiles.join(", ")}`);
+      const mirrorRequests = mirror.requests.length;
+
+      // A fresh profile with no network but the app's own server: everything from the folder.
+      const blocked = [];
+      const fresh = await cleanProfile(context, blocked);
+      try {
+        const writer = await openLab(fresh);
+        await writeFolder(writer, folder, files);
+        await writer.close();
+        const away = await openWithFonts(fresh, folder, "mirror");
+        const offline = await fontSnapshot(away);
+        compareSnapshots(online, offline);
+        check(
+          !blocked.some((url) => url.startsWith(MIRROR)),
+          `the offline project asked the font source: ${blocked.filter((u) => u.startsWith(MIRROR)).join(", ")}`,
+        );
+      } finally {
+        await fresh.close();
+      }
+
+      // Without Geist's Cyrillic file: Geist is missing, said once, and stood in for by the
+      // project's other face (the source cannot be reached).
+      const missingFile = fontFiles.find((p) => p.includes(".cyrillic."));
+      const withoutOne = Object.fromEntries(
+        Object.entries(files).filter(([path]) => path !== missingFile),
+      );
+      const fresh2 = await cleanProfile(context, []);
+      try {
+        const writer = await openLab(fresh2);
+        await writeFolder(writer, folder, withoutOne);
+        await writer.close();
+        const away = await openWithFonts(fresh2, folder, "mirror");
+        await until(
+          away,
+          () => document.body.textContent.includes("Geist is missing from this project"),
+          null,
+          { timeout: 10_000 },
+        );
+        const notice = await away.evaluate(
+          () =>
+            [...document.querySelectorAll(".r-toast")]
+              .map((t) => t.textContent)
+              .find((t) => t.includes("missing")) ?? "",
+        );
+        check(/shown in Geist Mono/.test(notice), `the notice says: ${notice}`);
+        const resolution = await away.evaluate(() =>
+          window.renderlyFonts.library.resolve({ family: "Geist", weight: 700, italic: false }),
+        );
+        check(
+          resolution.status === "substituted" && resolution.key.family === "Geist Mono",
+          `Geist resolves to ${JSON.stringify(resolution)}`,
+        );
+        await away.getByRole("button", { name: "Fonts", exact: true }).click();
+        const missing = away.getByRole("dialog", { name: "Fonts" });
+        await until(away, () => document.querySelector('[data-font-state="missing"]') !== null);
+        const badge = await missing.locator('[data-font-state="missing"]').textContent();
+        check(/Missing: shown in Geist Mono/.test(badge), `the dialog says: ${badge}`);
+        await shots(away, missing, "fonts-missing");
+      } finally {
+        await fresh2.close();
+      }
+      return `Geist (variable; Latin from the picker, Cyrillic added) from the local mirror (${mirrorRequests} requests) and Geist Mono from a WOFF2 file: ${online.files.length} files, ${online.files.reduce((n, f) => n + f.size, 0)} bytes; in a fresh profile with the network blocked every file loaded from the project folder with the same SHA-256 and the canvas render was identical (${online.canvas.slice(0, 12)}…, each row differs from the fallback font); without one file, "Geist is missing" with Geist Mono shown in its place`;
+    } finally {
+      await mirror.close();
+    }
+  },
+
+  async "text editor: add, words, font, size, fill, strokes, shadow, box, keys, preset, animation; one undo step each"({
+    context,
+  }) {
+    const mirror = await startMirror(buildMirror());
+    try {
+      const lab = await openLab(context);
+      const folder = await lab.evaluate(() => mediaLab.createProject("Text editor"));
+      await lab.close();
+      const page = await openWithFonts(context, folder, "mirror");
+      const S = SECOND;
+      /** The project (bytes without the revision, which is outside undo) and the selected text. */
+      const state = () =>
+        page.evaluate(() => {
+          const store = window.renderlyFonts["store"];
+          const project = store.project;
+          const tracks = project.sequences[0].tracks;
+          const selected = window.renderlyTimeline["options"].view.get().selection;
+          const clip = tracks.flatMap((t) => t.clips).find((c) => c.id === selected[0]);
+          return {
+            undo: store.undoLabels.length,
+            labels: store.undoLabels,
+            bytes: JSON.stringify({ ...project, revision: 0 }),
+            fonts: project.fonts,
+            textTracks: tracks.filter((t) => t.kind === "text").length,
+            selected,
+            clip,
+            text: clip?.components.find((c) => c.type === "text"),
+            animation: clip?.components.find((c) => c.type === "textAnimation"),
+          };
+        });
+      const waitFor = async (what, test, timeout = 10_000) => {
+        const deadline = Date.now() + timeout;
+        for (;;) {
+          const now = await state();
+          if (test(now)) return now;
+          if (Date.now() > deadline)
+            throw new Failure(`${what}: not reached; text ${JSON.stringify(now.text)}`);
+          await page.waitForTimeout(100);
+        }
+      };
+      // Every edit: one undo step, and the bytes before it kept for the undo check at the end.
+      const before = [];
+      const steps = [];
+      const step = async (name, run, test, timeout) => {
+        const was = await state();
+        await run();
+        const now = await waitFor(name, test, timeout);
+        check(
+          now.undo === was.undo + 1,
+          `${name}: ${now.undo - was.undo} undo steps (${now.labels.slice(was.undo).join(", ")})`,
+        );
+        before.push(was.bytes);
+        steps.push(name);
+        return now;
+      };
+      const field = (label) => page.locator(`.inspector input[aria-label="${label} value"]`);
+      const type = async (label, value) => {
+        await field(label).fill(String(value));
+        await field(label).press("Enter");
+      };
+      const setPlayhead = (t) =>
+        page.evaluate((t) => window.renderlyTimeline["options"].view.set({ playhead: t }), t);
+
+      // Add by key (T), then by the toolbar button at the same time (a second text track).
+      await page.evaluate(() => document.activeElement?.blur());
+      await step(
+        "add by key",
+        () => page.keyboard.press("t"),
+        (s) => s.text?.content === "Your text" && s.textTracks === 1,
+      );
+      await step(
+        "add by button",
+        () => page.getByRole("button", { name: "Add text at the playhead" }).click(),
+        (s) => s.text !== undefined && s.textTracks === 2,
+      );
+      await inspectorTab(page, "Text");
+      check(
+        (await inspectorTabs(page)).join(",") === "Text,Video,Animation,Effects",
+        `a text clip's tabs: ${(await inspectorTabs(page)).join(", ")}`,
+      );
+      const words = page.locator(".inspector textarea");
+      await step(
+        "words",
+        async () => {
+          await words.fill("Hello\nworld");
+          await words.press("Tab");
+        },
+        (s) => s.text?.content === "Hello\nworld",
+      );
+
+      // The font: from the picker (the local mirror), saved into the project with the text.
+      await step(
+        "font",
+        async () => {
+          await page.locator("#inspector-text-font").click();
+          const dialog = page.getByRole("dialog", { name: "Choose a font" });
+          await dialog.getByRole("searchbox", { name: "Search fonts" }).fill("geist");
+          await dialog.locator('[data-family="Geist"] .r-font-picker__choose').click();
+          const weight = dialog.locator('input[aria-label="Weight value"]');
+          await weight.fill("700");
+          await weight.press("Enter");
+          await dialog.getByRole("button", { name: "Use this font" }).click();
+        },
+        (s) => s.fonts.length === 1 && s.text?.style.font.weight === 700,
+        20_000,
+      );
+      check(
+        !(await page.evaluate(() => !!document.querySelector("dialog[open]"))),
+        "the font dialog stayed open",
+      );
+      const saved = await state();
+      check(saved.fonts[0].family === "Geist", `the project font is ${saved.fonts[0].family}`);
+      const files = await readFolder(page, folder);
+      check(
+        saved.fonts[0].files.every((f) => files[f.file] !== undefined),
+        `font files not in the folder: ${saved.fonts[0].files.map((f) => f.file).join(", ")}`,
+      );
+      check(
+        mirror.requests.some((r) => r.startsWith("geist/")),
+        "nothing was asked of the local mirror",
+      );
+
+      await step(
+        "size",
+        () => type("Size", 120),
+        (s) => s.text?.style.size === 120,
+      );
+      await step(
+        "gradient fill",
+        () =>
+          page
+            .getByRole("group", { name: "Fill kind" })
+            .getByRole("button", { name: "Linear" })
+            .click(),
+        (s) => s.text?.style.fill.kind === "linear" && s.text.style.fill.stops.length === 2,
+      );
+      for (const n of [1, 2])
+        await step(
+          `stroke ${n}`,
+          () => page.getByRole("button", { name: "Add a stroke", exact: true }).click(),
+          (s) => s.text?.style.strokes.length === n,
+        );
+      await step(
+        "stroke 2 width",
+        async () => {
+          const width = page
+            .getByRole("group", { name: "Stroke 2" })
+            .locator('input[aria-label="Width value"]');
+          await width.fill("14");
+          await width.press("Enter");
+        },
+        (s) => s.text?.style.strokes[1]?.width === 14,
+      );
+      await step(
+        "shadow",
+        () =>
+          page
+            .locator('section[aria-label="Shadow"]')
+            .getByRole("group", { name: "Shadow" })
+            .getByRole("button", { name: "On" })
+            .click(),
+        (s) => s.text?.style.shadow.enabled === true,
+      );
+      await step(
+        "box",
+        () =>
+          page
+            .locator('section[aria-label="Background box"]')
+            .getByRole("group", { name: "Box" })
+            .getByRole("button", { name: "On" })
+            .click(),
+        (s) => s.text?.style.box.enabled === true,
+      );
+      await step(
+        "box padding",
+        () => type("Padding X", 40),
+        (s) => s.text?.style.box.padding[0] === 40,
+      );
+      // The Text tab in parts: the inspector panel scrolled to its top, middle and end.
+      const panel = page.locator('section[aria-label="Inspector"]');
+      for (const [part, at] of [
+        ["top", 0],
+        ["middle", 0.5],
+        ["end", 1],
+      ]) {
+        await panel.locator(".r-panel__body").evaluate((body, at) => {
+          body.scrollTop = (body.scrollHeight - body.clientHeight) * at;
+        }, at);
+        await shots(page, panel, `text-inspector-${part}`);
+      }
+      const a11y = await accessibility(page);
+      check(a11y.problems.length === 0, `accessibility: ${a11y.problems.join("; ")}`);
+
+      // Range styling (S4.4 with the inspector): "Hello" selected in the viewer's text editor,
+      // its size set from the Size row; the edit ends as one undo step with a run for the range.
+      await step(
+        "size of a selected range",
+        async () => {
+          await page.evaluate(() => document.activeElement?.blur?.());
+          await until(page, () => window.renderlyActions.isEnabled("text.edit"));
+          await page.keyboard.press("Enter");
+          await until(page, () => window.renderlyTextEdit?.debug().caret != null);
+          await page.keyboard.press("Control+Home");
+          for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+          await until(page, () => {
+            const range = window.renderlyActions.ctx.textEditing?.selection();
+            return range?.start === 0 && range.end === 5;
+          });
+          await page.locator("[data-text-range]").waitFor();
+          await type("Size", 60);
+          await until(page, () => window.renderlyTextEdit.debug().content !== undefined);
+          await page.evaluate(() => window.renderlyActions.run("text.commitEdit"));
+        },
+        (s) =>
+          (s.text?.runs ?? []).some((r) => r.start === 0 && r.end === 5 && r.style.size === 60) &&
+          s.text.style.size === 120,
+      );
+      // The size keyed at 0.5 s (the row's diamond) and 3 s (typed there: a second key).
+      await setPlayhead(S / 2);
+      await step(
+        "size key at 0.5 s",
+        () => page.getByRole("button", { name: "Add a Size keyframe" }).click(),
+        (s) => s.text?.keys?.["style.size"]?.length === 1,
+      );
+      await setPlayhead(3 * S);
+      await step(
+        "size key at 3 s",
+        () => type("Size", 200),
+        (s) => s.text?.keys?.["style.size"]?.length === 2,
+      );
+      const keyed = await state();
+      const keys = keyed.text.keys["style.size"];
+      check(
+        keys[0].t === S / 2 && keys[0].v === 120 && keys[1].t === 3 * S && keys[1].v === 200,
+        `size keys ${JSON.stringify(keys)}`,
+      );
+      // The row shows the keys: the playhead is on one; the previous one is a step back.
+      await until(page, () =>
+        [...document.querySelectorAll(".inspector button[aria-label]")].some(
+          (b) =>
+            b.getAttribute("aria-label") === "Remove the Size keyframe (right-click for easing)",
+        ),
+      );
+      check(
+        await page.getByRole("button", { name: "Previous Size keyframe" }).isEnabled(),
+        "no previous size key to go to",
+      );
+      check(
+        await field("Size")
+          .inputValue()
+          .then((v) => Number(v) === 200),
+        "size not 200 at 3 s",
+      );
+
+      await step(
+        "preset",
+        () =>
+          page
+            .locator('section[aria-label="Style presets"]')
+            .getByRole("button", { name: "Outline", exact: true })
+            .click(),
+        (s) => s.text?.style.strokes.length === 1 && s.text.style.strokes[0].width === 8,
+      );
+
+      // Text clips on the timeline: their words as the name, the text icon, the text fill.
+      await shots(page, page.locator("section.timeline"), "text-timeline");
+      // An in animation from the slot, then its duration.
+      await inspectorTab(page, "Animation");
+      await step(
+        "in animation",
+        () => choose(page, page.locator("#inspector-text-anim-in"), "Rise by word"),
+        (s) => s.animation?.in?.animators?.[0]?.unit === "word",
+      );
+      await step(
+        "in duration",
+        () => type("In duration", 1.2),
+        (s) => s.animation?.in?.duration === Math.round(1.2 * S),
+      );
+      await shots(page, page.locator('section[aria-label="Inspector"]'), "text-animation");
+      const a11yAnim = await accessibility(page);
+      check(a11yAnim.problems.length === 0, `accessibility: ${a11yAnim.problems.join("; ")}`);
+
+      // Undo, one step at a time, gives back the bytes before each edit.
+      for (let i = before.length - 1; i >= 0; i--) {
+        await page.evaluate(() => window.renderlyFonts["store"].undo());
+        const now = await state();
+        check(now.bytes === before[i], `undoing "${steps[i]}" did not restore the project`);
+      }
+      return `${steps.length} edits (${steps.join(", ")}), each one undo step; undo restored the bytes before each; Geist 700 from the local mirror saved in the project folder (${saved.fonts[0].files.length} files) with the text taking it in the same step; size keys at 0.5 s (120) and 3 s (200); no accessibility problem with the Text and Animation tabs`;
+    } finally {
+      await mirror.close();
+    }
+  },
+
+  async "fonts: ten families from Google load offline from the project folder (network)"({
+    context,
+  }) {
+    if (!NETWORK) return "skipped: needs the network (run with --network)";
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(() => mediaLab.createProject("Ten families"));
+    await lab.close();
+    const page = await openWithFonts(context, folder, "google");
+    const added = [];
+    for (const [family, style, subsets] of TEN_FAMILIES) {
+      const result = await page.evaluate(
+        ([family, style, subsets]) =>
+          window.renderlyFonts.addCatalogueFace(family, style, subsets ? { subsets } : {}),
+        [family, style, subsets],
+      );
+      check(result.ok, `${family}: ${result.reason}`);
+      added.push(family);
+    }
+    const chooser = page.waitForEvent("filechooser");
+    await page.evaluate(() => window.renderlyActions.run("fonts.addLocal"));
+    await (await chooser).setFiles(fileURLToPath(GEIST_MONO_FILE));
+    await until(page, () => window.renderlyFonts["store"].project.fonts.length === 10, null, {
+      timeout: 10_000,
+    });
+    await until(page, () => document.querySelector(".r-status")?.textContent === "Saved", null, {
+      timeout: 10_000,
+    });
+    const online = await fontSnapshot(page);
+    const families = new Set(online.files.map((f) => f.face));
+    check(families.size === 10, `${families.size} families loaded`);
+    const files = await readFolder(page, folder);
+    const blocked = [];
+    const fresh = await cleanProfile(context, blocked);
+    try {
+      const writer = await openLab(fresh);
+      await writeFolder(writer, folder, files);
+      await writer.close();
+      const away = await openWithFonts(fresh, folder, "google");
+      const offline = await fontSnapshot(away);
+      compareSnapshots(online, offline);
+      const fontRequests = blocked.filter((u) => /fonts\.(googleapis|gstatic)\.com/.test(u));
+      check(fontRequests.length === 0, `asked Google offline: ${fontRequests.join(", ")}`);
+    } finally {
+      await fresh.close();
+    }
+    const scripts = [
+      ...new Set(online.files.map((f) => f.subset.replace(/-\d+$/, " (slices)"))),
+    ].join(", ");
+    const variable = online.faces.filter((f) => f.variable).map((f) => f.family);
+    return `${families.size} families (${online.files.length} files, ${online.files.reduce((n, f) => n + f.size, 0)} bytes; scripts ${scripts}; variable: ${variable.join(", ")}; one local file) saved from Google; a fresh profile with the network blocked loaded every file from the project folder with the same SHA-256 and drew the same canvas (${online.canvas.slice(0, 12)}…)`;
+  },
+
+  async "text: a new text in Geist draws with the app's own font, none added to the project"({
+    context,
+  }) {
+    // A profile with no network but the app's own server: Geist can only come from the app.
+    const blocked = [];
+    const offline = await cleanProfile(context, blocked);
+    try {
+      const lab = await openLab(offline);
+      const folder = await lab.evaluate(() => mediaLab.createProject("Geist text"));
+      await lab.close();
+      const page = await openWithFonts(offline, folder, "mirror");
+      await page.evaluate((SECOND) => {
+        const store = window.renderlyFonts["store"];
+        const sequence = window.renderlyTimeline.sequence.id;
+        for (const command of [
+          { type: "track.add", payload: { sequence, id: "t100000000000000", kind: "text" } },
+          {
+            type: "text.add",
+            payload: {
+              track: "t100000000000000",
+              id: "t200000000000000",
+              start: 0,
+              duration: 2 * SECOND,
+              content: "Default Geist",
+            },
+          },
+        ]) {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(result.error.message);
+        }
+      }, SECOND);
+      const frame = await settledTextFrame(page, 0.5 * SECOND);
+      const fonts = await page.evaluate(() => window.renderlyFonts["store"].project.fonts.length);
+      check(fonts === 0, `the project gained ${fonts} fonts`);
+      check(blocked.length === 0, `requests outside the app: ${blocked.join(", ")}`);
+      return `"Default Geist" in the default style drew ${frame.lit} lit pixels from the app's Geist with no project font`;
+    } finally {
+      await offline.close();
+    }
+  },
+
+  async "text: ten font families render the same frames offline; preview equals export"({
+    context,
+  }) {
+    // Ten families from local files (the Noto fonts in .cache/fonts and the app's own Geist and
+    // Geist Mono), so no font source is reached even online.
+    const cache = new URL("../.cache/fonts/", import.meta.url);
+    const noto = [
+      "NotoSans.ttf",
+      "NotoSansArabic.ttf",
+      "NotoSansHebrew.ttf",
+      "NotoSansDevanagari.ttf",
+      "NotoSansTamil.ttf",
+      "NotoSansThai.ttf",
+      "NotoSansJP.ttf",
+      "NotoColorEmoji.ttf",
+    ].map((f) => new URL(f, cache));
+    if (!existsSync(noto[0])) return "skipped: no fonts in .cache/fonts (pnpm fetch-fonts)";
+    const files = [
+      ...noto,
+      new URL("geist/files/geist-latin-wght-normal.woff2", FONTSOURCE),
+      GEIST_MONO_FILE,
+    ];
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(() => mediaLab.createProject("Ten text families"));
+    await lab.close();
+    const page = await openWithFonts(context, folder, "mirror");
+    for (const [i, file] of files.entries()) {
+      const chooser = page.waitForEvent("filechooser");
+      await page.evaluate(() => window.renderlyActions.run("fonts.addLocal"));
+      await (await chooser).setFiles(fileURLToPath(file));
+      await until(page, (n) => window.renderlyFonts["store"].project.fonts.length === n, i + 1, {
+        timeout: 20_000,
+      });
+    }
+    const families = await page.evaluate(() =>
+      window.renderlyFonts["store"].project.fonts.map((f) => f.family),
+    );
+    check(new Set(families).size === 10, `families: ${families.join(", ")}`);
+    // One text with a run in each family (in the order added), an outline, a shadow and an in
+    // animation, on a text track.
+    const pieces = [
+      "Hamburg ",
+      "مرحبا ",
+      "שלום ",
+      "नमस्ते ",
+      "வணக்கம் ",
+      "สวัสดี ",
+      "こんにちは ",
+      "😀 ",
+      "Geist ",
+      "Mono",
+    ];
+    const T = 0.5 * SECOND;
+    await page.evaluate(
+      ({ pieces, families, SECOND }) => {
+        const store = window.renderlyFonts["store"];
+        const sequence = window.renderlyTimeline.sequence.id;
+        const run = (command) => {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(result.error.message);
+        };
+        run({ type: "track.add", payload: { sequence, id: "t100000000000000", kind: "text" } });
+        let at = 0;
+        const runs = pieces.map((piece, i) => {
+          const r = { start: at, end: at + piece.length, style: { font: { family: families[i] } } };
+          at += piece.length;
+          return r;
+        });
+        run({
+          type: "text.add",
+          payload: {
+            track: "t100000000000000",
+            id: "t200000000000000",
+            start: 0,
+            duration: 3 * SECOND,
+            content: pieces.join(""),
+            style: {
+              size: 64,
+              strokes: [{ color: "#202020", width: 6, position: "outside" }],
+              shadow: { enabled: true },
+            },
+            runs,
+            boxMode: "fixed",
+            width: 1600,
+          },
+        });
+        run({
+          type: "text.setAnimation",
+          payload: {
+            clips: ["t200000000000000"],
+            slot: "in",
+            animation: {
+              duration: SECOND,
+              animators: [
+                {
+                  unit: "character",
+                  spread: 0.5,
+                  properties: {
+                    position: [
+                      { t: 0, v: [0, 1] },
+                      { t: 1, v: [0, 0] },
+                    ],
+                    opacity: [
+                      { t: 0, v: 0 },
+                      { t: 1, v: 1 },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        });
+      },
+      { pieces, families, SECOND },
+    );
+    const settledFrame = (page) => settledTextFrame(page, T);
+    const online = await settledFrame(page);
+    // Every character had a font (a missing one is said in a toast, once).
+    const missing = await page.evaluate(() =>
+      [...document.querySelectorAll(".r-toast")]
+        .map((t) => t.textContent)
+        .filter((t) => /in no font|No font can draw/.test(t)),
+    );
+    check(missing.length === 0, `missing characters: ${missing.join("; ")}`);
+    const versus = await page.evaluate(async (T) => {
+      const exported = await window.renderlyExports.exportPixels(T);
+      const shown = window.textFrame;
+      let max = 0;
+      for (let i = 0; i < shown.length; i++) max = Math.max(max, Math.abs(shown[i] - exported[i]));
+      return { max, sizes: [shown.length, exported.length] };
+    }, T);
+    check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+    check(versus.max === 0, `export differs from the preview by up to ${versus.max} steps`);
+    await until(page, () => document.querySelector(".r-status")?.textContent === "Saved", null, {
+      timeout: 10_000,
+    });
+    const saved = await readFolder(page, folder);
+    const fontFiles = Object.keys(saved).filter((p) => p.startsWith("fonts/"));
+    check(fontFiles.length === 10, `the folder has ${fontFiles.length} font files`);
+    const blocked = [];
+    const fresh = await cleanProfile(context, blocked);
+    let offline;
+    try {
+      const writer = await openLab(fresh);
+      await writeFolder(writer, folder, saved);
+      await writer.close();
+      const away = await openWithFonts(fresh, folder, "mirror");
+      offline = await settledFrame(away);
+    } finally {
+      await fresh.close();
+    }
+    check(offline.hash === online.hash, "the frame drawn offline differs from the online one");
+    check(blocked.length === 0, `requests outside the app offline: ${blocked.join(", ")}`);
+    return `ten families (${families.join(", ")}) in one text with an outline, a shadow and an in animation: at 0.5 s preview equals export (max 0, ${online.lit} lit pixels); in a fresh profile with the network blocked the project folder's ${fontFiles.length} font files drew the same frame (SHA-256 ${online.hash.slice(0, 12)}…); no request left the app`;
+  },
+
+  async "text animations: builtin.text by the inspector after a hover that changes nothing; right to left; emoji in colour; preview equals export; a pinned pack offline"({
+    context,
+  }) {
+    const cache = new URL("../.cache/fonts/", import.meta.url);
+    const fontFiles = ["NotoSansArabic.ttf", "NotoColorEmoji.ttf"].map((f) => new URL(f, cache));
+    if (!existsSync(fontFiles[0])) return "skipped: no fonts in .cache/fonts (pnpm fetch-fonts)";
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(() => mediaLab.createProject("Text animations"));
+    await lab.close();
+    const page = await openWithFonts(context, folder, "mirror");
+    for (const [i, file] of fontFiles.entries()) {
+      const chooser = page.waitForEvent("filechooser");
+      await page.evaluate(() => window.renderlyActions.run("fonts.addLocal"));
+      await (await chooser).setFiles(fileURLToPath(file));
+      await until(page, (n) => window.renderlyFonts["store"].project.fonts.length === n, i + 1, {
+        timeout: 20_000,
+      });
+    }
+    const families = await page.evaluate(() =>
+      window.renderlyFonts["store"].project.fonts.map((f) => f.family),
+    );
+    const arabic = families.find((f) => /arabic/i.test(f));
+    const emoji = families.find((f) => /emoji/i.test(f));
+    check(arabic && emoji, `families: ${families.join(", ")}`);
+    // Two lines of Arabic (read right to left, top line first) with an emoji in its own run.
+    const line0 = "مرحبا بالعالم ";
+    const smile = "😀";
+    const content = `${line0}${smile}\nسلام عليكم`;
+    const CLIP = "t200000000000000";
+    await page.evaluate(
+      ({ content, arabic, emoji, from, CLIP, SECOND }) => {
+        const store = window.renderlyFonts["store"];
+        const sequence = window.renderlyTimeline.sequence.id;
+        const run = (command) => {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(result.error.message);
+        };
+        run({ type: "track.add", payload: { sequence, id: "t100000000000000", kind: "text" } });
+        run({
+          type: "text.add",
+          payload: {
+            track: "t100000000000000",
+            id: CLIP,
+            start: 0,
+            duration: 3 * SECOND,
+            content,
+            style: { size: 120, font: { family: arabic } },
+            runs: [{ start: from, end: from + 2, style: { font: { family: emoji } } }],
+          },
+        });
+        window.renderlyTimeline["options"].view.set({ selection: [CLIP], playhead: SECOND / 2 });
+      },
+      { content, arabic, emoji, from: line0.length, CLIP, SECOND },
+    );
+    const T = 0.5 * SECOND;
+    /** The preview at `t` once settled: hash, lit pixels, their mean x, and coloured pixels. */
+    const frameAt = (t) =>
+      page.evaluate(async (t) => {
+        await window.renderlyViewer.settled();
+        const bytes = await window.renderlyViewer.preview.readFrame(t);
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        const width = window.renderlyTimeline.sequence.width;
+        let lit = 0;
+        let sumX = 0;
+        let coloured = 0;
+        for (let i = 0; i < bytes.length; i += 4) {
+          const [r, g, b] = [bytes[i], bytes[i + 1], bytes[i + 2]];
+          if (Math.max(r, g, b) > 128) {
+            lit++;
+            sumX += (i / 4) % width;
+          }
+          if (Math.max(r, g, b) - Math.min(r, g, b) > 80) coloured++;
+        }
+        return {
+          hash: [...digest].map((x) => x.toString(16).padStart(2, "0")).join(""),
+          lit,
+          x: lit ? sumX / lit / width : 0,
+          coloured,
+        };
+      }, t);
+    /** Polls the preview at `t` until `test` holds (fonts, packs and hovers arrive later). */
+    const frameWhen = async (t, test, what, timeout = 20_000) => {
+      const deadline = Date.now() + timeout;
+      for (;;) {
+        const frame = await frameAt(t);
+        if (test(frame)) return frame;
+        if (Date.now() > deadline)
+          throw new Failure(`${what}: not reached (last ${JSON.stringify(frame)})`);
+        await page.waitForTimeout(100);
+      }
+    };
+    const project = () =>
+      page.evaluate(() => {
+        const store = window.renderlyFonts["store"];
+        return {
+          revision: store.project.revision,
+          undo: store.undoLabels.length,
+          bytes: JSON.stringify({ ...store.project, revision: 0 }),
+          packs: store.project.packs,
+          animation: store.project.sequences[0].tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === "t200000000000000")
+            ?.components.find((c) => c.type === "textAnimation"),
+        };
+      });
+    /** The preview at `t` against the export path's frame there: the largest difference. */
+    const versusExport = async (t) => {
+      await settledTextFrame(page, t);
+      return page.evaluate(async (t) => {
+        const exported = await window.renderlyExports.exportPixels(t);
+        const shown = window.textFrame;
+        let max = shown.length === exported.length ? 0 : 255;
+        for (let i = 0; i < shown.length; i++)
+          max = Math.max(max, Math.abs(shown[i] - exported[i]));
+        return max;
+      }, t);
+    };
+
+    // --- 1. The text as it is, then a hover over builtin.text items: no command, no revision. ---
+    log("  text animations: step 1");
+    const plain = await frameWhen(T, (f) => f.lit > 2000 && f.coloured > 200, "the plain text");
+    await settledTextFrame(page, T);
+    const before = await project();
+    await inspectorTab(page, "Animation");
+    const field = page.locator("#inspector-text-anim-in");
+    await field.click();
+    const list = page.locator(`[id="${await field.getAttribute("aria-controls")}"]`);
+    const typewriter = list.locator('[data-value="pack:builtin.text/typewriter-in@1.0.0"]');
+    const slide = list.locator('[data-value="pack:builtin.text/slide-in@1.0.0"]');
+    await typewriter.waitFor({ timeout: 20_000 });
+    const options = await list.locator('[data-value^="pack:builtin.text/"]').count();
+    await typewriter.hover();
+    const hoverTypewriter = await frameWhen(
+      T,
+      (f) => f.hash !== plain.hash && f.lit < plain.lit,
+      "the typewriter hover on the picture",
+    );
+    const preview = await typewriter.locator("video").getAttribute("src");
+    check(/typewriter-in/.test(preview ?? ""), `the highlighted option plays ${preview}`);
+    await slide.hover();
+    const hoverSlide = await frameWhen(
+      T,
+      (f) => f.hash !== plain.hash && f.hash !== hoverTypewriter.hash,
+      "the slide hover on the picture",
+    );
+    // The open picker with its stills and the highlighted preview, for the eye (both themes).
+    await shots(page, page, "text-animation-picker");
+    await page.keyboard.press("Escape");
+    const afterHover = await frameWhen(T, (f) => f.hash === plain.hash, "the picture back");
+    const hovered = await project();
+    check(hovered.revision === before.revision, `hovering changed the revision`);
+    check(hovered.undo === before.undo, `hovering added ${hovered.undo - before.undo} undo steps`);
+    check(hovered.bytes === before.bytes, "hovering changed the project");
+    check(afterHover.lit === plain.lit, "the picture after the hover differs");
+
+    // --- 2. Typewriter in from the inspector: one undo step, builtin.text not pinned. ---
+    log("  text animations: step 2");
+    // Two options are called Typewriter (the app's inline one and builtin.text's): by its value.
+    await field.click();
+    await typewriter.click();
+    const applied = await (async () => {
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const now = await project();
+        if (now.animation?.in?.pack === "builtin.text") return now;
+        if (Date.now() > deadline) throw new Failure("typewriter in was not applied");
+        await page.waitForTimeout(100);
+      }
+    })();
+    check(applied.undo === before.undo + 1, `applying took ${applied.undo - before.undo} steps`);
+    check(applied.animation.in.item === "typewriter-in", `in: ${applied.animation.in.item}`);
+    check(
+      !applied.packs.some((p) => p.id === "builtin.text"),
+      "builtin.text was pinned in the project",
+    );
+    // It animates: the text grows from the right of the top line (Arabic reads right to left).
+    const early = await frameWhen(0.1 * SECOND, (f) => f.lit > 0, "typewriter at 0.1 s");
+    const middle = await frameWhen(T, (f) => f.lit > early.lit, "typewriter at 0.5 s");
+    const done = await frameWhen(2 * SECOND, (f) => f.lit > middle.lit, "typewriter done");
+    check(early.x > plain.x + 0.05, `typewriter starts at the right: ${early.x} vs ${plain.x}`);
+    const typewriterExport = await versusExport(0.3 * SECOND);
+    check(typewriterExport === 0, `typewriter: export differs by ${typewriterExport}`);
+
+    // --- 3. Slide in and the wave loop on the same two lines: preview equals export. ---
+    log("  text animations: step 3");
+    const setAnimation = (slot, item, seconds) =>
+      page.evaluate(
+        ({ slot, item, seconds, SECOND }) => {
+          const result = window.renderlyFonts["store"].dispatch({
+            type: "text.setAnimation",
+            payload: {
+              clips: ["t200000000000000"],
+              slot,
+              animation: item
+                ? {
+                    duration: Math.round(seconds * SECOND),
+                    pack: "builtin.text",
+                    item,
+                    version: "1.0.0",
+                  }
+                : null,
+            },
+          });
+          if (!result.ok) throw new Error(result.error.message);
+        },
+        { slot, item, seconds, SECOND },
+      );
+    await setAnimation("in", "slide-in", 0.7);
+    const slid = await frameWhen(0.3 * SECOND, (f) => f.hash !== plain.hash, "slide in moves");
+    const slideExport = await versusExport(0.3 * SECOND);
+    check(slideExport === 0, `slide: export differs by ${slideExport}`);
+    await setAnimation("in", null);
+    await setAnimation("loop", "wave-loop", 1);
+    const waved = await frameWhen(1.15 * SECOND, (f) => f.hash !== plain.hash, "the wave moves");
+    const waveExport = await versusExport(1.15 * SECOND);
+    check(waveExport === 0, `wave: export differs by ${waveExport}`);
+    await setAnimation("loop", null);
+
+    // --- 4. Emoji in colour, preview equals export. ---
+    log("  text animations: step 4");
+    const coloured = await frameWhen(2 * SECOND, (f) => f.hash === plain.hash, "the plain text");
+    const emojiExport = await versusExport(2 * SECOND);
+    check(emojiExport === 0, `emoji: export differs by ${emojiExport}`);
+
+    // --- 5. A pack only this check has, pinned, animates after a reload offline. ---
+    log("  text animations: step 5");
+    const PACK = {
+      "pack.json": JSON.stringify({
+        format: "renderly-pack",
+        formatVersion: 1,
+        id: "test.textdrop",
+        version: "1.0.0",
+        name: "Text drop",
+        author: { name: "Tests" },
+        license: "MIT",
+        items: [{ type: "textAnimation", path: "text-animations/drop-in.json" }],
+      }),
+      "text-animations/drop-in.json": JSON.stringify({
+        id: "drop-in",
+        name: "Test drop",
+        kind: "in",
+        duration: 1,
+        animators: [
+          {
+            unit: "word",
+            spread: 0.5,
+            properties: {
+              position: [
+                { t: 0, v: [0, -1.5], ease: "easeOut" },
+                { t: 1, v: [0, 0] },
+              ],
+              opacity: [
+                { t: 0, v: 0 },
+                { t: 1, v: 1 },
+              ],
+            },
+          },
+        ],
+      }),
+    };
+    const problems = await page.evaluate((files) => window.renderlyEffects.add(files), PACK);
+    check(problems.length === 0, `the test pack is valid: ${problems}`);
+    await choose(page, field, "Test drop");
+    const pinned = await (async () => {
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const now = await project();
+        if (now.animation?.in?.pack === "test.textdrop") return now;
+        if (Date.now() > deadline) throw new Failure("the test pack's animation was not applied");
+        await page.waitForTimeout(100);
+      }
+    })();
+    const pin = pinned.packs.find((p) => p.id === "test.textdrop");
+    check(pin?.hash?.startsWith("sha256-"), `the pack is pinned: ${JSON.stringify(pinned.packs)}`);
+    const D = 0.7 * SECOND;
+    const dropped = await frameWhen(D, (f) => f.hash !== plain.hash, "the test drop animates");
+    const online = await settledTextFrame(page, D);
+    check(online.hash === dropped.hash, "the test drop frame is not stable");
+    // Copied into the project folder when first used, and saved.
+    let saved;
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      saved = await readFolder(page, folder).catch(() => ({}));
+      const json = saved["project.json"] ? atob(saved["project.json"]) : "";
+      if (
+        saved["packs/test.textdrop@1.0.0/text-animations/drop-in.json"] !== undefined &&
+        json.includes("test.textdrop") &&
+        (await page.evaluate(() => document.querySelector(".r-status")?.textContent)) === "Saved"
+      )
+        break;
+      if (Date.now() > deadline) throw new Failure("the pack was not copied into the folder");
+      await page.waitForTimeout(200);
+    }
+    saved = await readFolder(page, folder);
+    log("  text animations: offline");
+    const blocked = [];
+    const fresh = await cleanProfile(context, blocked);
+    let offline;
+    try {
+      const writer = await openLab(fresh);
+      await writeFolder(writer, folder, saved);
+      await writer.close();
+      const away = await openWithFonts(fresh, folder, "mirror");
+      await away.evaluate(() => window.renderlyProjectPacks?.settled());
+      await until(
+        away,
+        () => window.renderlyItems?.textAnimation("test.textdrop/drop-in@1.0.0") !== undefined,
+        null,
+        { timeout: 20_000 },
+      );
+      await away.evaluate(
+        (playhead) => window.renderlyTimeline["options"].view.set({ playhead }),
+        D,
+      );
+      offline = await settledTextFrame(away, D);
+    } finally {
+      await fresh.close();
+    }
+    check(offline.hash === online.hash, "the test drop drawn offline differs from the online one");
+    check(blocked.length === 0, `requests outside the app offline: ${blocked.join(", ")}`);
+    return [
+      `${options} builtin.text in-animations listed; hovering typewriter then slide changed the picture (${plain.lit} → ${hoverTypewriter.lit} and ${hoverSlide.lit} lit pixels) with 0 revisions, 0 undo steps and the project unchanged, and Escape put it back byte for byte`,
+      `typewriter in applied in 1 undo step (builtin.text not pinned): ${early.lit} → ${middle.lit} → ${done.lit} lit pixels at 0.1, 0.5 and 2 s, starting at the right (mean x ${early.x.toFixed(2)} against ${plain.x.toFixed(2)})`,
+      `two Arabic lines, export equals preview: typewriter max ${typewriterExport}, slide max ${slideExport} (${slid.lit} lit), wave max ${waveExport} (${waved.lit} lit)`,
+      `emoji in colour: ${coloured.coloured} coloured pixels, export max ${emojiExport}`,
+      `test.textdrop@1.0.0 pinned (${pin.hash.slice(0, 19)}…), copied into packs/, drew the same frame in a fresh profile offline (SHA-256 ${online.hash.slice(0, 12)}…); no request left the app`,
+    ].join("; ");
+  },
+
+  async "fonts: the picker scrolls the whole catalogue without jank"({ context }) {
+    const mirror = await startMirror(buildMirror());
+    try {
+      const lab = await openLab(context);
+      const folder = await lab.evaluate(() => mediaLab.createProject("Font scroll"));
+      await lab.close();
+      const page = await openWithFonts(context, folder, NETWORK ? "google" : "mirror");
+      await page.getByRole("button", { name: "Fonts", exact: true }).click();
+      await until(page, () => document.querySelector("[data-font-list] li") !== null, null, {
+        timeout: 20_000,
+      });
+      // The editor has only just opened: its own start (the effects library's thumbnails, for
+      // one) still renders now and then. Measure the picker once the page has been quiet for half
+      // a second (no frame over 20 ms), up to ten seconds.
+      const settled = await page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            const start = performance.now();
+            let quietSince = start;
+            let last = start;
+            const step = (now) => {
+              if (now - last > 20) quietSince = now;
+              last = now;
+              if (now - quietSince > 500) return resolve(Math.round(now - start));
+              if (now - start > 10_000) return resolve(null);
+              requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+            // Animation frames stop altogether in a page that is not shown.
+            setTimeout(
+              () => resolve(`no quiet half second; visibility ${document.visibilityState}`),
+              12_000,
+            );
+          }),
+      );
+      check(typeof settled === "number", `the page never went quiet: ${settled}`);
+      const result = await page.evaluate(async () => {
+        const list = document.querySelector("[data-font-list]");
+        const total = Number(
+          document.querySelector("[data-font-list] li").getAttribute("aria-setsize"),
+        );
+        const longTasks = [];
+        const observer = new PerformanceObserver((entries) => {
+          for (const entry of entries.getEntries()) longTasks.push(entry.duration);
+        });
+        observer.observe({ type: "longtask", buffered: false });
+        const frames = [];
+        let rendered = 0;
+        // Never wait for ever: a scroll that stops short of the end is reported, not hung on.
+        const stuck = await new Promise((resolve) => {
+          const begun = performance.now();
+          let last = begun;
+          const step = (now) => {
+            frames.push(now - last);
+            last = now;
+            // The rows on screen must be the ones for this scroll position.
+            const top = Math.floor(list.scrollTop / 44);
+            if (list.querySelector(`li[data-index="${top}"]`)) rendered++;
+            if (list.scrollTop + list.clientHeight >= list.scrollHeight - 1) return resolve(null);
+            if (now - begun > 20_000)
+              return resolve(
+                `scrollTop ${list.scrollTop}, clientHeight ${list.clientHeight}, scrollHeight ${list.scrollHeight}, ${frames.length} frames, visibility ${document.visibilityState}`,
+              );
+            list.scrollTop += 260;
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+          setTimeout(
+            () =>
+              resolve(
+                `no animation frames: ${frames.length} frames, scrollTop ${list.scrollTop}, visibility ${document.visibilityState}`,
+              ),
+            25_000,
+          );
+        });
+        if (stuck) return { stuck };
+        observer.disconnect();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const lastRow = list.querySelector(`li[data-index="${total - 1}"]`);
+        const worstAt = frames.indexOf(Math.max(...frames.slice(1)));
+        const sorted = frames.slice(1).sort((a, b) => a - b);
+        const at = (q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+        return {
+          total,
+          frames: sorted.length,
+          median: at(0.5),
+          p95: at(0.95),
+          worst: sorted.at(-1),
+          worstAt,
+          longTasks,
+          rendered,
+          lastRow: lastRow?.getAttribute("data-family") ?? null,
+          rows: list.querySelectorAll("li").length,
+        };
+      });
+      check(!result.stuck, `the scroll never reached the end: ${result.stuck}`);
+      check(result.total > 1700, `the list has ${result.total} families`);
+      check(result.lastRow !== null, "the last family was not rendered at the bottom");
+      check(result.rows < 40, `${result.rows} rows rendered at once (not virtualised)`);
+      check(result.p95 < 25, `p95 frame ${result.p95.toFixed(1)} ms`);
+      check(
+        result.worst < 60,
+        `worst frame ${result.worst.toFixed(1)} ms (frame ${result.worstAt})`,
+      );
+      // Previews load for the rows on screen once scrolling rests.
+      await page.evaluate(() => {
+        const list = document.querySelector("[data-font-list]");
+        list.scrollTop = 0;
+      });
+      await page.getByRole("dialog", { name: "Fonts" }).getByRole("searchbox").fill("geist");
+      await until(
+        page,
+        () => document.querySelector('[data-family="Geist"] [data-preview="ready"]') !== null,
+        null,
+        { timeout: 10_000 },
+      );
+      return `after the page was quiet (${settled} ms), ${result.total} families top to bottom in ${result.frames} frames, 260 px a frame: median ${result.median.toFixed(1)} ms, p95 ${result.p95.toFixed(1)} ms, worst ${result.worst.toFixed(1)} ms (frame ${result.worstAt}); ${result.longTasks.length} long tasks${result.longTasks.length ? ` (up to ${Math.max(...result.longTasks).toFixed(0)} ms)` : ""}; at most ${result.rows} rows in the page; previews from ${NETWORK ? "Google" : "the local mirror"}, Geist's drawn in itself after the search`;
+    } finally {
+      await mirror.close();
+    }
   },
 };
 

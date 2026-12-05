@@ -8,12 +8,14 @@ import { z } from "zod";
 import {
   adjustmentSchema,
   animationSchema,
+  captionStyleSchema,
   curveSchema,
   effectSchema,
   filterSchema,
   FORMAT_VERSION,
   packSchema,
   stickerSchema,
+  textAnimationSchema,
   transitionSchema,
 } from "./index";
 
@@ -28,6 +30,8 @@ const SCHEMAS = {
   curve: { schema: curveSchema, title: "Renderly pack curve preset item" },
   sticker: { schema: stickerSchema, title: "Renderly pack sticker item" },
   adjustment: { schema: adjustmentSchema, title: "Renderly pack adjustment preset item" },
+  textAnimation: { schema: textAnimationSchema, title: "Renderly pack text animation item" },
+  captionStyle: { schema: captionStyleSchema, title: "Renderly pack caption style item" },
 };
 
 function generate(name: keyof typeof SCHEMAS): string {

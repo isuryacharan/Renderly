@@ -128,6 +128,50 @@ const mediaLab = {
     return bytes.byteLength;
   },
 
+  /**
+   * S4.8: a video of speech, the M4 exit's: a 320×180 VP9 picture (a slow colour sweep, numbered
+   * frames) as long as the sound at `wavUrl` (test media, resampled to 48 kHz), with that sound as
+   * Opus, into outside/<path>. Returns its length in seconds.
+   */
+  async makeSpeechVideo(path: string, wavUrl: string): Promise<number> {
+    const wav = await (await fetch(wavUrl)).arrayBuffer();
+    const decoded = await new OfflineAudioContext(1, 1, 48_000).decodeAudioData(wav);
+    const seconds = decoded.duration;
+    const canvas = new OffscreenCanvas(320, 180);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("No 2D context");
+    const target = new BufferTarget();
+    const output = new Output({ format: new WebMOutputFormat(), target });
+    const video = new CanvasSource(canvas, {
+      codec: "vp9",
+      bitrate: QUALITY_LOW,
+      keyFrameInterval: 1,
+    });
+    const audio = new AudioBufferSource({ codec: "opus", bitrate: QUALITY_LOW });
+    output.addVideoTrack(video, { frameRate: 30 });
+    output.addAudioTrack(audio);
+    await output.start();
+    const frames = Math.ceil(seconds * 30);
+    for (let i = 0; i < frames; i++) {
+      ctx.fillStyle = `hsl(${(200 + i) % 360} 45% 35%)`;
+      ctx.fillRect(0, 0, 320, 180);
+      ctx.fillStyle = "white";
+      ctx.font = "20px sans-serif";
+      ctx.fillText(`${path} ${i}`, 16, 40);
+      await video.add(i / 30, 1 / 30);
+    }
+    await audio.add(decoded);
+    await output.finalize();
+    const bytes = target.buffer;
+    if (!bytes) throw new Error("Encoding produced nothing");
+    const writable = await (
+      await (await outside()).getFileHandle(path, { create: true })
+    ).createWritable();
+    await writable.write(bytes);
+    await writable.close();
+    return seconds;
+  },
+
   /** Writes outside/<path> from base64 (media made by the test runner, e.g. with ffmpeg). */
   async writeBase64(path: string, base64: string): Promise<number> {
     const text = atob(base64);
@@ -427,6 +471,38 @@ const mediaLab = {
     }
     input.dispose();
     return result;
+  },
+
+  /**
+   * S4.8: the exported file outside/<path>'s frame at `seconds`, drawn at `width` × `height`, as
+   * RGBA rows top first in base64 (the M4 exit compares it with the preview's frame).
+   */
+  async frameAt(path: string, seconds: number, width: number, height: number): Promise<string> {
+    const file = await (await outsideFile(path)).getFile();
+    const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+    try {
+      const video = await input.getPrimaryVideoTrack();
+      if (!video) throw new Error(`${path} has no video`);
+      const sample = await new VideoSampleSink(video).getSample(seconds);
+      if (!sample) throw new Error(`${path} has no frame at ${seconds} s`);
+      const canvas = new OffscreenCanvas(width, height);
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) throw new Error("No 2D context");
+      sample.draw(ctx, 0, 0, width, height);
+      sample.close();
+      const bytes = new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer);
+      let text = "";
+      for (let i = 0; i < bytes.length; i += 0x8000)
+        text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return btoa(text);
+    } finally {
+      input.dispose();
+    }
+  },
+
+  /** S4.8: the text of outside/<path> (a subtitle file written next to an export). */
+  async readText(path: string): Promise<string> {
+    return (await (await outsideFile(path)).getFile()).text();
   },
 
   dispatch(command: Command) {

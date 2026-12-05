@@ -10,6 +10,7 @@ import { MemoryBudget } from "./memory";
 import { Presenter } from "./present";
 import type { Image, ReferenceLayer } from "./reference";
 import type { StickerData } from "./sticker-runtime";
+import type { TextFontData, TextItemData } from "./text-layouts";
 
 const COPY = /* glsl */ `
 uniform sampler2D tImage;
@@ -26,6 +27,10 @@ export interface GoldenOptions {
   onEffectError?: (key: string, message: string) => void;
   /** Sticker items the layers name (S3.10); `renderGoldenReady` waits until they are decoded. */
   stickers?: readonly StickerData[];
+  /** Fonts text layers use (S4.3); `renderGoldenReady` waits until their texts can be drawn. */
+  fonts?: readonly TextFontData[];
+  /** Text-related pack items texts name (S4.5, S4.8), by pack/item@version. */
+  textItems?: Readonly<Record<string, TextItemData>>;
 }
 
 /** Renders `layers` (bottom first) over `background` at `width` × `height` with the compositor. */
@@ -92,11 +97,21 @@ export class StillRenderer {
     this.compositor.resize({ width, height });
     for (const item of options.effects ?? []) this.setItem(item);
     for (const sticker of options.stickers ?? []) this.compositor.setSticker(sticker.key, sticker);
+    if (options.fonts) this.compositor.setTextFonts(options.fonts);
+    for (const [key, item] of Object.entries(options.textItems ?? {}))
+      this.compositor.setTextItem(key, item);
   }
 
   /** Resolves once every sticker and effect image given so far is decoded. */
-  async ready(): Promise<void> {
-    await Promise.all([this.compositor.stickersReady(), this.compositor.effectsReady()]);
+  async ready(frames: readonly (readonly ReferenceLayer[])[] = []): Promise<void> {
+    const texts = frames.flatMap((layers) =>
+      layers.flatMap((l) => (l.text ? [{ text: l.text.text, time: l.text.time }] : [])),
+    );
+    await Promise.all([
+      this.compositor.stickersReady(),
+      this.compositor.effectsReady(),
+      this.compositor.textReady(texts),
+    ]);
   }
 
   setItem(item: PackItemData): void {
@@ -166,7 +181,7 @@ export async function renderGoldenReady(
   const still = new StillRenderer(canvas, width, height, options);
   try {
     if (background) still.compositor.setBackground(background);
-    await still.ready();
+    await still.ready(frames);
     return frames.map((layers) => still.render(layers));
   } finally {
     still.dispose();
@@ -213,11 +228,11 @@ function uploadFrame(
 ): LayerDraw[] {
   const upload = (
     layer: number,
-    { image, box, adjustment, lut, transform, sticker }: ReferenceLayer,
+    { image, box, adjustment, lut, transform, sticker, text }: ReferenceLayer,
   ): void => {
     if (lut && transform.lut) compositor.setLut(transform.lut, lut);
-    // A sticker's picture is drawn by the compositor itself, from its item.
-    if (adjustment || sticker) return;
+    // A sticker's picture and a text are drawn by the compositor itself.
+    if (adjustment || sticker || text) return;
     if (box) compositor.setPictureBox(layer, box);
     const target = compositor.layerTarget(layer);
     if (!target) throw new Error("No layer target");
@@ -230,12 +245,13 @@ function uploadFrame(
   };
   const draw = (
     layer: number,
-    { transform, adjustment, seed, clipTime, sticker }: ReferenceLayer,
+    { transform, adjustment, seed, clipTime, sticker, text }: ReferenceLayer,
   ) => ({
     layer,
     transform,
     ...(adjustment ? { adjustment } : {}),
     ...(sticker ? { sticker } : {}),
+    ...(text ? { text: { text: text.text, time: text.time } } : {}),
     ...(seed === undefined ? {} : { seed }),
     ...(clipTime === undefined ? {} : { clipTime }),
   });

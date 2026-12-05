@@ -31,13 +31,15 @@ import { shiftKeys as shiftKeyList, valueAt, type Key } from "./keyframes";
 import {
   clipEnd,
   clipTiming,
-  isAdjustment,
+  isSourceless,
+  isText,
   sourceAt,
   sourceDuration,
   sourceSpan,
   speedCurveOf,
 } from "./timeline";
 import { flicksPerFrame } from "./time";
+import { isCaptionTrack } from "./captions";
 import {
   MAX_SPEED,
   MIN_SPEED,
@@ -225,6 +227,11 @@ function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DCli
   const left = clip.components as Record<string, unknown>[];
   const transition = left.findIndex((c) => c["type"] === "transitionOut");
   if (transition >= 0) left.splice(transition, 1);
+  // A text's in animation stays at the start (the left half), its out animation at the end.
+  const animated = (list: Record<string, unknown>[]) =>
+    list.find((c) => c["type"] === "textAnimation");
+  delete animated(left)?.["out"];
+  delete animated(right.components as Record<string, unknown>[])?.["in"];
   track.clips.splice(track.clips.indexOf(clip) + 1, 0, right);
   return right as DClip;
 }
@@ -480,9 +487,14 @@ export const AddClips = defineCommand({
             `${sticker.pack}@${sticker.version} is not in the project's packs (add it with sticker.add)`,
             `${where}.sticker`,
           );
+      } else if (input.sequence === undefined && isCaptionTrack(track)) {
+        // A caption clip (S4.6): no source, its words in a `captions` component.
+        if (!input.components.some((c) => c["type"] === "captions"))
+          throw new CommandError("rejected", "a caption track holds caption clips", `${where}`);
       } else if (input.sequence === undefined) {
+        // A text clip (version 13): no source, on a text track (text-commands.ts adds them).
         // An adjustment layer: no source, on an effect track.
-        if (track.kind !== "effect")
+        if (track.kind !== "effect" && track.kind !== "text")
           throw new CommandError(
             "rejected",
             "an adjustment layer goes on an effect track",
@@ -514,7 +526,7 @@ export const AddClips = defineCommand({
         components: input.components,
       };
       if (
-        !isAdjustment(clip) &&
+        !isSourceless(clip) &&
         clip.in + sourceSpan(clip) > sourceDuration(project as Project, clip)
       )
         throw new CommandError("rejected", "reads past the end of its source", `${where}.duration`);
@@ -610,7 +622,7 @@ export const TrimClips = defineCommand({
         // Earliest: where the source begins, the previous clip's end, or 0.
         // A freeze frame (speed 0) reads no more source as it grows: only neighbours stop it.
         let earliest =
-          clip.speed === 0 || isAdjustment(clip)
+          clip.speed === 0 || isSourceless(clip)
             ? -Infinity
             : clip.start - snap(-clipOffset(clipTiming(clip), -clip.in), frame, "floor");
         if (!track.magnetic) earliest = Math.max(earliest, previous ? clipEnd(previous) : 0);
@@ -619,7 +631,7 @@ export const TrimClips = defineCommand({
       } else {
         const room = sourceDuration(project as Project, clip) - clip.in;
         let latest =
-          clip.speed === 0 || isAdjustment(clip)
+          clip.speed === 0 || isSourceless(clip)
             ? Infinity
             : clip.start + snap(clipOffset(clipTiming(clip), room), frame, "floor");
         if (next) latest = Math.min(latest, next.start);
@@ -719,9 +731,14 @@ export const SetSpeed = defineCommand({
   label: ({ clips }) => `Change the speed of ${plural(clips.length, "clip")}`,
   apply: (project, { clips, speed, curve, keepPitch, linked }) => {
     const all = linked ? withLinked(project, clips) : clips;
-    const found = locateClips(project, all).filter(({ clip }) => clip.speed > 0);
+    // Freeze frames and text clips (version 13: no source to play faster) are left as they are.
+    const found = locateClips(project, all).filter(({ clip }) => clip.speed > 0 && !isText(clip));
     if (found.length === 0)
-      throw new CommandError("rejected", "Freeze frames have no speed to change", "clips");
+      throw new CommandError(
+        "rejected",
+        "Freeze frames and texts have no speed to change",
+        "clips",
+      );
     // Right to left on each track, so a clip that grows pushes clips already done.
     found.sort((a, b) => b.clip.start - a.clip.start);
     for (const { sequence, track, clip } of found) {

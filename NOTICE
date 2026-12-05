@@ -13,3 +13,31 @@ Third-party material bundled with Renderly:
 - The simplex noise in packs/scripted/transitions/particle-disintegrate/noise.glsl comes from
   webgl-noise (https://github.com/ashima/webgl-noise), Copyright (C) 2011 Ashima Arts and
   2011-2022 Stefan Gustavson, under the MIT License (LICENSE-webgl-noise.txt next to it).
+- The text engine (packages/text) bundles HarfBuzz (https://harfbuzz.github.io), Copyright the
+  HarfBuzz authors, under the "Old MIT" licence, through harfbuzzjs
+  (https://github.com/harfbuzz/harfbuzzjs), Copyright (c) 2019-2026 The harfbuzzjs project
+  authors, under the MIT License; bidi-js (https://github.com/lojjic/bidi-js), Copyright (c) 2021
+  Jason Johnston, under the MIT License; linebreak (https://github.com/foliojs/linebreak) and
+  unicode-trie (https://github.com/foliojs/unicode-trie), Copyright (c) Devon Govett, under the
+  MIT License; and fflate (https://github.com/101arrowz/fflate), Copyright (c) 2023 Arjun
+  Barrett, under the MIT License. The Noto fonts used by its tests are fetched at test time under
+  the SIL Open Font License 1.1 and are not bundled.
+- The WOFF2 decoder used for fonts (loaded on first use) is woff2-encoder
+  (https://github.com/itskyedo/woff2-encoder), Copyright (c) 2023 Kyedo, under the MIT License; it
+  contains Google's woff2 (https://github.com/google/woff2) and Brotli
+  (https://github.com/google/brotli), Copyright Google Inc., both under the MIT License.
+- The font list in packages/fonts/catalogue/google-fonts.json is made from the public metadata of
+  the Google Fonts catalogue; the fonts themselves are fetched when used, under their own licences
+  (SIL Open Font License 1.1, Apache-2.0 or the Ubuntu Font Licence 1.0, named per family).
+- Speech recognition (packages/ai) ships, in a chunk loaded only when something is transcribed:
+  Transformers.js (@huggingface/transformers, https://github.com/huggingface/transformers.js),
+  Copyright Hugging Face, under the Apache License 2.0, with @huggingface/tokenizers (Apache-2.0)
+  and @huggingface/jinja (MIT); ONNX Runtime Web (onnxruntime-web and onnxruntime-common,
+  https://github.com/microsoft/onnxruntime), Copyright (c) Microsoft Corporation, under the MIT
+  License, whose WebAssembly build includes the third-party components listed in ONNX Runtime's
+  ThirdPartyNotices.txt; flatbuffers (Apache-2.0), long (Apache-2.0), protobufjs (BSD-3-Clause),
+  guid-typescript (ISC) and platform (MIT).
+- Speech models are not bundled. They are downloaded on request, after consent, from the source
+  set in the app; the Whisper weights (https://github.com/openai/whisper), Copyright (c) 2022
+  OpenAI, are under the MIT License, converted to ONNX by the onnx-community organisation on
+  Hugging Face.

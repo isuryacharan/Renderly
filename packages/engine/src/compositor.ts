@@ -79,6 +79,9 @@ import { MATTE_GLSL, applyMatte, matteUniforms } from "./matte-shader";
 import { layerCoordinate } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { StickerRuntime, type StickerData } from "./sticker-runtime";
+import type { GraphText } from "@renderly/core";
+import type { TextFontData, TextItemData } from "./text-layouts";
+import { TextRuntime } from "./text-runtime";
 import { LruKeys } from "./scrub";
 import type { CutPair, Transform } from "./timeline";
 
@@ -270,6 +273,11 @@ export interface LayerDraw {
   seed?: number;
   /** Time since the clip started, in flicks: what its pack effects animate with. */
   clipTime?: number;
+  /**
+   * A text clip (S4.3): its text at clip time `time`, drawn placed in the frame (text-runtime.ts)
+   * and then through the clip's effects, mask, opacity and blend as a clip with effects is.
+   */
+  text?: { text: GraphText; time: number };
   /** A sticker (S3.10): its picture at its own time is drawn into the layer's target first. */
   sticker?: { key: string; time: number };
   /** A transition between two clips at timeline time `t` (timeline.ts `frameDraws`). */
@@ -341,6 +349,8 @@ export class Compositor {
   private readonly effects: EffectRuntime;
   /** Sticker pictures (S3.10). */
   private readonly stickers: StickerRuntime;
+  /** Text clips (S4.3). */
+  private readonly texts: TextRuntime;
   /**
    * Scripted transitions (S3.9): loaded with the sandboxes the first time a scripted item is
    * given, so no bundle carries them before then. Null until loaded.
@@ -369,6 +379,7 @@ export class Compositor {
   ) {
     this.effects = new EffectRuntime(renderer, budget, name, onEffectError, onEffectImages);
     this.stickers = new StickerRuntime(renderer, onEffectImages);
+    this.texts = new TextRuntime(renderer, budget, name, onEffectImages, onEffectError);
     this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
   }
 
@@ -392,6 +403,30 @@ export class Compositor {
   }
 
   /** Resolves once every sticker given so far is decoded (export waits for it). */
+  /** Gives every font text clips may use (text-layouts.ts), replacing what was given before. */
+  setTextFonts(fonts: readonly TextFontData[]): void {
+    this.texts.setFonts(fonts);
+  }
+
+  /**
+   * Gives the compositor a text-related pack item texts name by `key` (`pack/item@version`): a
+   * `textAnimation` (S4.5) or a `captionStyle` (S4.8); null takes it away. A text naming an item
+   * that was not given (or another copy than its pin) draws without it.
+   */
+  setTextItem(key: string, data: TextItemData | null): void {
+    this.texts.setItem(key, data);
+  }
+
+  /** Resolves once the given texts can be drawn (fonts loaded, laid out); export waits for it. */
+  textReady(texts: readonly { text: GraphText; time: number }[]): Promise<void> {
+    return this.texts.ready(texts, this.size);
+  }
+
+  /** CPU milliseconds of each text layer drawn since the last call (the HUD and the bench). */
+  textTimes(): number[] {
+    return this.texts.takeTimes();
+  }
+
   stickersReady(): Promise<void> {
     return this.stickers.ready();
   }
@@ -471,6 +506,7 @@ export class Compositor {
     this.releaseSides();
     this.effects.releaseTargetsAll();
     this.scripted?.releaseTargetsAll();
+    this.texts.releaseTargets();
     if (
       this.budget.reserve(`${this.name}composite`, halfFloatTargetBytes(size.width, size.height))
     ) {
@@ -542,6 +578,7 @@ export class Compositor {
     for (const draw of draws) {
       if (draw.adjustment) this.drawAdjustment(draw);
       else if (draw.transition) this.drawTransition(draw);
+      else if (draw.text) this.drawText(draw);
       else this.drawLayer(draw);
     }
   }
@@ -565,6 +602,24 @@ export class Compositor {
     if (!target || !this.output || t.opacity <= 0) return;
     const processed = this.runClipEffects(target, draw);
     this.drawPicture(target, draw, processed, blendIndex(t.blend), true);
+  }
+
+  /**
+   * A text clip: its text drawn placed in the frame, its pack effects over that picture, then the
+   * picture over the composite with its mask, opacity and blend mode (the "processed" path a clip
+   * with effects takes). Nothing while its fonts load.
+   */
+  private drawText(draw: LayerDraw): void {
+    const text = draw.text;
+    const t = draw.transform;
+    if (!text || !this.output || t.opacity <= 0) return;
+    const picture = this.texts.draw(text.text, text.time, t, this.size);
+    if (!picture) return;
+    const steps = this.packSteps(draw);
+    const processed =
+      (steps.length > 0 ? this.effects.run(steps, picture.texture, this.size) : null) ??
+      picture.texture;
+    this.drawPicture(picture, draw, processed, blendIndex(t.blend), true);
   }
 
   /**
@@ -962,6 +1017,7 @@ export class Compositor {
     this.releaseSides();
     this.effects.dispose();
     this.stickers.dispose();
+    this.texts.dispose();
     this.disposed = true;
     this.scripted?.dispose();
     this.grades.dispose();

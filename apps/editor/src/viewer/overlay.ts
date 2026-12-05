@@ -22,7 +22,9 @@ import {
 } from "@renderly/core";
 import { colors } from "@renderly/ui/tokens";
 import { fitUvScale, pictureBox, viewRect, type ViewerView } from "@renderly/engine";
+import type { FontProvider } from "@renderly/text";
 import { onThemeChange, resolvedTheme } from "../theme";
+import { TextEditor } from "./text-edit/editor";
 
 type Point = { x: number; y: number };
 type Handle = "move" | "rotate" | `scale-${"n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw"}`;
@@ -52,6 +54,10 @@ export interface OverlayOptions {
   onPick?: (point: Point) => void;
   /** The eyedropper was put away without a pick (Escape). */
   onPickCancel?: () => void;
+  /** The project's fonts, for laying out a text being edited (S4.4). */
+  fonts?: () => FontProvider | null;
+  /** A text edit started, ended or changed (buttons re-read their state). */
+  onTextEditChange?: () => void;
 }
 
 /** A mask drag: the clip, the mask at the start, and the start in picture pixels. */
@@ -103,6 +109,8 @@ export class ViewerOverlay {
   private readonly cleanup: (() => void)[] = [];
   safeArea = false;
   thirds = false;
+  /** The text tool: typing on a text clip in the picture (S4.4). */
+  readonly text: TextEditor;
 
   constructor(
     private readonly host: HTMLElement,
@@ -128,10 +136,37 @@ export class ViewerOverlay {
       this.canvas.addEventListener(type, listener);
       this.cleanup.push(() => this.canvas.removeEventListener(type, listener));
     };
+    this.text = new TextEditor(
+      {
+        canvas: this.canvas,
+        layerToScreen: (t, lx, ly) => this.toScreen(t, lx, ly),
+        screenToLayer: (t, point) => this.fromScreen(t, point),
+        invalidate: () => this.invalidate(),
+      },
+      {
+        store: options.store,
+        view: options.view,
+        readOnly: options.readOnly,
+        onError: options.onError,
+        pause: options.pause,
+        fonts: options.fonts ?? (() => null),
+        onChange: options.onTextEditChange,
+      },
+    );
     on("pointerdown", (e) => this.onDown(e));
     on("pointermove", (e) => this.onMove(e));
     on("pointerup", () => this.onUp());
     on("pointercancel", () => this.cancel());
+    // A double-click on a text in the picture starts typing into it (S4.4).
+    on("dblclick", (e) => {
+      if (this.text.active || this.picking || this.options.readOnly()) return;
+      const clip = this.text.textAt(this.local(e));
+      if (!clip) return;
+      e.preventDefault();
+      this.cancel();
+      const problem = this.text.start(clip, this.local(e));
+      if (problem) this.options.onError(problem);
+    });
     const escape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !(this.drag || this.maskDrag || this.picking)) return;
       e.preventDefault();
@@ -159,6 +194,7 @@ export class ViewerOverlay {
   destroy(): void {
     cancelAnimationFrame(this.frameId);
     this.cancel();
+    this.text.destroy();
     for (const fn of this.cleanup) fn();
     this.canvas.remove();
   }
@@ -224,6 +260,21 @@ export class ViewerOverlay {
     return {
       x: p.x + (0.5 + t.x) * p.width + qx,
       y: p.y + (0.5 + t.y) * p.height + qy,
+    };
+  }
+
+  /** The inverse of `toScreen`: a screen point as a point of the layer. */
+  private fromScreen(t: LayerTransform, point: Point): Point | null {
+    const p = this.picture();
+    if (!p || t.scaleX === 0 || t.scaleY === 0) return null;
+    const a = (t.rotation * Math.PI) / 180;
+    const qx = point.x - p.x - (0.5 + t.x) * p.width;
+    const qy = point.y - p.y - (0.5 + t.y) * p.height;
+    const sx = Math.cos(a) * qx + Math.sin(a) * qy;
+    const sy = -Math.sin(a) * qx + Math.cos(a) * qy;
+    return {
+      x: sx / (t.scaleX * p.width) + t.anchorX,
+      y: sy / (t.scaleY * p.height) + t.anchorY,
     };
   }
 
@@ -331,6 +382,8 @@ export class ViewerOverlay {
       this.options.onPick?.(at);
       return;
     }
+    // While a text is being edited, a press on it places the caret; elsewhere it ends the edit.
+    if (this.text.active && this.text.pointerDown(e, point)) return;
     const layers = this.layers();
     let selected = this.selectedLayers(layers);
     if (selected.length === 1 && selected[0] && this.startMaskDrag(e, point, selected[0])) return;
@@ -381,6 +434,7 @@ export class ViewerOverlay {
 
   private onMove(e: PointerEvent): void {
     const point = this.local(e);
+    if (this.text.active && this.text.pointerMove(point)) return;
     if (this.maskDrag) {
       this.moveMask(e, point, this.maskDrag);
       return;
@@ -494,6 +548,7 @@ export class ViewerOverlay {
   }
 
   private onUp(): void {
+    if (this.text.active && this.text.pointerUp()) return;
     const masking = this.maskDrag;
     this.maskDrag = null;
     if (masking) {
@@ -591,7 +646,9 @@ export class ViewerOverlay {
       ctx.setLineDash([]);
     }
 
-    const selected = this.selectedLayers();
+    // While a text is being edited, its caret and selection replace the clips' handles.
+    const selected = this.text.active ? [] : this.selectedLayers();
+    this.text.draw(ctx, c);
     for (const layer of selected) {
       const quad = this.corners(layer.transform);
       if (quad.length < 4) continue;

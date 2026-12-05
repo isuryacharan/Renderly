@@ -1,7 +1,8 @@
 // Exporting in the editor frame: attaches the export actions to the registry, holds the export
 // dialog and the jobs list, and says when an export ends.
 
-import type { ProjectStore, ViewStore } from "@renderly/core";
+import { isCaptionTrack, type ProjectStore, type Sequence, type ViewStore } from "@renderly/core";
+import { sidecarSubtitles } from "../captions/io";
 import { useToast } from "@renderly/ui/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useActions } from "../actions/react";
@@ -13,6 +14,20 @@ import { lastChoice } from "./memory";
 import { fileName, fileType, type ExportKind, type ExportRange } from "./options";
 import { JobsButton, type JobsPopoverHandle } from "./JobsList";
 import type { JobResult } from "@renderly/core";
+
+/** The sequence an export renders (the view's, else the first). */
+function exportedSequence(store: ProjectStore, view: ViewStore): Sequence | undefined {
+  const project = store.project;
+  const id = view.get().sequence;
+  return project.sequences.find((s) => s.id === id) ?? project.sequences[0];
+}
+
+/** Writes `text` (UTF-8) into `file`. */
+async function writeText(file: FileSystemFileHandle, text: string): Promise<void> {
+  const writable = await file.createWritable();
+  await writable.write(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  await writable.close();
+}
 
 interface SavePicker {
   showSaveFilePicker?(options: object): Promise<FileSystemFileHandle>;
@@ -64,6 +79,9 @@ export function ExportCentre({
         duration: snap.duration,
         playhead: view.get().playhead,
         selection: selectionRange(store, view),
+        captions: (exportedSequence(store, view)?.tracks ?? []).some(
+          (t) => isCaptionTrack(t) && t.clips.length > 0,
+        ),
       };
     };
     return {
@@ -125,9 +143,25 @@ export function ExportCentre({
         sequence={dialog.sequence}
         {...(dialog.kind ? { kind: dialog.kind } : {})}
         {...(dialog.range ? { range: dialog.range } : {})}
-        onStart={(choice, range, file) => {
+        onStart={(choice, range, file, sidecars) => {
           const job =
             choice.kind === "frame" ? exports.startFrame(file) : exports.start(choice, range, file);
+          // Subtitle files next to the video (S4.8): the caption pages of what is exported.
+          const sequence = exportedSequence(store, view);
+          for (const { format, file: target } of sidecars ?? []) {
+            const text = sequence ? sidecarSubtitles(sequence, format, range) : null;
+            if (!text) continue;
+            void writeText(target, text).then(
+              () => toast(t("captions.sidecarSaved", { name: target.name })),
+              (error: unknown) =>
+                toast(
+                  t("captions.sidecarFailed", {
+                    reason: error instanceof Error ? error.message : String(error),
+                  }),
+                  { kind: "danger" },
+                ),
+            );
+          }
           ended(job.done);
           jobsList.current?.show();
         }}

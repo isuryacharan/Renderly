@@ -1,0 +1,41 @@
+{
+  "id": "karaoke",
+  "name": "Karaoke highlight",
+  "description": "Each word fills with yellow, letter by letter, as it is spoken.",
+  "category": "highlight",
+  "tags": ["karaoke", "highlight", "word"],
+  "base": {
+    "font": { "family": "Geist", "weight": 700 },
+    "size": 68,
+    "strokes": [{ "color": "#000000", "width": 6, "position": "outside" }]
+  },
+  "emphasis": {
+    "fill": { "color": "#ffb05c" }
+  },
+  "words": [
+    {
+      "unit": "character",
+      "drive": "word",
+      "properties": {
+        "fill": [
+          { "t": 0, "v": "#ffd23c00" },
+          { "t": 1, "v": "#ffd23cff" }
+        ]
+      }
+    }
+  ],
+  "pageIn": {
+    "duration": 0.15,
+    "animators": [
+      {
+        "unit": "all",
+        "properties": {
+          "opacity": [
+            { "t": 0, "v": 0 },
+            { "t": 1, "v": 1 }
+          ]
+        }
+      }
+    ]
+  }
+}
