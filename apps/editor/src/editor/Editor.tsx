@@ -285,8 +285,8 @@ function Frame({
       fonts: {
         open: () => setFontsOpen(true),
         chosen: fontChoice,
-        add: async (choice) => {
-          const result = await fonts.addCatalogueFace(choice.family, choice);
+        add: async (choice, then) => {
+          const result = await fonts.addCatalogueFace(choice.family, choice, then ? { then } : {});
           if (!result.ok) return t("fonts.addFailed", { problem: result.reason });
           toast(t("fonts.added", { family: choice.family }));
           return null;

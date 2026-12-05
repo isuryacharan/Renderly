@@ -46,6 +46,11 @@ export interface AddFaceOptions {
   subsets?: readonly string[];
   /** Only the files covering some character of this text (a large script is cut into many). */
   text?: string;
+  /**
+   * More edits that go with the font (a text taking it, S4.3): dispatched in the same undo step
+   * as `font.add` (or alone when the project has the face already). A reason makes it all fail.
+   */
+  then?: (id: string) => string | null;
 }
 
 const isCategory = (c: string): c is FontCategory =>
@@ -123,7 +128,10 @@ export class ProjectFonts {
     const wanted = (options.subsets ?? defaultSubsets(family)).filter(
       (s) => !existing?.files.some((f) => f.subset === s || f.subset.startsWith(`${s}-`)),
     );
-    if (existing && wanted.length === 0) return { ok: true, id: existing.id };
+    if (existing && wanted.length === 0) {
+      const problem = options.then?.(existing.id) ?? null;
+      return problem ? { ok: false, reason: problem } : { ok: true, id: existing.id };
+    }
     let fetched: FetchedFile[];
     try {
       fetched = await this.obtain(catalogue, family.family, chosen, wanted, options.text);
@@ -142,23 +150,36 @@ export class ProjectFonts {
         hash: file.hash,
       });
     }
-    const result = existing
-      ? this.store.dispatch({ type: "font.addFiles", payload: { id, files } })
-      : this.store.dispatch({
-          type: "font.add",
-          payload: {
-            id,
-            family: family.family,
-            source: "google",
-            weight,
-            italic: chosen.italic,
-            ...(variable
-              ? { axes: Object.fromEntries(family.axes.map((a) => [a.tag, [a.min, a.max]])) }
-              : {}),
-            ...(isCategory(family.category) ? { category: family.category } : {}),
-            files,
-          },
-        });
+    const record = () =>
+      existing
+        ? this.store.dispatch({ type: "font.addFiles", payload: { id, files } })
+        : this.store.dispatch({
+            type: "font.add",
+            payload: {
+              id,
+              family: family.family,
+              source: "google",
+              weight,
+              italic: chosen.italic,
+              ...(variable
+                ? { axes: Object.fromEntries(family.axes.map((a) => [a.tag, [a.min, a.max]])) }
+                : {}),
+              ...(isCategory(family.category) ? { category: family.category } : {}),
+              files,
+            },
+          });
+    const done: { result?: ReturnType<typeof record>; problem?: string | null } = {};
+    // One undo step: the face and what uses it.
+    this.store.transaction(`Add font ${family.family}`, () => {
+      const recorded = record();
+      done.result = recorded;
+      if (!recorded.ok || !options.then) return recorded.ok;
+      done.problem = options.then(id);
+      return done.problem === null;
+    });
+    if (done.problem) return { ok: false, reason: done.problem };
+    const result = done.result;
+    if (!result) return { ok: false, reason: "The font could not be added" };
     if (!result.ok) return { ok: false, reason: result.error.message };
     fontSettings.used(family.family);
     return { ok: true, id };

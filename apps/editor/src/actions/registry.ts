@@ -144,6 +144,29 @@ export interface ActionContext {
   fonts?: FontsApi | null;
   /** Speech recognition's dialogs (S4.7); attached by the editor frame. */
   speech?: SpeechUiApi | null;
+  /** On-canvas text editing (S4.4); attached by the viewer's text editor while it is open. */
+  textEditing?: TextEditingApi | null;
+}
+
+/**
+ * The on-canvas text editor (S4.4) as the inspector sees it. The inspector's style edits go to
+ * the selected part of the text when there is one (`text.setStyle` with that range), else to the
+ * whole text; its values show the style at the selection's start.
+ *
+ * Contract: `selection()` is the text clip being edited and the selected range [start, end) in
+ * UTF-16 code units of its content, or null when no text is being edited or the selection is
+ * empty (a caret). `subscribe` calls back whenever that answer may have changed (and returns the
+ * unsubscribe), so the inspector redraws. Content edits stay the editor's own (`text.setContent`).
+ */
+export interface TextEditingApi {
+  selection(): TextSelection | null;
+  subscribe(listener: () => void): () => void;
+}
+
+export interface TextSelection {
+  clip: string;
+  start: number;
+  end: number;
 }
 
 /** The caption editor (S4.6): its selection, search fields and file dialogs. */
@@ -176,8 +199,11 @@ export interface FontsApi {
   open(): void;
   /** The font chosen in the picker, if any: what `fonts.add` adds. */
   chosen: FontChoice | null;
-  /** Saves a catalogue font's style into the project; why not, or null. */
-  add(choice: FontChoice): Promise<string | null>;
+  /**
+   * Saves a catalogue font's style into the project; why not, or null. `then` (a text taking the
+   * font, S4.3) is dispatched in the same undo step and may refuse with a reason.
+   */
+  add(choice: FontChoice, then?: (face: string) => string | null): Promise<string | null>;
   /** Asks for font files on the computer and adds them to the project. */
   addLocal(): void;
   /** Removes a face from the project; why not, or null. */

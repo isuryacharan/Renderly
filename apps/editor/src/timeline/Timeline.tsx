@@ -3,6 +3,7 @@
 
 import {
   LABEL_COLORS,
+  TEXT_STYLE_PRESETS,
   secondsToFlicks,
   type Project,
   type Track,
@@ -214,6 +215,19 @@ export function Timeline({
             <ActionButton id="timeline.addVideoTrack" />
             <ActionButton id="timeline.addAudioTrack" />
             <ActionButton id="timeline.addAdjustmentLayer" />
+            {/* Text (S4.3): at the playhead, plain or in a style preset. */}
+            <ActionButton id="text.add" />
+            <MenuButton
+              label={<Icon name="chevron-down" />}
+              aria-label={t("text.addMenu")}
+              tooltip={t("text.addMenu")}
+              className="r-button r-button--icon r-button--sm"
+              disabled={!actions.isEnabled("text.add")}
+              items={TEXT_STYLE_PRESETS.map((preset) => ({
+                ...actionItem(actions, "text.addStyled", { preset: preset.id }),
+                label: preset.name,
+              }))}
+            />
           </div>
           <div
             className="timeline__heads-scroll"

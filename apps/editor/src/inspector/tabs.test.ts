@@ -23,6 +23,23 @@ describe("inspector tabs", () => {
       "colour",
       "effects",
     ]);
+    // A text clip: its Text tab first; no colour, transition, sound or speed.
+    expect(inspectorTabs({ ...none, pictures: 1, clips: 1, texts: 1 })).toEqual([
+      "text",
+      "video",
+      "animation",
+      "effects",
+    ]);
+    // A text clip with a video clip: what either has.
+    expect(inspectorTabs({ ...none, pictures: 2, clips: 2, texts: 1, timed: 1 })).toEqual([
+      "text",
+      "video",
+      "animation",
+      "colour",
+      "effects",
+      "transition",
+      "speed",
+    ]);
     expect(inspectorTabs(none)).toEqual([]);
   });
 
