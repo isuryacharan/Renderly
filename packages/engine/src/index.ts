@@ -5,6 +5,7 @@ export {
   IDENTITY,
   frameDraws,
   stickerDraws,
+  textDraws,
   runTransformAt,
   toTimeline,
   toTransform,
@@ -89,6 +90,21 @@ export {
   type ReferenceTransition,
 } from "./reference";
 export { blurPlan, hexColor } from "./blend";
+// Text clips (S4.3, S4.5): fonts as data, layouts, scenes (shared by the GPU and the reference).
+export { TextLayouts, type TextFontData } from "./text-layouts";
+export {
+  FieldAtlases,
+  frameTextFor,
+  glyphStates,
+  layoutUnits,
+  applyCase,
+  textInput,
+  textScene,
+  textView,
+  type TextPass,
+  type TextQuad,
+  type TextScene,
+} from "./text-scene";
 // The mix (S2.4), for callers that plan it: the editor and the tests.
 export {
   OUTPUT_SAMPLE_RATE,

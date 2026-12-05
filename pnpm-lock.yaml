@@ -42,6 +42,12 @@ importers:
 
   apps/editor:
     dependencies:
+      '@fontsource-variable/geist':
+        specifier: ^5.3.0
+        version: 5.3.0
+      '@fontsource-variable/geist-mono':
+        specifier: ^5.3.0
+        version: 5.3.0
       '@renderly/ai':
         specifier: workspace:*
         version: link:../../packages/ai
@@ -250,6 +256,9 @@ importers:
       '@renderly/packs':
         specifier: workspace:*
         version: link:../packs
+      '@renderly/text':
+        specifier: workspace:*
+        version: link:../text
       mediabunny:
         specifier: ^1.66.4
         version: 1.66.4
@@ -257,6 +266,9 @@ importers:
         specifier: ^0.187.0
         version: 0.187.0
     devDependencies:
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
       '@types/three':
         specifier: ^0.187.0
         version: 0.187.0
@@ -269,6 +281,9 @@ importers:
       '@renderly/core':
         specifier: workspace:*
         version: link:../core
+      '@renderly/text':
+        specifier: workspace:*
+        version: link:../text
       woff2-encoder:
         specifier: 2.0.0
         version: 2.0.0

@@ -19,6 +19,7 @@ import {
   type LutData,
   type MixPlan,
   type StickerData,
+  type TextFontData,
 } from "@renderly/engine";
 
 export interface ExportSnapshot {
@@ -35,6 +36,8 @@ export interface ExportSnapshot {
   effects: Record<string, EffectItemData>;
   /** The sticker items the sticker clips show, by pack/item@version (S3.10). */
   stickers: Record<string, StickerData>;
+  /** The fonts text clips are drawn with (S4.3), as their files. */
+  fonts: TextFontData[];
   /** The sequence's length, pictures and sound. */
   duration: number;
   /** Clips left out because their file cannot be read now. */
@@ -52,6 +55,7 @@ export function snapshotForExport(
   luts: ReadonlyMap<string, LutData>,
   effects: Record<string, EffectItemData> = {},
   stickers: Readonly<Record<string, StickerData>> = {},
+  fonts: readonly TextFontData[] = [],
 ): ExportSnapshot {
   const available = (media: string) => fileOf(media) !== null;
   const graph = evaluateSequence(project, sequenceId, { available });
@@ -94,6 +98,8 @@ export function snapshotForExport(
     luts: named,
     effects,
     stickers: shown,
+    // Only when some clip is a text: the files are copied by the worker message.
+    fonts: cuts.some((cut) => cut.text) ? [...fonts] : [],
     duration: Math.max(graph.duration, sound.duration),
     missing: graph.skipped.filter((s) => s.reason === "unavailable").length,
   };

@@ -339,10 +339,17 @@ export class FontLibrary implements FontProvider {
     return loading;
   }
 
-  /** `FontProvider`: the sfnt bytes of the face (or stand-in) serving a key, its main file. */
+  /**
+   * `FontProvider`: the sfnt bytes of the face (or stand-in) serving a key: its main file, or the
+   * file of the key's `subset` when it names one (null when the face has no such file).
+   */
   async load(key: FontKey): Promise<Uint8Array | null> {
     const resolution = await this.resolve(key);
     if (resolution.status === "missing") return null;
+    if (key.subset !== undefined) {
+      const files = await this.faces(key);
+      return files.find((f) => f.subset === key.subset)?.bytes ?? null;
+    }
     if (resolution.face) {
       const main = this.primaryFile(resolution.face);
       return main ? ((await this.file(resolution.face, main))?.bytes ?? null) : null;

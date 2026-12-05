@@ -36,6 +36,7 @@ import type { FromRenderer, LayerStats, LoadResult, RenderStats, ToRenderer } fr
 import { RefreshMeter } from "./refresh-meter";
 import { LatestWins, SETTLE_MS } from "./scrub";
 import type { StickerData } from "./sticker-runtime";
+import type { TextFontData } from "./text-layouts";
 import {
   runAnimates,
   runDraw,
@@ -44,6 +45,7 @@ import {
   frameDraws,
   adjustmentsChange,
   stickersAt,
+  textsChange,
   shownTime,
   sourceTime,
   timelineDuration,
@@ -194,6 +196,16 @@ const newLayerState = (): LayerState => ({
   heldFor: null,
 });
 
+/** Text layers drawn since the last report: how many, and their mean and largest CPU time. */
+function textStats(times: number[]) {
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  return {
+    layers: times.length,
+    meanMs: round(times.length ? times.reduce((a, b) => a + b, 0) / times.length : 0),
+    maxMs: round(times.length ? Math.max(...times) : 0),
+  };
+}
+
 export function serveRenderer(scope: RendererScope): void {
   let gpu: Gpu | null = null;
   const budget = new MemoryBudget(GPU_MEMORY_CEILING);
@@ -206,6 +218,7 @@ export function serveRenderer(scope: RendererScope): void {
     layers: [],
     adjustments: [],
     stickers: [],
+    texts: [],
     transitions: [],
     duration: 0,
   };
@@ -238,6 +251,7 @@ export function serveRenderer(scope: RendererScope): void {
   const effectItems = new Map<string, PackItemData>();
   /** Sticker items clips name (S3.10), kept to give a new compositor after a context loss. */
   const stickerItems = new Map<string, StickerData>();
+  let textFonts: TextFontData[] = [];
   /** An effect that cannot run is reported once (both compositors would report it). */
   const effectErrors = new Set<string>();
   const reportEffect = (key: string, message: string) => {
@@ -360,6 +374,8 @@ export function serveRenderer(scope: RendererScope): void {
       gpu.compositor.setSticker(key, item);
       gpu.scrubCompositor.setSticker(key, item);
     }
+    gpu.compositor.setTextFonts(textFonts);
+    gpu.scrubCompositor.setTextFonts(textFonts);
     gpu.compositor.setMatte(matte);
     gpu.scrubCompositor.setMatte(matte);
     setCanvasBackground(canvasBackground);
@@ -1039,7 +1055,8 @@ export function serveRenderer(scope: RendererScope): void {
       changed ||
       animated ||
       adjustmentsChange(timeline, composedAt, playhead) ||
-      stickersAt(timeline, composedAt, playhead)
+      stickersAt(timeline, composedAt, playhead) ||
+      textsChange(timeline, composedAt, playhead)
     )
       composite();
     if (audioSession) checkSync();
@@ -1194,6 +1211,7 @@ export function serveRenderer(scope: RendererScope): void {
         refused: gpu?.compositor.refused ?? 0,
       },
       effects: gpu?.compositor.effectStatus() ?? [],
+      text: textStats(gpu?.compositor.textTimes() ?? []),
     };
     post({ type: "stats", stats });
     for (const state of layers) state.presentedSinceReport = 0;
@@ -1225,6 +1243,7 @@ export function serveRenderer(scope: RendererScope): void {
       layers: [],
       adjustments: [],
       stickers: [],
+      texts: [],
       transitions: [],
       duration: 0,
     };
@@ -1287,7 +1306,11 @@ export function serveRenderer(scope: RendererScope): void {
     await opening;
     // Adjustment layers read no source: they always stay.
     const usable = cuts.filter(
-      (cut) => cut.adjustment || cut.sticker !== undefined || sources[cut.source]?.info,
+      (cut) =>
+        cut.adjustment ||
+        cut.sticker !== undefined ||
+        cut.text !== undefined ||
+        sources[cut.source]?.info,
     );
     const next = toTimeline(usable);
     const key = (run: Run) =>
@@ -1395,6 +1418,13 @@ export function serveRenderer(scope: RendererScope): void {
         effectErrors.delete(message.key);
         gpu?.compositor.setEffectItem(message.key, message.item);
         gpu?.scrubCompositor.setEffectItem(message.key, message.item);
+        gpu?.cache.clear();
+        if (!playing) composite();
+        return;
+      case "text-fonts":
+        textFonts = message.fonts;
+        gpu?.compositor.setTextFonts(textFonts);
+        gpu?.scrubCompositor.setTextFonts(textFonts);
         gpu?.cache.clear();
         if (!playing) composite();
         return;

@@ -28,3 +28,4 @@ record.
 | [0015](0015-captions.md) | Captions: word-timed caption clips that follow their source | Proposed |
 | [0016](0016-speech-recognition.md) | Speech recognition: Whisper through Transformers.js on device, models downloaded on consent | Proposed |
 | [0017](0017-text-editing.md) | Text editing on the viewer: a gesture per session, visual arrow keys, a hidden field | Proposed |
+| [0018](0018-text-rendering.md) | Text rendering: distance-field passes placed in the frame, drawn the same on the CPU | Proposed |

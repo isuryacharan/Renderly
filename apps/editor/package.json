@@ -12,6 +12,8 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
     "@renderly/ai": "workspace:*",
     "@renderly/core": "workspace:*",
     "@renderly/engine": "workspace:*",

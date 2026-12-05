@@ -19,6 +19,7 @@ import type { ProjectLuts } from "../colour/luts";
 import { catalogue } from "../effects/catalogue";
 import { effectLibrary } from "../effects/library";
 import { itemLibrary } from "../items/library";
+import { onTextFontFeed } from "../fonts/text-fonts";
 import { transitionLibrary } from "../effects/transitions";
 import {
   audioGraphHash,
@@ -208,6 +209,19 @@ export class EngineLink {
     };
     pushStickers();
     this.cleanup.push(itemLibrary.subscribe(pushStickers));
+    // Text clips' fonts (S4.3), as data: the list the open project's texts need, sent whole.
+    let stopFonts: (() => void) | null = null;
+    this.cleanup.push(
+      onTextFontFeed((feed) => {
+        stopFonts?.();
+        stopFonts = null;
+        if (!feed) return;
+        const push = () => preview.setTextFonts(feed.current());
+        push();
+        stopFonts = feed.subscribe(push);
+      }),
+      () => stopFonts?.(),
+    );
     preview.onEffectError((key, message) => {
       effectLibrary.reportError(key, message);
       this.onError(message);
