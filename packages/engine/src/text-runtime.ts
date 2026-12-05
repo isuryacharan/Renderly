@@ -80,6 +80,7 @@ precision highp sampler2D;
 precision highp sampler2DArray;
 uniform sampler2DArray u_field;
 uniform sampler2D u_ramps;
+uniform sampler2DArray u_colour;
 flat in vec4 v_inverse;
 flat in vec2 v_offset;
 flat in vec4 v_rect;
@@ -112,6 +113,24 @@ float fieldAt(vec2 t) {
   return mix(top, bottom, w.y);
 }
 
+// A colour glyph's picture (premultiplied RGBA8), bilinear inside its entry, as fieldAt.
+vec4 colourTexel(ivec2 p, int page) {
+  ivec2 size = ivec2(v_uv.zw) - ivec2(v_uv.xy);
+  p = clamp(p, ivec2(0), size - 1) + ivec2(v_uv.xy);
+  return texelFetch(u_colour, ivec3(p, page), 0);
+}
+
+vec4 colourAt(vec2 t) {
+  vec2 f = t - 0.5;
+  vec2 i = floor(f);
+  vec2 w = f - i;
+  ivec2 a = ivec2(i);
+  int page = int(v_shape.x + 0.5);
+  vec4 top = mix(colourTexel(a, page), colourTexel(a + ivec2(1, 0), page), w.x);
+  vec4 bottom = mix(colourTexel(a + ivec2(0, 1), page), colourTexel(a + ivec2(1, 1), page), w.x);
+  return mix(top, bottom, w.y);
+}
+
 float roundBox(vec2 p, vec2 h, float r) {
   vec2 q = abs(p) - h + r;
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
@@ -129,6 +148,12 @@ void main() {
   );
   if (v_layout.x < v_rect.x || v_layout.x >= v_rect.z || v_layout.y < v_rect.y || v_layout.y >= v_rect.w) discard;
   vec2 v_tex = (v_layout - v_rect.xy) / (v_rect.zw - v_rect.xy) * (v_uv.zw - v_uv.xy);
+  if (v_shape.y > 1.5) {
+    vec4 picture = colourAt(v_tex);
+    if (max(max(picture.r, picture.g), max(picture.b, picture.a)) <= 0.0) discard;
+    o_color = picture * v_misc.y;
+    return;
+  }
   float outer = v_edge.x;
   float inner = v_edge.y;
   float soft = v_edge.z;
@@ -191,16 +216,24 @@ void main() {
   fragColor = texture(tImage, vUv);
 }`;
 
-/** An atlas's pages as layers of one texture (R8), uploaded when they change. */
+/**
+ * An atlas's pages as layers of one texture, uploaded when they change: R8 for a distance-field
+ * atlas's mask pages, RGBA8 for the colour atlas's colour pages (emoji).
+ */
 class PageTexture {
   readonly texture: THREE.DataArrayTexture;
   private readonly versions: number[] = [];
+  private readonly channels: number;
 
-  constructor(private readonly atlas: GlyphAtlas) {
+  constructor(
+    private readonly atlas: GlyphAtlas,
+    readonly colour = false,
+  ) {
     const size = atlas.pageSize;
-    const data = new Uint8Array(size * size * atlas.maxPages);
+    this.channels = colour ? 4 : 1;
+    const data = new Uint8Array(size * size * atlas.maxPages * this.channels);
     this.texture = new THREE.DataArrayTexture(data, size, size, atlas.maxPages);
-    this.texture.format = THREE.RedFormat;
+    this.texture.format = colour ? THREE.RGBAFormat : THREE.RedFormat;
     this.texture.type = THREE.UnsignedByteType;
     this.texture.minFilter = THREE.NearestFilter;
     this.texture.magFilter = THREE.NearestFilter;
@@ -211,9 +244,9 @@ class PageTexture {
   }
 
   sync(): void {
-    const layer = this.atlas.pageSize * this.atlas.pageSize;
+    const layer = this.atlas.pageSize * this.atlas.pageSize * this.channels;
     const data = this.texture.image.data as Uint8Array;
-    for (const page of this.atlas.pages) {
+    for (const page of this.colour ? this.atlas.colourPages : this.atlas.pages) {
       if (this.versions[page.index] === page.version) continue;
       data.set(page.data, page.index * layer);
       this.versions[page.index] = page.version;
@@ -232,6 +265,8 @@ export class TextRuntime {
   private readonly atlases: FieldAtlases;
   private readonly pages = new Map<GlyphAtlas, PageTexture>();
   private readonly empty: THREE.DataArrayTexture;
+  /** Bound to `u_colour` when no colour glyph is drawn. */
+  private readonly emptyColour: THREE.DataArrayTexture;
   private ramps: THREE.DataTexture | null = null;
   private readonly geometry = new THREE.InstancedBufferGeometry();
   private readonly material: THREE.RawShaderMaterial;
@@ -263,6 +298,9 @@ export class TextRuntime {
     this.empty = new THREE.DataArrayTexture(new Uint8Array(1), 1, 1, 1);
     this.empty.format = THREE.RedFormat;
     this.empty.needsUpdate = true;
+    this.emptyColour = new THREE.DataArrayTexture(new Uint8Array(4), 1, 1, 1);
+    this.emptyColour.format = THREE.RGBAFormat;
+    this.emptyColour.needsUpdate = true;
     this.geometry.setAttribute(
       "corner",
       new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2),
@@ -275,6 +313,7 @@ export class TextRuntime {
       uniforms: {
         u_target: { value: new THREE.Vector2(1, 1) },
         u_field: { value: this.empty },
+        u_colour: { value: this.emptyColour },
         u_ramps: { value: null },
       },
       depthTest: false,
@@ -380,7 +419,9 @@ export class TextRuntime {
     (u["u_target"]?.value as THREE.Vector2).set(target.width, target.height);
     for (const [atlas, list] of groups) {
       const field = scene.atlases[atlas];
-      (u["u_field"] as THREE.IUniform).value = field ? this.pageTexture(field).texture : this.empty;
+      const pages = field ? this.pageTexture(field) : null;
+      (u["u_field"] as THREE.IUniform).value = pages && !pages.colour ? pages.texture : this.empty;
+      (u["u_colour"] as THREE.IUniform).value = pages?.colour ? pages.texture : this.emptyColour;
       this.upload(list);
       this.renderer.setRenderTarget(target);
       this.renderer.render(this.scene, this.camera);
@@ -458,7 +499,8 @@ export class TextRuntime {
   private pageTexture(atlas: GlyphAtlas): PageTexture {
     let texture = this.pages.get(atlas);
     if (!texture) {
-      texture = new PageTexture(atlas);
+      // The colour atlas (emoji) is the only bitmap one: its pages are RGBA colour pages.
+      texture = new PageTexture(atlas, atlas.mode === "bitmap");
       this.pages.set(atlas, texture);
     }
     return texture;
@@ -523,6 +565,7 @@ export class TextRuntime {
     this.atlases.dispose();
     this.ramps?.dispose();
     this.empty.dispose();
+    this.emptyColour.dispose();
     this.geometry.dispose();
     this.material.dispose();
     this.blur.dispose();

@@ -550,14 +550,16 @@ let stickers: StickerData[] = [];
 let stickerDeterminism: Record<string, (n: number) => ReferenceLayer[]> = {};
 /** Text clips (S4.3): the fonts they use (none when .cache/fonts is missing). */
 let textFonts: TextFontData[] = [];
+/** Noto Color Emoji, given only to the cases named "emoji". */
+let emojiFont: TextFontData | null = null;
 /** Text-related pack items (builtin.text, S4.5) the text cases name. */
 let textItems: Record<string, TextItemData> = {};
 /** Effects the compositor reported it cannot run, by key: the readable message. */
 const effectErrors: Record<string, string> = {};
-const gpuOptions = () => ({
+const gpuOptions = (emoji = false) => ({
   effects: [...(packs?.items ?? []), ...transitions, ...builtin],
   stickers,
-  fonts: textFonts,
+  fonts: emoji && emojiFont ? [...textFonts, emojiFont] : textFonts,
   textItems,
   onEffectError: (key: string, message: string) => (effectErrors[key] = message),
 });
@@ -569,7 +571,14 @@ async function run(name: string, tolerance: number, images = false) {
   // Stickers are decoded first (asynchronously), as export waits for them.
   const gpu = test.layers.some((l) => l.sticker || l.text)
     ? ((
-        await renderGoldenReady(canvas, WIDTH, HEIGHT, [test.layers], test.background, gpuOptions())
+        await renderGoldenReady(
+          canvas,
+          WIDTH,
+          HEIGHT,
+          [test.layers],
+          test.background,
+          gpuOptions(name.includes("emoji")),
+        )
       )[0] as Uint8Array)
     : renderGolden(canvas, WIDTH, HEIGHT, test.layers, test.background, gpuOptions());
   const reference = referenceComposite(WIDTH, HEIGHT, test.layers, test.background, effect);
@@ -694,6 +703,7 @@ void Promise.all([
     // Text cases need the Noto fonts in .cache/fonts; without them they are left out (and said).
     stickerDeterminism = { ...stickerSet.determinism, ...(textSet?.determinism ?? {}) };
     textFonts = textSet?.fonts ?? [];
+    emojiFont = textSet?.emoji ?? null;
     textItems = textSet?.textItems ?? {};
     if (textSet) Object.assign(CASES, textSet.cases);
     else document.getElementById("results")?.append("Text cases skipped: no fonts in .cache/fonts");

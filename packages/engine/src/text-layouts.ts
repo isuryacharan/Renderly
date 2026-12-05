@@ -19,7 +19,9 @@ import {
   type FontProvider,
   type TextInput,
   type TextLayout,
+  type LoadedFont,
 } from "@renderly/text";
+import { canvasColourRasteriser, type CanvasColourRasteriser } from "@renderly/text/gpu";
 import type { Size } from "./layout";
 import {
   FieldAtlases,
@@ -107,6 +109,17 @@ export class TextLayouts {
   /** Bumped when the fonts change: work started before is dropped. */
   private generation = 0;
   private readonly items = new Map<string, TextItemData>();
+  /**
+   * Draws colour glyphs (emoji) with the browser's own rasteriser from the given font bytes, where
+   * there is an OffscreenCanvas (the render and export workers, pages); elsewhere (unit tests)
+   * colour glyphs are not drawn.
+   */
+  private readonly colour: CanvasColourRasteriser | null =
+    typeof OffscreenCanvas !== "undefined" && typeof FontFace !== "undefined"
+      ? canvasColourRasteriser()
+      : null;
+  /** Colour fonts registered with the browser (a text using one waits until it is). */
+  private readonly colourReady = new Set<LoadedFont>();
 
   constructor(
     /** Called when fonts a text waited for have loaded: the picture may change. */
@@ -177,6 +190,7 @@ export class TextLayouts {
     this.layouts.clear();
     this.preparing.clear();
     this.prepared.clear();
+    this.colourReady.clear();
   }
 
   private provider(): FontProvider {
@@ -269,7 +283,7 @@ export class TextLayouts {
     if (kept) {
       this.layouts.delete(key);
       this.layouts.set(key, kept);
-      return kept;
+      return this.colourWaiting(kept) ? "waiting" : kept;
     }
     let layout: TextLayout;
     try {
@@ -294,7 +308,37 @@ export class TextLayouts {
       const oldest = this.layouts.keys().next().value;
       if (oldest !== undefined) this.layouts.delete(oldest);
     }
-    return layout;
+    return this.colourWaiting(layout) ? "waiting" : layout;
+  }
+
+  /**
+   * Whether `layout` draws colour glyphs from a font not yet registered with the browser: then
+   * registering starts (once) and the text waits, so its first frame already has its emoji.
+   */
+  private colourWaiting(layout: TextLayout): boolean {
+    if (!this.colour) return false;
+    let waiting = false;
+    for (const font of layout.fonts) {
+      if (!font.colour || this.colourReady.has(font)) continue;
+      waiting = true;
+      const key = `colour:${font.id}`;
+      if (this.preparing.has(key)) continue;
+      const generation = this.generation;
+      const done = () => {
+        if (generation !== this.generation) return;
+        this.colourReady.add(font);
+        this.preparing.delete(key);
+        this.onReady?.();
+      };
+      this.preparing.set(
+        key,
+        this.colour.prepare([font]).then(done, (error: unknown) => {
+          this.onError?.(key, `Colour glyphs cannot be drawn: ${String(error)}`);
+          done();
+        }),
+      );
+    }
+    return waiting;
   }
 
   /** Resolves once the text engine has loaded and every text in `texts` (at time 0) is laid out. */
@@ -330,6 +374,7 @@ export class TextLayouts {
     const layout = this.layout(input);
     if (layout === "waiting" || layout === "failed") return layout;
     const states = glyphStates(layout, frame, this.animators);
+    atlases.colourRasteriser = this.colour?.rasterise ?? null;
     return textScene(layout, frame, states, textView(layout, transform, size), size, atlases);
   }
 }

@@ -137,6 +137,11 @@ export interface TextGolden {
   determinism: Record<string, (n: number) => ReferenceLayer[]>;
   /** builtin.text's items (S4.5), which the cases and the determinism check name. */
   textItems: Record<string, TextItemData>;
+  /**
+   * Noto Color Emoji, given to the GPU only for the cases named "emoji" (25 MB: every other case
+   * would read it again), or null when it is not in .cache/fonts.
+   */
+  emoji: TextFontData | null;
 }
 
 /** A text clip using `item` of builtin.text in its `slot`, `duration` long. */
@@ -346,5 +351,43 @@ export async function textGolden(
       0.35 * S,
     ),
   });
-  return { fonts: given, cases, determinism, textItems };
+  // Colour glyphs (S4.5): emoji among Latin words, drawn by the browser from Noto Color Emoji on
+  // both sides; also turned, faded and scaled by an animation, which colour glyphs follow.
+  const emoji = await emojiFont();
+  if (emoji) {
+    const withEmoji = new TextLayouts();
+    withEmoji.setFonts([...given, emoji]);
+    for (const [key, item] of Object.entries(textItems)) withEmoji.setItem(key, item);
+    const emojiLayer = async (t: GraphText, time: number, input: TransformInput = {}) => {
+      const transform = toTransform(input);
+      await withEmoji.ready([{ text: t, time }], size);
+      const scene = withEmoji.scene(t, time, transform, size, new FieldAtlases());
+      if (typeof scene === "string") throw new Error(`text "${t.content}" is ${scene}`);
+      if (!scene?.passes.some((p) => p.kind === "colour" && p.quads.length > 0))
+        throw new Error("the emoji case draws no colour glyph");
+      return { layers: [clip, { image: base, transform, text: { text: t, time, scene } }] };
+    };
+    Object.assign(cases, {
+      "text: emoji": await emojiLayer(
+        text("Hi \u{1F600}\u{1F389}\n\u{1F680} go", { size: 200 }),
+        0,
+      ),
+      "text: emoji, turned and popping in": await emojiLayer(
+        packText("\u{1F308} Rainbow \u{2764}\u{FE0F}", "Noto Sans", "in", "pop-in", 1),
+        0.2 * S,
+        { rotation: 12, scale: 1.1 },
+      ),
+    });
+  }
+  return { fonts: given, cases, determinism, textItems, emoji };
+}
+
+async function emojiFont(): Promise<TextFontData | null> {
+  const response = await fetch("/__text-fonts/NotoColorEmoji.ttf");
+  if (!response.ok) return null;
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return {
+    key: { family: "Noto Color Emoji", weight: 400, italic: false },
+    files: [{ subset: "", bytes }],
+  };
 }

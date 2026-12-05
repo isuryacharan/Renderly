@@ -122,8 +122,9 @@ async function main() {
       const pass = result.outliers <= OUTLIER_SHARE;
       const detail = `max ${result.max}, mean ${result.mean.toFixed(2)}, outliers ${(result.outliers * 100).toFixed(3)}%`;
       log(`${pass ? "PASS" : "FAIL"} ${name} — ${detail}`);
-      if (!pass) {
-        failed++;
+      // --save <text>: also write the pictures of passing cases whose name contains it.
+      if (!pass || (arg("save") && name.includes(arg("save")))) {
+        if (!pass) failed++;
         const images = await page.evaluate(
           ([n, t]) => window.golden.run(n, t, true),
           [name, TOLERANCE],
