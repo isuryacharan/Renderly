@@ -34,6 +34,8 @@ import {
   type Project,
   type ProjectStore,
   type SequenceGraph,
+  type TextAnimationSlot,
+  type TextAnimationUseValue,
   type ViewStore,
 } from "@renderly/core";
 import {
@@ -109,6 +111,12 @@ export class EngineLink {
     /** Pack Studio (S3.6): the item in development itself, and the values it is shown with. */
     item?: EffectItemData;
     params?: Record<string, EffectParamValue>;
+  } | null = null;
+  /** The hover preview of a text animation on a text clip (S4.5). */
+  private textHover: {
+    clip: string;
+    slot: TextAnimationSlot;
+    use: TextAnimationUseValue;
   } | null = null;
   /** The item in development last given to the renderer (Pack Studio), by key. */
   private studioItem: { key: string; item: EffectItemData } | null = null;
@@ -209,6 +217,25 @@ export class EngineLink {
     };
     pushStickers();
     this.cleanup.push(itemLibrary.subscribe(pushStickers));
+    // Text-related pack items (S4.5 text animations): every one this browser has goes to the
+    // renderer by key (small JSON); a text draws only the copy its project pins, and one whose
+    // item is not here draws unanimated until its pack arrives.
+    const sentTextItems = new Map<string, unknown>();
+    const pushTextItems = () => {
+      const items = itemLibrary.textItems();
+      for (const [key, item] of Object.entries(items)) {
+        if (sentTextItems.get(key) === item.def) continue;
+        sentTextItems.set(key, item.def);
+        preview.setTextItem(key, item);
+      }
+      for (const key of [...sentTextItems.keys()])
+        if (!(key in items)) {
+          sentTextItems.delete(key);
+          preview.setTextItem(key, null);
+        }
+    };
+    pushTextItems();
+    this.cleanup.push(itemLibrary.subscribe(pushTextItems));
     // Text clips' fonts (S4.3), as data: the list the open project's texts need, sent whole.
     let stopFonts: (() => void) | null = null;
     this.cleanup.push(
@@ -366,12 +393,56 @@ export class EngineLink {
     return this.hover;
   }
 
+  /**
+   * The hover preview of a text animation (S4.5): shows the text clip `clip` with `use` in its
+   * `slot` (no command, no undo step, never saved or exported), drawn at a moment the animation
+   * is visible: 40% through an in animation, 60% through an out one, a quarter into a loop's
+   * cycle. Null puts the picture back as the project has it.
+   */
+  previewTextAnimation(
+    target: { clip: string; slot: TextAnimationSlot; use: TextAnimationUseValue } | null,
+  ): void {
+    this.textHover = target;
+    this.sendOverride();
+  }
+
+  /** The text animation the hover preview shows now (tests). */
+  get previewingText(): { clip: string; slot: TextAnimationSlot; key: string } | null {
+    const h = this.textHover;
+    return h
+      ? { clip: h.clip, slot: h.slot, key: `${h.use.pack}/${h.use.item}@${h.use.version}` }
+      : null;
+  }
+
+  private textOverride(): PreviewOverride | null {
+    const hover = this.textHover;
+    const graph = this.graph;
+    if (!hover || !graph) return null;
+    const layer = graph.layers.findIndex((l) => l.clips.some((c) => c.clip === hover.clip));
+    const clip = graph.layers[layer]?.clips.find((c) => c.clip === hover.clip);
+    if (!clip) return null;
+    const d = Math.min(hover.use.duration, clip.duration);
+    const time =
+      hover.slot === "in"
+        ? Math.round(d * 0.4)
+        : hover.slot === "out"
+          ? clip.duration - Math.round(d * 0.4)
+          : Math.round(d * 0.25);
+    return {
+      layer,
+      start: clip.start,
+      end: clip.start + clip.duration,
+      adjustment: false,
+      text: { slot: hover.slot, use: hover.use, time: Math.min(clip.duration - 1, time) },
+    };
+  }
+
   private sendOverride(): void {
     const hover = this.hover;
     const graph = this.graph;
-    let override: PreviewOverride | null = null;
+    let override: PreviewOverride | null = this.textOverride();
     const item = hover ? (hover.item ?? effectLibrary.get(hover.key)) : undefined;
-    if (hover && graph && item) {
+    if (!override && hover && graph && item) {
       const layer = graph.layers.findIndex((l) => l.clips.some((c) => c.clip === hover.clip));
       const kind = graph.layers[layer]?.kind;
       const clip = graph.layers[layer]?.clips.find((c) => c.clip === hover.clip);

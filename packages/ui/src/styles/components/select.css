@@ -48,3 +48,36 @@
 .r-select__list > [role="option"] {
   user-select: none;
 }
+/* A library item's option (a text animation): its still before the label, at 16:9 on the
+   viewer colour, never stretched or tinted; its looping preview plays over the still while the
+   option is highlighted. */
+.r-select__media {
+  position: relative;
+  flex: none;
+  width: calc(var(--space-16) * 3);
+  aspect-ratio: 16 / 9;
+  margin-right: var(--space-8);
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--viewer);
+}
+.r-select__list > [role="option"]:has(.r-select__media) {
+  justify-content: flex-start;
+  gap: 0;
+  height: auto;
+  min-height: var(--control-md);
+  padding-block: var(--space-2);
+}
+.r-select__list > [role="option"]:has(.r-select__media) > .r-menu__shortcut {
+  margin-left: auto;
+  padding-left: var(--space-16);
+}
+.r-select__media img,
+.r-select__media video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}

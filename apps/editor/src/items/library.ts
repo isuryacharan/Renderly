@@ -10,7 +10,7 @@
 // from its pack, so its pack is pinned like an effect's (unless it is the app's own).
 
 import { effectItemKey } from "@renderly/core";
-import { stickerMime, type StickerData } from "@renderly/engine";
+import { stickerMime, type StickerData, type TextItemData } from "@renderly/engine";
 import {
   hashOf,
   loadPackFromFiles,
@@ -53,6 +53,17 @@ export type ItemEntry = PresetEntry | StickerEntry;
 
 /** A text animation (S4.5): offered in a text clip's in, out or loop slot. */
 export type TextAnimationEntry = ItemBase & { kind: "textAnimation"; def: TextAnimationItem };
+
+/** A text animation a slot can choose, as the inspector's picker lists it. */
+export interface TextChoice {
+  key: string;
+  name: string;
+  description: string;
+  builtin: boolean;
+  /** URLs of its still and looping preview, when the catalogue has them. */
+  thumbnail?: string;
+  preview?: string;
+}
 
 /** Library categories of presets, so the Presets tab groups them by what they do. */
 export function presetCategory(entry: { kind: string; category?: string; curveKind?: string }) {
@@ -144,6 +155,61 @@ export class ItemLibrary {
   /** A loaded text animation by its key (pack/item@version). */
   textAnimation(key: string): TextAnimationEntry | undefined {
     return this.texts.get(key);
+  }
+
+  /**
+   * Every text-related item here as the renderer is given it, by key (the preview and an export
+   * get them all: they are small JSON). A project draws only the copy whose hash it pins.
+   */
+  textItems(): Record<string, TextItemData> {
+    const out: Record<string, TextItemData> = {};
+    for (const [key, entry] of this.texts)
+      out[key] = { type: entry.kind, hash: entry.hash, def: entry.def };
+    return out;
+  }
+
+  /**
+   * The text animations a slot can choose (S4.5): catalogue items (listed before their pack is
+   * here, with their still and preview), then loaded ones the catalogue does not list (installed
+   * or pinned packs).
+   */
+  textChoices(slot: "in" | "out" | "loop"): TextChoice[] {
+    const out = new Map<string, TextChoice>();
+    const media = (path: string | undefined) => (path ? this.catalogue.url(path) : undefined);
+    for (const item of this.catalogue.items()) {
+      if (item.kind !== "textAnimation" || item.variant !== slot) continue;
+      const thumbnail = media(item.thumbnail);
+      const preview = media(item.preview);
+      out.set(item.key, {
+        key: item.key,
+        name: item.name,
+        description: item.description ?? "",
+        builtin: item.pack.startsWith("builtin."),
+        ...(thumbnail ? { thumbnail } : {}),
+        ...(preview ? { preview } : {}),
+      });
+    }
+    for (const entry of this.textAnimations(slot))
+      if (!out.has(entry.key))
+        out.set(entry.key, {
+          key: entry.key,
+          name: entry.def.name,
+          description: entry.def.description ?? "",
+          builtin: entry.builtin,
+        });
+    return [...out.values()];
+  }
+
+  /** Makes sure a text animation's pack is here (fetched once if needed): the entry, or why not. */
+  async loadText(key: string): Promise<TextAnimationEntry | string> {
+    const here = this.texts.get(key);
+    if (here) return here;
+    const listed = this.catalogue.item(key);
+    if (!listed) return "That text animation is not in the library.";
+    const loaded = await this.catalogue.load(listed.pack, listed.version);
+    if (!loaded.ok) return `${listed.name} could not be loaded: ${loaded.reasons.join("; ")}.`;
+    await this.install(loaded.files, { builtin: loaded.pack.builtin });
+    return this.texts.get(key) ?? `${listed.name} cannot be used here.`;
   }
 
   /** Stickers that are here (loaded). */

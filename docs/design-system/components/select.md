@@ -25,7 +25,9 @@ A select picks one value from a list: a blend mode, a mask shape, a frame rate, 
 
 Keys typed into a select never reach the editor's shortcuts; shortcuts with Ctrl, Cmd or Alt still work.
 
-The consumer provides the options (value, label, disabled), the value, the change handler, and where relevant the prompt shown for no value, the size and the disabled state.
+**Library items.** An option may carry a still and a looping preview (a text animation in the inspector): the still sits before the label at 16:9 on `viewer`, 48px wide, and the preview plays over it while the option is highlighted. Such rows grow to fit the still. `onHighlight` tells the consumer which option is highlighted while the list is open, and null when it closes, so the option can be shown on the picture as a hover preview that changes nothing.
+
+The consumer provides the options (value, label, disabled, optional still and preview), the value, the change handler, and where relevant the prompt shown for no value, the size and the disabled state.
 
 ## In code
 
