@@ -11,7 +11,8 @@ import {
 } from "@renderly/core";
 import { createPreview, type PreviewScale } from "@renderly/engine";
 import { colors } from "@renderly/ui/tokens";
-import { Icon, MenuButton, useToast } from "@renderly/ui/react";
+import { budgets, device, setDevice, withGpu } from "@renderly/media";
+import { Button, Icon, MenuButton, useToast } from "@renderly/ui/react";
 import { ActionButton, ActionTextButton, actionItem, useActions } from "../actions/react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MediaStatus } from "../editor/media-status";
@@ -33,8 +34,17 @@ declare global {
     renderlyOverlay?: ViewerOverlay;
     /** Dev builds only: the viewer's text tool (S4.4), for the end-to-end checks. */
     renderlyTextEdit?: TextEditor;
+    /** Dev builds only: times the preview was started again after a failure (decision 0022). */
+    renderlyViewerRestarts?: number;
   }
 }
+
+/**
+ * A preview that fails is started again from the project (decision 0022), but not endlessly:
+ * after this many failures within RESTART_WINDOW_MS it is left off until the person starts it.
+ */
+const MAX_RESTARTS = 3;
+const RESTART_WINDOW_MS = 120_000;
 
 /** The zoom menu: each entry is an action (see editor-actions.ts). */
 const ZOOMS: { label: string; zoom: number | null; action: string }[] = [
@@ -117,6 +127,11 @@ export function Viewer({
   const timecode = useRef<HTMLSpanElement>(null);
   const [link, setLink] = useState<EngineLink | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  // Each start of the preview gets a new canvas (a canvas is handed to one worker for good).
+  const [generation, setGeneration] = useState(0);
+  const failures = useRef<number[]>([]);
+  /** The preview failed too often and was left off: why. */
+  const [stopped, setStopped] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
   const pan = useRef({ x: 0, y: 0 });
   const zoomNow = useRef<number | null>(null);
@@ -134,10 +149,11 @@ export function Viewer({
   const actions = useActions();
   // Preview quality and the performance HUD (S2.11).
   const [quality, setQuality] = useState<QualitySetting>(savedQuality);
-  const [autoScale, setAutoScale] = useState<PreviewScale>(1);
+  // Auto starts smaller on a low-spec device (decision 0022) and goes up when playback is smooth.
+  const [autoScale, setAutoScale] = useState<PreviewScale>(() => budgets().previewScaleStart);
   const [hud, setHud] = useState(false);
   const [feed] = useState(() => new StatsFeed());
-  const [auto] = useState(() => new AutoQuality());
+  const [auto] = useState(() => new AutoQuality(budgets().previewScaleStart));
   const qualityNow = useRef(quality);
   qualityNow.current = quality;
   const scale: PreviewScale = quality === "auto" ? autoScale : quality;
@@ -185,8 +201,8 @@ export function Viewer({
         quality,
         setQuality: (next) => {
           saveQuality(next);
-          auto.reset();
-          setAutoScale(1);
+          auto.reset(budgets().previewScaleStart);
+          setAutoScale(budgets().previewScaleStart);
           setQuality(next);
         },
       },
@@ -279,19 +295,46 @@ export function Viewer({
   }, [store, view, actions]);
   useEffect(() => () => actions.attach({ viewer: null }), [actions]);
 
-  // The engine: created once per project session. The canvas is handed to its worker for good.
+  // The engine: created once per project session, and again when it fails (decision 0022). The
+  // canvas is handed to its worker for good, so each start has a canvas of its own.
   useEffect(() => {
     const element = canvas.current;
-    if (!element) return;
+    if (!element || stopped !== null) return;
     let created: EngineLink | null = null;
     let cancelled = false;
+    /** A worker died: dispose this preview and start another from the project, within limits. */
+    const restart = (reason: string) => {
+      if (cancelled) return;
+      cancelled = true;
+      view.set({ playing: false });
+      const now = performance.now();
+      failures.current = [...failures.current.filter((at) => now - at < RESTART_WINDOW_MS), now];
+      if (import.meta.env.DEV)
+        window.renderlyViewerRestarts = (window.renderlyViewerRestarts ?? 0) + 1;
+      if (failures.current.length >= MAX_RESTARTS) {
+        setStopped(reason);
+        return;
+      }
+      latestToast.current(t("app.recover.viewer", { reason }));
+      setGeneration((g) => g + 1);
+    };
     // Tests only: `slow-start=<ms>` on the page holds the engine's first load back, as a slow
     // machine (software rendering) does, so a check that acts before the engine is up shows on a
     // fast one.
     const slowStart = Number(new URLSearchParams(location.search).get("slow-start") ?? 0);
-    createPreview(element)
+    createPreview(element, { device: device() })
       .then(async (preview) => {
         if (cancelled) return preview.dispose();
+        preview.onFailure(restart);
+        // The GPU's own figures refine the budgets (a software GPU starts Auto at half size).
+        preview.onGpu((gpu) => {
+          const before = budgets().previewScaleStart;
+          const after = setDevice(withGpu(device(), gpu)).previewScaleStart;
+          if (after < before && auto.scale > after) {
+            auto.reset(after);
+            setAutoScale(after);
+          }
+        });
         created = new EngineLink(
           preview,
           store,
@@ -308,14 +351,20 @@ export function Viewer({
         linkNow.current = created;
         actions.attach({ link: created });
       })
-      .catch((error: unknown) => setFailed(error instanceof Error ? error.message : String(error)));
+      .catch((error: unknown) => {
+        // A preview that failed while it started is not a reason to show "cannot start".
+        if (cancelled) return;
+        setFailed(error instanceof Error ? error.message : String(error));
+      });
     return () => {
       cancelled = true;
       actions.attach({ link: null });
+      setLink(null);
+      linkNow.current = null;
       created?.dispose();
       if (window.renderlyViewer === created) delete window.renderlyViewer;
     };
-  }, [store, view, status, actions, luts]);
+  }, [store, view, status, actions, luts, generation, stopped, auto]);
 
   // How the picture sits: fitted or zoomed, panned, on the viewer colour of the theme.
   useEffect(() => {
@@ -415,6 +464,7 @@ export function Viewer({
         }}
       >
         <canvas
+          key={generation}
           ref={canvas}
           className="viewer__canvas"
           role="img"
@@ -425,6 +475,24 @@ export function Viewer({
           <p className="viewer__message" role="alert">
             {t("editor.viewer.cannotStart", { message: failed })}
           </p>
+        )}
+        {stopped !== null && (
+          <div className="viewer__message" role="alert">
+            <p>
+              <Icon name="warning" />
+              {t("app.recover.viewerStopped", { reason: stopped })}
+            </p>
+            <Button
+              size="sm"
+              onClick={() => {
+                failures.current = [];
+                setStopped(null);
+                setGeneration((g) => g + 1);
+              }}
+            >
+              {t("app.recover.viewerRestart")}
+            </Button>
+          </div>
         )}
       </div>
       <div className="viewer__transport" role="group" aria-label={t("editor.viewer.transport")}>

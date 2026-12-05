@@ -1093,3 +1093,28 @@ body {
 .inspector__font-button {
   min-width: 0;
 }
+
+/* One panel failed (decision 0022): its message takes the panel's place. */
+.panel-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-8);
+  min-width: 0;
+  padding: var(--space-16);
+  color: var(--text-secondary);
+}
+.panel-failed__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--text);
+}
+.panel-failed__detail {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.viewer__message .r-button {
+  margin-top: var(--space-8);
+}

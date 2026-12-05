@@ -191,6 +191,16 @@ const MIN_KEYFRAME_SEEK_GAP_MS = 25;
  */
 export const GPU_MEMORY_CEILING = 1536 * 1024 * 1024;
 
+/**
+ * Whether a decoder failure is the machine running out of decoding resources (WebCodecs reports
+ * "QuotaExceededError", a reclaimed codec, or insufficient resources) rather than a bad file.
+ */
+export function isResourceError(message: string): boolean {
+  return /QuotaExceeded|reclaim|insufficient resources|out of memory|allocation failed|too many/i.test(
+    message,
+  );
+}
+
 const newLayerState = (): LayerState => ({
   currentRun: -1,
   shown: null,
@@ -220,6 +230,11 @@ export function serveRenderer(scope: RendererScope): void {
   let outOfMemory = 0;
   /** Errors in the refresh loop: reported once each, the loop goes on. */
   const tickErrors = new Set<string>();
+  /**
+   * Runs whose decoder stream failed: not tried again before `until` (250 ms, doubling to 4 s),
+   * so a file that keeps failing neither spins the refresh loop nor repeats its message.
+   */
+  const streamBackoff = new Map<number, { count: number; until: number }>();
   /** Decoders for streams; the last decoder in the pool is kept for keyframe updates and seeks. */
   let slots: Slot[] = [];
   let reserved: Slot | null = null;
@@ -416,7 +431,10 @@ export function serveRenderer(scope: RendererScope): void {
    * The budgets for this device, with this worker's GPU (its largest texture and whether it
    * draws in software), and tells the main thread what the GPU is.
    */
-  function applyDevice(device: DeviceInfo, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
+  function applyDevice(
+    device: DeviceInfo,
+    gl: WebGLRenderingContext | WebGL2RenderingContext,
+  ): void {
     let info = device;
     try {
       const debug = gl.getExtension("WEBGL_debug_renderer_info");
@@ -507,6 +525,8 @@ export function serveRenderer(scope: RendererScope): void {
   function ensureStream(id: number, t: number): void {
     const run = timeline.runs[id];
     if (!run || streams.has(id)) return;
+    const backoff = streamBackoff.get(id);
+    if (backoff && performance.now() < backoff.until) return;
     const slot = idleSlot(run.source);
     if (!slot) return;
     const stream: Stream = {
@@ -526,10 +546,25 @@ export function serveRenderer(scope: RendererScope): void {
     // stream is unpaced once its run plays (`advance`).
     const atPlayhead = t >= run.start && t < run.end;
     const paceMs = clockStart === null && atPlayhead ? 0 : PREPARE_PACE_MS;
-    startStream(stream, run, from, paceMs).catch((error: unknown) => {
-      post({ type: "error", message: `Run ${id}: ${String(error)}` });
-      retire(stream);
-    });
+    startStream(stream, run, from, paceMs)
+      .then(() => streamBackoff.delete(id))
+      .catch((error: unknown) => {
+        const text = error instanceof Error ? error.message : String(error);
+        const count = (streamBackoff.get(id)?.count ?? 0) + 1;
+        streamBackoff.set(id, {
+          count,
+          until: performance.now() + Math.min(4000, 250 * 2 ** (count - 1)),
+        });
+        // A decoder out of resources (decision 0022): each decoder may hold fewer frames from
+        // now on, and this one opens its file again under the new budget.
+        if (isResourceError(text) && framesInFlight > 2) {
+          framesInFlight--;
+          prerollFrames = Math.min(prerollFrames, framesInFlight);
+          slot.source = -1;
+        }
+        if (count === 1) post({ type: "error", message: `Run ${id}: ${text}` });
+        retire(stream);
+      });
   }
 
   async function startStream(stream: Stream, run: Run, from: number, paceMs: number) {
@@ -1344,6 +1379,7 @@ export function serveRenderer(scope: RendererScope): void {
     const resolved =
       cuts ?? (first?.ok ? [{ source: 0, in: 0, out: first.duration, start: 0 }] : []);
     timeline = toTimeline(resolved);
+    streamBackoff.clear();
     layers = timeline.layers.map(() => newLayerState());
     const bottom = timeline.runs[timeline.layers[0]?.ids[0] ?? 0];
     const opening = sources[bottom?.source ?? 0]?.info ?? (first?.ok ? first : null);
@@ -1438,6 +1474,7 @@ export function serveRenderer(scope: RendererScope): void {
       return state;
     });
     timeline = next;
+    streamBackoff.clear();
     layers = nextLayers;
     const appliedAt = refreshCount;
     if (background) setCanvasBackground(background);

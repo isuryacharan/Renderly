@@ -91,8 +91,8 @@ describe("superviseWorker", () => {
     for (let i = 0; i < 10; i++) {
       await vi.advanceTimersByTimeAsync(2000);
       // Let the healthy worker's answers arrive over the real message channel.
-      await new Promise((resolve) => setImmediate(resolve));
-      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }
     expect(failures).toEqual(["silent: The silent worker stopped answering"]);
     expect(a.failed).toBe(true);

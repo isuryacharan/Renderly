@@ -1,15 +1,46 @@
 import "@renderly/ui/fonts.css";
 import "@renderly/ui/styles.css";
 import "./app.css";
+import { budgets, device, measureDevice, setDevice } from "@renderly/media";
 import { createRoot } from "react-dom/client";
 import { App, Unsupported } from "./App";
+import { watchStrayErrors } from "./problems";
 import { probe } from "./probe";
 import { registerServiceWorker } from "./pwa";
 import { applyTheme, savedTheme } from "./theme";
 
+declare global {
+  interface Window {
+    /** The device profile and its budgets (decision 0022), for the performance overlay and tests. */
+    renderlyDevice?: { device: ReturnType<typeof device>; budgets: ReturnType<typeof budgets> };
+  }
+}
+
+watchStrayErrors();
 applyTheme(savedTheme());
 const missing = probe();
 const root = createRoot(document.getElementById("root") as HTMLElement);
-root.render(missing.length > 0 ? <Unsupported missing={missing} /> : <App />);
-Object.assign(window, { appReadyAt: performance.now() });
-registerServiceWorker();
+
+/**
+ * The device is measured before the app starts (a few ms: client hints and four decoder
+ * questions), so the first preview already has its budgets; a browser that takes longer than half
+ * a second starts with the M0 budgets.
+ */
+async function start(): Promise<void> {
+  await Promise.race([
+    measureDevice().then(setDevice, () => budgets()),
+    new Promise((resolve) => setTimeout(resolve, 500)),
+  ]);
+  window.renderlyDevice = {
+    get device() {
+      return device();
+    },
+    get budgets() {
+      return budgets();
+    },
+  };
+  root.render(missing.length > 0 ? <Unsupported missing={missing} /> : <App />);
+  Object.assign(window, { appReadyAt: performance.now() });
+  registerServiceWorker();
+}
+void start();

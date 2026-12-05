@@ -136,7 +136,8 @@ export type ExportResult =
       gpuPeakMB: number;
     }
   | { ok: false; reason: "cancelled" }
-  | { ok: false; reason: "failed"; message: string };
+  /** `crashed`: the export's worker died (decision 0022); trying again may well work. */
+  | { ok: false; reason: "failed"; message: string; crashed?: boolean };
 
 export type ToExporter =
   | { type: "init"; decoders: MessagePort[] }

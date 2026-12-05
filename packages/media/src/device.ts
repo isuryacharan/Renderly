@@ -50,8 +50,6 @@ export interface Budgets {
   waveformEntries: number;
   /** Probe workers for import and waveform peaks (S1.6). */
   probeWorkers: number;
-  /** Text atlas pages per atlas (S4.1). */
-  textAtlasPages: number;
   /** The preview size Auto quality starts at (S2.11): 1, 1/2 or 1/4. */
   previewScaleStart: 1 | 0.5 | 0.25;
   /** Animated previews in the effects library play on hover (else the still only). */
@@ -66,7 +64,6 @@ export const HIGH_BUDGETS: Omit<Budgets, "tier" | "reasons" | "probeWorkers"> = 
   frameCacheEntries: 12,
   filmstripBitmaps: 600,
   waveformEntries: 400,
-  textAtlasPages: 8,
   previewScaleStart: 1,
   hoverPreviews: true,
 };
@@ -78,7 +75,6 @@ const MEDIUM: typeof HIGH_BUDGETS = {
   frameCacheEntries: 8,
   filmstripBitmaps: 300,
   waveformEntries: 200,
-  textAtlasPages: 6,
   previewScaleStart: 1,
   hoverPreviews: true,
 };
@@ -90,7 +86,6 @@ const LOW: typeof HIGH_BUDGETS = {
   frameCacheEntries: 4,
   filmstripBitmaps: 150,
   waveformEntries: 100,
-  textAtlasPages: 4,
   previewScaleStart: 0.5,
   hoverPreviews: false,
 };

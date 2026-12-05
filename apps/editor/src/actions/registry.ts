@@ -56,6 +56,10 @@ export interface ExportApi {
   exportFrame(): void;
   /** Shows or hides the jobs list. */
   toggleJobs(): void;
+  /** Starts a failed export again with the same choices (decision 0022). */
+  retry(job: number): void;
+  /** Whether a job failed and can be started again. */
+  canRetry(job: number): boolean;
   jobs: Jobs;
 }
 

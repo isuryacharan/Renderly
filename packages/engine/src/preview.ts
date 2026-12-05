@@ -199,7 +199,11 @@ export async function createPreview(
     name: "render",
   });
   // A long shader compile on a software GPU can hold the renderer for a while: 45 s.
-  const renderWatch = superviseWorker(render, { name: "render", onFailure: fail, timeoutMs: 45_000 });
+  const renderWatch = superviseWorker(render, {
+    name: "render",
+    onFailure: fail,
+    timeoutMs: 45_000,
+  });
   const decodeWatches = decoders.map((decoder) =>
     superviseWorker(decoder.worker, { name: "decode", onFailure: fail }),
   );

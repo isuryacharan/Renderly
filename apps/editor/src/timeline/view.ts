@@ -37,6 +37,7 @@ import {
   type Track,
   type ViewStore,
 } from "@renderly/core";
+import { budgets } from "@renderly/media";
 import { ICONS } from "@renderly/ui";
 import { colors, fonts, radius, spacing, textStyles, type ThemeId } from "@renderly/ui/tokens";
 import type { MediaStatus } from "../editor/media-status";
@@ -75,7 +76,8 @@ import { thumbKey, Thumbnails, type ThumbRequest } from "./thumbnails";
 import type { Peaks, Waveforms } from "./waveforms";
 
 /** Waveform pictures kept, and the widest clip (CSS pixels) drawn through one. */
-const WAVE_CACHE_ENTRIES = 400;
+/** Waveform pictures kept (the device profile, decision 0022: 400 on a "high" device). */
+const waveCacheEntries = () => budgets().waveformEntries;
 const WAVE_CACHE_MAX_WIDTH = 4096;
 
 export type Tool = "select" | "blade";
@@ -2022,7 +2024,7 @@ export class TimelineView {
         this.waveCache.delete(key);
       } else {
         image = this.renderWaveform(peaks, clip, clipWidth, height, view.zoom);
-        if (this.waveCache.size >= WAVE_CACHE_ENTRIES) {
+        if (this.waveCache.size >= waveCacheEntries()) {
           const oldest = this.waveCache.keys().next().value;
           if (oldest !== undefined) this.waveCache.delete(oldest);
         }

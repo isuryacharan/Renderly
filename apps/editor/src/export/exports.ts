@@ -11,7 +11,8 @@ import {
   type ProjectStore,
   type ViewStore,
 } from "@renderly/core";
-import { createExporter, type ExportSettings } from "@renderly/engine";
+import { createExporter, type Exporter, type ExportSettings } from "@renderly/engine";
+import { t } from "../i18n";
 import type { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
 import { transitionLibrary } from "../effects/transitions";
@@ -40,6 +41,13 @@ export class Exports {
   readonly jobs = new Jobs();
   /** The settings each job was started with (tests read them). */
   readonly started = new Map<number, ExportSettings>();
+  /** How to start each job again (decision 0022: a failed export offers "Try again"). */
+  private readonly again = new Map<
+    number,
+    () => { id: number; done: Promise<JobResult<ExportOutcome>> }
+  >();
+  /** The exporters running now, by job (tests end their workers). */
+  private readonly running = new Map<number, Exporter>();
 
   constructor(
     private readonly store: ProjectStore,
@@ -119,6 +127,7 @@ export class Exports {
         const settings = toSettings(choice, withFonts, range);
         this.started.set(job.id, settings);
         const exporter = createExporter();
+        this.running.set(job.id, exporter);
         running = exporter.start({
           file,
           sources: withFonts.files,
@@ -137,12 +146,27 @@ export class Exports {
                 value: { file: file.name, frames: result.frames, seconds: result.seconds },
               };
             }
+            // The export's worker died (decision 0022): no encoder is to blame, the empty file
+            // the save picker made is removed, and the job says so in plain words.
+            if (result.reason === "failed" && result.crashed) {
+              void (file as FileSystemFileHandle & { remove?: () => Promise<void> })
+                .remove?.()
+                .catch(() => undefined);
+              return {
+                ok: false,
+                reason: "failed",
+                message: t("app.recover.export", { reason: result.message }),
+              };
+            }
             // Only an encoder the failure names is remembered as failing (not a full disk).
             if (result.reason === "failed")
               rememberEncoders(blamedEncoders(encoders, result.message), "failed");
             return result;
           })
-          .finally(() => exporter.dispose());
+          .finally(() => {
+            this.running.delete(job.id);
+            exporter.dispose();
+          });
       })();
       return {
         done,
@@ -161,7 +185,27 @@ export class Exports {
       };
     });
     if (snap) this.started.set(job.id, toSettings(choice, snap, range));
+    this.again.set(job.id, () => this.start(choice, range, file));
     return job;
+  }
+
+  /** Whether job `id` failed and can be started again with the same choices. */
+  canRetry(id: number): boolean {
+    const job = this.jobs.list().find((j) => j.id === id);
+    return this.again.has(id) && job?.state === "failed";
+  }
+
+  /** Starts failed job `id` again as a new job (same choices, same file, the project as now). */
+  retry(id: number): { id: number; done: Promise<JobResult<ExportOutcome>> } | null {
+    if (!this.canRetry(id)) return null;
+    return this.again.get(id)?.() ?? null;
+  }
+
+  /** Tests only: ends the worker (or a decoder) of the export running as job `id`. */
+  testKill(id: number, which: "export" | "decode" = "export"): boolean {
+    const exporter = this.running.get(id);
+    exporter?.testKill(which);
+    return exporter !== undefined;
   }
 
   /**
