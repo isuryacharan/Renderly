@@ -41,6 +41,7 @@ async function start(): Promise<void> {
   };
   root.render(missing.length > 0 ? <Unsupported missing={missing} /> : <App />);
   Object.assign(window, { appReadyAt: performance.now() });
-  registerServiceWorker();
 }
+// Registered before the wait: it listens for the page's load event, which may come first.
+registerServiceWorker();
 void start();
