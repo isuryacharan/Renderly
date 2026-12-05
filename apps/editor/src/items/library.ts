@@ -92,6 +92,29 @@ export class ItemLibrary {
     > = appCatalogue,
   ) {}
 
+  /** Installs of a loaded catalogue pack still running, by `id@version`. */
+  private readonly installing = new Map<string, Promise<void>>();
+
+  /**
+   * Installs a pack the catalogue loaded, once however many callers ask at the same moment (Tab
+   * across six caption styles asks six times before the pack is here); each install sends every
+   * item to the renderer again.
+   */
+  private installLoaded(
+    pack: string,
+    version: string,
+    files: PackFiles,
+    options: { builtin: boolean },
+  ): Promise<void> {
+    const key = `${pack}@${version}`;
+    let running = this.installing.get(key);
+    if (!running) {
+      running = this.install(files, options).finally(() => this.installing.delete(key));
+      this.installing.set(key, running);
+    }
+    return running;
+  }
+
   /**
    * Keeps the new item types of a pack (one that does not validate, or has none, adds nothing).
    * `personal` marks this browser's personal pack, whose items replace every earlier version's.
@@ -197,7 +220,9 @@ export class ItemLibrary {
     if (!listed) return "That caption style is not in the library.";
     const loaded = await this.catalogue.load(listed.pack, listed.version);
     if (!loaded.ok) return `${listed.name} could not be loaded: ${loaded.reasons.join("; ")}.`;
-    await this.install(loaded.files, { builtin: loaded.pack.builtin });
+    await this.installLoaded(listed.pack, listed.version, loaded.files, {
+      builtin: loaded.pack.builtin,
+    });
     return this.captions.get(key) ?? `${listed.name} cannot be used here.`;
   }
 
@@ -241,7 +266,9 @@ export class ItemLibrary {
     if (!listed) return "That text animation is not in the library.";
     const loaded = await this.catalogue.load(listed.pack, listed.version);
     if (!loaded.ok) return `${listed.name} could not be loaded: ${loaded.reasons.join("; ")}.`;
-    await this.install(loaded.files, { builtin: loaded.pack.builtin });
+    await this.installLoaded(listed.pack, listed.version, loaded.files, {
+      builtin: loaded.pack.builtin,
+    });
     return this.texts.get(key) ?? `${listed.name} cannot be used here.`;
   }
 
@@ -325,7 +352,9 @@ export class ItemLibrary {
         ok: false,
         message: `${listed.name} could not be loaded: ${loaded.reasons.join("; ")}.`,
       };
-    await this.install(loaded.files, { builtin: loaded.pack.builtin });
+    await this.installLoaded(listed.pack, listed.version, loaded.files, {
+      builtin: loaded.pack.builtin,
+    });
     const item = this.items.get(key);
     return item
       ? { ok: true, item }
