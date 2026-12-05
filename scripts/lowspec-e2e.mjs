@@ -24,6 +24,8 @@
 //   pnpm test:lowspec --only "worker kill"         scenarios whose name contains the text
 //   PORT=5620 pnpm test:lowspec                    on another port
 
+/* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
+
 import { execSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -198,7 +200,7 @@ async function openEditor(page, folder, query = "", timeout = 120_000) {
 
 /** Drops the project's media on the timeline: `a` at 0 on the main track, `b` after it. */
 async function dropClips(page) {
-  return page.evaluate((S) => {
+  return page.evaluate(() => {
     const t = window.renderlyTimeline;
     const media = t["project"].media;
     const a = media.find((m) => m.name.startsWith("a"));
@@ -207,7 +209,7 @@ async function dropClips(page) {
     const main = t.sequence.tracks[0].id;
     t.addMedia(b, a.duration, main);
     return t.sequence.tracks[0].clips.length;
-  }, SECOND);
+  });
 }
 
 /** Plays from the start until the playhead reaches `seconds` (or `timeout` passes); pauses. */
