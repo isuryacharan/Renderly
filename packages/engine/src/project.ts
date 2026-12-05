@@ -31,6 +31,21 @@ export function cutsFromGraph(
         });
         continue;
       }
+      if (clip.text) {
+        // A text clip (S4.3): nothing to decode; the compositor draws its text.
+        cuts.push({
+          source: -1,
+          in: 0,
+          out: clip.duration,
+          start: clip.start,
+          layer: index,
+          transform: clip.transform,
+          muted: true,
+          text: clip.text,
+          ...(clip.keys ? { keys: clip.keys } : {}),
+        });
+        continue;
+      }
       if (clip.sticker) {
         // A sticker (S3.10): nothing to decode; the compositor draws it from its item.
         cuts.push({

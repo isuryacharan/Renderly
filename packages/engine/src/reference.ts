@@ -28,6 +28,7 @@ import {
   type BackgroundSettings,
   type BlendMode,
   type EffectUse,
+  type GraphText,
   type KeyValues,
   type MaskValues,
   type TransitionUse,
@@ -36,6 +37,7 @@ import { BLACK_BACKGROUND, BLUR_TAPS, blurPlan, fillZoom, hexColor } from "./ble
 import type { CutPair, Transform } from "./timeline";
 import { LUMA, grainNoise, isNoGrade, planGrade, toEncoded, toLinear, type Grade } from "./grade";
 import type { LutData } from "./grade-shader";
+import { gaussianWeights, invert, quadAt, type TextScene } from "./text-scene";
 
 export interface Image {
   width: number;
@@ -197,6 +199,12 @@ export interface ReferenceLayer {
    * uses `image`, which must be that picture at the output size (premultiplied).
    */
   sticker?: { key: string; time: number };
+  /**
+   * A text clip (S4.3): the GPU lays out and draws `text` at clip time `time` itself; the
+   * reference draws `scene`, the same text's scene (text-scene.ts, built by the caller with the
+   * same fonts), on the CPU (`textPicture`). `image` is not used.
+   */
+  text?: { text: GraphText; time: number; scene: TextScene | null };
   /**
    * A transition from this layer's clip into `to` at timeline time `t` of its window (S3.3).
    * `to`'s own `transition` is ignored.
@@ -698,9 +706,12 @@ function drawLayer(
     if (transform.opacity <= 0) return;
     const grading = graded(layer);
     const share = box ?? [1, 1];
-    // A clip with effects: placed in the frame (keyed and graded), then through its effects.
-    const processed =
-      effect !== undefined && transform.effects.length > 0
+    // A clip with effects: placed in the frame (keyed and graded), then through its effects. A
+    // text clip: its text drawn placed in the frame, then through its effects.
+    if (layer.text && !layer.text.scene) return;
+    const processed = layer.text?.scene
+      ? withEffects(layer, textPicture(layer.text.scene, width, height), effect)
+      : effect !== undefined && transform.effects.length > 0
         ? withEffects(layer, placedPicture(width, height, layer), effect)
         : null;
     for (let py = 0; py < height; py++)
@@ -862,4 +873,77 @@ export function testPattern(width: number, height: number, alpha = false): Image
       data[o + 3] = a;
     }
   return { width, height, data };
+}
+
+/**
+ * A text scene drawn on the CPU (S4.3), as text-runtime.ts draws it on the GPU: each pass the
+ * union (per-channel maximum) of its shapes at pixel centres, blurred (Gaussian, transparent
+ * outside the picture) when it is a shadow or a glow, then laid over the picture so far; a pass
+ * drawn smaller is sampled bilinearly. Premultiplied, `width` × `height`, rows top first.
+ */
+export function textPicture(scene: TextScene, width: number, height: number): Image {
+  const picture = new Float32Array(width * height * 4);
+  for (const pass of scene.passes) {
+    const { width: w, height: h } = pass.size;
+    let buffer = new Float32Array(w * h * 4);
+    for (const q of pass.quads) {
+      const inverse = invert(q.matrix);
+      const [x0, y0, x1, y1] = q.rect;
+      const corners = [
+        [x0, y0],
+        [x1, y0],
+        [x0, y1],
+        [x1, y1],
+      ].map(([x, y]) => [
+        q.matrix[0] * (x as number) + q.matrix[2] * (y as number) + q.matrix[4],
+        q.matrix[1] * (x as number) + q.matrix[3] * (y as number) + q.matrix[5],
+      ]);
+      const left = Math.max(0, Math.floor(Math.min(...corners.map((c) => c[0] as number))));
+      const right = Math.min(w - 1, Math.ceil(Math.max(...corners.map((c) => c[0] as number))));
+      const top = Math.max(0, Math.floor(Math.min(...corners.map((c) => c[1] as number))));
+      const bottom = Math.min(h - 1, Math.ceil(Math.max(...corners.map((c) => c[1] as number))));
+      for (let py = top; py <= bottom; py++)
+        for (let px = left; px <= right; px++) {
+          const c = quadAt(q, scene, inverse, px + 0.5, py + 0.5);
+          if (!c) continue;
+          const o = (py * w + px) * 4;
+          for (let k = 0; k < 4; k++) buffer[o + k] = Math.max(buffer[o + k] ?? 0, c[k] ?? 0);
+        }
+    }
+    if (pass.sigma > 0) {
+      const weights = gaussianWeights(pass.sigma);
+      const r = weights.length - 1;
+      const run = (source: Float32Array, dx: number, dy: number) => {
+        const out = new Float32Array(source.length);
+        for (let y = 0; y < h; y++)
+          for (let x = 0; x < w; x++) {
+            const o = (y * w + x) * 4;
+            for (let i = -r; i <= r; i++) {
+              const sx = x + dx * i;
+              const sy = y + dy * i;
+              if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+              const weight = weights[Math.abs(i)] as number;
+              const s = (sy * w + sx) * 4;
+              for (let k = 0; k < 4; k++)
+                out[o + k] = (out[o + k] ?? 0) + (source[s + k] ?? 0) * weight;
+            }
+          }
+        return out;
+      };
+      buffer = run(run(buffer, 1, 0), 0, 1);
+    }
+    const image: Image = { width: w, height: h, data: buffer };
+    const same = w === width && h === height;
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++) {
+        const o = (y * width + x) * 4;
+        const s = same
+          ? [buffer[o] ?? 0, buffer[o + 1] ?? 0, buffer[o + 2] ?? 0, buffer[o + 3] ?? 0]
+          : sampleBilinear(image, (x + 0.5) / width, (y + 0.5) / height);
+        const a = s[3] ?? 0;
+        if (a <= 0 && (s[0] ?? 0) <= 0 && (s[1] ?? 0) <= 0 && (s[2] ?? 0) <= 0) continue;
+        for (let k = 0; k < 4; k++) picture[o + k] = (s[k] ?? 0) + (picture[o + k] ?? 0) * (1 - a);
+      }
+  }
+  return { width, height, data: picture };
 }
