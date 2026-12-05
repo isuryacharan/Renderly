@@ -90,9 +90,10 @@ what the preview happened to load. Text must stay sharp under the clip's scale a
   field has no corners to cut). Very thin features at large spreads lose a little sharpness.
 - Inside and centre strokes can show a seam where glyphs of one word overlap (Arabic joins):
   each glyph's stroke is its own outline's.
-- Colour glyphs (emoji) are not drawn yet; their fonts are still carried.
-- Animations from pack items (`textAnimation` items) need their animators handed to the renderer
-  (`TextLayouts.setAnimation`); nothing sends them yet, so only inline animators run.
+- Colour glyphs (emoji) are drawn since decision 0019: a colour pass of pictures from the browser's
+  rasteriser, over the rest of the text.
+- Animations from pack items (`textAnimation` items) reach the renderer by item key since
+  decision 0019 (`setTextItem`).
 - The atlas classes are chosen from the view's scale only, so a frame's pixels do not depend on
   history; layouts are kept (64) per input.
 - Justified text is set flush to its start until the engine stretches lines.

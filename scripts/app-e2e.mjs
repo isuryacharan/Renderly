@@ -2544,7 +2544,7 @@ const scenarios = {
     const online = await settledTextFrame(page, D);
     check(online.hash === dropped.hash, "the test drop frame is not stable");
     // Copied into the project folder when first used, and saved.
-    let saved = {};
+    let saved;
     const deadline = Date.now() + 15_000;
     for (;;) {
       saved = await readFolder(page, folder).catch(() => ({}));
