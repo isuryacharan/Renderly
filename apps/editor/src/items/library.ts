@@ -20,6 +20,7 @@ import {
   type CurveItem,
   type PackFiles,
   type StickerItem,
+  type TextAnimationItem,
 } from "@renderly/packs";
 import { catalogue as appCatalogue, type Catalogue } from "../effects/catalogue";
 import type { LibraryEntry } from "../effects/library";
@@ -50,6 +51,9 @@ export type StickerEntry = ItemBase & { kind: "sticker"; def: StickerItem; data:
 
 export type ItemEntry = PresetEntry | StickerEntry;
 
+/** A text animation (S4.5): offered in a text clip's in, out or loop slot. */
+export type TextAnimationEntry = ItemBase & { kind: "textAnimation"; def: TextAnimationItem };
+
 /** Library categories of presets, so the Presets tab groups them by what they do. */
 export function presetCategory(entry: { kind: string; category?: string; curveKind?: string }) {
   if (entry.kind === "animation") return `animation-${entry.category ?? "combo"}`;
@@ -61,6 +65,7 @@ const PRESET_KINDS: readonly string[] = ["animation", "curve", "adjustment"];
 
 export class ItemLibrary {
   private readonly items = new Map<string, ItemEntry>();
+  private readonly texts = new Map<string, TextAnimationEntry>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
 
@@ -83,7 +88,7 @@ export class ItemLibrary {
     if (!loaded.ok) return;
     const { id: pack, version } = loaded.pack.manifest;
     const wanted = loaded.pack.items.filter(
-      (i) => PRESET_KINDS.includes(i.type) || i.type === "sticker",
+      (i) => PRESET_KINDS.includes(i.type) || i.type === "sticker" || i.type === "textAnimation",
     );
     if (wanted.length === 0) return;
     const bytes = Object.fromEntries(
@@ -97,7 +102,9 @@ export class ItemLibrary {
     for (const item of wanted) {
       const key = effectItemKey({ pack, item: item.def.id, version });
       const base = { key, pack, version, hash, builtin, personal };
-      if (item.type === "sticker") {
+      if (item.type === "textAnimation") {
+        this.texts.set(key, { ...base, kind: "textAnimation", def: item.def });
+      } else if (item.type === "sticker") {
         const file = bytes[item.file];
         if (!file) continue;
         this.items.set(key, {
@@ -127,6 +134,16 @@ export class ItemLibrary {
     return [...this.items.values()].filter(
       (i): i is PresetEntry => i.kind !== "sticker" && (kind === undefined || i.kind === kind),
     );
+  }
+
+  /** Text animations that are here (loaded) for a slot (S4.5). */
+  textAnimations(slot: "in" | "out" | "loop"): TextAnimationEntry[] {
+    return [...this.texts.values()].filter((entry) => entry.def.kind === slot);
+  }
+
+  /** A loaded text animation by its key (pack/item@version). */
+  textAnimation(key: string): TextAnimationEntry | undefined {
+    return this.texts.get(key);
   }
 
   /** Stickers that are here (loaded). */
@@ -220,7 +237,7 @@ export class ItemLibrary {
   async loadKinds(kinds: readonly string[]): Promise<void> {
     const packs = new Map<string, CatalogueItem>();
     for (const item of this.catalogue.items())
-      if (kinds.includes(item.kind) && !this.items.has(item.key))
+      if (kinds.includes(item.kind) && !this.items.has(item.key) && !this.texts.has(item.key))
         packs.set(`${item.pack}@${item.version}`, item);
     await Promise.all([...packs.values()].map((item) => this.load(item.key)));
   }

@@ -3,9 +3,10 @@
 
 /** The inspector's tabs, each a group of sections. */
 export type InspectorTab =
-  "video" | "animation" | "colour" | "effects" | "transition" | "audio" | "speed";
+  "text" | "video" | "animation" | "colour" | "effects" | "transition" | "audio" | "speed";
 
 export const INSPECTOR_TABS: readonly InspectorTab[] = [
+  "text",
   "video",
   "animation",
   "colour",
@@ -29,20 +30,27 @@ export interface SelectionCounts {
   timed: number;
   /** Clips with sound. */
   sounding: number;
+  /** Text clips (S4.3); they also count as pictures and clips. */
+  texts?: number;
 }
 
 /**
  * The tabs a selection has, in order: Video (transform, blending, crop, key and mask, or an
  * adjustment layer's amount), Colour and Effects for picture clips and adjustment layers,
  * Transition for picture clips, Audio for clips with sound, Speed for clips that play media.
+ * Text clips (S4.3) put their Text tab first; they have Video (transform, blending, mask),
+ * Animation (their in, out and loop animations) and Effects, but no Colour or Transition.
  */
 export function inspectorTabs(counts: SelectionCounts): InspectorTab[] {
   const tabs: InspectorTab[] = [];
+  const texts = counts.texts ?? 0;
+  if (texts > 0) tabs.push("text");
   if (counts.pictures > 0 || counts.adjustments > 0) tabs.push("video");
   // Animation presets (S3.10) move a picture.
   if (counts.pictures > 0) tabs.push("animation");
-  if (counts.clips > 0) tabs.push("colour", "effects");
-  if (counts.pictures > 0) tabs.push("transition");
+  if (counts.clips > texts) tabs.push("colour");
+  if (counts.clips > 0) tabs.push("effects");
+  if (counts.pictures > texts) tabs.push("transition");
   if (counts.sounding > 0) tabs.push("audio");
   if (counts.timed > 0) tabs.push("speed");
   return tabs;

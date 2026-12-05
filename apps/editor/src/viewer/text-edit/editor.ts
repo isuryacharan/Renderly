@@ -448,7 +448,9 @@ export class TextEditor {
     if (!field || !session || session.composing) return;
     const text = session.selectedText();
     if (field.value !== text) field.value = text;
-    field.select();
+    // `select()` would also take the focus, so a style set from the inspector's field moved the
+    // keyboard back here before its Enter ended (the Enter then replaced the selection).
+    field.setSelectionRange(0, text.length);
   }
 
   private onCopy(e: ClipboardEvent, cut: boolean): void {

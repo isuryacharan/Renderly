@@ -22,6 +22,7 @@ import { STORE_ACTIONS } from "./store-actions";
 import { ITEM_ACTIONS } from "./item-actions";
 import { TRANSITION_ACTIONS } from "./transition-actions";
 import { CAPTION_ACTIONS } from "./caption-actions";
+import { TEXT_ACTIONS } from "./text-actions";
 import { TEXT_EDIT_ACTIONS } from "./text-edit-actions";
 import type { Action, ActionContext } from "./registry";
 
@@ -951,6 +952,7 @@ export const EDITOR_ACTIONS: Action[] = [
   ...ITEM_ACTIONS,
   ...TRANSITION_ACTIONS,
   ...CAPTION_ACTIONS,
+  ...TEXT_ACTIONS,
   ...TEXT_EDIT_ACTIONS,
   ...STORE_ACTIONS,
 ];

@@ -12,6 +12,7 @@ import {
   flicksPerFrame,
   FLICKS_PER_SECOND,
   isAdjustment,
+  isText,
   captionsOf,
   captionTimeOf,
   pagesOf,
@@ -2229,6 +2230,12 @@ export class TimelineView {
         // Sound that cannot play (codec, rate, a decode failure): said on the clip, not silence.
         textX = this.drawSoundProblem(media.id, textX, y);
       }
+      const text = !captionsOf(clip) && isText(clip);
+      if (text && room > 24) {
+        // A text clip (S4.3): the text icon, then its words.
+        drawIcon(ctx, "text", textX, y + 3, 12, c.onClip);
+        textX += 15;
+      }
       if (clip.sticker && room > 24) {
         // A sticker (S3.10): its kind's icon, then its item's name.
         drawIcon(ctx, "image", textX, y + 3, 12, c.onClip);
@@ -2237,11 +2244,13 @@ export class TimelineView {
       const captions = captionsOf(clip);
       const base = captions
         ? `Captions · ${pagesOf(captions.words).length}`
-        : isAdjustment(clip)
-          ? "Adjustment layer"
-          : clip.sticker
-            ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
-            : (media?.name ?? this.sequenceName(clip) ?? "");
+        : text
+          ? textWords(clip) || "Text"
+          : isAdjustment(clip)
+            ? "Adjustment layer"
+            : clip.sticker
+              ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
+              : (media?.name ?? this.sequenceName(clip) ?? "");
       // Clips at another speed say so after their name.
       const pace =
         clip.speed === 0
@@ -2483,6 +2492,13 @@ export class TimelineView {
  */
 function isMainTrack(sequence: Sequence, kind: Track["kind"]): boolean {
   return kind === "video" && !sequence.tracks.some((track) => track.kind === "video");
+}
+
+/** A text clip's words on one line (S4.3), its name on the timeline. */
+function textWords(clip: Clip): string {
+  const text = clip.components.find((c) => (c as { type: string }).type === "text") as
+    { content?: string } | undefined;
+  return (text?.content ?? "").replace(/\s+/g, " ").trim();
 }
 
 /** A colour label's token (`label-<name>`); markers also take "accent". */

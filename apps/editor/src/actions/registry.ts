@@ -217,8 +217,11 @@ export interface FontsApi {
   open(): void;
   /** The font chosen in the picker, if any: what `fonts.add` adds. */
   chosen: FontChoice | null;
-  /** Saves a catalogue font's style into the project; why not, or null. */
-  add(choice: FontChoice): Promise<string | null>;
+  /**
+   * Saves a catalogue font's style into the project; why not, or null. `then` (a text taking the
+   * font, S4.3) is dispatched in the same undo step and may refuse with a reason.
+   */
+  add(choice: FontChoice, then?: (face: string) => string | null): Promise<string | null>;
   /** Asks for font files on the computer and adds them to the project. */
   addLocal(): void;
   /** Removes a face from the project; why not, or null. */

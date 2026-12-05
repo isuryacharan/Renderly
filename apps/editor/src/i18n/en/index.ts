@@ -13,6 +13,7 @@ import { home } from "./home";
 import { inspector } from "./inspector";
 import { library } from "./library";
 import { studio } from "./studio";
+import { text } from "./text";
 import { store } from "./store";
 import { timeline } from "./timeline";
 import { textEdit } from "./textEdit";
@@ -32,6 +33,7 @@ export const areas = {
   captions,
   fonts,
   ai,
+  text,
   textEdit,
 };
 
@@ -50,5 +52,6 @@ export const en = {
   ...captions,
   ...fonts,
   ...ai,
+  ...text,
   ...textEdit,
 } as const;

@@ -11,6 +11,7 @@ import {
   type BlendMode,
   isAdjustment,
   isCaptionTrack,
+  isText,
   type Clip,
   type Key,
   type KeyValue,
@@ -43,6 +44,8 @@ import { ColourSection } from "./ColourSection";
 import { EffectsSection } from "./EffectsSection";
 import { ChromaKeySection, MaskSection } from "./MaskSection";
 import { TransitionSection } from "./TransitionSection";
+import { TextSection } from "./TextSection";
+import { TextAnimationSection } from "./TextAnimationSection";
 import type { ProjectLuts } from "../colour/luts";
 import { inspectorTabs, rememberTab, shownTab, storedTab, type InspectorTab } from "./tabs";
 
@@ -132,12 +135,17 @@ export function Inspector({
   // Adjustment layers have no picture of their own: only their opacity and colour apply.
   const pictures = clips.filter((clip) => !isAdjustment(clip));
   const adjustments = clips.filter(isAdjustment);
+  // Text clips (S4.3): their Text tab, and transform, blending, mask, animation and effects; the
+  // crop, key, colour and transitions are for pictures with a source.
+  const texts = pictures.filter(isText);
+  const sourced = pictures.filter((clip) => !isText(clip));
   const tabs = inspectorTabs({
     pictures: pictures.length,
     adjustments: adjustments.length,
     clips: clips.length,
     timed: timed.length,
     sounding: sounding.length,
+    texts: texts.length,
   });
   // The last tab chosen stays chosen while the selection has it; otherwise the first one shows.
   const tab = shownTab(tabs, wanted);
@@ -168,6 +176,9 @@ export function Inspector({
         role="tabpanel"
         aria-labelledby={`${TABS_ID}-${tab}`}
       >
+        {tab === "text" && (
+          <TextSection store={store} project={project} clips={texts} readOnly={readOnly} />
+        )}
         {tab === "video" && (
           <>
             {pictures.length > 0 && (
@@ -179,10 +190,14 @@ export function Inspector({
                   readOnly={readOnly}
                 />
                 <BlendSection store={store} clips={pictures} readOnly={readOnly} />
-                <CropSection store={store} clips={pictures} readOnly={readOnly} />
-                {/* In the order the picture goes through them: key, then (after its colour and
-                    effects) the mask. */}
-                <ChromaKeySection store={store} clips={pictures} readOnly={readOnly} />
+                {sourced.length > 0 && (
+                  <>
+                    <CropSection store={store} clips={sourced} readOnly={readOnly} />
+                    {/* In the order the picture goes through them: key, then (after its colour
+                        and effects) the mask. */}
+                    <ChromaKeySection store={store} clips={sourced} readOnly={readOnly} />
+                  </>
+                )}
                 <MaskSection store={store} clips={pictures} readOnly={readOnly} />
               </>
             )}
@@ -191,13 +206,20 @@ export function Inspector({
             )}
           </>
         )}
-        {tab === "animation" && <AnimationSection clips={pictures} readOnly={readOnly} />}
+        {tab === "animation" && (
+          <>
+            {texts.length > 0 && (
+              <TextAnimationSection store={store} clips={texts} readOnly={readOnly} />
+            )}
+            <AnimationSection clips={pictures} readOnly={readOnly} />
+          </>
+        )}
         {tab === "colour" && (
           <ColourSection
             store={store}
             project={project}
             sequence={sequence}
-            clips={clips}
+            clips={clips.filter((clip) => !isText(clip))}
             readOnly={readOnly}
             luts={luts}
           />
@@ -207,7 +229,7 @@ export function Inspector({
           <TransitionSection
             store={store}
             sequence={sequence}
-            clips={pictures}
+            clips={sourced}
             readOnly={readOnly}
           />
         )}
@@ -223,6 +245,7 @@ export function Inspector({
 const TABS_ID = "inspector-tab";
 
 const TAB_LABELS: Record<InspectorTab, string> = {
+  text: t("inspector.tab.text"),
   video: t("inspector.tab.video"),
   animation: t("inspector.tab.animation"),
   colour: t("inspector.tab.colour"),
@@ -301,9 +324,17 @@ function AdjustmentLayerSection({
 function clipName(project: Project, clip: Clip | undefined): string {
   if (!clip) return "";
   if (isAdjustment(clip)) return t("inspector.adjustmentLayer");
+  if (isText(clip)) return textLabel(clip) || t("inspector.tab.text");
   if (clip.media !== undefined)
     return project.media.find((m) => m.id === clip.media)?.name ?? t("inspector.clip");
   return project.sequences.find((s) => s.id === clip.sequence)?.name ?? t("inspector.clip");
+}
+
+/** A text clip's words on one line, as its name. */
+export function textLabel(clip: Clip): string {
+  const text = clip.components.find((c) => (c as { type: string }).type === "text") as
+    { content?: string } | undefined;
+  return (text?.content ?? "").replace(/\s+/g, " ").trim();
 }
 
 /**
