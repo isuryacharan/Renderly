@@ -366,8 +366,12 @@ export class TextLayouts {
     return waiting;
   }
 
-  /** Resolves once the text engine has loaded and every text in `texts` (at time 0) is laid out. */
-  async ready(texts: readonly { text: GraphText; time: number }[], size: Size): Promise<void> {
+  /**
+   * Resolves once the text engine has loaded and every text in `texts` (at its time) is laid out,
+   * with the fonts that are still not given or not loaded ("Family 700 italic"; none when every
+   * text can be drawn). An export refuses to write frames while that list is not empty.
+   */
+  async ready(texts: readonly { text: GraphText; time: number }[], size: Size): Promise<string[]> {
     // Each round starts what is missing (the engine, then each text's fonts) and waits for it.
     // A caption clip (S4.8) shows a page at a time: each page is asked for, once per set of fonts
     // (what loads depends on the requested fonts only, see `layout`).
@@ -390,11 +394,27 @@ export class TextLayouts {
       let waiting = false;
       for (const input of inputs)
         if (this.given(input) && this.layout(input) === "waiting") waiting = true;
-      if (!waiting) return;
+      if (!waiting) break;
       const pending: Promise<unknown>[] = [...this.preparing.values()];
       if (this.engine) pending.push(this.engine);
       await Promise.all(pending.map((p) => p.catch(() => undefined)));
     }
+    const missing = new Set<string>();
+    for (const input of inputs) {
+      // Given but still loading: all its fonts are named; never given: the ones not given.
+      const given = this.given(input);
+      if (given && this.layout(input) !== "waiting") continue;
+      for (const run of input.runs ?? []) {
+        const font = run.style.font;
+        if (!given && this.fonts.has(faceId(font))) continue;
+        missing.add(
+          [font.family, font.weight === 400 ? "" : String(font.weight), font.italic ? "italic" : ""]
+            .filter(Boolean)
+            .join(" "),
+        );
+      }
+    }
+    return [...missing];
   }
 
   /**

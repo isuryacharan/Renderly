@@ -378,7 +378,7 @@ export class TextRuntime {
   }
 
   /** Resolves once the given texts can be drawn (their fonts loaded and laid out). */
-  ready(texts: readonly { text: GraphText; time: number }[], size: Size): Promise<void> {
+  ready(texts: readonly { text: GraphText; time: number }[], size: Size): Promise<string[]> {
     return this.layouts.ready(texts, size);
   }
 

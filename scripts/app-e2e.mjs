@@ -2123,6 +2123,79 @@ const scenarios = {
     }
   },
 
+  async "text: an export started while a text's fonts load waits for them"({ context }) {
+    // A text changed to a font that has not loaded, and exported in the same moment: the export
+    // takes the project as it was then and waits for that font, so the frame it writes has the
+    // words in the new font (equal to the preview's once it has drawn), never without them.
+    const blocked = [];
+    const offline = await cleanProfile(context, blocked);
+    try {
+      const lab = await openLab(offline);
+      const folder = await lab.evaluate(() => mediaLab.createProject("Fonts loading"));
+      await lab.close();
+      const page = await openWithFonts(offline, folder, "mirror");
+      const T = 0.5 * SECOND;
+      await page.evaluate((SECOND) => {
+        const store = window.renderlyFonts["store"];
+        const sequence = window.renderlyTimeline.sequence.id;
+        for (const command of [
+          { type: "track.add", payload: { sequence, id: "t100000000000000", kind: "text" } },
+          {
+            type: "text.add",
+            payload: {
+              track: "t100000000000000",
+              id: "t200000000000000",
+              start: 0,
+              duration: 2 * SECOND,
+              content: "Fonts loading",
+            },
+          },
+        ]) {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(result.error.message);
+        }
+      }, SECOND);
+      const geist = await settledTextFrame(page, T);
+      const raced = await page.evaluate(async (T) => {
+        const store = window.renderlyFonts["store"];
+        const result = store.dispatch({
+          type: "text.setStyle",
+          payload: {
+            clips: ["t200000000000000"],
+            style: { font: { family: "Geist Mono", weight: 700 } },
+          },
+        });
+        if (!result.ok) throw new Error(result.error.message);
+        // The feed has not resolved the new font yet: the export is asked for at once.
+        const loaded = window.renderlyTextFonts
+          .current()
+          .some((f) => f.key.family === "Geist Mono");
+        window.exportedWhileLoading = await window.renderlyExports.exportPixels(T);
+        return { loaded };
+      }, T);
+      check(!raced.loaded, "the font had loaded before the export started: nothing was raced");
+      const mono = await settledTextFrame(page, T);
+      check(mono.hash !== geist.hash, "the preview did not change to the new font");
+      const versus = await page.evaluate(() => {
+        const shown = window.textFrame;
+        const exported = window.exportedWhileLoading;
+        let max = 0;
+        let lit = 0;
+        for (let i = 0; i < shown.length; i++)
+          max = Math.max(max, Math.abs(shown[i] - exported[i]));
+        for (let i = 0; i < exported.length; i += 4) if (exported[i] > 128) lit++;
+        return { max, lit, sizes: [shown.length, exported.length] };
+      });
+      check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+      check(versus.lit > 500, `the exported frame has ${versus.lit} lit pixels: no words`);
+      check(versus.max === 0, `the export differs from the preview by up to ${versus.max} steps`);
+      check(blocked.length === 0, `requests outside the app: ${blocked.join(", ")}`);
+      return `exported as Geist Mono 700 was asked for, before the feed had it: the frame waited for the font and equals the preview's (max 0, ${versus.lit} lit pixels)`;
+    } finally {
+      await offline.close();
+    }
+  },
+
   async "text: ten font families render the same frames offline; preview equals export"({
     context,
   }) {

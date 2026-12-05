@@ -418,7 +418,8 @@ export class Compositor {
   }
 
   /** Resolves once the given texts can be drawn (fonts loaded, laid out); export waits for it. */
-  textReady(texts: readonly { text: GraphText; time: number }[]): Promise<void> {
+  /** Waits for texts' fonts and layouts; the fonts still missing (see `TextLayouts.ready`). */
+  textReady(texts: readonly { text: GraphText; time: number }[]): Promise<string[]> {
     return this.texts.ready(texts, this.size);
   }
 

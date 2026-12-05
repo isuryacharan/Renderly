@@ -4,7 +4,10 @@
 // font cache, the font source, or a stand-in: `FontLibrary.faces`) and hands the bytes over. A key
 // that resolves to nothing is given with no files, so the text shows in another given face
 // instead of waiting. The list changes when the texts name other fonts or the project's fonts
-// change; the preview gets it through `subscribe`, an export takes `current()` in its snapshot.
+// change; the preview gets it through `subscribe`. An export asks `fontsFor` the project it
+// snapshot: the list when it is resolved for exactly that project's fonts, else those fonts
+// resolved for it, so an export started while fonts load waits for them instead of drawing its
+// texts without their words (the export worker also refuses to start without them).
 
 import {
   captionGraphOf,
@@ -86,6 +89,8 @@ export function textFontKeys(project: Project, resolve?: CaptionStyleResolver): 
 export class TextFontFeed {
   private list: TextFontData[] = [];
   private wanted = "";
+  /** The font keys `list` was resolved for. */
+  private resolvedFor = "";
   private readonly listeners = new Set<() => void>();
   private generation = 0;
   private readonly unsubscribe: () => void;
@@ -107,9 +112,19 @@ export class TextFontFeed {
     this.refresh(true);
   }
 
-  /** The fonts resolved so far (an export carries these). */
+  /** The fonts resolved so far. */
   current(): TextFontData[] {
     return this.list;
+  }
+
+  /**
+   * The fonts `project`'s texts need, resolved: at once when the feed already holds exactly those,
+   * else resolved now (an export of a project whose fonts are still loading waits for them).
+   */
+  fontsFor(project: Project): Promise<TextFontData[]> {
+    const keys = textFontKeys(project, captionStyles.resolve);
+    if (keys.map(fontKeyId).join("\n") === this.resolvedFor) return Promise.resolve(this.list);
+    return Promise.all(keys.map((key) => this.resolve(key)));
   }
 
   subscribe(listener: () => void): () => void {
@@ -127,6 +142,7 @@ export class TextFontFeed {
     void Promise.all(keys.map((key) => this.resolve(key))).then((list) => {
       if (generation !== this.generation) return;
       this.list = list;
+      this.resolvedFor = wanted;
       for (const listener of this.listeners) listener();
     });
   }
@@ -158,8 +174,16 @@ export class TextFontFeed {
 export let textFontFeed: TextFontFeed | null = null;
 const waiting = new Set<(feed: TextFontFeed | null) => void>();
 
+declare global {
+  interface Window {
+    /** Dev builds only: the open project's font feed, for the end-to-end checks. */
+    renderlyTextFonts?: TextFontFeed | null;
+  }
+}
+
 export function setTextFontFeed(feed: TextFontFeed | null): void {
   textFontFeed = feed;
+  if (import.meta.env.DEV) window.renderlyTextFonts = feed;
   for (const listener of waiting) listener(feed);
 }
 

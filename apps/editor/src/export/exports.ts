@@ -7,6 +7,7 @@ import {
   flicksPerFrame,
   Jobs,
   type JobResult,
+  type Project,
   type ProjectStore,
   type ViewStore,
 } from "@renderly/core";
@@ -76,6 +77,17 @@ export class Exports {
     );
   }
 
+  /**
+   * `snap` with its texts' fonts resolved for `project` (the project it was taken from): at once
+   * when the font feed already holds them, else once they have loaded, so an export started while
+   * a text's fonts load never writes frames without its words.
+   */
+  private withFonts(snap: ExportSnapshot, project: Project): Promise<ExportSnapshot> {
+    if (snap.fonts.length === 0 && !snap.cuts.some((cut) => cut.text)) return Promise.resolve(snap);
+    if (!textFontFeed) return Promise.resolve(snap);
+    return textFontFeed.fontsFor(project).then((fonts) => ({ ...snap, fonts }));
+  }
+
   /** Starts a video, sound or GIF export of `range` (null: all of it) into `file`. */
   start(
     choice: ExportChoice,
@@ -83,7 +95,9 @@ export class Exports {
     file: FileSystemFileHandle,
   ): { id: number; done: Promise<JobResult<ExportOutcome>> } {
     // Evaluated here, once: later edits make new projects and never reach this snapshot.
+    const project = this.store.project;
     const snap = this.snapshot();
+    const ready = snap ? this.withFonts(snap, project) : null;
     const kind =
       choice.kind === "gif" ? "export-gif" : choice.kind === "audio" ? "export-audio" : "export";
     const encoders =
@@ -93,19 +107,28 @@ export class Exports {
           ? [`audio:${choice.audioFormat === "ogg" ? "opus" : "aac"}`]
           : [];
     const job = this.jobs.start<ExportOutcome>(kind, file.name, (report) => {
-      if (!snap) throw new Error("There is no sequence to export");
-      const settings = toSettings(choice, snap, range);
-      const exporter = createExporter();
-      const running = exporter.start({
-        file,
-        sources: snap.files,
-        cuts: snap.cuts,
-        mix: snap.mix,
-        settings,
-        onProgress: (p) => report({ done: p.frames, total: p.total }),
-      });
-      return {
-        done: running.done
+      if (!ready) throw new Error("There is no sequence to export");
+      // The exporter starts once the texts' fonts are there; a cancel or pause before that
+      // is kept and applied to it.
+      let cancelled = false;
+      let paused = false;
+      let running: ReturnType<ReturnType<typeof createExporter>["start"]> | null = null;
+      const done = (async (): Promise<JobResult<ExportOutcome>> => {
+        const withFonts = await ready;
+        if (cancelled) return { ok: false, reason: "cancelled" };
+        const settings = toSettings(choice, withFonts, range);
+        this.started.set(job.id, settings);
+        const exporter = createExporter();
+        running = exporter.start({
+          file,
+          sources: withFonts.files,
+          cuts: withFonts.cuts,
+          mix: withFonts.mix,
+          settings,
+          onProgress: (p) => report({ done: p.frames, total: p.total }),
+        });
+        if (paused) running.pause();
+        return running.done
           .then((result): JobResult<ExportOutcome> => {
             if (result.ok) {
               rememberEncoders(encoders, "worked");
@@ -119,10 +142,22 @@ export class Exports {
               rememberEncoders(blamedEncoders(encoders, result.message), "failed");
             return result;
           })
-          .finally(() => exporter.dispose()),
-        cancel: () => running.cancel(),
-        pause: () => running.pause(),
-        resume: () => running.resume(),
+          .finally(() => exporter.dispose());
+      })();
+      return {
+        done,
+        cancel: () => {
+          cancelled = true;
+          running?.cancel();
+        },
+        pause: () => {
+          paused = true;
+          running?.pause();
+        },
+        resume: () => {
+          paused = false;
+          running?.resume();
+        },
       };
     });
     if (snap) this.started.set(job.id, toSettings(choice, snap, range));
@@ -135,8 +170,9 @@ export class Exports {
    */
   async exportPixels(time: number): Promise<Uint8Array> {
     if (!import.meta.env.DEV) throw new Error("exportPixels is a development hook");
-    const snap = this.snapshot();
-    if (!snap) throw new Error("There is no sequence to export");
+    const taken = this.snapshot();
+    if (!taken) throw new Error("There is no sequence to export");
+    const snap = await this.withFonts(taken, this.store.project);
     const exporter = createExporter();
     try {
       return await exporter.renderFrame(
@@ -165,35 +201,39 @@ export class Exports {
 
   /** Writes the frame at the playhead, composited by the export path, as a PNG into `file`. */
   startFrame(file: FileSystemFileHandle): { id: number; done: Promise<JobResult<ExportOutcome>> } {
-    const snap = this.snapshot();
+    const project = this.store.project;
+    const taken = this.snapshot();
+    const ready = taken ? this.withFonts(taken, project) : null;
     const id = this.sequenceId();
     const sequence = this.store.project.sequences.find((s) => s.id === id);
     const playhead = this.view.get().playhead;
     return this.jobs.start<ExportOutcome>("export-frame", file.name, (report) => {
-      if (!snap || !sequence) throw new Error("There is no sequence to export");
+      if (!taken || !ready || !sequence) throw new Error("There is no sequence to export");
       // The frame on screen: the playhead on the sequence's grid, inside the sequence.
       const frame = flicksPerFrame(sequence.fps);
-      const last = Math.max(0, Math.ceil(snap.duration / frame) - 1) * frame;
+      const last = Math.max(0, Math.ceil(taken.duration / frame) - 1) * frame;
       const time = Math.min(last, Math.floor(playhead / frame) * frame);
-      const settings: ExportSettings = {
-        width: snap.width,
-        height: snap.height,
-        fps: Math.round(snap.fps[0] / snap.fps[1]),
-        frameRate: snap.fps,
-        videoBitrate: 0,
-        audioBitrate: 0,
-        background: snap.background,
-        luts: snap.luts,
-        effects: snap.effects,
-        stickers: snap.stickers,
-        fonts: snap.fonts,
-        textItems: snap.textItems,
-      };
       let cancelled = false;
       const exporter = createExporter();
       report({ done: 0, total: 1 });
       const done = (async (): Promise<JobResult<ExportOutcome>> => {
         try {
+          const snap = await ready;
+          if (cancelled) throw new Cancelled();
+          const settings: ExportSettings = {
+            width: snap.width,
+            height: snap.height,
+            fps: Math.round(snap.fps[0] / snap.fps[1]),
+            frameRate: snap.fps,
+            videoBitrate: 0,
+            audioBitrate: 0,
+            background: snap.background,
+            luts: snap.luts,
+            effects: snap.effects,
+            stickers: snap.stickers,
+            fonts: snap.fonts,
+            textItems: snap.textItems,
+          };
           const pixels = await exporter.renderFrame(snap.files, snap.cuts, settings, time);
           if (cancelled) throw new Cancelled();
           const png = await encodePng(pixels, settings.width, settings.height);
