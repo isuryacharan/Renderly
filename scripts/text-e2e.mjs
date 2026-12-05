@@ -15,7 +15,8 @@
 // The Noto fonts are fetched first into .cache/fonts (scripts/fetch-fonts.mjs, pinned hashes).
 
 import { execSync, spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { fetchFonts } from "./fetch-fonts.mjs";
@@ -104,6 +105,37 @@ async function stop(server) {
 
 const f = (v, d = 2) => (typeof v === "number" ? v.toFixed(d) : String(v));
 
+/**
+ * The browser's environment. On Linux, Chrome rasterises canvas text through FreeType with the
+ * hinting fontconfig asks for (Ubuntu's default is slight hinting, which snaps baselines and
+ * horizontal stems to whole pixels); our glyphs, like Chrome's on Windows, are not hinted, so the
+ * reference differed by edges everywhere (mean ~22, 2-13% outliers, about what one glyph moved
+ * 2 px gives) while widths and ink boxes agreed. A fontconfig file that turns hinting off (and
+ * keeps greyscale antialiasing) makes the reference comparable again: every case then passes
+ * with the same tolerances, and every planted error is still caught. Other systems: unchanged.
+ */
+function browserEnv() {
+  if (process.platform !== "linux") return process.env;
+  const dir = mkdtempSync(join(tmpdir(), "renderly-fontconfig-"));
+  const file = join(dir, "fonts.conf");
+  writeFileSync(
+    file,
+    `<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+  <match target="font">
+    <edit name="hinting" mode="assign"><bool>false</bool></edit>
+    <edit name="hintstyle" mode="assign"><const>hintnone</const></edit>
+    <edit name="antialias" mode="assign"><bool>true</bool></edit>
+    <edit name="rgba" mode="assign"><const>none</const></edit>
+  </match>
+</fontconfig>
+`,
+  );
+  return { ...process.env, FONTCONFIG_FILE: file };
+}
+
 async function main() {
   await fetchFonts({ quiet: true });
   log(`starting dev server; browser: ${channel}${software ? " (software GPU)" : ""}`);
@@ -111,6 +143,7 @@ async function main() {
   const browser = await chromium.launch({
     channel,
     headless: true,
+    env: browserEnv(),
     ...(software ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } : {}),
   });
   let failed = 0;
