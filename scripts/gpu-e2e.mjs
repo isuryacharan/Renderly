@@ -124,12 +124,10 @@ function watch(page) {
     pageErrors.push(error.message);
   });
   page.on("crash", () => pageErrors.push("the page crashed"));
-  let first = true;
-  page.on("framenavigated", (frame) => {
-    if (frame !== page.mainFrame()) return;
-    // A hash change is a route, not a reload; only full loads after the first count.
-    if (!first) reloads.push(frame.url());
-    first = false;
+  // A route is a hash change; a reload loads the document again.
+  let loads = 0;
+  page.on("load", () => {
+    if (++loads > 1) reloads.push(page.url());
   });
   return page;
 }
@@ -230,12 +228,15 @@ async function compare(page, a, b) {
   );
 }
 
+/** Screenshots of the picture leave out the viewer's notices drawn over it. */
+const PICTURE_ONLY = { style: ".viewer__gpu { display: none !important; }" };
+
 /** Waits until `locator`'s picture is within `tolerance` of `before`; returns how long it took. */
 async function pictureBack(page, locator, before, what, tolerance = 6) {
   const started = Date.now();
   let last = null;
   while (Date.now() - started < BACK_MS) {
-    const now = await locator.screenshot();
+    const now = await locator.screenshot(PICTURE_ONLY);
     last = await compare(page, before, now);
     if (last.mean <= tolerance && last.black < 0.01) return Date.now() - started;
     await page.waitForTimeout(100);
@@ -275,23 +276,123 @@ const losePreview = (page, restoreAfterMs) =>
 async function seekTo(page, time) {
   await page.evaluate(async (time) => {
     const link = window.renderlyViewer;
-    if (link.view?.get?.().playing) await link.pause();
-    window.renderlyTimeline["options"].view.set({ playhead: time });
+    const view = window.renderlyTimeline["options"].view;
+    if (view.get().playing || link.preview.readPlayhead().playing) await link.pause();
+    await link.settled();
+    view.set({ playhead: time });
+    await link.settled();
     // The scrubbing below drives the preview directly, so the view may already say `time`.
     await link.preview.seek(time);
   }, time);
-  await page.waitForTimeout(50);
   await settled(page);
 }
 
 const scenarios = {
+  async "repeated losses lower the quality and say so; a context that never returns says what to do"({
+    context,
+  }) {
+    const { page, folder } = await clipProject(context, "Repeated");
+    const bytes = await projectBytes(page, folder);
+    const viewer = page.locator(".viewer__canvas");
+    const full = await page.evaluate(() => window.renderlyTimeline.sequence.width);
+    for (let i = 0; i < 3; i++) {
+      await losePreview(page, 100);
+      await until(page, (n) => window.renderlyGpu?.total === n, i + 1);
+      await until(page, () => !document.querySelector("[data-gpu=gone]"));
+      await until(page, () => window.renderlyViewer.preview !== undefined);
+      await page.waitForTimeout(300);
+    }
+    const notice = page.locator("[data-gpu=unstable]");
+    await notice.waitFor({ timeout: 5000 });
+    const words = await notice.textContent();
+    check(/lower quality/.test(words) && /3 times/.test(words), `the notice says: ${words}`);
+
+    await until(page, (full) => window.renderlyViewer.stats?.working.width === full / 2, full, {
+      timeout: 5000,
+    });
+    await settled(page);
+    const lowered = await viewer.screenshot();
+    await notice.screenshot({ path: out("unstable-dark.png") });
+
+    // Lost for good: after a few seconds the viewer says the browser turned graphics off.
+    await losePreview(page, -1);
+    const gone = page.locator("[data-gpu=gone]");
+    await gone.waitFor({ timeout: 10_000 });
+    const goneWords = await gone.textContent();
+    check(
+      /Restart the browser fully/.test(goneWords) && /Your project is saved/.test(goneWords),
+      `the notice says: ${goneWords}`,
+    );
+    await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+    await gone.screenshot({ path: out("gone-light.png") });
+    await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+    await gone.screenshot({ path: out("gone-dark.png") });
+    // Editing still works without a picture, and is saved.
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const clip = t.sequence.tracks[0].clips[0];
+      t["options"].store.dispatch({
+        type: "clip.label",
+        payload: { clips: [clip.id], label: "red" },
+      });
+    });
+    const edited = await projectBytes(page, folder);
+    check(
+      edited !== bytes && edited.includes('"red"'),
+      "an edit while graphics were gone was not saved",
+    );
+    return `full ${full} px, lowered to ${full / 2} px after 3 losses (${lowered.length} byte picture); gone said after a loss with no restore; editing saved`;
+  },
+
+  async "webgl 2 off: home works, the editor says how to fix it"({ context }) {
+    const page = watch(await context.newPage());
+    await page.goto(`${BASE}/`);
+    const banner = page.locator("[data-gpu=unavailable]");
+    await banner.waitFor({ timeout: 20_000 });
+    // Home: create, rename, duplicate, delete.
+    await page.getByRole("button", { name: "New project" }).first().click();
+    await page.keyboard.type("No graphics");
+    await page.keyboard.press("Enter");
+    await until(page, () => location.hash.startsWith("#/project/"));
+    const screen = page.locator("main[data-gpu=unavailable]");
+    await screen.waitFor({ timeout: 10_000 });
+    const words = await screen.textContent();
+    check(
+      /Restart the browser fully/.test(words) &&
+        /graphics acceleration/.test(words) &&
+        /gpu/.test(words) &&
+        /rename, duplicate and delete/.test(words),
+      `the editor screen says: ${words}`,
+    );
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+      await page.screenshot({ path: out(`webgl-off-editor-${theme}.png`) });
+    }
+    await page.getByRole("link", { name: "Back to the home screen" }).click();
+    await banner.waitFor();
+    const card = page.locator(".r-card", { hasText: "No graphics" }).first();
+    await card.waitFor({ timeout: 10_000 });
+    await page.screenshot({ path: out("webgl-off-home.png") });
+    const before = await page.locator(".r-card").count();
+    await card.getByRole("button", { name: /More/ }).click();
+    await page.getByRole("menuitem", { name: /Duplicate/ }).click();
+    await until(page, (n) => document.querySelectorAll(".r-card").length === n + 1, before);
+    return `home banner and editor screen shown; a project created and duplicated without WebGL 2`;
+  },
+
   async "context loss at random moments: start, playback, scrubbing, text, hover"({ context }) {
     const rand = random(seed);
     const { page, folder } = await clipProject(context, "Losses");
+    // Repeated losses lower the preview to 1/2 (the other scenario checks that): start there, so
+    // every picture compared is at the same size.
+    await page.evaluate(() => window.renderlyActions.run("viewer.qualityHalf"));
+    await until(page, () => window.renderlyViewer.stats?.working.width === 960, null, {
+      timeout: 5000,
+    });
     const viewer = page.locator(".viewer__canvas");
     const T = SECOND;
     await seekTo(page, T);
-    const reference = await viewer.screenshot();
+    const reference = await viewer.screenshot(PICTURE_ONLY);
     const bytes = await projectBytes(page, folder);
     const times = [];
     const back = async (what) => {
@@ -350,7 +451,7 @@ const scenarios = {
     let textReference = null;
     for (const started = Date.now(); Date.now() - started < 20_000;) {
       await seekTo(page, T);
-      const shot = await viewer.screenshot();
+      const shot = await viewer.screenshot(PICTURE_ONLY);
       if ((await compare(page, reference, shot)).mean > 0.5) {
         textReference = shot;
         break;
@@ -400,7 +501,7 @@ const scenarios = {
     // Noir shows on the clip (its pack fetched and compiled) before the loss.
     let hovered = null;
     for (const started = Date.now(); Date.now() - started < 20_000;) {
-      const shot = await viewer.screenshot();
+      const shot = await viewer.screenshot(PICTURE_ONLY);
       if ((await compare(page, reference, shot)).mean > 2) {
         hovered = shot;
         break;
@@ -457,7 +558,11 @@ async function main() {
         const browser = await chromium.launch({
           channel,
           headless: true,
-          args: software ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : [],
+          args: [
+            ...(software ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : []),
+            // As a browser that has turned graphics off after repeated crashes.
+            ...(name.startsWith("webgl 2 off") ? ["--disable-3d-apis"] : []),
+          ],
         });
         const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
         const started = Date.now();

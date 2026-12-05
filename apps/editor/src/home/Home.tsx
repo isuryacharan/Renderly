@@ -17,6 +17,7 @@ import {
 import { Button, Dialog, Icon, MenuButton, Tooltip, useToast } from "@renderly/ui/react";
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { formatBytes, formatDate, formatDuration } from "../format";
+import { webgl2Available } from "../gpu/webgl";
 import { t } from "../i18n";
 import {
   chooseFolder,
@@ -42,6 +43,8 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 
 export function Home() {
   const toast = useToast();
+  // Without WebGL 2 projects can be managed here but not edited (decision record 0021).
+  const [gpu] = useState(webgl2Available);
   const [place, setPlace] = useState<Place>(savedPlace);
   const [root, setRoot] = useState<RootState | null>(null);
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
@@ -104,6 +107,15 @@ export function Home() {
         </Button>
         <ThemeSwitch />
       </header>
+      {!gpu && (
+        <div className="r-banner r-banner--warning" role="alert" data-gpu="unavailable">
+          <span className="r-banner__kind">
+            <Icon name="warning" />
+            {t("app.gpu.kind")}
+          </span>
+          <span>{t("app.gpu.homeBanner")}</span>
+        </div>
+      )}
 
       <main className="home">
         <div className="home__main">

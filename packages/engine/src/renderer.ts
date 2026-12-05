@@ -333,12 +333,15 @@ export function serveRenderer(scope: RendererScope): void {
     });
     renderer.setPixelRatio(1);
     renderer.autoClear = false;
+    // three.js prevents the default on loss, so the browser gives the context back when it can.
     canvas.addEventListener("webglcontextlost", () => {
       contextLost = true;
+      post({ type: "gpu", lost: true });
     });
     canvas.addEventListener("webglcontextrestored", () => {
       contextLost = false;
       contextRestores++;
+      post({ type: "gpu", lost: false });
       // three.js re-creates its GPU objects on next use; the pictures must be redrawn.
       repaint();
     });
@@ -1547,7 +1550,8 @@ export function serveRenderer(scope: RendererScope): void {
         const extension = gl?.getExtension("WEBGL_lose_context");
         if (!extension) throw new Error("WEBGL_lose_context is not available");
         extension.loseContext();
-        setTimeout(() => extension.restoreContext(), message.restoreAfterMs);
+        if (message.restoreAfterMs >= 0)
+          setTimeout(() => extension.restoreContext(), message.restoreAfterMs);
         return;
       }
     }

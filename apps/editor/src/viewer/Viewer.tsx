@@ -24,6 +24,9 @@ import type { TextEditor } from "./text-edit/editor";
 import { t } from "../i18n";
 import { PerformanceHud, StatsFeed } from "./PerformanceHud";
 import { AutoQuality, savedQuality, saveQuality, type QualitySetting } from "./quality";
+import { GIVE_UP_MS, GpuHealth, NOTICE_MS, type GpuState } from "../gpu/health";
+import { ViewerGpuNotice } from "../gpu/GpuMessage";
+import { webgl2Available } from "../gpu/webgl";
 
 declare global {
   interface Window {
@@ -31,6 +34,8 @@ declare global {
     renderlyViewer?: EngineLink;
     /** Dev builds only: the viewer overlay (handles), for the end-to-end checks. */
     renderlyOverlay?: ViewerOverlay;
+    /** Dev builds only: how the preview's GPU context is doing (decision record 0021). */
+    renderlyGpu?: GpuHealth;
     /** Dev builds only: the viewer's text tool (S4.4), for the end-to-end checks. */
     renderlyTextEdit?: TextEditor;
   }
@@ -140,7 +145,12 @@ export function Viewer({
   const [auto] = useState(() => new AutoQuality());
   const qualityNow = useRef(quality);
   qualityNow.current = quality;
-  const scale: PreviewScale = quality === "auto" ? autoScale : quality;
+  // The GPU context (decision record 0021): lost and back, lost again and again, or gone.
+  const [health] = useState(() => new GpuHealth());
+  const [gpu, setGpu] = useState<GpuState>("ok");
+  const chosen: PreviewScale = quality === "auto" ? autoScale : quality;
+  // After repeated losses the preview asks less of the graphics processor: at most 1/2 size.
+  const scale: PreviewScale = gpu !== "gone" && health.lowerQuality && chosen === 1 ? 0.5 : chosen;
 
   const playing = useSyncExternalStore(
     (listener) => view.select((s) => s.playing, listener),
@@ -216,6 +226,27 @@ export function Viewer({
   useEffect(() => {
     link?.preview.setPreviewScale(scale);
   }, [link, scale]);
+
+  // GPU context losses: said in the viewer, and given up on when the context does not come back.
+  useEffect(() => {
+    if (!link) return;
+    let live = true;
+    const timers: number[] = [];
+    const later = (ms: number) =>
+      timers.push(window.setTimeout(() => live && setGpu(health.state), ms));
+    link.preview.onGpu((lost) => {
+      if (!live) return;
+      setGpu(lost ? health.lost() : health.restored());
+      if (lost) later(GIVE_UP_MS + 50);
+      later(NOTICE_MS + 50);
+    });
+    if (import.meta.env.DEV) window.renderlyGpu = health;
+    return () => {
+      live = false;
+      for (const timer of timers) clearTimeout(timer);
+      if (window.renderlyGpu === health) delete window.renderlyGpu;
+    };
+  }, [link, health]);
 
   // The matte view goes through the engine: the selected clip's layer drawn as its alpha.
   useEffect(() => {
@@ -308,7 +339,12 @@ export function Viewer({
         linkNow.current = created;
         actions.attach({ link: created });
       })
-      .catch((error: unknown) => setFailed(error instanceof Error ? error.message : String(error)));
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        // No GPU context for the renderer: the browser has turned graphics off for the page.
+        if (!webgl2Available()) setGpu("gone");
+        else setFailed(error instanceof Error ? error.message : String(error));
+      });
     return () => {
       cancelled = true;
       actions.attach({ link: null });
@@ -421,6 +457,7 @@ export function Viewer({
           aria-label={t("editor.viewer.picture")}
         />
         {hud && <PerformanceHud feed={feed} scale={scale} auto={quality === "auto"} />}
+        <ViewerGpuNotice state={gpu} recent={health.recent} />
         {failed && (
           <p className="viewer__message" role="alert">
             {t("editor.viewer.cannotStart", { message: failed })}

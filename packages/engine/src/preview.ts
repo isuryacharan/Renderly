@@ -109,8 +109,14 @@ export interface Preview {
   /** The drag ended: resolves with the time of the exact frame on screen. */
   scrubEnd(): Promise<Flicks>;
   setPreviewScale(scale: PreviewScale): void;
-  /** Test hook: loses the WebGL context and restores it after `restoreAfterMs`. */
+  /** Test hook: loses the WebGL context and restores it after `restoreAfterMs` (never if < 0). */
   loseContext(restoreAfterMs: number): void;
+  /**
+   * The renderer's GPU context was lost (true) or came back (false). While lost the picture
+   * holds; once back it is drawn again. A context that never comes back means the browser has
+   * turned graphics off for the page (decision record 0021).
+   */
+  onGpu(listener: (lost: boolean) => void): void;
   onStats(listener: (stats: RenderStats) => void): void;
   onError(listener: (message: string) => void): void;
   readonly audio: AudioOutput;
@@ -163,6 +169,10 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
   const statsListeners: ((stats: RenderStats) => void)[] = [];
   const errorListeners: ((message: string) => void)[] = [];
   const effectErrorListeners: ((key: string, message: string) => void)[] = [];
+  const gpuListeners: ((lost: boolean) => void)[] = [];
+  // The renderer says it is ready once it has its GPU context, or why it could not get one.
+  let started: { resolve: () => void; reject: (error: Error) => void } | null = null;
+  const ready = new Promise<void>((resolve, reject) => (started = { resolve, reject }));
   const reportError = (message: string) => {
     for (const listener of errorListeners) listener(message);
   };
@@ -176,7 +186,16 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
       case "effect-error":
         for (const listener of effectErrorListeners) listener(message.key, message.message);
         return;
+      case "gpu":
+        for (const listener of gpuListeners) listener(message.lost);
+        return;
       case "error":
+        if (started && message.id === undefined) {
+          // The renderer could not start (no GPU context): createPreview fails with the reason.
+          started.reject(new Error(message.message));
+          started = null;
+          return;
+        }
         if (message.id !== undefined && pending.has(message.id)) {
           pending.get(message.id)?.reject(new Error(message.message));
           pending.delete(message.id);
@@ -194,6 +213,8 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
         pending.delete(message.id);
         return;
       case "ready":
+        started?.resolve();
+        started = null;
         return;
     }
   };
@@ -223,6 +244,16 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
     observer.observe(canvas, { box: "device-pixel-content-box" });
   } catch {
     observer.observe(canvas);
+  }
+
+  try {
+    await ready;
+  } catch (error) {
+    observer.disconnect();
+    render.terminate();
+    for (const decoder of decoders) decoder.terminate();
+    audio.dispose();
+    throw error;
   }
 
   function request<T extends Reply>(build: (id: number) => ToRenderer): Promise<T> {
@@ -395,6 +426,7 @@ export async function createPreview(canvas: HTMLCanvasElement): Promise<Preview>
     },
     setPreviewScale: (scale) => send({ type: "preview-scale", scale }),
     loseContext: (restoreAfterMs) => send({ type: "lose-context", restoreAfterMs }),
+    onGpu: (listener) => void gpuListeners.push(listener),
     onStats: (listener) => void statsListeners.push(listener),
     onError: (listener) => void errorListeners.push(listener),
     dispose() {

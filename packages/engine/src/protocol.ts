@@ -205,7 +205,7 @@ export type ToRenderer =
   /** The drag ended: replies once every layer shows its exact frame. */
   | { type: "scrub-end"; id: number }
   | { type: "preview-scale"; scale: PreviewScale }
-  /** Test hook: loses the WebGL context and restores it after `restoreAfterMs`. */
+  /** Test hook: loses the WebGL context and restores it after `restoreAfterMs` (never if < 0). */
   | { type: "lose-context"; restoreAfterMs: number };
 
 export type FromRenderer =
@@ -220,5 +220,10 @@ export type FromRenderer =
   | { type: "stats"; stats: RenderStats }
   /** A pack effect cannot run (its shader does not compile): it is skipped. Sent once. */
   | { type: "effect-error"; key: string; message: string }
+  /**
+   * The GPU context was lost (a driver fault, the graphics process restarting, too little graphics
+   * memory) or came back; the picture is drawn again once it is back (decision record 0021).
+   */
+  | { type: "gpu"; lost: boolean }
   /** `id` is set when the error belongs to a request (open, seek); that request fails. */
   | { type: "error"; id?: number; message: string };

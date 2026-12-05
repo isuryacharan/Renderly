@@ -75,4 +75,26 @@ export const app = {
   "app.tour.done": "Start editing",
   "app.tour.skip": "Skip the tour",
   "app.tour.reopen": "You can see the tour again from Help.",
+
+  // The graphics processor (decision record 0021): lost, unstable, gone, or off from the start.
+  "app.gpu.kind": "Graphics",
+  "app.gpu.lost": "Graphics reset. Drawing the picture again…",
+  "app.gpu.unstable":
+    "The graphics processor was reset {count} times in the last two minutes, so the preview now runs at a lower quality. Your project is safe. If this keeps happening, restart the browser.",
+  "app.gpu.gone":
+    "The picture cannot be drawn: the browser has turned graphics off for this page. Your project is saved, and editing on the timeline still works.",
+  "app.gpu.fixTitle": "To fix it:",
+  "app.gpu.fixRestart": "Restart the browser fully: close every window, then open it again.",
+  "app.gpu.fixAcceleration":
+    "Turn on graphics acceleration (Settings, System, “Use graphics acceleration when available”).",
+  "app.gpu.fixCheck":
+    "Open chrome://gpu (edge://gpu in Edge) and check that WebGL 2 says “Hardware accelerated”. Updating the graphics driver can help.",
+  "app.gpu.editorTitle": "The editor needs graphics, which this browser has turned off",
+  "app.gpu.editorBody":
+    "WebGL 2 is not available, so the picture cannot be drawn. This usually happens after the graphics processor crashed several times; the browser then turns graphics off until it is restarted.",
+  "app.gpu.stillWorks":
+    "Your projects are safe. On the home screen you can still create, open the list of, rename, duplicate and delete projects and restore backups.",
+  "app.gpu.home": "Back to the home screen",
+  "app.gpu.homeBanner":
+    "Graphics are turned off in this browser (WebGL 2 is not available), so projects cannot be edited until it is fixed. Restart the browser fully, or turn on graphics acceleration.",
 } as const;
