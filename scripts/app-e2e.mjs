@@ -15,7 +15,8 @@
 //   network blocked, drawing the same canvas; a missing font is named and stood in for; the
 //   picker scrolls the whole catalogue (frame times); with --network, ten families from Google;
 // - the text editor (S4.3, S4.5): text added by key and button, its words, a font from the picker
-//   saved into the project, size, a gradient, strokes, shadow, box, keys through the property
+//   saved into the project, size, a gradient, strokes, shadow, box, the size of a range selected
+//   in the viewer's text editor, keys through the property
 //   row, a preset and an in animation, each one undo step that undo takes back byte for byte;
 // - offline: a production build served by `vite preview`, loaded once, then with the network off
 //   it reloads (still cross-origin isolated), every built file comes from the service worker, and
@@ -1880,6 +1881,30 @@ const scenarios = {
       const a11y = await accessibility(page);
       check(a11y.problems.length === 0, `accessibility: ${a11y.problems.join("; ")}`);
 
+      // Range styling (S4.4 with the inspector): "Hello" selected in the viewer's text editor,
+      // its size set from the Size row; the edit ends as one undo step with a run for the range.
+      await step(
+        "size of a selected range",
+        async () => {
+          await page.evaluate(() => document.activeElement?.blur?.());
+          await until(page, () => window.renderlyActions.isEnabled("text.edit"));
+          await page.keyboard.press("Enter");
+          await until(page, () => window.renderlyTextEdit?.debug().caret != null);
+          await page.keyboard.press("Control+Home");
+          for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+          await until(page, () => {
+            const range = window.renderlyActions.ctx.textEditing?.selection();
+            return range?.start === 0 && range.end === 5;
+          });
+          await page.locator("[data-text-range]").waitFor();
+          await type("Size", 60);
+          await until(page, () => window.renderlyTextEdit.debug().content !== undefined);
+          await page.evaluate(() => window.renderlyActions.run("text.commitEdit"));
+        },
+        (s) =>
+          (s.text?.runs ?? []).some((r) => r.start === 0 && r.end === 5 && r.style.size === 60) &&
+          s.text.style.size === 120,
+      );
       // The size keyed at 0.5 s (the row's diamond) and 3 s (typed there: a second key).
       await setPlayhead(S / 2);
       await step(
