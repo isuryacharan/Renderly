@@ -348,6 +348,8 @@ export interface SequenceBasis {
   effects?: ExportSettings["effects"];
   /** Sticker items the sticker clips show (S3.10). */
   stickers?: ExportSettings["stickers"];
+  /** Fonts text clips use (S4.3). */
+  fonts?: ExportSettings["fonts"];
 }
 
 /** The engine's settings for a video, sound or GIF export of `range` (null: everything). */
@@ -361,6 +363,7 @@ export function toSettings(
     ...(basis.luts ? { luts: basis.luts } : {}),
     ...(basis.effects ? { effects: basis.effects } : {}),
     ...(basis.stickers ? { stickers: basis.stickers } : {}),
+    ...(basis.fonts?.length ? { fonts: basis.fonts } : {}),
     ...(range ? { range: { from: range.from, to: range.to } } : {}),
   };
   if (choice.kind === "gif") {

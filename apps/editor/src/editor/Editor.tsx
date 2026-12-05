@@ -13,6 +13,7 @@ import type { FontChoice } from "../actions/registry";
 import { faceStates, FontsDialog } from "../fonts/FontsDialog";
 import { pickFontFiles } from "../fonts/pick";
 import { ProjectFonts } from "../fonts/project-fonts";
+import { setTextFontFeed, TextFontFeed } from "../fonts/text-fonts";
 import { studio } from "../studio/studio";
 import { EDITOR_ACTIONS } from "../actions/editor-actions";
 import { ActionButton, ActionsProvider, ActionTextButton, ShortcutsDialog } from "../actions/react";
@@ -198,7 +199,16 @@ function Frame({
   );
   useEffect(() => {
     if (import.meta.env.DEV) window.renderlyFonts = fonts;
+    // The fonts text clips are drawn with, for the render and export workers (S4.3).
+    const feed = new TextFontFeed(
+      fonts,
+      () => session.store.project,
+      (listener) => session.store.subscribe(listener),
+    );
+    setTextFontFeed(feed);
     return () => {
+      setTextFontFeed(null);
+      feed.dispose();
       fonts.dispose();
       if (window.renderlyFonts === fonts) delete window.renderlyFonts;
     };
