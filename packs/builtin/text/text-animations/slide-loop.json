@@ -1,0 +1,39 @@
+{
+  "id": "slide-loop",
+  "name": "Sway",
+  "description": "Words drift side to side, one after another.",
+  "category": "loop",
+  "tags": ["slide", "words"],
+  "kind": "loop",
+  "duration": 2.0,
+  "animators": [
+    {
+      "unit": "word",
+      "order": "forward",
+      "spread": 0.5,
+      "properties": {
+        "position": [
+          {
+            "t": 0,
+            "v": [0, 0],
+            "ease": "easeInOut"
+          },
+          {
+            "t": 0.25,
+            "v": [-0.08, 0],
+            "ease": "easeInOut"
+          },
+          {
+            "t": 0.75,
+            "v": [0.08, 0],
+            "ease": "easeInOut"
+          },
+          {
+            "t": 1,
+            "v": [0, 0]
+          }
+        ]
+      }
+    }
+  ]
+}

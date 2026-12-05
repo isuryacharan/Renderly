@@ -9,12 +9,15 @@
 import {
   captionGraphOf,
   captionScriptFamilies,
+  captionStyleOfGraph,
+  captionTextStyle,
   type CaptionStyleResolver,
   type Project,
 } from "@renderly/core";
 import type { FontKey } from "@renderly/fonts";
 import type { TextFontData } from "@renderly/engine";
 import { captionStyles } from "../captions/caption-styles";
+import { itemLibrary } from "../items/library";
 import { builtinFiles, isBuiltinFamily } from "./builtin";
 import type { ProjectFonts } from "./project-fonts";
 
@@ -53,11 +56,12 @@ export function textFontKeys(project: Project, resolve?: CaptionStyleResolver): 
   for (const sequence of project.sequences)
     for (const track of sequence.tracks)
       for (const clip of track.clips) {
-        const caption = captionGraphOf(clip, resolve);
+        const caption = captionGraphOf(clip, project.packs);
         if (caption) {
-          const base = caption.style.font;
+          const style = captionStyleOfGraph(caption.caption, resolve);
+          const base = captionTextStyle(caption.caption, caption.style, style).font;
           add(keyOf(base));
-          const emphasis = caption.caption.style.emphasis?.font;
+          const emphasis = style.emphasis?.font;
           if (emphasis)
             add(
               keyOf({
@@ -94,7 +98,7 @@ export class TextFontFeed {
     const stopProject = subscribeProject(() => this.refresh(false));
     const stopFonts = fonts.subscribe(() => this.refresh(true));
     // A caption style that arrives may name other fonts.
-    const stopStyles = captionStyles.subscribe(() => this.refresh(false));
+    const stopStyles = itemLibrary.subscribe(() => this.refresh(false));
     this.unsubscribe = () => {
       stopProject();
       stopFonts();
@@ -115,7 +119,7 @@ export class TextFontFeed {
 
   private refresh(force: boolean): void {
     const project = this.project();
-    const keys = textFontKeys(project, captionStyles.resolver(project));
+    const keys = textFontKeys(project, captionStyles.resolve);
     const wanted = keys.map(fontKeyId).join("\n");
     if (!force && wanted === this.wanted) return;
     this.wanted = wanted;

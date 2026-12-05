@@ -1,6 +1,7 @@
 // Caption style items (S4.8) as the core draws them: a `captionStyle` pack item (seconds, as pack
-// authors write them) becomes core's `CaptionStyleValue` (integer flicks), the form the graph
-// carries to the render and export workers. The editor and the golden page both convert here.
+// authors write them) becomes core's `CaptionStyleValue` (integer flicks). The renderer is given
+// the items by key like other text items (`TextLayouts.setItem`) and converts them here when a
+// caption draws (`TextLayouts.captionStyle`); the editor converts here for the fonts it needs.
 
 import { CaptionStyle, FLICKS_PER_SECOND, type CaptionStyleValue } from "@renderly/core";
 

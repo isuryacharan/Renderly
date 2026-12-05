@@ -15,7 +15,6 @@ import type { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
 import { transitionLibrary } from "../effects/transitions";
 import { itemLibrary } from "../items/library";
-import { captionStyles } from "../captions/caption-styles";
 import { textFontFeed } from "../fonts/text-fonts";
 import type { MediaStatus } from "../editor/media-status";
 import { blamedEncoders, rememberEncoders } from "./memory";
@@ -73,7 +72,7 @@ export class Exports {
       },
       Object.fromEntries(itemLibrary.stickers().map((s) => [s.key, s.data])),
       textFontFeed?.current() ?? [],
-      captionStyles.resolver(this.store.project),
+      itemLibrary.textItems(),
     );
   }
 
@@ -155,6 +154,7 @@ export class Exports {
           effects: snap.effects,
           stickers: snap.stickers,
           fonts: snap.fonts,
+          textItems: snap.textItems,
         },
         time,
       );
@@ -187,6 +187,7 @@ export class Exports {
         effects: snap.effects,
         stickers: snap.stickers,
         fonts: snap.fonts,
+        textItems: snap.textItems,
       };
       let cancelled = false;
       const exporter = createExporter();

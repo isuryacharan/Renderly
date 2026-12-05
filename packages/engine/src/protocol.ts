@@ -4,7 +4,7 @@ import type { LutData } from "./grade-shader";
 import type { PackItemData } from "./compositor";
 import type { EffectStatus } from "./effect-runtime";
 import type { StickerData } from "./sticker-runtime";
-import type { TextFontData } from "./text-layouts";
+import type { TextFontData, TextItemData } from "./text-layouts";
 import type { BackgroundSettings } from "@renderly/core";
 import type { Flicks, MediaInput, OpenResult } from "@renderly/media";
 import type { PreviewScale, Size, ViewerView } from "./layout";
@@ -161,6 +161,11 @@ export type ToRenderer =
   | { type: "effect-item"; key: string; item: PackItemData | null }
   /** A sticker item sticker clips name by `key` (pack/item@version), or null to forget it (S3.10). */
   | { type: "sticker-item"; key: string; item: StickerData | null }
+  /**
+   * A text-related pack item (S4.5 text animation, S4.8 caption style) texts name by `key`
+   * (pack/item@version), or null to forget it.
+   */
+  | { type: "text-item"; key: string; item: TextItemData | null }
   /** Every font text clips may use (S4.3), replacing the ones given before. */
   | { type: "text-fonts"; fonts: TextFontData[] }
   /**

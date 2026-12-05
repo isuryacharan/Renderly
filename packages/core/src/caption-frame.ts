@@ -34,31 +34,41 @@ export interface GraphCaption {
   /** The clip's `in` and timing: source time (the words' time) from clip time. */
   in: number;
   timing: ClipTiming;
-  style: CaptionStyleValue;
-  /** The style's item (pack/item@version) when it came from one; none: the default style. */
-  key?: string;
+  /**
+   * The style's item, when the clip names one: its key (pack/item@version) and the pinned content
+   * hash of its pack ("" for the app's own packs). The style itself is pack data the renderer is
+   * given by key (engine `TextLayouts.item`, like text animations); none, or not given: the
+   * default style.
+   */
+  item?: { key: string; hash: string };
   /** The clip has a `text` component whose style it is drawn with, whatever the caption style. */
   ownStyle?: true;
 }
 
 /**
- * How a caption clip's style is found: its item's style, or undefined when it is not at hand
- * (the clip then draws in the default style).
+ * How a caption style is found from its item's key and pinned hash: its style, or undefined when
+ * it is not at hand (the clip then draws in the default style).
  */
-export type CaptionStyleResolver = (ref: CaptionStyleRefValue) => CaptionStyleValue | undefined;
+export type CaptionStyleResolver = (key: string, hash: string) => CaptionStyleValue | undefined;
 
-/** The graph's caption data and base text style for a caption clip, or undefined for others. */
+/**
+ * The graph's caption data and text style for a caption clip, or undefined for others. The text
+ * style is the clip's own `text` style when it has one, else the default style's base (the
+ * renderer uses its style's base instead: `captionStyleOfGraph`). `packs` are the project's
+ * pinned packs, for the item's hash.
+ */
 export function captionGraphOf(
   clip: Pick<Clip, "in" | "duration" | "speed" | "components">,
-  resolve?: CaptionStyleResolver,
+  packs: readonly { id: string; version: string; hash: string }[] = [],
 ): { caption: GraphCaption; style: TextStyleValue } | undefined {
   const captions = captionsOf(clip);
   if (!captions) return undefined;
   const ref = (clip.components as { type: string }[]).find((c) => c.type === "captionStyle") as
     (CaptionStyleRefValue & { type: string }) | undefined;
   const plain = ref ? { pack: ref.pack, item: ref.item, version: ref.version } : undefined;
-  const found = plain ? resolve?.(plain) : undefined;
-  const style = found ?? DEFAULT_CAPTION_STYLE;
+  const pin = plain
+    ? packs.find((p) => p.id === plain.pack && p.version === plain.version)
+    : undefined;
   // The clip's own text style, when it has one, wins over the style's base.
   const own = (clip.components as { type: string }[]).find((c) => c.type === "text") as
     TextComponent | undefined;
@@ -67,12 +77,29 @@ export function captionGraphOf(
       words: captions.words,
       in: clip.in,
       timing: clipTiming(clip),
-      style,
-      ...(found && plain ? { key: captionStyleKey(plain) } : {}),
+      ...(plain ? { item: { key: captionStyleKey(plain), hash: pin?.hash ?? "" } } : {}),
       ...(own ? { ownStyle: true as const } : {}),
     },
-    style: own ? own.style : captionBaseStyle(style),
+    style: own ? own.style : captionBaseStyle(DEFAULT_CAPTION_STYLE),
   };
+}
+
+/** A caption's style: its item's, found by `resolve`, else the default. */
+export function captionStyleOfGraph(
+  graph: GraphCaption,
+  resolve?: CaptionStyleResolver,
+): CaptionStyleValue {
+  const item = graph.item;
+  return (item ? resolve?.(item.key, item.hash) : undefined) ?? DEFAULT_CAPTION_STYLE;
+}
+
+/** The text style a caption draws its words in: the clip's own, else its style's base. */
+export function captionTextStyle(
+  graph: GraphCaption,
+  own: TextStyleValue,
+  style: CaptionStyleValue,
+): TextStyleValue {
+  return graph.ownStyle ? own : captionBaseStyle(style);
 }
 
 /** The last index in a sorted list whose key is <= t, or -1. */
@@ -106,6 +133,7 @@ export interface CaptionFrame {
  */
 export function captionFrameAt(
   graph: GraphCaption,
+  style: CaptionStyleValue,
   base: TextStyleValue,
   t: number,
 ): CaptionFrame | null {
@@ -116,7 +144,6 @@ export function captionFrameAt(
   if (!page || s >= page.end) return null;
   let active = page.from;
   while (active + 1 < page.to && (words[active + 1] as CaptionWordValue).start <= s) active++;
-  const style = graph.style;
   const one = style.show === "word";
   const from = one ? active : page.from;
   const to = one ? active + 1 : page.to;
@@ -179,6 +206,7 @@ export function captionFrameAt(
       active: style.words.length > 0 ? active - from : 0,
       animators: style.words,
       placement: style.placement,
+      ...(graph.item ? { item: `${graph.item.key}#${graph.item.hash}` } : {}),
     },
   };
 }

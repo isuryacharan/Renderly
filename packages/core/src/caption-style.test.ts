@@ -5,6 +5,8 @@ import "./caption-commands";
 import {
   captionFrameAt,
   captionGraphOf,
+  captionStyleOfGraph,
+  captionTextStyle,
   captionPageTimes,
   type GraphCaption,
 } from "./caption-frame";
@@ -224,8 +226,9 @@ describe("caption styles: data", () => {
   });
 });
 
-/** A caption clip's graph data with a style, for frames. */
-function graphOf(texts: string[], style: CaptionStyleValue, speed = 1): GraphCaption {
+/** A caption clip's graph data, with the style it is drawn in, for frames. */
+type Styled = GraphCaption & { style: CaptionStyleValue };
+function graphOf(texts: string[], style: CaptionStyleValue, speed = 1): Styled {
   const list = words(texts, 0);
   const breaks = paginate(list, { maxChars: 12, maxLines: 2, pauseGap: s(0.6), punctuation: true });
   const withBreaks = list.map((w, i) => ({ ...w, ...(breaks[i] ? { br: breaks[i] } : {}) }));
@@ -244,7 +247,7 @@ describe("caption styles: the page at a time", () => {
   it("shows the page's lines, the active word, and the emphasis style", () => {
     const graph = graphOf(["One", "two", "three", "four.", "Five"], KARAOKE);
     graph.words[1] = { ...graph.words[1]!, emphasis: true };
-    const frame = captionFrameAt(graph, base, s(0.6))!;
+    const frame = captionFrameAt(graph, graph.style, base, s(0.6))!;
     expect(frame.content).toBe("One two\nthree four.");
     expect(frame.caption.active).toBe(1);
     expect(frame.caption.words.map((w) => [w.start, w.end, w.emphasis])).toEqual([
@@ -260,16 +263,16 @@ describe("caption styles: the page at a time", () => {
       [7, 19, "#ffffff"],
     ]);
     // During a pause the last word that started stays active.
-    expect(captionFrameAt(graph, base, s(0.45))!.caption.active).toBe(0);
+    expect(captionFrameAt(graph, graph.style, base, s(0.45))!.caption.active).toBe(0);
     // The sentence ended: a new page.
-    expect(captionFrameAt(graph, base, s(2.1))!.content).toBe("Five");
+    expect(captionFrameAt(graph, graph.style, base, s(2.1))!.content).toBe("Five");
     // Past the last word: nothing.
-    expect(captionFrameAt(graph, base, s(2.45))).toBeNull();
+    expect(captionFrameAt(graph, graph.style, base, s(2.45))).toBeNull();
   });
 
   it("runs the page in animation over the page's own start", () => {
     const graph = graphOf(["One", "two.", "Three"], KARAOKE);
-    const at = (t: number) => captionFrameAt(graph, base, s(t))!.animations;
+    const at = (t: number) => captionFrameAt(graph, graph.style, base, s(t))!.animations;
     expect(at(0.1)[0]).toMatchObject({ slot: "in", progress: expect.closeTo(0.5, 6) });
     expect(at(0.3)).toEqual([]);
     // The second page starts at 1 s: its own in animation.
@@ -278,7 +281,7 @@ describe("caption styles: the page at a time", () => {
 
   it("shows one word at a time when the style says so", () => {
     const graph = graphOf(["One", "two", "three"], CaptionStyle.parse({ show: "word" }));
-    const frame = captionFrameAt(graph, base, s(0.7))!;
+    const frame = captionFrameAt(graph, graph.style, base, s(0.7))!;
     expect(frame.content).toBe("two");
     expect(frame.caption.active).toBe(0);
     // A still style does not read the time, so its frames hash alike.
@@ -288,7 +291,7 @@ describe("caption styles: the page at a time", () => {
   it("follows the clip's speed: source time drives the words", () => {
     const graph = graphOf(["One", "two", "three"], KARAOKE, 2);
     // At clip time 0.3 s the source is at 0.6 s: "two" is speaking.
-    expect(captionFrameAt(graph, base, s(0.3))!.caption.active).toBe(1);
+    expect(captionFrameAt(graph, graph.style, base, s(0.3))!.caption.active).toBe(1);
     expect(captionPageTimes(graph, graph.timing.duration)).toEqual([0]);
   });
 });
@@ -325,8 +328,8 @@ function unitsFor(content: string): TextUnits {
   return { glyphs, characters: content.length, words: word + 1, lines: line + 1 };
 }
 
-function statesAt(graph: GraphCaption, t: number) {
-  const frame = captionFrameAt(graph, DEFAULT_CAPTION_TEXT_STYLE, t);
+function statesAt(graph: Styled, t: number) {
+  const frame = captionFrameAt(graph, graph.style, DEFAULT_CAPTION_TEXT_STYLE, t);
   if (!frame) return null;
   return textGlyphStates(unitsFor(frame.content), frame.animations, undefined, frame.caption);
 }
@@ -578,31 +581,35 @@ describe("caption styles: commands and evaluation", () => {
   it("lowers a caption clip to a text layer in its resolved style, else the default", () => {
     const { ok, store } = setup();
     ok({ type: "captions.setStyle", payload: { clips: [CAP], style: STYLE } });
-    const styled = evaluateSequence(store.project, SEQ, {
-      captionStyle: (ref) => (ref.item === "karaoke" ? KARAOKE : undefined),
-    });
+    const styled = evaluateSequence(store.project, SEQ);
     const layer = styled.layers.find((l) => l.track === CT)!;
     expect(layer.kind).toBe("text");
     const text = layer.clips[0]!.text!;
-    expect(text.caption?.key).toBe("builtin.captions/karaoke@1.0.0");
-    expect(text.style.size).toBe(80);
+    // The graph names the item (a built-in pack: no hash); the renderer is given its style.
+    expect(text.caption?.item).toEqual({ key: "builtin.captions/karaoke@1.0.0", hash: "" });
+    const resolve = (key: string, hash: string) =>
+      key === "builtin.captions/karaoke@1.0.0" && hash === "" ? KARAOKE : undefined;
+    expect(captionStyleOfGraph(text.caption!, resolve)).toBe(KARAOKE);
+    expect(captionTextStyle(text.caption!, text.style, KARAOKE).size).toBe(80);
     // Without the style at hand: the default.
-    const plain = evaluateSequence(store.project, SEQ).layers.find((l) => l.track === CT)!;
-    expect(plain.clips[0]!.text!.caption?.style).toEqual(DEFAULT_CAPTION_STYLE);
-    expect(plain.clips[0]!.text!.style.size).toBe(64);
+    expect(captionStyleOfGraph(text.caption!)).toEqual(DEFAULT_CAPTION_STYLE);
+    expect(text.style.size).toBe(64);
     // At 3 s the clip (from 2 s, reading 10-18 s) is at source 11 s: "there," is speaking.
-    const frame = frameAt(styled, s(3)).layers.find((l) => l.track === CT)!;
+    const frame = frameAt(styled, s(3), resolve).layers.find((l) => l.track === CT)!;
     expect(frame.text?.content).toBe("Hello there, big world.");
     expect(frame.text?.caption?.active).toBe(1);
+    expect(frame.text?.spans[0]?.style.size).toBe(80);
     // The caption's frame follows the spoken word for an animated style...
-    const captionAt = (graph: typeof styled, t: number) =>
-      JSON.stringify(frameAt(graph, s(t)).layers.find((l) => l.track === CT)?.text);
-    expect(captionAt(styled, 3)).not.toBe(captionAt(styled, 3.1));
-    expect(captionAt(styled, 3)).toBe(captionAt(styled, 3));
-    // ...and a still style's frames within one page are alike.
+    const captionAt = (graph: typeof styled, t: number, r?: typeof resolve) =>
+      JSON.stringify(frameAt(graph, s(t), r).layers.find((l) => l.track === CT)?.text);
+    expect(captionAt(styled, 3, resolve)).not.toBe(captionAt(styled, 3.1, resolve));
+    expect(captionAt(styled, 3, resolve)).toBe(captionAt(styled, 3, resolve));
+    // ...a still style's frames within one page are alike...
     expect(captionAt(plainGraph(store.project), 2.6)).toBe(
       captionAt(plainGraph(store.project), 3.4),
     );
+    // ...and the style given changes the frame.
+    expect(captionAt(styled, 2.6, resolve)).not.toBe(captionAt(styled, 2.6));
   });
 
   it("gives captionGraphOf nothing for other clips, and the clip's own text style first", () => {

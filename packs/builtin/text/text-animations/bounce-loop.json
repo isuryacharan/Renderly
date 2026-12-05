@@ -1,0 +1,44 @@
+{
+  "id": "bounce-loop",
+  "name": "Bounce",
+  "description": "Letters hop in turn, landing with a small bounce.",
+  "category": "loop",
+  "tags": ["bounce", "letters"],
+  "kind": "loop",
+  "duration": 1.0,
+  "animators": [
+    {
+      "unit": "character",
+      "order": "forward",
+      "spread": 0.6,
+      "properties": {
+        "position": [
+          {
+            "t": 0,
+            "v": [0, 0],
+            "ease": "easeOut"
+          },
+          {
+            "t": 0.4,
+            "v": [0, -0.3],
+            "ease": "easeIn"
+          },
+          {
+            "t": 0.75,
+            "v": [0, 0],
+            "ease": "easeOut"
+          },
+          {
+            "t": 0.87,
+            "v": [0, -0.06],
+            "ease": "easeIn"
+          },
+          {
+            "t": 1,
+            "v": [0, 0]
+          }
+        ]
+      }
+    }
+  ]
+}

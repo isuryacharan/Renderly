@@ -1,0 +1,63 @@
+{
+  "id": "bounce-in",
+  "name": "Bounce in",
+  "description": "Letters drop in from above and bounce to rest.",
+  "category": "in",
+  "tags": ["bounce", "letters"],
+  "kind": "in",
+  "duration": 1.0,
+  "animators": [
+    {
+      "unit": "character",
+      "order": "forward",
+      "spread": 0.5,
+      "properties": {
+        "position": [
+          {
+            "t": 0,
+            "v": [0, -1.2],
+            "ease": "easeIn"
+          },
+          {
+            "t": 0.5,
+            "v": [0, 0],
+            "ease": "easeOut"
+          },
+          {
+            "t": 0.7,
+            "v": [0, -0.25],
+            "ease": "easeIn"
+          },
+          {
+            "t": 0.85,
+            "v": [0, 0],
+            "ease": "easeOut"
+          },
+          {
+            "t": 0.93,
+            "v": [0, -0.06],
+            "ease": "easeIn"
+          },
+          {
+            "t": 1,
+            "v": [0, 0]
+          }
+        ],
+        "opacity": [
+          {
+            "t": 0,
+            "v": 0
+          },
+          {
+            "t": 0.2,
+            "v": 1
+          },
+          {
+            "t": 1,
+            "v": 1
+          }
+        ]
+      }
+    }
+  ]
+}

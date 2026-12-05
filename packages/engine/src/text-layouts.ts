@@ -10,7 +10,13 @@
 // the order given (the editor lists the project's fonts first, then stand-ins for scripts no
 // project font covers).
 
-import { captionPageTimes, type AnimatorValue, type GraphText } from "@renderly/core";
+import {
+  captionPageTimes,
+  type AnimatorValue,
+  type CaptionStyleValue,
+  type GraphText,
+} from "@renderly/core";
+import { captionStyleFromItem, type CaptionStyleItemData } from "./caption-styles";
 import {
   fontKeyId,
   TextEngine,
@@ -19,7 +25,9 @@ import {
   type FontProvider,
   type TextInput,
   type TextLayout,
+  type LoadedFont,
 } from "@renderly/text";
+import { canvasColourRasteriser, type CanvasColourRasteriser } from "@renderly/text/gpu";
 import type { Size } from "./layout";
 import {
   FieldAtlases,
@@ -33,6 +41,49 @@ import {
   type TextScene,
 } from "./text-scene";
 import type { Transform } from "./timeline";
+
+/**
+ * A text-related pack item (S4.5 `textAnimation`, S4.8 `captionStyle`) as the renderer is given
+ * it, keyed by its item key (`pack/item@version`). Delivered like an effect item: to the render
+ * worker by a `text-item` message, to the export worker in its settings (`textItems`), to golden
+ * pages and still renderers through `Compositor.setTextItem`. Nothing is resolved here: a text
+ * that names an item asks for it by key, type and pinned hash (`TextLayouts.item`).
+ */
+export interface TextItemData {
+  /** The item type in the pack format ("textAnimation", "captionStyle"). */
+  type: string;
+  /** The content hash of the copy of the pack it came from (`sha256-…`). */
+  hash: string;
+  /** The item's definition as the pack validator parsed it (its JSON with defaults filled). */
+  def: unknown;
+}
+
+/** The item types delivered as `TextItemData`. */
+export const TEXT_ITEM_TYPES: readonly string[] = ["textAnimation", "captionStyle"];
+
+/**
+ * The text-related items of a pack the validator accepted, by key (`pack/item@version`), as the
+ * renderer is given them. `hash` is the pack's content hash (`packContentHash`).
+ */
+export function textItemsOf(
+  pack: {
+    manifest: { id: string; version: string };
+    items: readonly { type: string; def: unknown }[];
+  },
+  hash: string,
+): Record<string, TextItemData> {
+  const out: Record<string, TextItemData> = {};
+  for (const item of pack.items) {
+    if (!TEXT_ITEM_TYPES.includes(item.type)) continue;
+    const id = (item.def as { id: string }).id;
+    out[`${pack.manifest.id}/${id}@${pack.manifest.version}`] = {
+      type: item.type,
+      hash,
+      def: item.def,
+    };
+  }
+  return out;
+}
 
 /** The files serving one font key, as a text style names it. */
 export interface TextFontData {
@@ -64,7 +115,18 @@ export class TextLayouts {
   private readonly prepared = new Set<string>();
   /** Bumped when the fonts change: work started before is dropped. */
   private generation = 0;
-  private readonly animations = new Map<string, { hash: string; animators: AnimatorValue[] }>();
+  private readonly items = new Map<string, TextItemData>();
+  /**
+   * Draws colour glyphs (emoji) with the browser's own rasteriser from the given font bytes, where
+   * there is an OffscreenCanvas (the render and export workers, pages); elsewhere (unit tests)
+   * colour glyphs are not drawn.
+   */
+  private readonly colour: CanvasColourRasteriser | null =
+    typeof OffscreenCanvas !== "undefined" && typeof FontFace !== "undefined"
+      ? canvasColourRasteriser()
+      : null;
+  /** Colour fonts registered with the browser (a text using one waits until it is). */
+  private readonly colourReady = new Set<LoadedFont>();
 
   constructor(
     /** Called when fonts a text waited for have loaded: the picture may change. */
@@ -105,11 +167,46 @@ export class TextLayouts {
     this.reset();
   }
 
-  /** A pack's text animation (`pack/item@version`), with its content hash, or null to forget it. */
-  setAnimation(key: string, data: { hash: string; animators: AnimatorValue[] } | null): void {
-    if (data) this.animations.set(key, data);
-    else this.animations.delete(key);
+  /** Gives a text-related pack item by its key (`pack/item@version`), or takes it away (null). */
+  setItem(key: string, data: TextItemData | null): void {
+    if (data) this.items.set(key, data);
+    else this.items.delete(key);
   }
+
+  /**
+   * The definition of the item `key` of `type`, when the copy given is the one asked for: `hash`
+   * is the project's pin ("" for the app's own packs, which are never pinned: any copy serves).
+   * Undefined when it was not given (or is another copy): the caller draws without it.
+   */
+  item(key: string, type: string, hash: string): unknown {
+    const found = this.items.get(key);
+    return found && found.type === type && (hash === "" || found.hash === hash)
+      ? found.def
+      : undefined;
+  }
+
+  /** A pack text animation's animators (the `resolve` of core's `textGlyphStates`). */
+  readonly animators = (key: string, hash: string): readonly AnimatorValue[] | undefined =>
+    (this.item(key, "textAnimation", hash) as { animators?: AnimatorValue[] } | undefined)
+      ?.animators;
+
+  /** Caption styles converted from their items, once per item given. */
+  private readonly captionStyles = new WeakMap<object, CaptionStyleValue>();
+
+  /**
+   * A caption style item's style (S4.8; the `captionStyle` of core's `frameTextAt`), or undefined
+   * when it was not given: the caption then draws in the default style.
+   */
+  readonly captionStyle = (key: string, hash: string): CaptionStyleValue | undefined => {
+    const def = this.item(key, "captionStyle", hash) as CaptionStyleItemData | undefined;
+    if (!def) return undefined;
+    let style = this.captionStyles.get(def);
+    if (!style) {
+      style = captionStyleFromItem(def);
+      this.captionStyles.set(def, style);
+    }
+    return style;
+  };
 
   private reset(): void {
     this.generation++;
@@ -118,6 +215,7 @@ export class TextLayouts {
     this.layouts.clear();
     this.preparing.clear();
     this.prepared.clear();
+    this.colourReady.clear();
   }
 
   private provider(): FontProvider {
@@ -210,7 +308,7 @@ export class TextLayouts {
     if (kept) {
       this.layouts.delete(key);
       this.layouts.set(key, kept);
-      return kept;
+      return this.colourWaiting(kept) ? "waiting" : kept;
     }
     let layout: TextLayout;
     try {
@@ -235,7 +333,37 @@ export class TextLayouts {
       const oldest = this.layouts.keys().next().value;
       if (oldest !== undefined) this.layouts.delete(oldest);
     }
-    return layout;
+    return this.colourWaiting(layout) ? "waiting" : layout;
+  }
+
+  /**
+   * Whether `layout` draws colour glyphs from a font not yet registered with the browser: then
+   * registering starts (once) and the text waits, so its first frame already has its emoji.
+   */
+  private colourWaiting(layout: TextLayout): boolean {
+    if (!this.colour) return false;
+    let waiting = false;
+    for (const font of layout.fonts) {
+      if (!font.colour || this.colourReady.has(font)) continue;
+      waiting = true;
+      const key = `colour:${font.id}`;
+      if (this.preparing.has(key)) continue;
+      const generation = this.generation;
+      const done = () => {
+        if (generation !== this.generation) return;
+        this.colourReady.add(font);
+        this.preparing.delete(key);
+        this.onReady?.();
+      };
+      this.preparing.set(
+        key,
+        this.colour.prepare([font]).then(done, (error: unknown) => {
+          this.onError?.(key, `Colour glyphs cannot be drawn: ${String(error)}`);
+          done();
+        }),
+      );
+    }
+    return waiting;
   }
 
   /** Resolves once the text engine has loaded and every text in `texts` (at time 0) is laid out. */
@@ -248,7 +376,7 @@ export class TextLayouts {
     for (const { text, time } of texts) {
       const times = text.caption ? captionPageTimes(text.caption, text.duration) : [time];
       for (const t of times) {
-        const input = textInput(frameTextFor(text, t, size));
+        const input = textInput(frameTextFor(text, t, size, this.captionStyle));
         if (!input) continue;
         const fonts = [...new Set((input.runs ?? []).map((r) => faceId(r.style.font)))]
           .sort()
@@ -280,16 +408,20 @@ export class TextLayouts {
     size: Size,
     atlases: FieldAtlases,
   ): TextScene | Exclude<TextReadiness, "ready"> | null {
-    const frame = frameTextFor(text, time, size);
+    const frame = frameTextFor(text, time, size, this.captionStyle);
     const input = textInput(frame);
     if (!input) return null;
     const layout = this.layout(input);
     if (layout === "waiting" || layout === "failed") return layout;
-    const states = glyphStates(layout, frame, (item, hash) => {
-      const found = this.animations.get(item);
-      return found && (hash === "" || found.hash === hash) ? found.animators : undefined;
-    });
-    const placed = placedTransform(frame, layout, transform, size);
-    return textScene(layout, frame, states, textView(layout, placed, size), size, atlases);
+    const states = glyphStates(layout, frame, this.animators);
+    atlases.colourRasteriser = this.colour?.rasterise ?? null;
+    return textScene(
+      layout,
+      frame,
+      states,
+      textView(layout, placedTransform(frame, layout, transform, size), size),
+      size,
+      atlases,
+    );
   }
 }

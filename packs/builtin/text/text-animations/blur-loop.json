@@ -1,0 +1,34 @@
+{
+  "id": "blur-loop",
+  "name": "Focus pulse",
+  "description": "Words drift out of focus and back, one after another.",
+  "category": "loop",
+  "tags": ["blur", "focus", "words"],
+  "kind": "loop",
+  "duration": 2.0,
+  "animators": [
+    {
+      "unit": "word",
+      "order": "forward",
+      "spread": 0.5,
+      "properties": {
+        "blur": [
+          {
+            "t": 0,
+            "v": 0,
+            "ease": "easeInOut"
+          },
+          {
+            "t": 0.5,
+            "v": 0.12,
+            "ease": "easeInOut"
+          },
+          {
+            "t": 1,
+            "v": 0
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { ActionButton, useActionsRegistry } from "../actions/react";
 import { catalogue } from "../effects/catalogue";
 import { t } from "../i18n";
+import { itemLibrary } from "../items/library";
 import { applyCaptionStyle, captionStyleRefOf, captionStyles } from "./caption-styles";
 
 export function CaptionStylePicker({
@@ -26,8 +27,8 @@ export function CaptionStylePicker({
   const actions = useActionsRegistry();
   const toast = useToast();
   const revision = useSyncExternalStore(
-    useCallback((listener) => captionStyles.subscribe(listener), []),
-    () => captionStyles.revision,
+    useCallback((listener) => itemLibrary.subscribe(listener), []),
+    () => itemLibrary.revision,
   );
   // The catalogue's list arrives once it has loaded: draw again then.
   const ready = useSyncExternalStore(

@@ -30,6 +30,7 @@
 import {
   captionPlacement,
   frameTextAt,
+  type CaptionStyleResolver,
   textGlyphStates,
   type AnimatorValue,
   type FrameText,
@@ -42,6 +43,7 @@ import {
 import {
   GlyphAtlas,
   type AtlasEntry,
+  type ColourRasteriser,
   type LoadedFont,
   type MemoryAccount,
   type StyleRun,
@@ -59,8 +61,8 @@ export const MAX_SIGMA = 12;
 
 /** One shape of a pass: a glyph's distance field, or a rounded box. */
 export interface TextQuad {
-  /** 0: a glyph's distance field; 1: a rounded box. */
-  shape: 0 | 1;
+  /** 0: a glyph's distance field; 1: a rounded box; 2: a colour glyph's picture (emoji). */
+  shape: 0 | 1 | 2;
   /** Glyphs: the atlas (index into `TextScene.atlases`) and its page. */
   atlas: number;
   page: number;
@@ -94,7 +96,7 @@ export interface TextQuad {
 }
 
 export interface TextPass {
-  kind: "box" | "shadow" | "glow" | "stroke" | "fill";
+  kind: "box" | "shadow" | "glow" | "stroke" | "fill" | "colour";
   quads: TextQuad[];
   /** The size the pass is drawn at: the output, or smaller for a wide blur. */
   size: Size;
@@ -380,6 +382,13 @@ const SPREADS = [4, 8, 16, 32] as const;
 export class FieldAtlases {
   readonly list: GlyphAtlas[] = [];
   private readonly byKey = new Map<string, number>();
+  /** The colour atlas's index in `list` (made on the first colour glyph), or -1. */
+  private colourIndex = -1;
+  /**
+   * Draws colour glyphs (emoji) into the colour atlas: set by `TextLayouts` from the rasteriser
+   * that registered the fonts with the browser. None: colour glyphs are not drawn.
+   */
+  colourRasteriser: ColourRasteriser | null = null;
 
   constructor(
     private readonly memory: MemoryAccount | null = null,
@@ -389,6 +398,39 @@ export class FieldAtlases {
   /** Starts a frame: pages drawn from now on are kept until the next. */
   beginFrame(): void {
     for (const atlas of this.list) atlas.beginFrame();
+  }
+
+  /**
+   * The picture of colour glyph `glyph` (the cluster `cluster` of `font`) for a glyph drawn at
+   * `drawn` pixels per em: drawn by the browser at the next of the atlas's sizes (so it depends on
+   * the drawn size only, never on history), premultiplied RGBA. Null when there is no rasteriser,
+   * the glyph is empty or there is no room.
+   */
+  colour(
+    font: LoadedFont,
+    glyph: number,
+    cluster: string,
+    drawn: number,
+  ): { atlas: number; entry: AtlasEntry } | null {
+    if (!this.colourRasteriser) return null;
+    if (this.colourIndex < 0) {
+      this.colourIndex = this.list.length;
+      this.list.push(
+        new GlyphAtlas(
+          {
+            mode: "bitmap",
+            pageSize: 1024,
+            maxPages: 2,
+            ...(this.memory ? { memory: this.memory } : {}),
+            name: `${this.name} colour`,
+          },
+          (f, g, c, s) => this.colourRasteriser?.(f, g, c, s) ?? null,
+        ),
+      );
+    }
+    const atlas = this.list[this.colourIndex] as GlyphAtlas;
+    const entry = atlas.colour(font, glyph, cluster, drawn);
+    return entry ? { atlas: this.colourIndex, entry } : null;
   }
 
   /**
@@ -434,6 +476,7 @@ export class FieldAtlases {
     for (const atlas of this.list) atlas.dispose();
     this.list.length = 0;
     this.byKey.clear();
+    this.colourIndex = -1;
   }
 }
 
@@ -536,8 +579,41 @@ export function textScene(
     fieldScale: number;
   }
   const placed: Placed[] = [];
+  // Colour glyphs (emoji): their pictures, drawn by the browser from the same font bytes.
+  const colourQuads: TextQuad[] = [];
   layout.glyphs.forEach((g, index) => {
-    if (g.colour) return; // Colour glyphs (emoji) are not drawn yet.
+    if (g.colour) {
+      const state = states[index];
+      const font = layout.fonts[g.font];
+      if (!state || state.opacity <= 0 || !font) return;
+      const matrix = multiply(view, state.matrix);
+      const drawn = g.size * matrixScale(matrix);
+      const picture = atlases.colour(font, g.glyph, layout.text.slice(g.start, g.end), drawn);
+      if (!picture) return;
+      const e = picture.entry;
+      const k = g.size / e.rasterSize;
+      const x0 = g.x + e.left * k;
+      const y0 = g.y - e.top * k;
+      colourQuads.push({
+        shape: 2,
+        atlas: picture.atlas,
+        page: e.page,
+        rect: [x0, y0, x0 + e.width * k, y0 + e.height * k],
+        uv: [e.x, e.y, e.x + e.width, e.y + e.height],
+        matrix,
+        scale: matrixScale(matrix),
+        radius: 0,
+        outer: 0,
+        inner: -1,
+        soft: 1,
+        color: [1, 1, 1, 1],
+        gradient: [0, 0, 0, 0],
+        row: 0,
+        mix: NO_MIX,
+        opacity: state.opacity,
+      });
+      return;
+    }
     const style = spanOf(g);
     const state = states[index];
     if (!style || !state || state.opacity <= 0) return;
@@ -843,6 +919,8 @@ export function textScene(
     }),
   });
   strokePass(["center", "inside"]);
+  // 7. Colour glyphs, over everything of the text (they have no strokes of their own).
+  push({ kind: "colour", quads: colourQuads, size: full, sigma: 0 });
 
   const ramps = new Float32Array(Math.max(1, rampRows.length) * RAMP_SIZE * 4);
   rampRows.forEach((row, i) => ramps.set(row, i * RAMP_SIZE * 4));
@@ -850,8 +928,12 @@ export function textScene(
 }
 
 /** A text graph clip at clip time `t` on an output of `size`: its `FrameText` (core). */
-export const frameTextFor = (text: GraphText, t: number, size: Size): FrameText =>
-  frameTextAt(text, t, size.width, size.height);
+export const frameTextFor = (
+  text: GraphText,
+  t: number,
+  size: Size,
+  captionStyle?: CaptionStyleResolver,
+): FrameText => frameTextAt(text, t, size.width, size.height, captionStyle);
 
 // ---------------------------------------------------------------------------------------------
 // Shading: written once for the CPU (the GPU shader in text-runtime.ts says the same in GLSL)
@@ -879,6 +961,35 @@ export function fieldAt(
   const top = at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx;
   const bottom = at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx;
   return top * (1 - ty) + bottom * ty;
+}
+
+/**
+ * A colour picture's premultiplied RGBA (0..1) at texel position (x, y) counted from the entry's
+ * corner, bilinear and kept inside the entry's texels, as `fieldAt` reads a field.
+ */
+export function colourAt(
+  data: Uint8Array,
+  pageSize: number,
+  uv: readonly [number, number, number, number],
+  x: number,
+  y: number,
+): [number, number, number, number] {
+  const fx = x - 0.5;
+  const fy = y - 0.5;
+  const x0 = Math.floor(fx);
+  const y0 = Math.floor(fy);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const cx = (i: number) => uv[0] + Math.min(uv[2] - uv[0] - 1, Math.max(0, i));
+  const cy = (i: number) => uv[1] + Math.min(uv[3] - uv[1] - 1, Math.max(0, i));
+  const out: [number, number, number, number] = [0, 0, 0, 0];
+  for (let k = 0; k < 4; k++) {
+    const at = (i: number, j: number) => (data[(cy(j) * pageSize + cx(i)) * 4 + k] ?? 0) / 255;
+    const top = at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx;
+    const bottom = at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx;
+    out[k] = top * (1 - ty) + bottom * ty;
+  }
+  return out;
 }
 
 /** Signed distance from a rounded box (centre-relative point, half size, radius); < 0 inside. */
@@ -942,6 +1053,16 @@ export function quadAt(
   const ly = inverse[1] * x + inverse[3] * y + inverse[5];
   const [x0, y0, x1, y1] = q.rect;
   if (lx < x0 || lx >= x1 || ly < y0 || ly >= y1) return null;
+  if (q.shape === 2) {
+    // A colour glyph: its picture (premultiplied), bilinear inside its entry, by its opacity.
+    const page = scene.atlases[q.atlas]?.colourPages[q.page];
+    if (!page) return null;
+    const u = ((lx - x0) / (x1 - x0)) * (q.uv[2] - q.uv[0]);
+    const v = ((ly - y0) / (y1 - y0)) * (q.uv[3] - q.uv[1]);
+    const c = colourAt(page.data, page.size, q.uv, u, v);
+    if (c[3] <= 0 && c[0] <= 0 && c[1] <= 0 && c[2] <= 0) return null;
+    return [c[0] * q.opacity, c[1] * q.opacity, c[2] * q.opacity, c[3] * q.opacity];
+  }
   let d: number;
   if (q.shape === 0) {
     const atlas = scene.atlases[q.atlas];

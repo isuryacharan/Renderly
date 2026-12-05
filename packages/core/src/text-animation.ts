@@ -114,6 +114,8 @@ export interface FrameCaption {
   active: number;
   animators: CaptionAnimatorValue[];
   placement: CaptionPlacementValue;
+  /** The style's item and hash (so a frame's hash follows the style even where it is not given). */
+  item?: string;
 }
 
 export const IDENTITY_MATRIX: Matrix = [1, 0, 0, 1, 0, 0];

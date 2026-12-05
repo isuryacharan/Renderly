@@ -36,7 +36,7 @@ import type { FromRenderer, LayerStats, LoadResult, RenderStats, ToRenderer } fr
 import { RefreshMeter } from "./refresh-meter";
 import { LatestWins, SETTLE_MS } from "./scrub";
 import type { StickerData } from "./sticker-runtime";
-import type { TextFontData } from "./text-layouts";
+import type { TextFontData, TextItemData } from "./text-layouts";
 import {
   runAnimates,
   runDraw,
@@ -252,6 +252,8 @@ export function serveRenderer(scope: RendererScope): void {
   /** Sticker items clips name (S3.10), kept to give a new compositor after a context loss. */
   const stickerItems = new Map<string, StickerData>();
   let textFonts: TextFontData[] = [];
+  /** Text-related pack items (S4.5 text animations, S4.8 caption styles), kept likewise. */
+  const textItems = new Map<string, TextItemData>();
   /** An effect that cannot run is reported once (both compositors would report it). */
   const effectErrors = new Set<string>();
   const reportEffect = (key: string, message: string) => {
@@ -376,6 +378,10 @@ export function serveRenderer(scope: RendererScope): void {
     }
     gpu.compositor.setTextFonts(textFonts);
     gpu.scrubCompositor.setTextFonts(textFonts);
+    for (const [key, item] of textItems) {
+      gpu.compositor.setTextItem(key, item);
+      gpu.scrubCompositor.setTextItem(key, item);
+    }
     gpu.compositor.setMatte(matte);
     gpu.scrubCompositor.setMatte(matte);
     setCanvasBackground(canvasBackground);
@@ -1425,6 +1431,14 @@ export function serveRenderer(scope: RendererScope): void {
         textFonts = message.fonts;
         gpu?.compositor.setTextFonts(textFonts);
         gpu?.scrubCompositor.setTextFonts(textFonts);
+        gpu?.cache.clear();
+        if (!playing) composite();
+        return;
+      case "text-item":
+        if (message.item) textItems.set(message.key, message.item);
+        else textItems.delete(message.key);
+        gpu?.compositor.setTextItem(message.key, message.item);
+        gpu?.scrubCompositor.setTextItem(message.key, message.item);
         gpu?.cache.clear();
         if (!playing) composite();
         return;

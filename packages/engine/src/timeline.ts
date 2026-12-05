@@ -15,16 +15,16 @@
 
 import {
   IDENTITY_TRANSFORM,
-  captionBaseStyle,
   clipOffset,
   hasEffectKeys,
   sourceOffset,
   transformAt,
-  type CaptionStyleValue,
   type ClipTiming,
   type EffectUse,
   type GraphText,
   type LayerTransform,
+  type TextAnimationSlot,
+  type TextAnimationUseValue,
   type TransformKeys,
   type TransitionUse,
 } from "@renderly/core";
@@ -468,19 +468,26 @@ export interface PreviewOverride {
   end: Flicks;
   /** The clip is an adjustment layer's. */
   adjustment: boolean;
-  /** The effect to add. */
+  /** An effect added to the clip's draw. */
   use?: EffectUse;
   /**
-   * Or, on a caption clip (S4.8), the caption style to show it in instead of its own (the style
-   * picker's hover preview).
+   * A text clip's animation slot shown with another animation (S4.5): a hovered text animation.
+   * `time` is the clip time the text is drawn at while it is shown (a moment the animation is
+   * visible at); left out, the playhead's.
    */
-  captionStyle?: CaptionStyleValue;
+  text?: { slot: TextAnimationSlot; use: TextAnimationUseValue; time?: Flicks };
+  /**
+   * A caption clip shown in another caption style (S4.8): a hovered style in the picker, by its
+   * item key and pinned hash ("" for the app's own), given to the renderer like any text item.
+   */
+  caption?: { key: string; hash: string };
 }
 
 /**
  * `draws` at timeline time `t` with the override's effect added to the draw it names (after the
- * clip's own effects, as a newly added effect would be), timed from that clip's start. The same
- * compositor then draws it: the override is data for the one render path, not a path of its own.
+ * clip's own effects, as a newly added effect would be), timed from that clip's start, or with a
+ * text animation slot or caption style replaced. The same compositor then draws it: the override is data for the
+ * one render path, not a path of its own.
  */
 export function withOverride<
   D extends {
@@ -488,32 +495,38 @@ export function withOverride<
     transform: Transform;
     adjustment?: boolean;
     clipTime?: number;
-    text?: { text: GraphText; time: Flicks };
+    text?: { text: GraphText; time: number };
   },
 >(draws: readonly D[], override: PreviewOverride | null, t: Flicks): D[] {
   if (!override || t < override.start || t >= override.end) return [...draws];
-  const { use, captionStyle } = override;
   return draws.map((draw) => {
     if (draw.layer !== override.layer || (draw.adjustment === true) !== override.adjustment)
       return draw;
+    const style = override.caption;
     const caption = draw.text?.text.caption;
-    if (captionStyle && draw.text && caption)
+    if (style) {
+      if (!draw.text || !caption) return draw;
+      return {
+        ...draw,
+        text: { ...draw.text, text: { ...draw.text.text, caption: { ...caption, item: style } } },
+      };
+    }
+    const shown = override.text;
+    if (shown) {
+      if (!draw.text) return draw;
+      const text = draw.text.text;
       return {
         ...draw,
         text: {
-          ...draw.text,
-          text: {
-            ...draw.text.text,
-            // The clip's own text style stays; else the hovered style's base.
-            ...(caption.ownStyle ? {} : { style: captionBaseStyle(captionStyle) }),
-            caption: { ...caption, style: captionStyle },
-          },
+          text: { ...text, animation: { ...text.animation, [shown.slot]: shown.use } },
+          time: shown.time ?? draw.text.time,
         },
       };
-    if (!use) return draw;
+    }
+    if (!override.use) return draw;
     return {
       ...draw,
-      transform: { ...draw.transform, effects: [...draw.transform.effects, use] },
+      transform: { ...draw.transform, effects: [...draw.transform.effects, override.use] },
       clipTime: t - override.start,
     };
   });

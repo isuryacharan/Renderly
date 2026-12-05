@@ -380,6 +380,8 @@ export {
   captionFrameAt,
   captionGraphOf,
   captionPageTimes,
+  captionStyleOfGraph,
+  captionTextStyle,
   type CaptionFrame,
   type CaptionStyleResolver,
   type GraphCaption,

@@ -1,0 +1,33 @@
+{
+  "id": "pop-loop",
+  "name": "Pulse",
+  "description": "The text swells a little and settles, again and again.",
+  "category": "loop",
+  "tags": ["pop", "scale"],
+  "kind": "loop",
+  "duration": 1.0,
+  "animators": [
+    {
+      "unit": "all",
+      "order": "forward",
+      "properties": {
+        "scale": [
+          {
+            "t": 0,
+            "v": 1,
+            "ease": "easeInOut"
+          },
+          {
+            "t": 0.5,
+            "v": 1.08,
+            "ease": "easeInOut"
+          },
+          {
+            "t": 1,
+            "v": 1
+          }
+        ]
+      }
+    }
+  ]
+}

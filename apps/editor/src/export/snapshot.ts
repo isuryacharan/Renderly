@@ -7,7 +7,6 @@ import {
   evaluateAudio,
   evaluateSequence,
   type BackgroundSettings,
-  type CaptionStyleResolver,
   type Project,
   type Rate,
 } from "@renderly/core";
@@ -21,6 +20,7 @@ import {
   type MixPlan,
   type StickerData,
   type TextFontData,
+  type TextItemData,
 } from "@renderly/engine";
 
 export interface ExportSnapshot {
@@ -39,6 +39,8 @@ export interface ExportSnapshot {
   stickers: Record<string, StickerData>;
   /** The fonts text clips are drawn with (S4.3), as their files. */
   fonts: TextFontData[];
+  /** Text-related pack items texts name (S4.5 text animations, S4.8 caption styles), by key. */
+  textItems: Record<string, TextItemData>;
   /** The sequence's length, pictures and sound. */
   duration: number;
   /** Clips left out because their file cannot be read now. */
@@ -57,14 +59,10 @@ export function snapshotForExport(
   effects: Record<string, EffectItemData> = {},
   stickers: Readonly<Record<string, StickerData>> = {},
   fonts: readonly TextFontData[] = [],
-  captionStyle?: CaptionStyleResolver,
+  textItems: Readonly<Record<string, TextItemData>> = {},
 ): ExportSnapshot {
   const available = (media: string) => fileOf(media) !== null;
-  // Caption clips carry their style's data in the graph (S4.8), so the worker needs nothing else.
-  const graph = evaluateSequence(project, sequenceId, {
-    available,
-    ...(captionStyle ? { captionStyle } : {}),
-  });
+  const graph = evaluateSequence(project, sequenceId, { available });
   const sound = evaluateAudio(project, sequenceId, { available });
   const files: File[] = [];
   const index = new Map<File, number>();
@@ -106,6 +104,8 @@ export function snapshotForExport(
     stickers: shown,
     // Only when some clip is a text: the files are copied by the worker message.
     fonts: cuts.some((cut) => cut.text) ? [...fonts] : [],
+    // Text-related pack items (small JSON): all of them when some clip is a text.
+    textItems: cuts.some((cut) => cut.text) ? { ...textItems } : {},
     duration: Math.max(graph.duration, sound.duration),
     missing: graph.skipped.filter((s) => s.reason === "unavailable").length,
   };

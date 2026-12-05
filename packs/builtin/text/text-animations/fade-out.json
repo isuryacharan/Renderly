@@ -1,0 +1,28 @@
+{
+  "id": "fade-out",
+  "name": "Fade out",
+  "description": "The text fades out as a whole.",
+  "category": "out",
+  "tags": ["fade", "simple"],
+  "kind": "out",
+  "duration": 0.5,
+  "animators": [
+    {
+      "unit": "all",
+      "order": "forward",
+      "properties": {
+        "opacity": [
+          {
+            "t": 0,
+            "v": 1,
+            "ease": "easeIn"
+          },
+          {
+            "t": 1,
+            "v": 0
+          }
+        ]
+      }
+    }
+  ]
+}

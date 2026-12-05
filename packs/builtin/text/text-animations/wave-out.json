@@ -1,0 +1,48 @@
+{
+  "id": "wave-out",
+  "name": "Wave out",
+  "description": "Letters lift a little and drop away in a wave.",
+  "category": "out",
+  "tags": ["wave", "letters"],
+  "kind": "out",
+  "duration": 0.9,
+  "animators": [
+    {
+      "unit": "character",
+      "order": "forward",
+      "spread": 0.7,
+      "properties": {
+        "position": [
+          {
+            "t": 0,
+            "v": [0, 0],
+            "ease": "easeInOut"
+          },
+          {
+            "t": 0.4,
+            "v": [0, -0.2],
+            "ease": "easeIn"
+          },
+          {
+            "t": 1,
+            "v": [0, 0.6]
+          }
+        ],
+        "opacity": [
+          {
+            "t": 0,
+            "v": 1
+          },
+          {
+            "t": 0.6,
+            "v": 1
+          },
+          {
+            "t": 1,
+            "v": 0
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -33,6 +33,8 @@ import type { BackgroundSettings, Clip, Project, Sequence } from "./schema";
 import {
   captionFrameAt,
   captionGraphOf,
+  captionStyleOfGraph,
+  captionTextStyle,
   type CaptionStyleResolver,
   type GraphCaption,
 } from "./caption-frame";
@@ -399,11 +401,21 @@ export interface FrameText {
   caption?: FrameCaption;
 }
 
-/** A text graph clip resolved at clip time `t` on a frame `width` by `height`. */
-export function frameTextAt(text: GraphText, t: number, width: number, height: number): FrameText {
+/**
+ * A text graph clip resolved at clip time `t` on a frame `width` by `height`. A caption clip's
+ * style item is found by `captionStyle` (the renderer's items); without it, the default style.
+ */
+export function frameTextAt(
+  text: GraphText,
+  t: number,
+  width: number,
+  height: number,
+  captionStyle?: CaptionStyleResolver,
+): FrameText {
   if (text.caption) {
-    const base = text.style;
-    const page = captionFrameAt(text.caption, base, t);
+    const style = captionStyleOfGraph(text.caption, captionStyle);
+    const base = captionTextStyle(text.caption, text.style, style);
+    const page = captionFrameAt(text.caption, style, base, t);
     return {
       content: page?.content ?? "",
       spans: page?.spans ?? [],
@@ -463,11 +475,6 @@ export interface SequenceGraph {
 export interface EvaluateOptions {
   /** False for media that cannot be read now (offline, or no decoder): its clips draw nothing. */
   available?: (media: string) => boolean;
-  /**
-   * The style of a caption clip's `captionStyle` item (S4.8), when it is at hand; a clip whose
-   * style is not found draws in the default caption style.
-   */
-  captionStyle?: CaptionStyleResolver;
 }
 
 interface TransformComponent {
@@ -624,12 +631,8 @@ function transitionsOf(
 }
 
 /** A text clip's text for the graph, or undefined when the clip has no `text` component. */
-function textOf(
-  clip: Clip,
-  project: Project,
-  captionStyle?: CaptionStyleResolver,
-): GraphText | undefined {
-  const caption = captionGraphOf(clip, captionStyle);
+function textOf(clip: Clip, project: Project): GraphText | undefined {
+  const caption = captionGraphOf(clip, project.packs);
   if (caption)
     return {
       content: "",
@@ -798,7 +801,7 @@ export function evaluateSequence(
     for (const clip of track.clips) {
       if (!clip.enabled) continue;
       if (track.kind === "text") {
-        const text = textOf(clip, project, options.captionStyle);
+        const text = textOf(clip, project);
         if (!text) continue;
         const keys = keysOf(clip);
         clips.push({
@@ -939,7 +942,11 @@ function clipAtTime(clips: readonly GraphClip[], t: number): GraphClip | undefin
   return undefined;
 }
 
-export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
+export function frameAt(
+  graph: SequenceGraph,
+  t: number,
+  captionStyle?: CaptionStyleResolver,
+): FrameGraph {
   const layers: FrameLayer[] = [];
   graph.layers.forEach((layer, index) => {
     const clip = clipAtTime(layer.clips, t);
@@ -971,7 +978,7 @@ export function frameAt(graph: SequenceGraph, t: number): FrameGraph {
       media: clip.media,
       ...(clip.sticker ? { sticker: clip.sticker } : {}),
       ...(clip.text
-        ? { text: frameTextAt(clip.text, t - clip.start, graph.width, graph.height) }
+        ? { text: frameTextAt(clip.text, t - clip.start, graph.width, graph.height, captionStyle) }
         : {}),
       // A text has no source: its look at a time is in `text` (and the transform, effects).
       sourceTime: clip.text ? 0 : sourceTimeOf(clip, t),

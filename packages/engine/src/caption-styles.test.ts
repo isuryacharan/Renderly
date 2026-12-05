@@ -1,9 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FLICKS_PER_SECOND, type FrameText } from "@renderly/core";
+import { FLICKS_PER_SECOND, type FrameText, type GraphText } from "@renderly/core";
 import { captionStyleFromItem, type CaptionStyleItemData } from "./caption-styles";
-import { placedTransform } from "./text-scene";
+import { TextLayouts } from "./text-layouts";
+import { frameTextFor, placedTransform } from "./text-scene";
 import { IDENTITY } from "./timeline";
 
 const DIR = join(import.meta.dirname, "..", "..", "..", "packs", "builtin", "captions", "styles");
@@ -39,5 +40,43 @@ describe("caption style items", () => {
     expect(placedTransform({} as FrameText, { width: 960, height: 108 }, IDENTITY, size)).toBe(
       IDENTITY,
     );
+  });
+
+  it("draws a caption in the style item given by key, only the pinned copy", () => {
+    const karaoke = items.find((i) => i.id === "karaoke")!;
+    const S = FLICKS_PER_SECOND;
+    const key = "test.captions/karaoke@1.0.0";
+    const text = (hash: string): GraphText => ({
+      content: "",
+      style: captionStyleFromItem({}).base as unknown as GraphText["style"],
+      runs: [],
+      boxMode: "auto",
+      width: 960,
+      duration: 2 * S,
+      caption: {
+        words: [
+          { start: 0, end: S / 2, text: "Hello" },
+          { start: S / 2, end: S, text: "there" },
+        ],
+        in: 0,
+        timing: { duration: 2 * S, span: 2 * S },
+        item: { key, hash },
+      },
+    });
+    const size = { width: 1920, height: 1080 };
+    const layouts = new TextLayouts();
+    const at = (hash: string) =>
+      JSON.stringify(frameTextFor(text(hash), S / 4, size, layouts.captionStyle));
+    const plain = at("sha256-a");
+    layouts.setItem(key, { type: "captionStyle", hash: "sha256-a", def: karaoke });
+    const styled = at("sha256-a");
+    expect(styled).not.toBe(plain);
+    expect(JSON.parse(styled).caption.animators.length).toBe(karaoke.words?.length);
+    // Another copy than the pinned one is not drawn; an app pack (no pin) takes any copy.
+    expect(at("sha256-b")).not.toBe(styled);
+    expect(JSON.parse(at("")).caption.animators.length).toBe(karaoke.words?.length);
+    // An item of another type under the key is not a caption style.
+    layouts.setItem(key, { type: "textAnimation", hash: "sha256-a", def: karaoke });
+    expect(JSON.parse(at("sha256-a")).caption.animators.length).toBe(0);
   });
 });

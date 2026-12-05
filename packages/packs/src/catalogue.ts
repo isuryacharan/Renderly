@@ -37,7 +37,8 @@ const catalogueItem = z.object({
   transition: z.object({ defaultDuration: z.number(), overlap: z.boolean(), easing }).optional(),
   /**
    * The item's own kind where it has one (S3.10): an animation preset's in, out or combo, a curve
-   * preset's speed or easing, a sticker's image, animated or lottie.
+   * preset's speed or easing, a sticker's image, animated or lottie, a text animation's in, out
+   * or loop (S4.5).
    */
   variant: z.string().optional(),
   /** A still of the item (URL relative to the index). */
@@ -221,7 +222,10 @@ export async function buildCatalogue(
           : {}),
         ...(store.fields && def.license ? { license: def.license } : {}),
         ...(store.fields && def.attribution ? { attribution: def.attribution } : {}),
-        ...(loaded.type === "animation" || loaded.type === "curve" || loaded.type === "sticker"
+        ...(loaded.type === "animation" ||
+        loaded.type === "curve" ||
+        loaded.type === "sticker" ||
+        loaded.type === "textAnimation"
           ? { variant: loaded.def.kind }
           : {}),
         ...media(manifest.id, manifest.version, def.id),

@@ -5,7 +5,9 @@
 //
 // The golden page has the Noto files only, so each style's font is replaced by Noto Sans (other
 // scripts fall back to Noto Sans Arabic and Noto Sans Devanagari) and its size scaled for the
-// 320×180 frame. Placement, animators, emphasis, page animations are the style's own.
+// 320×180 frame. Placement, animators, emphasis, page animations are the style's own. The styles
+// reach the renderer as text items by key (`textItems`), as the editor gives them; the texts name
+// them as `golden.captions/<id>@1.0.0` (the emphasis style without its font).
 
 import {
   captionBaseStyle,
@@ -15,7 +17,11 @@ import {
   type CaptionWordValue,
   type GraphText,
 } from "@renderly/core";
-import { captionStyleFromItem, type CaptionStyleItemData } from "@renderly/engine";
+import {
+  captionStyleFromItem,
+  type CaptionStyleItemData,
+  type TextItemData,
+} from "@renderly/engine";
 
 const S = 705_600_000;
 
@@ -25,15 +31,33 @@ const FILES = import.meta.glob("../../../packs/builtin/captions/styles/*.json", 
   eager: true,
 }) as Record<string, string>;
 
-/** The built-in caption styles, by item id. */
-export function builtinCaptionStyles(): Record<string, CaptionStyleValue> {
-  const out: Record<string, CaptionStyleValue> = {};
+/** A built-in caption style on the golden page: its key, its item as given, its style. */
+export interface GoldenCaptionStyle {
+  key: string;
+  item: TextItemData;
+  style: CaptionStyleValue;
+}
+
+/** A caption style item for a page with the Noto fonts only: its emphasis keeps no font. */
+export function pageCaptionStyle(key: string, item: unknown): GoldenCaptionStyle {
+  const def = structuredClone(item) as CaptionStyleItemData & { emphasis?: { font?: unknown } };
+  if (def.emphasis) delete def.emphasis.font;
+  return { key, item: { type: "captionStyle", hash: "", def }, style: captionStyleFromItem(def) };
+}
+
+/** The built-in caption styles, by item id, as the golden page gives them. */
+export function builtinCaptionStyles(): Record<string, GoldenCaptionStyle> {
+  const out: Record<string, GoldenCaptionStyle> = {};
   for (const text of Object.values(FILES)) {
-    const item = JSON.parse(text) as CaptionStyleItemData & { id: string };
-    out[item.id] = captionStyleFromItem(item);
+    const def = JSON.parse(text) as { id: string };
+    out[def.id] = pageCaptionStyle(`golden.captions/${def.id}@1.0.0`, def);
   }
   return out;
 }
+
+/** The styles as text items, by key. */
+export const captionItems = (styles: Record<string, GoldenCaptionStyle>) =>
+  Object.fromEntries(Object.values(styles).map((s) => [s.key, s.item]));
 
 /** Words timed one every `step` seconds, each `length` long, paginated as the editor does. */
 export function timedWords(texts: string[], step: number, length: number, emphasis: number[] = []) {
@@ -53,12 +77,12 @@ export function timedWords(texts: string[], step: number, length: number, emphas
  */
 export function captionText(
   words: CaptionWordValue[],
-  style: CaptionStyleValue,
+  { key, style }: GoldenCaptionStyle,
   scale = 2.6,
 ): GraphText {
+  // The clip's own text style (the style's base in Noto Sans, scaled) wins over the base.
   const base = captionBaseStyle(style);
   const font = { family: "Noto Sans", weight: 400, italic: false };
-  const emphasis = style.emphasis ? { ...style.emphasis, font: undefined } : undefined;
   const span = (words.at(-1)?.end ?? 0) + S;
   return {
     content: "",
@@ -77,7 +101,8 @@ export function captionText(
       words,
       in: 0,
       timing: { duration: span, span },
-      style: { ...style, ...(emphasis ? { emphasis } : {}) },
+      item: { key, hash: "" },
+      ownStyle: true,
     },
   };
 }

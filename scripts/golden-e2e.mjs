@@ -122,8 +122,9 @@ async function main() {
       const pass = result.outliers <= OUTLIER_SHARE;
       const detail = `max ${result.max}, mean ${result.mean.toFixed(2)}, outliers ${(result.outliers * 100).toFixed(3)}%`;
       log(`${pass ? "PASS" : "FAIL"} ${name} — ${detail}`);
-      if (!pass) {
-        failed++;
+      // --save <text>: also write the pictures of passing cases whose name contains it.
+      if (!pass || (arg("save") && name.includes(arg("save")))) {
+        if (!pass) failed++;
         const images = await page.evaluate(
           ([n, t]) => window.golden.run(n, t, true),
           [name, TOLERANCE],
@@ -139,7 +140,11 @@ async function main() {
     // The pack runtime (S3.2): determinism of every built-in item and both test packs, and a
     // shader that does not compile reported once against the author's file and line.
     for (const result of await page.evaluate(() => window.golden.determinism())) {
-      const pass = result.identical && result.changesPicture;
+      // A text animation must also animate (an item the renderer was not given draws still).
+      const pass =
+        result.identical &&
+        result.changesPicture &&
+        (result.animates || !result.name.startsWith("builtin.text"));
       log(
         `${pass ? "PASS" : "FAIL"} determinism: ${result.name} — frame 12 cold ${result.identical ? "equals" : "differs from"} frame 12 after 0-11; ${result.animates ? "animates" : "still"}; ${result.changesPicture ? "changes the picture" : "changes nothing"}${result.worst && !result.identical ? ` (largest difference ${result.worst.max} on ${result.worst.count} bytes)` : ""}`,
       );
