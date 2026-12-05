@@ -221,6 +221,23 @@
       "name": "captions",
       "tabler": "badge-cc",
       "usage": "Speech recognition: the speech models and transcribing a media item's speech (S4.7)"
+    },
+    {
+      "name": "media",
+      "tabler": "photo-video",
+      "usage": "The media library: imported video, audio and pictures"
+    },
+    { "name": "transition", "tabler": "transition-right", "usage": "Transitions between clips" },
+    { "name": "lut", "tabler": "color-filter", "usage": "LUTs: colour looks applied to clips" },
+    {
+      "name": "preset",
+      "tabler": "wand",
+      "usage": "Presets: saved animations, speed curves and adjustments"
+    },
+    {
+      "name": "sticker",
+      "tabler": "sticker",
+      "usage": "Stickers: still and animated pictures placed on the video"
     }
   ]
 }

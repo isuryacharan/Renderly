@@ -173,14 +173,30 @@
         </div>
       </div>
       <div class="g-row">
-        <div class="r-tabs" role="tablist" aria-label="Library contents" style="flex:1">
-          <button role="tab" aria-selected="true">Media</button><button role="tab" aria-selected="false" tabindex="-1">Effects</button><button role="tab" aria-selected="false" tabindex="-1">Transitions</button>
+        <div style="width:320px">
+          <div class="r-tabs-bar">
+            <div class="r-tabs r-tabs--sm" role="tablist" aria-label="Inspector sections">
+              <button role="tab" aria-selected="true">Video</button><button role="tab" aria-selected="false" tabindex="-1">Colour</button><button role="tab" aria-selected="false" tabindex="-1">Effects</button><button role="tab" aria-selected="false" tabindex="-1">Transition</button><button role="tab" aria-selected="false" tabindex="-1">Audio</button><button role="tab" aria-selected="false" tabindex="-1">Speed</button>
+            </div>
+          </div>
         </div>
       </div>
       <div class="g-row">
-        <div style="width:320px">
-          <div class="r-tabs r-tabs--sm" role="tablist" aria-label="Inspector sections">
-            <button role="tab" aria-selected="true">Video</button><button role="tab" aria-selected="false" tabindex="-1">Colour</button><button role="tab" aria-selected="false" tabindex="-1">Effects</button><button role="tab" aria-selected="false" tabindex="-1">Transition</button><button role="tab" aria-selected="false" tabindex="-1">Audio</button><button role="tab" aria-selected="false" tabindex="-1">Speed</button>
+        <div style="width:220px">
+          <div class="r-tabs-bar">
+            <div class="r-tabs r-tabs--sm" role="tablist" aria-label="Inspector sections, narrow">
+              <button role="tab" aria-selected="true">Video</button><button role="tab" aria-selected="false" tabindex="-1">Colour</button><button role="tab" aria-selected="false" tabindex="-1">Effects</button>
+            </div>
+            <button type="button" class="r-tabs__more" aria-haspopup="menu" aria-expanded="false" aria-label="More: Transition, Audio, Speed">More<!--icon:chevron-down--></button>
+          </div>
+        </div>
+      </div>
+      <div class="g-row">
+        <div class="r-panel r-panel--rail" style="width:352px;height:420px">
+          <div class="r-rail" role="tablist" aria-label="Library contents" aria-orientation="vertical"><button class="r-rail__tab" role="tab" aria-selected="true"><!--icon:media--><span class="r-rail__label">Media</span></button><button class="r-rail__tab" role="tab" aria-selected="false" tabindex="-1"><!--icon:effect--><span class="r-rail__label">Effects</span></button><button class="r-rail__tab" role="tab" aria-selected="false" tabindex="-1"><!--icon:transition--><span class="r-rail__label">Transitions</span></button><button class="r-rail__tab" role="tab" aria-selected="false" tabindex="-1"><!--icon:lut--><span class="r-rail__label">LUTs</span></button><button class="r-rail__tab" role="tab" aria-selected="false" tabindex="-1"><!--icon:preset--><span class="r-rail__label">Presets</span></button><button class="r-rail__tab" role="tab" aria-selected="false" tabindex="-1"><!--icon:sticker--><span class="r-rail__label">Stickers</span></button><button class="r-rail__tab" role="tab" aria-selected="false" tabindex="-1"><!--icon:captions--><span class="r-rail__label">Captions</span></button></div>
+          <div class="r-panel__column">
+            <div class="r-panel__header text-body-strong">Media</div>
+            <div class="r-panel__body"><p class="text-small">Every kind of item down the panel's edge, always one click away.</p></div>
           </div>
         </div>
       </div>
@@ -305,10 +321,10 @@
     <h2 class="text-heading">Effects library</h2>
     <p>The library panel's Effects tab: search, a filter, then tiles by category. The pictures here are stand-ins; in the app each is the effect rendered on the sample picture.</p>
     <div class="g-stage" style="align-items:flex-start">
-      <div class="r-panel" style="width:280px">
-        <div class="r-panel__header r-panel__header--tabs">
-          <div class="r-tabs" role="tablist" aria-label="Library contents"><button role="tab" aria-selected="false">Media</button><button role="tab" aria-selected="true">Effects</button></div>
-        </div>
+      <div class="r-panel r-panel--rail" style="width:352px">
+        <div class="r-rail" role="tablist" aria-label="Library contents, Effects" aria-orientation="vertical"><button class="r-rail__tab" role="tab" aria-selected="false" tabindex="-1"><!--icon:media--><span class="r-rail__label">Media</span></button><button class="r-rail__tab" role="tab" aria-selected="true"><!--icon:effect--><span class="r-rail__label">Effects</span></button><button class="r-rail__tab" role="tab" aria-selected="false" tabindex="-1"><!--icon:transition--><span class="r-rail__label">Transitions</span></button><button class="r-rail__tab" role="tab" aria-selected="false" tabindex="-1"><!--icon:lut--><span class="r-rail__label">LUTs</span></button><button class="r-rail__tab" role="tab" aria-selected="false" tabindex="-1"><!--icon:preset--><span class="r-rail__label">Presets</span></button><button class="r-rail__tab" role="tab" aria-selected="false" tabindex="-1"><!--icon:sticker--><span class="r-rail__label">Stickers</span></button><button class="r-rail__tab" role="tab" aria-selected="false" tabindex="-1"><!--icon:captions--><span class="r-rail__label">Captions</span></button></div>
+        <div class="r-panel__column">
+        <div class="r-panel__header text-body-strong">Effects</div>
         <div class="r-panel__body">
           <div class="r-library">
             <div class="r-library__toolbar">
@@ -324,6 +340,7 @@
               </ul>
             </section>
           </div>
+        </div>
         </div>
       </div>
     </div>

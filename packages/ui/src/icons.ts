@@ -221,6 +221,16 @@ export const ICONS = {
   "pack": [["path",{"d":"M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5"}],["path",{"d":"M12 12l8 -4.5"}],["path",{"d":"M12 12l0 9"}],["path",{"d":"M12 12l-8 -4.5"}],["path",{"d":"M16 5.25l-8 4.5"}]],
   /** Speech recognition: the speech models and transcribing a media item's speech (S4.7). Tabler: badge-cc. */
   "captions": [["path",{"d":"M3 7a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-10"}],["path",{"d":"M10 10.5a1.5 1.5 0 0 0 -3 0v3a1.5 1.5 0 0 0 3 0"}],["path",{"d":"M17 10.5a1.5 1.5 0 0 0 -3 0v3a1.5 1.5 0 0 0 3 0"}]],
+  /** The media library: imported video, audio and pictures. Tabler: photo-video. */
+  "media": [["path",{"d":"M9 15h-3a3 3 0 0 1 -3 -3v-6a3 3 0 0 1 3 -3h6a3 3 0 0 1 3 3v3"}],["path",{"d":"M9 12a3 3 0 0 1 3 -3h6a3 3 0 0 1 3 3v6a3 3 0 0 1 -3 3h-6a3 3 0 0 1 -3 -3l0 -6"}],["path",{"d":"M3 12l2.296 -2.296a2.41 2.41 0 0 1 3.408 0l.296 .296"}],["path",{"d":"M14 13.5v3l2.5 -1.5l-2.5 -1.5"}],["path",{"d":"M7 6v.01"}]],
+  /** Transitions between clips. Tabler: transition-right. */
+  "transition": [["path",{"d":"M18 3a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3"}],["path",{"d":"M3 18v-12a3 3 0 1 1 6 0v12a3 3 0 0 1 -6 0"}],["path",{"d":"M9 12h8"}],["path",{"d":"M14 15l3 -3l-3 -3"}]],
+  /** LUTs: colour looks applied to clips. Tabler: color-filter. */
+  "lut": [["path",{"d":"M13.58 13.79c.27 .68 .42 1.43 .42 2.21c0 1.77 -.77 3.37 -2 4.46a5.93 5.93 0 0 1 -4 1.54c-3.31 0 -6 -2.69 -6 -6c0 -2.76 1.88 -5.1 4.42 -5.79"}],["path",{"d":"M17.58 10.21c2.54 .69 4.42 3.03 4.42 5.79c0 3.31 -2.69 6 -6 6a5.93 5.93 0 0 1 -4 -1.54"}],["path",{"d":"M6 8a6 6 0 1 0 12 0a6 6 0 1 0 -12 0"}]],
+  /** Presets: saved animations, speed curves and adjustments. Tabler: wand. */
+  "preset": [["path",{"d":"M6 21l15 -15l-3 -3l-15 15l3 3"}],["path",{"d":"M15 6l3 3"}],["path",{"d":"M9 3a2 2 0 0 0 2 2a2 2 0 0 0 -2 2a2 2 0 0 0 -2 -2a2 2 0 0 0 2 -2"}],["path",{"d":"M19 13a2 2 0 0 0 2 2a2 2 0 0 0 -2 2a2 2 0 0 0 -2 -2a2 2 0 0 0 2 -2"}]],
+  /** Stickers: still and animated pictures placed on the video. Tabler: sticker. */
+  "sticker": [["path",{"d":"M20 12l-2 .5a6 6 0 0 1 -6.5 -6.5l.5 -2l8 8"}],["path",{"d":"M20 12a8 8 0 1 1 -8 -8"}]],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

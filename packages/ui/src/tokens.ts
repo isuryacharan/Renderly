@@ -138,6 +138,7 @@ export const size = {
   controlMd: 28,
   controlLg: 32,
   toolbar: 36,
+  rail: 72,
   icon: 16,
   trackVideo: 72,
   trackAudio: 48,

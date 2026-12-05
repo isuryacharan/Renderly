@@ -520,8 +520,8 @@ body {
   display: grid;
   gap: var(--space-12);
 }
-/* The tabs and the chosen tab's sections; the tab row may scroll sideways in a narrow panel. */
-.inspector > .r-tabs {
+/* The tabs and the chosen tab's sections; tabs that do not fit go into "More". */
+.inspector > .r-tabs-bar {
   min-width: 0;
 }
 .inspector__panel {
