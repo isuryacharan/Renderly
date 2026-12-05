@@ -53,6 +53,14 @@ low-spec machines are a separate piece of work.
   LUTs included). `createPreview` waits until the renderer has a context and fails with the reason
   otherwise. When the engine cannot start but WebGL is there, the viewer starts it again on a new
   canvas (a canvas goes to the worker for good), up to four tries, 0.5 s later each time.
+- **Lost contexts and dead workers are told apart** (with decision 0022, built in parallel):
+  a lost context, while the render worker lives and answers its heartbeat, is this record's
+  case: the same preview holds its picture and draws it again, and nothing restarts. A worker
+  that dies is 0022's: the preview starts again from the project on a fresh canvas. A start
+  that finds no GPU context retries on 0022's canvas generation, outside its count of failures.
+  A new preview has a new context, so a loss its predecessor did not see the end of is over,
+  and every new preview (a restart or a retried start) seeks to the playhead (`EngineLink.start`;
+  before, a restarted preview showed the sequence's first frame).
 - **Repeated losses** (`gpu/health.ts`): three losses within two minutes lower the preview to 1/2
   for the rest of the session and say so for 20 s; a context not back within 6 s means the
   browser turned graphics off: the viewer says the project is saved, editing still works, and
@@ -76,7 +84,9 @@ low-spec machines are a separate piece of work.
   own: real graphics-process crashes (one with a clip on the timeline; one while a new project
   opens, then another), the preview's context lost at random moments (start, playback, scrubbing,
   text editing, a hover preview; seeded), repeated losses and a loss with no restore, an export
-  lost before frame 90 of 180, thumbnails through losses, and a browser started with WebGL off
+  lost before frame 90 of 180, thumbnails through losses, 11 preview restarts each followed by a
+  loss (still one render worker and no more workers than at the start, so no context is left
+  behind; the picture at the playhead), and a browser started with WebGL off
   (`--disable-3d-apis`). It checks no page error, no reload, the project bytes unchanged, the
   picture back within 5 s and the export either correct or cleanly failed.
 
