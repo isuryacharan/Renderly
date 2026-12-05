@@ -68,6 +68,7 @@ import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { chromium } from "playwright-core";
 import { runRegistryFlow } from "./registry-flow.mjs";
+import { textEditingScenario } from "./text-editing-scenario.mjs";
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -7919,6 +7920,11 @@ const scenarios = {
     await stopStore();
     rmSync(flow.work, { recursive: true, force: true });
     return `checks: ${flow.report.packs[0].checks.length} for the test pack (frame time ${timed?.detail})`;
+  },
+  async "text editing: type, move by grapheme, word and line, select, bold, paste, input methods; Escape cancels, a commit is one undo step"({
+    context,
+  }) {
+    return textEditingScenario({ context, playbackProject, until, check, log, bothThemes });
   },
 };
 

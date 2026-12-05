@@ -120,6 +120,23 @@ body {
   inset: 0;
   touch-action: none;
 }
+/* The text tool's field (S4.4): it takes keys, input methods and the clipboard at the caret; the
+   caret and selection the person sees are drawn on the overlay. */
+.viewer__text-field {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1em;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  overflow: hidden;
+  resize: none;
+  opacity: 0;
+  pointer-events: none;
+  white-space: pre;
+}
 .viewer__message {
   position: absolute;
   inset: auto 0 50%;

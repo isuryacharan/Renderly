@@ -29,6 +29,7 @@ import {
   type Gesture,
   type Project,
   type ProjectStore,
+  type RunStyleValue,
   type TextComponent,
   type TextStyleValue,
 } from "@renderly/core";
@@ -50,7 +51,7 @@ import {
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { ActionTextButton, useActions } from "../actions/react";
 import { applyStyleId } from "../actions/text-actions";
-import type { FontChoice, TextSelection } from "../actions/registry";
+import type { FontChoice, TextEditingApi } from "../actions/registry";
 import { fontCatalogue } from "../fonts/catalogue";
 import { defaultChoice, FontPicker } from "../fonts/FontPicker";
 import { t } from "../i18n";
@@ -100,15 +101,15 @@ function useTextEditor(store: ProjectStore, clips: readonly Clip[], readOnly: bo
   const toast = useToast();
   const actions = useActions();
   const view = actions.ctx.view;
-  const editing = actions.ctx.textEditing ?? null;
   const gesture = useRef<Gesture | null>(null);
   const playhead = useSyncExternalStore(
     (listener) => view.select((s) => s.playhead, listener),
     () => view.get().playhead,
   );
+  // The viewer's text editor (S4.4) tells the actions registry when its selection changes.
   const selection = useSyncExternalStore(
-    (listener) => editing?.subscribe(listener) ?? (() => {}),
-    () => selectionKey(editing?.selection() ?? null),
+    (listener) => actions.subscribe(listener),
+    () => selectionKey(actions.ctx.textEditing ?? null),
   );
   const ids = clips.map((c) => c.id);
   const texts = clips.map((clip) => textOf(clip) as TextComponent);
@@ -160,7 +161,41 @@ function useTextEditor(store: ProjectStore, clips: readonly Clip[], readOnly: bo
     if (!result.ok && result.error) toast(result.error.message, { kind: "danger" });
     return result.ok;
   };
-  const dispatch = (c: Command) => report(store.dispatch(c as never));
+  /** The text being edited in the viewer, when an edit runs (its gesture holds the store). */
+  const live = () => {
+    const editing = actions.ctx.textEditing;
+    return editing?.active ? editing : null;
+  };
+  /** Ends a running edit in the viewer, keeping it, so the store takes commands again. */
+  const settle = () => live()?.commit();
+  /** Whether a command styles the selection of the edit running in the viewer. */
+  const inEdit = (c: Command) => {
+    const editing = live();
+    const p = c.payload as { clips?: string[]; range?: unknown };
+    return !!editing && c.type === "text.setStyle" && !!p.range && p.clips?.[0] === editing.clip;
+  };
+  const dispatch = (c: Command) => {
+    const editing = live();
+    if (editing && inEdit(c)) {
+      // A step of the edit's own history (F's contract): merged like `text.setStyle` with a range.
+      const why = editing.setStyle((c.payload as { style: RunStyleValue }).style);
+      if (why) toast(why, { kind: "danger" });
+      return why === null;
+    }
+    settle();
+    return report(store.dispatch(c as never));
+  };
+  /** A store gesture for a drag, or null when the command goes to the viewer's edit instead. */
+  const begin = (key: string, sample: Command): Gesture | null => {
+    if (inEdit(sample)) return null;
+    settle();
+    try {
+      return store.beginGesture(key, sample.type);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), { kind: "danger" });
+      return null;
+    }
+  };
   const setNow = (path: string, value: unknown) => dispatch(command(path, value));
 
   /** Property row handlers for a number at `path` (`index`: one element of a pair). */
@@ -174,12 +209,7 @@ function useTextEditor(store: ProjectStore, clips: readonly Clip[], readOnly: bo
     return {
       onBegin: () => {
         if (view.get().playing) actions.run("playback.pause");
-        try {
-          const sample = command(path, full(0));
-          gesture.current = store.beginGesture(`inspector:text.${path}`, sample.type);
-        } catch (error) {
-          toast(error instanceof Error ? error.message : String(error), { kind: "danger" });
-        }
+        gesture.current = begin(`inspector:text.${path}`, command(path, full(0)));
       },
       onPreview: (v: number) => void gesture.current?.preview(command(path, full(v)).payload),
       onCommit: (v: number) => {
@@ -245,6 +275,8 @@ function useTextEditor(store: ProjectStore, clips: readonly Clip[], readOnly: bo
 
   return {
     store,
+    begin,
+    settle,
     ids,
     texts,
     styles,
@@ -264,7 +296,16 @@ type Editor = ReturnType<typeof useTextEditor>;
 const getIn = (style: TextStyleValue, path: string): unknown =>
   path.split(".").reduce<unknown>((node, part) => (node as Record<string, unknown>)?.[part], style);
 
-const selectionKey = (s: TextSelection | null) => (s ? `${s.clip}:${s.start}:${s.end}` : "");
+interface TextSelection {
+  clip: string;
+  start: number;
+  end: number;
+}
+
+const selectionKey = (editing: TextEditingApi | null) => {
+  const range = editing?.active ? editing.selection() : null;
+  return editing && range ? `${editing.clip}:${range.start}:${range.end}` : "";
+};
 
 function parseSelection(key: string, ids: readonly string[]): TextSelection | null {
   if (!key || ids.length !== 1) return null;
@@ -332,10 +373,19 @@ function ContentSection({
   const commit = () => {
     if (!clip || draft === null || content === null) return;
     setDraft(null);
-    if (draft === content) return;
+    // An edit running in the viewer ends first; the words are then compared with what it left.
+    editor.settle();
+    const now =
+      textOf(
+        store.project.sequences
+          .flatMap((s) => s.tracks)
+          .flatMap((tr) => tr.clips)
+          .find((c) => c.id === clip.id) ?? clip,
+      )?.content ?? content;
+    if (draft === now) return;
     editor.dispatch({
       type: "text.setContent",
-      payload: { clip: clip.id, edit: diffText(content, draft) },
+      payload: { clip: clip.id, edit: diffText(now, draft) },
     });
   };
   const boxMode = shared(editor.texts.map((text) => text.boxMode));
@@ -410,11 +460,10 @@ function ContentSection({
           defaultValue={960}
           disabled={readOnly}
           onBegin={() => {
-            try {
-              gesture.current = store.beginGesture("inspector:text.width", "component.setMany");
-            } catch {
-              gesture.current = null;
-            }
+            gesture.current = editor.begin("inspector:text.width", {
+              type: "component.setMany",
+              payload: payload(0),
+            });
           }}
           onPreview={(v) => void gesture.current?.preview(payload(v))}
           onCommit={(v) => {
@@ -713,6 +762,8 @@ function TextFontDialog({
       return result ? null : t("text.font.failed");
     };
     const fonts = actions.ctx.fonts;
+    // Adding the face is a store command, so an edit running in the viewer ends first.
+    editor.settle();
     const failed = fonts ? await fonts.add(choice, take) : take();
     setBusy(false);
     if (failed) toast(failed, { kind: "danger" });
@@ -798,14 +849,10 @@ function FillSection({ editor, readOnly }: { editor: Editor; readOnly: boolean }
             readOnly={readOnly}
             gesture={{
               begin: () => {
-                try {
-                  gesture.current = editor.store.beginGesture(
-                    "inspector:text.fill.stops",
-                    "text.setStyle",
-                  );
-                } catch {
-                  gesture.current = null;
-                }
+                gesture.current = editor.begin("inspector:text.fill.stops", {
+                  type: "text.setStyle",
+                  payload: styleCommand(editor, "fill.stops", stops ?? []),
+                });
               },
               preview: (next) =>
                 void gesture.current?.preview(styleCommand(editor, "fill.stops", next)),
