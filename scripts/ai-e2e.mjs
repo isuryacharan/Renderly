@@ -24,6 +24,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { chooseTab } from "./tabs.mjs";
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -421,7 +422,7 @@ async function m4Language(context, L) {
   );
 
   // Auto-captions on device, in the language asked for.
-  await page.getByRole("tab", { name: "Captions" }).click();
+  await chooseTab(page, "Library contents", "Captions");
   await page
     .locator(".captions__toolbar")
     .getByRole("button", { name: "Generate captions" })
@@ -920,8 +921,17 @@ const scenarios = {
       "Generate is off without a model",
     );
     await shots(page, generate, "generate-no-model");
-    await generate.getByRole("button", { name: "Download Whisper large v3 turbo" }).click();
-    const offer = page.getByRole("dialog", { name: "Download Whisper large v3 turbo?" });
+    // The default model, turbo, unless this browser cannot hold it: a 32-bit browser gives
+    // WebAssembly about 1 GB, and the window then offers the largest model that fits (base).
+    // (The "transcribe memory" scenario checks that choice.)
+    const button = generate.getByRole("button", { name: /^Download Whisper / });
+    const model = ((await button.textContent()) ?? "").replace(/^Download /, "").trim();
+    check(
+      model === "Whisper large v3 turbo" || model === "Whisper base",
+      `Generate captions offers ${model}`,
+    );
+    await button.click();
+    const offer = page.getByRole("dialog", { name: `Download ${model}?` });
     await offer.waitFor();
     await offer.getByRole("button", { name: "Not now" }).click();
     await offer.waitFor({ state: "hidden" });
@@ -1227,7 +1237,7 @@ const scenarios = {
           );
       });
 
-    await page.getByRole("tab", { name: "Captions" }).click();
+    await chooseTab(page, "Library contents", "Captions");
     const dialog = page.getByRole("dialog", { name: "Generate captions" });
     const open = async () => {
       await page

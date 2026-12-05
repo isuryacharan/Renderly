@@ -36,6 +36,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { chooseTab, tabNames } from "./tabs.mjs";
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -218,16 +219,22 @@ async function inspect(context, path) {
 // --- the accessibility check ---
 
 /** The names of the inspector's tabs for the selection. */
-const inspectorTabs = (page) =>
-  page.getByRole("tablist", { name: "Inspector sections" }).getByRole("tab").allTextContents();
+const inspectorTabs = (page) => tabNames(page, "Inspector sections");
 
 /** Shows the inspector's tab `name`. */
 async function inspectorTab(page, name) {
+  await page.getByRole("tablist", { name: "Inspector sections" }).waitFor({ timeout: 10000 });
+  // The tab may come with the selection a moment later; it may sit behind "More".
+  const deadline = Date.now() + 10000;
+  while (!(await tabNames(page, "Inspector sections")).includes(name)) {
+    if (Date.now() > deadline) throw new Error(`no inspector tab ${name}`);
+    await page.waitForTimeout(100);
+  }
   const tab = page
     .getByRole("tablist", { name: "Inspector sections" })
     .getByRole("tab", { name, exact: true });
-  await tab.waitFor({ timeout: 10000 });
-  if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+  if ((await tab.count()) === 0 || (await tab.getAttribute("aria-selected")) !== "true")
+    await chooseTab(page, "Inspector sections", name);
   await until(
     page,
     (name) =>
@@ -565,6 +572,8 @@ async function openWithFonts(context, folder, source) {
   });
   await until(page, () => window.renderlyFonts !== undefined);
   await page.evaluate(() => window.renderlyFonts.ready());
+  // The viewer starts after the device is measured (decision 0022), so it can come after the rest.
+  await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
   return page;
 }
 
@@ -840,7 +849,7 @@ const scenarios = {
     check(l.problems.length === 0, `effects library:\n  ${l.problems.join("\n  ")}`);
     // The Presets and Stickers tabs (S3.10).
     for (const name of ["Presets", "Stickers"]) {
-      await page.getByRole("tab", { name, exact: true }).click();
+      await chooseTab(page, "Library contents", name);
       await until(
         page,
         (kind) => document.querySelector(`[data-library="${kind}"] .r-library__item`) !== null,
@@ -851,7 +860,7 @@ const scenarios = {
       check(p.problems.length === 0, `${name} tab:\n  ${p.problems.join("\n  ")}`);
     }
     // The Captions tab (S4.6), with a caption page selected (its word strip and tools showing).
-    await page.getByRole("tab", { name: "Captions", exact: true }).click();
+    await chooseTab(page, "Library contents", "Captions");
     await page.evaluate(() => {
       const t = window.renderlyTimeline;
       const store = t["options"].store;
