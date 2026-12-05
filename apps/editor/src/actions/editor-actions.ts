@@ -205,6 +205,14 @@ export const EDITOR_ACTIONS: Action[] = [
     run: (ctx, args) => ctx.exports?.jobs.cancel(jobArg(args)),
   },
   {
+    id: "jobs.retry",
+    needsArgs: true,
+    label: "Try again",
+    group: "Project",
+    icon: "refresh",
+    run: (ctx, args) => ctx.exports?.retry(jobArg(args)),
+  },
+  {
     id: "jobs.clearFinished",
     label: "Clear finished",
     group: "Project",

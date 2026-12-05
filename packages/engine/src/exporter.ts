@@ -136,7 +136,15 @@ export type ExportResult =
       gpuPeakMB: number;
     }
   | { ok: false; reason: "cancelled" }
-  | { ok: false; reason: "failed"; message: string };
+  /** `gpuLost`: the GPU context was lost part way (decision record 0021); running it again may work. */
+  | { ok: false; reason: "failed"; message: string; gpuLost?: true };
+
+/**
+ * Why an export stopped when its GPU context was lost: the frames after the loss would be blank,
+ * so it fails cleanly (the partial file removed) instead of writing them.
+ */
+export const GPU_LOST_MESSAGE =
+  "The graphics processor was reset during the export, so it stopped and the unfinished file was removed";
 
 export type ToExporter =
   | { type: "init"; decoders: MessagePort[] }
@@ -151,6 +159,11 @@ export type ToExporter =
       mix?: MixPlan;
     }
   | { type: "cancel"; id: number }
+  /**
+   * Test hook: loses export `id`'s GPU context, as a graphics-process crash would: now, or just
+   * before frame `atFrame` is drawn.
+   */
+  | { type: "lose-context"; id: number; atFrame?: number }
   /** Holds an export where it is (`paused`), or lets it go on. */
   | { type: "pause"; id: number; paused: boolean }
   /** Null test: mixes `frames` samples from timeline time `from` exactly as export would. */
@@ -262,6 +275,8 @@ export function serveExporter(endpoint: Endpoint): void {
   let slots: Slot[] = [];
   const cancelled = new Set<number>();
   const paused = new Set<number>();
+  /** Running exports' jobs, for the context-loss test hook. */
+  const running = new Map<number, Job>();
   const post = (message: FromExporter, transfer: Transferable[] = []) =>
     endpoint.postMessage(message, transfer);
 
@@ -274,6 +289,10 @@ export function serveExporter(endpoint: Endpoint): void {
     readonly uploader: FrameUploader;
     readonly compositor: Compositor;
     readonly presenter: Presenter;
+    /** The GPU context was lost: every frame from then on would be wrong. */
+    lost = false;
+    /** Test hook: the frame before which the context is lost. */
+    loseAt = -1;
     readonly streams = new Map<number, Stream>();
     readonly infos: (Extract<OpenResult, { ok: true }> | null)[] = [];
     /** Per layer index: the run and frame interval in its target. */
@@ -302,6 +321,7 @@ export function serveExporter(endpoint: Endpoint): void {
       this.renderer.setPixelRatio(1);
       this.renderer.autoClear = false;
       this.renderer.setSize(settings.width, settings.height, false);
+      this.canvas.addEventListener("webglcontextlost", () => (this.lost = true));
       this.uploader = new FrameUploader(this.renderer);
       this.compositor = new Compositor(this.renderer, this.budget);
       this.compositor.resize({ width: settings.width, height: settings.height });
@@ -513,6 +533,27 @@ export function serveExporter(endpoint: Endpoint): void {
       this.uploader.dispose();
       this.presenter.dispose();
       this.renderer.dispose();
+      // Give the context back now rather than when it is collected: a page has only so many.
+      if (!this.lost) this.renderer.forceContextLoss();
+    }
+
+    /** Test hook: loses the GPU context, as a graphics-process crash would. */
+    loseContext(): void {
+      this.renderer.getContext().getExtension("WEBGL_lose_context")?.loseContext();
+    }
+
+    /** Fails the export when the GPU context was lost (now or at any time since it started). */
+    checkContext(): void {
+      if (this.lost || this.renderer.getContext().isContextLost()) {
+        this.lost = true;
+        throw new GpuLost();
+      }
+    }
+  }
+
+  class GpuLost extends Error {
+    constructor() {
+      super(GPU_LOST_MESSAGE);
     }
   }
 
@@ -544,6 +585,7 @@ export function serveExporter(endpoint: Endpoint): void {
         message: `Unsupported frame rate ${rateNum}/${rateDen}`,
       };
     const job = new Job(sources, cuts, settings);
+    running.set(id, job);
     const isCancelled = () => cancelled.has(id);
     const writable = await file.createWritable();
 
@@ -651,7 +693,9 @@ export function serveExporter(endpoint: Endpoint): void {
         }
         if (isCancelled()) break;
         if (pictures) {
+          if (k === job.loseAt) job.loseContext();
           await job.render(from + k * frameFlicks);
+          job.checkContext();
           if (gifWriter) {
             const pixels = job.compositor.readPixels();
             if (!pixels) throw new Error("No composite");
@@ -713,8 +757,10 @@ export function serveExporter(endpoint: Endpoint): void {
         ok: false,
         reason: "failed",
         message: error instanceof Error ? error.message : String(error),
+        ...(job.lost ? { gpuLost: true as const } : {}),
       };
     } finally {
+      running.delete(id);
       cancelled.delete(id);
       paused.delete(id);
       sound?.close();
@@ -881,6 +927,12 @@ export function serveExporter(endpoint: Endpoint): void {
       case "cancel":
         cancelled.add(message.id);
         return;
+      case "lose-context": {
+        const job = running.get(message.id);
+        if (message.atFrame === undefined) job?.loseContext();
+        else if (job) job.loseAt = message.atFrame;
+        return;
+      }
       case "pause":
         if (message.paused) paused.add(message.id);
         else paused.delete(message.id);

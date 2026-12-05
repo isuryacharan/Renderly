@@ -25,6 +25,8 @@ export interface ExportJob {
   /** Holds the export after the frame it is on; `resume` lets it go on. */
   pause(): void;
   resume(): void;
+  /** Test hook: loses this export's GPU context, now or just before frame `atFrame`. */
+  loseContext(atFrame?: number): void;
 }
 
 export interface Exporter {
@@ -97,6 +99,8 @@ export function createExporter(): Exporter {
         cancel: () => send({ type: "cancel", id }),
         pause: () => send({ type: "pause", id, paused: true }),
         resume: () => send({ type: "pause", id, paused: false }),
+        loseContext: (atFrame) =>
+          send({ type: "lose-context", id, ...(atFrame === undefined ? {} : { atFrame }) }),
       };
     },
     renderFrame(sources, cuts, settings, time) {

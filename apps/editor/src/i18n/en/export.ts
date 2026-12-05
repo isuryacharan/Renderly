@@ -114,4 +114,6 @@ export const exports = {
   "export.job.doneIn": "Done in {seconds} s",
   "export.job.cancelled": "Cancelled. Nothing was kept.",
   "export.job.failed": "Failed: {reason}",
+  "export.error.gpuLost":
+    "the graphics processor was reset during the export, so it stopped and the unfinished file was removed. Try again; if it keeps happening, restart the browser.",
 } as const;

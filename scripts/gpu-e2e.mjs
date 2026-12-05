@@ -287,7 +287,93 @@ async function seekTo(page, time) {
   await settled(page);
 }
 
+/** Exports the whole sequence at 640 × 360 into browser storage as `name`; returns the job id. */
+const startExport = (page, name) =>
+  page.evaluate(async (name) => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle("outside", { create: true });
+    const file = await dir.getFileHandle(name, { create: true });
+    const choice = {
+      kind: "video",
+      preset: "custom",
+      container: "mp4",
+      videoCodec: "avc",
+      size: 360,
+      rate: "sequence",
+      quality: "high",
+      videoMbps: 16,
+      audioCodec: "aac",
+      audioKbps: 192,
+      audioFormat: "wav",
+      gifWidth: 480,
+      gifFps: 15,
+    };
+    return window.renderlyExports.start(choice, null, file).id;
+  }, name);
+
+const jobState = (page, id) =>
+  page.evaluate((id) => JSON.parse(JSON.stringify(window.renderlyExports.jobs.get(id))), id);
+
 const scenarios = {
+  async "an export whose context is lost fails cleanly, and runs again correctly"({ context }) {
+    const { page } = await clipProject(context, "Export loss");
+    const first = await startExport(page, "lost.mp4");
+    // Held at its start (a fast GPU exports these six seconds in well under one), set to lose
+    // its context before frame 90, and let go.
+    await page.evaluate((id) => window.renderlyExports.jobs.pause(id), first);
+    await until(page, (id) => window.renderlyExports.loseContext(id, 90), first, {
+      timeout: 60_000,
+    });
+    const lost = true;
+    await page.evaluate((id) => window.renderlyExports.jobs.resume(id), first);
+    check(lost, "the export was not running when its context was to be lost");
+    await until(page, (id) => window.renderlyExports.jobs.get(id).state !== "running", first, {
+      timeout: 30_000,
+    });
+    const failed = await jobState(page, first);
+    check(
+      failed.state === "failed" && /graphics processor was reset/.test(failed.result.message),
+      `the export ended ${failed.state}: ${JSON.stringify(failed.result)}`,
+    );
+    // The unfinished file is gone, not left looking whole.
+    const left = await page.evaluate(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("outside");
+      try {
+        return (await (await dir.getFileHandle("lost.mp4")).getFile()).size;
+      } catch {
+        return null;
+      }
+    });
+    check(left === null, `the unfinished file was left (${left} bytes)`);
+    // The jobs list offers "Try again", which runs the same export into the same file.
+    await page.getByRole("button", { name: "Jobs" }).click();
+    const row = page.locator(`[data-job="${first}"]`);
+    await row.waitFor();
+    await row.screenshot({ path: out("export-lost-dark.png") });
+    await row.getByRole("button", { name: "Try again" }).click();
+    await until(page, (n) => window.renderlyExports.jobs.list().length === n, 2);
+    const again = await page.evaluate(() => window.renderlyExports.jobs.list()[0].id);
+    await until(
+      page,
+      (id) => ["done", "failed", "cancelled"].includes(window.renderlyExports.jobs.get(id).state),
+      again,
+      { timeout: 90_000 },
+    );
+    const done = await jobState(page, again);
+    check(
+      done.state === "done",
+      `the export run again ended ${done.state}: ${JSON.stringify(done.result)}`,
+    );
+    const lab = await openLab(context);
+    const r = await lab.evaluate(() => mediaLab.inspectExport("lost.mp4"));
+    await lab.close();
+    check(r.video?.frames === 180, `the export run again has ${r.video?.frames} frames, want 180`);
+    // Its frames are the clips' frames: blue then the second clip's colour, none black.
+    const black = r.video.thumbs.filter((t) => Math.max(...t) < 16).length;
+    check(black === 0, `${black} black frames in the export run again`);
+    return `context lost before frame 90 of 180: failed cleanly (file removed); run again: ${r.video.frames} frames, none black`;
+  },
+
   async "repeated losses lower the quality and say so; a context that never returns says what to do"({
     context,
   }) {

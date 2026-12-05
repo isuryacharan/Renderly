@@ -93,6 +93,7 @@ const UNITS: Record<string, "frames" | "seconds"> = {
 };
 
 function JobRow({ job }: { job: JobInfo }) {
+  const actions = useActions();
   const share = job.progress && job.progress.total > 0 ? job.progress.done / job.progress.total : 0;
   const active = job.state === "running" || job.state === "paused";
   const percent = Math.round((job.state === "done" ? 1 : share) * 100);
@@ -108,6 +109,9 @@ function JobRow({ job }: { job: JobInfo }) {
         )}
         {job.state === "paused" && <ActionButton id="jobs.resume" args={{ job: job.id }} />}
         {active && <ActionButton id="jobs.cancel" args={{ job: job.id }} />}
+        {job.state === "failed" && actions.ctx.exports?.canRetry(job.id) && (
+          <ActionTextButton id="jobs.retry" args={{ job: job.id }} />
+        )}
       </div>
       <div
         className={`r-progress${job.state === "running" ? "" : " r-progress--idle"}`}
