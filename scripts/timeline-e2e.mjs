@@ -69,6 +69,7 @@ import zlib from "node:zlib";
 import { chromium } from "playwright-core";
 import { runRegistryFlow } from "./registry-flow.mjs";
 import { textEditingScenario } from "./text-editing-scenario.mjs";
+import { chooseTab, tabNames } from "./tabs.mjs";
 
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -350,11 +351,18 @@ async function tabTo(page, name, limit = 300) {
 
 /** Shows the inspector's tab `name` (Video, Colour, Effects, Transition, Audio, Speed). */
 async function inspectorTab(page, name) {
+  await page.getByRole("tablist", { name: "Inspector sections" }).waitFor({ timeout: 10000 });
+  // The tab may come with the selection a moment later; it may sit behind "More".
+  const deadline = Date.now() + 10000;
+  while (!(await tabNames(page, "Inspector sections")).includes(name)) {
+    if (Date.now() > deadline) throw new Error(`no inspector tab ${name}`);
+    await page.waitForTimeout(100);
+  }
   const tab = page
     .getByRole("tablist", { name: "Inspector sections" })
     .getByRole("tab", { name, exact: true });
-  await tab.waitFor({ timeout: 10000 });
-  if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+  if ((await tab.count()) === 0 || (await tab.getAttribute("aria-selected")) !== "true")
+    await chooseTab(page, "Inspector sections", name);
   await until(
     page,
     (name) =>
@@ -706,10 +714,7 @@ const scenarios = {
     const rows = () => page.locator(".captions__row");
     const selected = () => page.evaluate(() => window.renderlyActions.ctx.captions?.selected());
 
-    await page
-      .getByRole("tablist", { name: "Library contents" })
-      .getByRole("tab", { name: "Captions" })
-      .click();
+    await chooseTab(page, "Library contents", "Captions");
     // An SRT with a multi-line cue, a bold word and a right-to-left line.
     const srt = [
       "1",
@@ -917,10 +922,7 @@ const scenarios = {
     await lab.close();
     const page = await openEditor(context, folder);
     await page.setViewportSize({ width: 1920, height: 1080 });
-    await page
-      .getByRole("tablist", { name: "Library contents" })
-      .getByRole("tab", { name: "Captions" })
-      .click();
+    await chooseTab(page, "Library contents", "Captions");
     // 2,000 cues of 1.6 s every 2 s, varied text.
     const words = "the quick brown fox jumps over a lazy dog while seven bright stars watch".split(
       " ",
@@ -3031,12 +3033,9 @@ const scenarios = {
       });
 
     // The tab sits beside Effects and lists every transition, by category, with thumbnails.
-    const tabs = await page.getByRole("tab").allTextContents();
+    const tabs = await tabNames(page, "Library contents");
     check(tabs.indexOf("Transitions") === tabs.indexOf("Effects") + 1, `tabs: ${tabs.join(", ")}`);
-    await page
-      .getByRole("tablist", { name: "Library contents" })
-      .getByRole("tab", { name: "Transitions" })
-      .click();
+    await chooseTab(page, "Library contents", "Transitions");
     await until(
       page,
       (tab) => document.querySelectorAll(`${tab} .r-library__item`).length >= 13,
@@ -3267,12 +3266,9 @@ const scenarios = {
       );
 
     // The tab sits after Transitions and lists the installed pack filter, with its thumbnail.
-    const tabs = await page.getByRole("tab").allTextContents();
+    const tabs = await tabNames(page, "Library contents");
     check(tabs.indexOf("LUTs") === tabs.indexOf("Transitions") + 1, `tabs: ${tabs.join(", ")}`);
-    await page
-      .getByRole("tablist", { name: "Library contents" })
-      .getByRole("tab", { name: "LUTs" })
-      .click();
+    await chooseTab(page, "Library contents", "LUTs");
     await until(page, ({ tab, key }) => document.querySelector(`${tab} [data-key="${key}"]`), {
       tab,
       key: TEAL,
@@ -4618,8 +4614,10 @@ const scenarios = {
         const tabs = [...(list?.querySelectorAll('[role="tab"]') ?? [])];
         const selected = tabs.find((t) => t.getAttribute("aria-selected") === "true");
         const panel = document.querySelector('.inspector [role="tabpanel"]');
+        // Every tab offered, in the row or behind "More".
+        const offered = [...(list?.parentElement?.querySelectorAll("[data-measure]") ?? [])];
         return {
-          tabs: tabs.map((t) => t.textContent),
+          tabs: offered.map((t) => t.textContent),
           selected: selected?.textContent ?? null,
           focused: document.activeElement === selected,
           // Only the current tab is in the Tab order, and it names the panel it shows.
@@ -4651,10 +4649,7 @@ const scenarios = {
     );
 
     // By mouse: Colour shows the grade, and nothing of Video stays in the page to be focused.
-    await page
-      .getByRole("tablist", { name: "Inspector sections" })
-      .getByRole("tab", { name: "Colour" })
-      .click();
+    await chooseTab(page, "Inspector sections", "Colour");
     s = await state();
     check(s.selected === "Colour" && s.sections.includes("Adjust"), `Colour: ${s.sections}`);
     check(
@@ -4683,8 +4678,10 @@ const scenarios = {
     s = await state();
     check(s.selected === "Video", `Home: ${JSON.stringify(s)}`);
     check((await playhead()) === at, "the tab keys did not move the playhead");
-    // Tab from the tab list goes into the panel.
+    // Tab from the tab list goes into the panel, by way of "More" when some tabs do not fit.
     await page.keyboard.press("Tab");
+    if (await page.evaluate(() => document.activeElement?.classList.contains("r-tabs__more")))
+      await page.keyboard.press("Tab");
     check(
       await page.evaluate(() => !!document.activeElement?.closest('.inspector [role="tabpanel"]')),
       "Tab moves from the tabs into the shown panel",
@@ -5267,10 +5264,12 @@ const scenarios = {
     // --- layouts ---
     const panels = () =>
       page.evaluate(() => {
+        // A layout's width is the panel's content: the library's rail is drawn beside it.
         const box = (label) => {
           const el = document.querySelector(`section[aria-label="${label}"]`);
+          const rail = el?.querySelector(":scope > .r-rail")?.getBoundingClientRect().width ?? 0;
           return el && getComputedStyle(el).display !== "none"
-            ? Math.round(el.getBoundingClientRect().width)
+            ? Math.round(el.getBoundingClientRect().width - rail)
             : 0;
         };
         return {
@@ -7461,8 +7460,7 @@ const scenarios = {
           .catch(() => {});
       }
     };
-    const library = (name) =>
-      page.getByRole("tablist", { name: "Library contents" }).getByRole("tab", { name }).click();
+    const library = (name) => chooseTab(page, "Library contents", name);
     const tile = (tab, key) => page.locator(`[data-library="${tab}"] [data-key="${key}"]`);
 
     // ---- Presets tab ----
@@ -7470,7 +7468,7 @@ const scenarios = {
     const RAMP = "builtin.presets/ramp-up@1.0.0";
     const OVERSHOOT = "builtin.presets/back-out@1.0.0";
     const SILVER = "builtin.presets/silver@1.0.0";
-    const tabs = await page.getByRole("tab").allTextContents();
+    const tabs = await tabNames(page, "Library contents");
     check(tabs.includes("Presets") && tabs.includes("Stickers"), `tabs: ${tabs.join(", ")}`);
     await library("Presets");
     await until(

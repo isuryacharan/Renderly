@@ -5,7 +5,7 @@
 import { PanelBoundary } from "../PanelBoundary";
 import type { Project, ViewStore } from "@renderly/core";
 import type { ProjectSession } from "@renderly/storage";
-import { Splitter, Tabs } from "@renderly/ui/react";
+import { RailTabs, Splitter, type IconName } from "@renderly/ui/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ProjectLuts } from "../colour/luts";
 import { Inspector } from "../inspector/Inspector";
@@ -59,6 +59,15 @@ export function Layout({
   const [tab, setTab] = useState("media");
   const current = tab === "media" || tab === "captions" || kinds.includes(tab) ? tab : "media";
   // Other panels may bring a tab forward (generated captions show in the Captions tab).
+  const libraryTabs: { id: string; label: string; icon: IconName }[] = [
+    { id: "media", label: t("library.tab.media"), icon: "media" },
+    ...kinds.map((kind) => ({
+      id: kind,
+      label: kindLabel(kind),
+      icon: KIND_ICONS[kind] ?? "effect",
+    })),
+    { id: "captions", label: t("captions.tab"), icon: "captions" },
+  ];
   const actions = useActionsRegistry();
   useEffect(() => {
     actions.attach({ libraryTab: setTab });
@@ -69,87 +78,88 @@ export function Layout({
     <div className="editor">
       <div className="editor__top">
         <section
-          className="r-panel"
-          style={{ width: sizes.library, ...shown(sizes.showLibrary) }}
+          className="r-panel r-panel--rail"
+          // The layout's library width is its content's; the rail is drawn beside it, so saved
+          // layouts and presets keep the content as wide as they always had it.
+          style={{ width: `calc(${sizes.library}px + var(--rail))`, ...shown(sizes.showLibrary) }}
           aria-label={t("editor.panel.library")}
         >
-          <div className="r-panel__header r-panel__header--tabs">
-            <h2 className="r-visually-hidden">{t("editor.panel.library")}</h2>
-            <Tabs
-              label={t("library.tabs")}
-              tabs={[
-                { id: "media", label: t("library.tab.media") },
-                ...kinds.map((kind) => ({ id: kind, label: kindLabel(kind) })),
-                { id: "captions", label: t("captions.tab") },
-              ]}
-              value={current}
-              onChange={setTab}
-            />
-          </div>
-          {/* Every tab stays mounted, so the bin keeps its state while another tab shows. */}
-          <div
-            className="r-panel__body"
-            role="tabpanel"
-            aria-label={t("library.tab.media")}
-            hidden={current !== "media"}
-          >
-            <PanelBoundary name="media">
-              <MediaBin session={session} project={project} readOnly={readOnly} status={status} />
-            </PanelBoundary>
-          </div>
-          {kinds.map((kind) => (
+          {/* Every kind of item is always one click away down the panel's edge, at any width. */}
+          <RailTabs
+            label={t("library.tabs")}
+            tabs={libraryTabs}
+            value={current}
+            onChange={setTab}
+          />
+          <div className="r-panel__column">
+            <h2 className="r-panel__header text-body-strong">
+              {libraryTabs.find((x) => x.id === current)?.label}
+            </h2>
+            {/* Every tab stays mounted, so the bin keeps its state while another tab shows. */}
             <div
-              key={kind}
               className="r-panel__body"
               role="tabpanel"
-              aria-label={kindLabel(kind)}
-              hidden={current !== kind}
+              aria-label={t("library.tab.media")}
+              hidden={current !== "media"}
             >
-              <PanelBoundary name={kind}>
-                {kind === "lut" ? (
-                  <LutLibrary store={session.store} view={view} readOnly={readOnly} luts={luts} />
-                ) : kind === "preset" || kind === "sticker" ? (
-                  <EffectsLibrary
-                    store={session.store}
-                    view={view}
-                    readOnly={readOnly}
-                    source={kind === "preset" ? presetSource : stickerSource}
-                    {...(kind === "preset"
-                      ? {
-                          toolbar: (
-                            <ActionTextButton id="items.exportPersonalPack">
-                              {t("library.exportPersonal")}
-                            </ActionTextButton>
-                          ),
-                        }
-                      : {})}
-                  />
-                ) : (
-                  <EffectsLibrary
-                    store={session.store}
-                    view={view}
-                    readOnly={readOnly}
-                    source={kind === "transition" ? transitionSource : effectSource}
-                  />
-                )}
+              <PanelBoundary name="media">
+                <MediaBin session={session} project={project} readOnly={readOnly} status={status} />
               </PanelBoundary>
             </div>
-          ))}
-          {/* Captions (S4.6): the caption editor; mounted like the others, so its actions work from anywhere. */}
-          <div
-            className="r-panel__body"
-            role="tabpanel"
-            aria-label={t("captions.tab")}
-            hidden={current !== "captions"}
-          >
-            <PanelBoundary name="captions">
-              <CaptionEditor
-                store={session.store}
-                view={view}
-                readOnly={readOnly}
-                projectName={project.name}
-              />
-            </PanelBoundary>
+            {kinds.map((kind) => (
+              <div
+                key={kind}
+                className="r-panel__body"
+                role="tabpanel"
+                aria-label={kindLabel(kind)}
+                hidden={current !== kind}
+              >
+                <PanelBoundary name={kind}>
+                  {kind === "lut" ? (
+                    <LutLibrary store={session.store} view={view} readOnly={readOnly} luts={luts} />
+                  ) : kind === "preset" || kind === "sticker" ? (
+                    <EffectsLibrary
+                      store={session.store}
+                      view={view}
+                      readOnly={readOnly}
+                      source={kind === "preset" ? presetSource : stickerSource}
+                      {...(kind === "preset"
+                        ? {
+                            toolbar: (
+                              <ActionTextButton id="items.exportPersonalPack">
+                                {t("library.exportPersonal")}
+                              </ActionTextButton>
+                            ),
+                          }
+                        : {})}
+                    />
+                  ) : (
+                    <EffectsLibrary
+                      store={session.store}
+                      view={view}
+                      readOnly={readOnly}
+                      source={kind === "transition" ? transitionSource : effectSource}
+                    />
+                  )}
+                </PanelBoundary>
+              </div>
+            ))}
+            {/* Captions (S4.6): the caption editor; mounted like the others, so its actions work from anywhere. */}
+            <div
+              className="r-panel__body"
+              role="tabpanel"
+              aria-label={t("captions.tab")}
+              hidden={current !== "captions"}
+            >
+              <PanelBoundary name="captions">
+                <CaptionEditor
+                  store={session.store}
+                  view={view}
+                  readOnly={readOnly}
+                  projectName={project.name}
+                />
+              </PanelBoundary>
+            </div>
           </div>
         </section>
         {sizes.showLibrary && (
@@ -240,6 +250,14 @@ export function Layout({
 
 /** The kinds of library item that get a tab, in tab order. */
 const LIBRARY_KINDS = ["effect", "transition", "lut", "preset", "sticker"];
+
+const KIND_ICONS: Record<string, IconName> = {
+  effect: "effect",
+  transition: "transition",
+  lut: "lut",
+  preset: "preset",
+  sticker: "sticker",
+};
 
 function kindLabel(kind: string): string {
   return kind === "effect"

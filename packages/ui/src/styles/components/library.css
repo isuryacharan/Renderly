@@ -129,22 +129,3 @@
 .r-library__favourite--on {
   color: var(--accent-text);
 }
-
-/* A panel header that holds tabs instead of a title (the library panel). */
-.r-panel__header--tabs {
-  align-items: stretch;
-}
-/* Tabs that do not fit the panel's width scroll sideways inside the header (as small tabs do),
-   instead of widening the panel and shifting its content. */
-.r-panel__header--tabs .r-tabs {
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  border-bottom: 0;
-}
-.r-panel__header--tabs .r-tabs > [role="tab"]:focus-visible {
-  outline-offset: -2px;
-}
-.r-panel__header--tabs .r-tabs > [role="tab"] {
-  padding: 0;
-}

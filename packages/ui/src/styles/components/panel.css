@@ -38,6 +38,17 @@
   overflow: hidden;
   background: var(--surface);
 }
+/* A panel with a rail: the rail, then a column of the panel's title bar and its content. */
+.r-panel--rail {
+  flex-direction: row;
+}
+.r-panel__column {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
 .r-panel__header {
   display: flex;
   flex: none;

@@ -72,12 +72,62 @@
   font-weight: 600;
 }
 
-/* Small tabs: inside a panel's body (the inspector), in `small` type and closer together. When
-   they do not fit they scroll sideways; the focused tab is always scrolled into view. */
+/* The row around a tab list: the tabs, then "More" with the tabs that do not fit (the `Tabs`
+   component measures them). The row carries the line under the tabs. */
+/* It takes the room it is given (`flex: 1` in a row of other things, such as the store's bar): a
+   row sized to its own tabs would measure itself too narrow and hide them. */
+.r-tabs-bar {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: stretch;
+  gap: var(--space-8);
+  min-width: 0;
+  border-bottom: 1px solid var(--border);
+}
+.r-tabs-bar > .r-tabs {
+  min-width: 0;
+  border-bottom: 0;
+}
+.r-tabs__more {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  white-space: nowrap;
+  cursor: default;
+}
+.r-tabs__more:hover,
+.r-tabs__more[aria-expanded="true"] {
+  color: var(--text);
+}
+.r-tabs__more:focus-visible {
+  outline-offset: -2px;
+}
+/* The tabs measured at their widest, out of sight and out of reach. */
+.r-tabs-bar__measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Small tabs: inside a panel's body (the inspector), in `small` type and closer together. */
 .r-tabs--sm {
   gap: var(--space-12);
-  overflow-x: auto;
-  scrollbar-width: none;
+}
+.r-tabs--sm ~ .r-tabs__more {
+  font-size: 12px;
 }
 .r-tabs--sm > [role="tab"] {
   padding: var(--space-6) 0;
@@ -93,4 +143,70 @@
 .r-segmented--icons button {
   justify-content: center;
   padding: 0 var(--space-4);
+}
+
+/* Rail tabs: down a panel's left edge, each an icon with its name under it in `caption` type
+   (the library panel). Every tab always shows; the current one has a `surface-hover` fill and an
+   `accent` bar on the rail's edge. */
+.r-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-8);
+  width: var(--rail);
+  padding: var(--space-8) var(--space-4);
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-right: 1px solid var(--border);
+}
+.r-rail__tab {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-8) 0 var(--space-6);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: default;
+  transition:
+    color var(--motion-fast) var(--motion-ease),
+    background var(--motion-fast) var(--motion-ease);
+}
+.r-rail__tab:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.r-rail__tab[aria-selected="true"] {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.r-rail__tab[aria-selected="true"]::before {
+  position: absolute;
+  top: var(--space-8);
+  bottom: var(--space-8);
+  left: calc(-1 * var(--space-4));
+  width: 2px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  content: "";
+}
+.r-rail__tab:focus-visible {
+  outline-offset: -2px;
+}
+.r-rail__label {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.r-rail__tab[aria-selected="true"] .r-rail__label {
+  font-weight: 600;
 }

@@ -4,7 +4,9 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -12,7 +14,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
+import { MenuButton } from "./overlays";
+import { fitTabs } from "./tabs-fit";
 
 // --- button ---
 
@@ -141,27 +145,191 @@ export interface TabsProps {
   controls?: string;
   /** "sm": inside a panel's body, such as the inspector. */
   size?: "sm" | "md";
+  /** Text of the button that lists the tabs that do not fit. */
+  moreLabel?: string;
 }
 
 /**
  * Tabs that switch a panel's content. Left and Right move between them (and show the tab),
+ * Home and End go to the ends; only the current tab is in the Tab order. Tabs that do not fit
+ * the row's width go into a "More" menu after it, and the current tab always shows (it takes
+ * the place of the last ones), so every tab is reachable at any width without scrolling.
+ */
+export function Tabs({
+  label,
+  tabs,
+  value,
+  onChange,
+  id,
+  controls,
+  size = "md",
+  moreLabel = "More",
+}: TabsProps) {
+  const own = useId();
+  const prefix = id ?? own;
+  const bar = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const measure = useRef<HTMLDivElement>(null);
+  // Ids of the tabs that show; null until measured (then all show).
+  const [shown, setShown] = useState<string[] | null>(null);
+  // A tab chosen by keyboard or from the menu gets focus once it is on screen.
+  const focusNext = useRef<string | null>(null);
+  const className = size === "sm" ? "r-tabs r-tabs--sm" : "r-tabs";
+  const ids = tabs.map((tab) => tab.id).join("|");
+  const labels = tabs.map((tab) => tab.label).join("|");
+
+  const fit = useCallback(() => {
+    const row = bar.current;
+    const ruler = measure.current;
+    if (!row || !ruler) return;
+    const items = [...ruler.querySelectorAll<HTMLElement>("[data-measure]")];
+    const moreButton = ruler.querySelector<HTMLElement>("[data-measure-more]");
+    const gap = parseFloat(getComputedStyle(ruler).columnGap) || 0;
+    const barGap = parseFloat(getComputedStyle(row).columnGap) || 0;
+    const ids = items.map((item) => item.dataset["measure"] ?? "");
+    const next = fitTabs({
+      widths: items.map((item) => item.getBoundingClientRect().width),
+      gap,
+      available: row.clientWidth,
+      more: (moreButton?.getBoundingClientRect().width ?? 0) + barGap,
+      current: ids.indexOf(value),
+    }).map((i) => ids[i] ?? "");
+    setShown((before) =>
+      before && before.length === next.length && before.every((x, i) => x === next[i])
+        ? before
+        : next,
+    );
+  }, [value]);
+
+  useLayoutEffect(() => {
+    fit();
+    const row = bar.current;
+    if (!row || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => fit());
+    observer.observe(row);
+    // Fonts arriving late change the tabs' widths.
+    void document.fonts?.ready.then(() => fit());
+    return () => observer.disconnect();
+  }, [fit, ids, labels]);
+
+  const visible = shown ? tabs.filter((tab) => shown.includes(tab.id)) : tabs;
+  const hidden = tabs.filter((tab) => !visible.includes(tab));
+
+  useEffect(() => {
+    const wanted = focusNext.current;
+    if (!wanted) return;
+    const button = list.current?.querySelector<HTMLButtonElement>(`[data-tab="${wanted}"]`);
+    if (!button) return;
+    focusNext.current = null;
+    button.focus();
+  });
+
+  const choose = (next: string) => {
+    focusNext.current = next;
+    onChange(next);
+  };
+
+  return (
+    <div ref={bar} className="r-tabs-bar">
+      <div
+        ref={list}
+        className={className}
+        role="tablist"
+        aria-label={label}
+        onKeyDown={(event) => {
+          const index = tabs.findIndex((t) => t.id === value);
+          const moves: Record<string, number> = {
+            ArrowRight: 1,
+            ArrowLeft: -1,
+            Home: -index,
+            End: tabs.length - 1 - index,
+          };
+          const move = moves[event.key];
+          if (move === undefined) return;
+          event.preventDefault();
+          const next = tabs[(index + move + tabs.length) % tabs.length];
+          if (next) choose(next.id);
+        }}
+      >
+        {visible.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            data-tab={tab.id}
+            id={`${prefix}-${tab.id}`}
+            aria-selected={tab.id === value}
+            aria-controls={tab.id === value ? controls : undefined}
+            tabIndex={tab.id === value ? 0 : -1}
+            onClick={() => onChange(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      {hidden.length > 0 && (
+        <MenuButton
+          className="r-tabs__more"
+          label={
+            <>
+              {moreLabel}
+              <Icon name="chevron-down" />
+            </>
+          }
+          aria-label={`${moreLabel}: ${hidden.map((tab) => tab.label).join(", ")}`}
+          items={hidden.map((tab) => ({ label: tab.label, onSelect: () => choose(tab.id) }))}
+        />
+      )}
+      {/* Every tab at its widest (as the current one, in bold), measured off screen. */}
+      <div ref={measure} className={`${className} r-tabs-bar__measure`} aria-hidden="true" inert>
+        {tabs.map((tab) => (
+          <span key={tab.id} role="tab" aria-selected="true" data-measure={tab.id}>
+            {tab.label}
+          </span>
+        ))}
+        <span className="r-tabs__more" data-measure-more="">
+          {moreLabel}
+          <Icon name="chevron-down" />
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// --- rail tabs ---
+
+export interface RailTabsProps {
+  label: string;
+  tabs: { id: string; label: string; icon: IconName }[];
+  value: string;
+  onChange: (id: string) => void;
+  /** Prefix of the tabs' ids: tab `x` is `${id}-x`, for a panel's aria-labelledby. */
+  id?: string;
+  /** The id of the panel the current tab shows (its aria-controls). */
+  controls?: string;
+}
+
+/**
+ * Tabs down a panel's edge, each an icon with its name under it (the library panel). Every tab
+ * always shows, whatever the panel's width. Up and Down move between them (and show the tab),
  * Home and End go to the ends; only the current tab is in the Tab order.
  */
-export function Tabs({ label, tabs, value, onChange, id, controls, size = "md" }: TabsProps) {
+export function RailTabs({ label, tabs, value, onChange, id, controls }: RailTabsProps) {
   const own = useId();
   const prefix = id ?? own;
   const list = useRef<HTMLDivElement>(null);
   return (
     <div
       ref={list}
-      className={size === "sm" ? "r-tabs r-tabs--sm" : "r-tabs"}
+      className="r-rail"
       role="tablist"
       aria-label={label}
+      aria-orientation="vertical"
       onKeyDown={(event) => {
         const index = tabs.findIndex((t) => t.id === value);
         const moves: Record<string, number> = {
-          ArrowRight: 1,
-          ArrowLeft: -1,
+          ArrowDown: 1,
+          ArrowUp: -1,
           Home: -index,
           End: tabs.length - 1 - index,
         };
@@ -179,6 +347,7 @@ export function Tabs({ label, tabs, value, onChange, id, controls, size = "md" }
           key={tab.id}
           type="button"
           role="tab"
+          className="r-rail__tab"
           data-tab={tab.id}
           id={`${prefix}-${tab.id}`}
           aria-selected={tab.id === value}
@@ -186,7 +355,8 @@ export function Tabs({ label, tabs, value, onChange, id, controls, size = "md" }
           tabIndex={tab.id === value ? 0 : -1}
           onClick={() => onChange(tab.id)}
         >
-          {tab.label}
+          <Icon name={tab.icon} />
+          <span className="r-rail__label">{tab.label}</span>
         </button>
       ))}
     </div>
