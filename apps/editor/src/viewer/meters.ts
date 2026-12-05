@@ -6,6 +6,7 @@
 
 import type { ThemeId } from "@renderly/ui/tokens";
 import { colors } from "@renderly/ui/tokens";
+import { onCanvasRestored } from "../gpu/canvas-loss";
 
 /** The meters' scale: from silence at FLOOR_DB to CEILING_DB. */
 export const FLOOR_DB = -60;
@@ -143,5 +144,10 @@ export function attachMeter(
     bars.forEach((level, i) => drawMeter(ctx, theme(), 0, i * (bar + gap), width, bar, level));
   };
   frame = requestAnimationFrame(loop);
-  return () => cancelAnimationFrame(frame);
+  // A graphics reset blanks the canvas: draw it again.
+  const stop = onCanvasRestored(canvas, () => (drawn = ""));
+  return () => {
+    cancelAnimationFrame(frame);
+    stop();
+  };
 }

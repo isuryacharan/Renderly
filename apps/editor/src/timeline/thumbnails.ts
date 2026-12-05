@@ -83,6 +83,13 @@ export class Thumbnails {
     this.pump();
   }
 
+  /** Forgets every tile (after a graphics reset their bitmaps may be blank); they load again. */
+  clear(): void {
+    for (const bitmap of this.cache.values()) bitmap.close();
+    this.cache.clear();
+    this.failed.clear();
+  }
+
   close(): void {
     this.closed = true;
     this.queue = [];

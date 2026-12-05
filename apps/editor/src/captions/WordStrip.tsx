@@ -13,6 +13,7 @@ import {
 } from "@renderly/core";
 import { colors, fonts, spacing, textStyles } from "@renderly/ui/tokens";
 import { useEffect, useRef, useState } from "react";
+import { onCanvasRestored } from "../gpu/canvas-loss";
 import { t } from "../i18n";
 import { onThemeChange, resolvedTheme } from "../theme";
 
@@ -66,6 +67,12 @@ export function WordStrip({
   const [hoverEdge, setHoverEdge] = useState(false);
 
   useEffect(() => onThemeChange(() => setTheme(resolvedTheme())), []);
+  // A graphics reset blanks the canvas: draw it again.
+  const [, setResets] = useState(0);
+  useEffect(() => {
+    const element = canvas.current;
+    return element ? onCanvasRestored(element, () => setResets((n) => n + 1)) : undefined;
+  }, []);
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;

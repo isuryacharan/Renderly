@@ -71,6 +71,7 @@ import {
   type Row,
   type View,
 } from "./geometry";
+import { onCanvasRestored } from "../gpu/canvas-loss";
 import { thumbKey, Thumbnails, type ThumbRequest } from "./thumbnails";
 import type { Peaks, Waveforms } from "./waveforms";
 
@@ -317,6 +318,15 @@ export class TimelineView {
     );
 
     this.cleanup.push(onThemeChange(() => this.retheme()));
+    // A graphics reset blanks the canvas (black: it is opaque) and may blank the waveform images
+    // and filmstrip bitmaps kept from before it: make them again and draw everything.
+    this.cleanup.push(
+      onCanvasRestored(this.canvas, () => {
+        this.waveCache.clear();
+        this.thumbs.clear();
+        this.invalidate();
+      }),
+    );
 
     const on = <K extends keyof HTMLElementEventMap>(
       type: K,
