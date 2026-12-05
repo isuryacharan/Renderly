@@ -81,6 +81,15 @@ for (let i = 1; i <= repeat; i++) {
     { name: `text${pass}`, command: `pnpm test:text --browser ${browser}` },
     // Speech models (consent, download, removal) and, with the fetched models, transcription (S4.7).
     { name: `ai${pass}`, command: `pnpm test:ai --browser ${browser}` },
+    // The M4 exit needs a 64-bit browser (large-v3 turbo); it skips in a 32-bit one.
+    ...(browser === "msedge"
+      ? []
+      : [
+          {
+            name: `M4 exit in Edge${pass}`,
+            command: `pnpm test:ai --browser msedge --only "M4 exit"`,
+          },
+        ]),
   );
   if (slowSeek > 0)
     steps.push({

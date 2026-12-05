@@ -429,7 +429,21 @@ async function m4Language(context, L) {
   await choose(page, dialog, "Language", L.name);
   const started = Date.now();
   await dialog.getByRole("button", { name: "Generate", exact: true }).click();
-  await dialog.waitFor({ state: "hidden", timeout: 900_000 });
+  // Say what the dialog shows while it works, so a run that never ends says where it stopped.
+  let lastSaid = "";
+  for (;;) {
+    try {
+      await dialog.waitFor({ state: "hidden", timeout: 30_000 });
+      break;
+    } catch (error) {
+      if (Date.now() - started > 900_000) throw error;
+      const now = (await dialog.innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
+      if (now !== lastSaid) log(`  ${L.name}: ${now}`);
+      lastSaid = now;
+      const failed = /could not be generated[^.]*\.?[^.]*/.exec(now);
+      check(!failed, `${L.name}: ${failed?.[0]}`);
+    }
+  }
   const heardMs = Date.now() - started;
   const caption = await page.evaluate(() => {
     const tracks = window.renderlyTimeline.sequence.tracks;
@@ -1332,6 +1346,28 @@ const scenarios = {
     });
     const lab = await openLab(context);
     await until(lab, () => window.aiLabReady === true, null, { timeout: 120_000 });
+    // The runtime holds the model in WebAssembly memory while it makes a session: a 32-bit
+    // browser (this machine's Chrome is one) cannot reserve more than about 1 GB, so turbo never
+    // loads there ("std::bad_alloc"). Such a browser skips this check; verify runs it in Edge too.
+    const wasmMb = await lab.evaluate(() => {
+      let mb = 0;
+      try {
+        const memory = new WebAssembly.Memory({ initial: 1, maximum: 65536 });
+        while (mb < 2048) {
+          memory.grow(1024);
+          mb += 64;
+        }
+      } catch {
+        // as far as it went
+      }
+      return mb;
+    });
+    if (wasmMb < 2048)
+      return `skipped: this browser gives WebAssembly only ${wasmMb} MB (a 32-bit build?), too little for large-v3 turbo`;
+    check(
+      await lab.evaluate(() => aiLab.webgpu()),
+      "no WebGPU adapter: large-v3 turbo on WebAssembly is too slow for this check",
+    );
     lab.setDefaultTimeout(1_200_000);
     await lab.evaluate((source) => aiLab.reset({ source }), LOCAL_MODELS);
     await lab.evaluate(() => aiLab.refresh());
@@ -1352,7 +1388,14 @@ async function main() {
   const haveSpeech = existsSync(join(SPEECH, "en-short.wav"));
   log(`starting the dev server on ${PORT}; browser: ${channel}`);
   running = await startServer();
-  const browser = await chromium.launch({ channel, headless: true });
+  // Headless Chrome offers pages no WebGPU adapter unless asked (Edge does by default); without
+  // one, recognition falls back to WebAssembly, where large-v3 turbo takes over 15 minutes for
+  // the M4 exit's two minutes of speech.
+  const browser = await chromium.launch({
+    channel,
+    headless: true,
+    args: ["--enable-unsafe-webgpu"],
+  });
   let failed = 0;
   try {
     for (const [name, run] of Object.entries(scenarios)) {
