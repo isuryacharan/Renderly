@@ -8,6 +8,7 @@ import { TextStyle, type GraphText } from "@renderly/core";
 import { referenceComposite, textPicture, testPattern } from "./reference";
 import { TextLayouts, type TextFontData } from "./text-layouts";
 import {
+  applyCase,
   blurShrink,
   FieldAtlases,
   frameTextFor,
@@ -87,6 +88,12 @@ describe("text scene helpers", () => {
     expect(ramp[0]).toBe(0);
     expect(ramp[255 * 4]).toBeCloseTo(1, 6);
     expect(ramp[128 * 4]).toBeCloseTo(128 / 255, 6);
+  });
+
+  test("case keeps the text's length, so offsets stay the content's", () => {
+    expect(applyCase("straße", "upper", true)).toBe("STRAßE");
+    expect(applyCase("one two", "title", true)).toBe("One Two");
+    expect(applyCase("one", "title", false)).toBe("one");
   });
 
   test("coverage: fill, outside, centre and inside strokes", () => {

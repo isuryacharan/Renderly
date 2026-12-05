@@ -97,6 +97,7 @@ export {
   frameTextFor,
   glyphStates,
   layoutUnits,
+  applyCase,
   textInput,
   textScene,
   textView,

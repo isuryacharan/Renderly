@@ -168,39 +168,30 @@ export function gradientRamp(stops: readonly { at: number; color: string }[]): F
 // ---------------------------------------------------------------------------------------------
 // Layout input
 
-/** True for the code units where a word starts (title case). */
-function wordStarts(text: string): Set<number> {
-  const starts = new Set<number>();
-  const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
-  for (const s of segmenter.segment(text)) if (s.isWordLike) starts.add(s.index);
-  return starts;
-}
-
-/** A span's text in its case. Locale-independent, so every machine gives the same letters. */
-function cased(content: string, span: TextSpan, starts: () => Set<number>): string {
-  const piece = content.slice(span.start, span.end);
-  switch (span.style.case) {
-    case "upper":
-      return piece.toUpperCase();
-    case "lower":
-      return piece.toLowerCase();
-    case "title": {
-      const at = starts();
-      let out = "";
-      for (let i = span.start; i < span.end;) {
-        const cp = content.codePointAt(i) as number;
-        const ch = String.fromCodePoint(cp);
-        out += at.has(i) ? ch.toUpperCase() : ch;
-        i += ch.length;
-      }
-      return out;
-    }
-    default:
-      return piece;
+/**
+ * A text case applied character by character without changing the text's length, so offsets in
+ * the layout are offsets in the content (the on-canvas editor's carets rely on it): a character
+ * whose other case is longer (ß) keeps its own form. Title case capitalises a character at the
+ * start of the content or after white space. Locale-independent, so every machine agrees.
+ */
+export function applyCase(
+  text: string,
+  mode: TextSpan["style"]["case"],
+  wordStart: boolean,
+): string {
+  if (mode === "none") return text;
+  let out = "";
+  let start = wordStart;
+  for (const ch of text) {
+    const upper = mode === "upper" || (mode === "title" && start);
+    const next = upper ? ch.toUpperCase() : mode === "lower" ? ch.toLowerCase() : ch;
+    out += next.length === ch.length ? next : ch;
+    start = /\s/.test(ch);
   }
+  return out;
 }
 
-/** A span's style for the text engine, in output pixels. */
+/** A span's style for the text engine, at `unit` layout pixels per style unit. */
 function layoutStyle(style: TextSpan["style"], unit: number): TextStyle {
   const size = style.size * unit;
   return {
@@ -216,20 +207,28 @@ function layoutStyle(style: TextSpan["style"], unit: number): TextStyle {
 }
 
 /**
- * The text engine's input for a text at a time: one style run per span (the run's index is the
- * span's), or null for an empty text. `fallback` is set by the caller.
+ * The text engine's input for a text at a time: the one helper the renderer and the on-canvas
+ * editor can share. One style run per span (the run's index is the span's; offsets are the
+ * content's, as `applyCase` keeps lengths); sizes at `scale` layout pixels per style unit (the
+ * renderer lays out in output pixels, `frame.unit`; the editor may pass 1 for style units, the
+ * layout scales with it); `justify` set from the start; the line height as the style says it, a
+ * multiple of the largest font size on the line (`TextInput.lineHeight`). Null for an empty
+ * text. `fallback` is set by the caller.
  */
-export function textInput(frame: FrameText): TextInput | null {
+export function textInput(frame: FrameText, scale = frame.unit): TextInput | null {
   if (frame.content.length === 0 || frame.spans.length === 0) return null;
-  let starts: Set<number> | null = null;
-  const lazyStarts = () => (starts ??= wordStarts(frame.content));
   let text = "";
   const runs: StyleRun[] = [];
   for (const span of frame.spans) {
-    const start = text.length;
-    text += cased(frame.content, span, lazyStarts);
-    runs.push({ start, end: text.length, style: layoutStyle(span.style, frame.unit) });
+    const before = frame.content[span.start - 1];
+    text += applyCase(
+      frame.content.slice(span.start, span.end),
+      span.style.case,
+      before === undefined || /\s/.test(before),
+    );
+    runs.push({ start: span.start, end: span.end, style: layoutStyle(span.style, scale) });
   }
+  text += frame.content.slice(text.length);
   return {
     text,
     style: (runs[0] as StyleRun).style,
@@ -238,7 +237,7 @@ export function textInput(frame: FrameText): TextInput | null {
     align: frame.align === "justify" ? "start" : frame.align,
     box:
       frame.boxMode === "fixed"
-        ? { mode: "fixed", width: Math.max(1, frame.width * frame.unit) }
+        ? { mode: "fixed", width: Math.max(1e-3, frame.width * scale) }
         : { mode: "auto" },
     lineHeight: frame.lineSpacing,
   };

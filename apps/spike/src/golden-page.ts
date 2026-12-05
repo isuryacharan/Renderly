@@ -29,6 +29,7 @@ import {
   type ReferenceEffect,
   type ReferenceLayer,
   type StickerData,
+  type TextFontData,
 } from "@renderly/engine";
 import {
   determinismCases,
@@ -40,6 +41,7 @@ import {
 import { loadTransitions, transitionCases, transitionChecks } from "./golden-transitions";
 import { builtinCases, builtinDeterminism, builtinReference, loadBuiltin } from "./golden-builtin";
 import { stickerGolden } from "./golden-stickers";
+import { textGolden } from "./golden-text";
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -545,11 +547,14 @@ let effect: ReferenceEffect | undefined;
 /** Stickers (S3.10) and their determinism cases. */
 let stickers: StickerData[] = [];
 let stickerDeterminism: Record<string, (n: number) => ReferenceLayer[]> = {};
+/** Text clips (S4.3): the fonts they use (none when .cache/fonts is missing). */
+let textFonts: TextFontData[] = [];
 /** Effects the compositor reported it cannot run, by key: the readable message. */
 const effectErrors: Record<string, string> = {};
 const gpuOptions = () => ({
   effects: [...(packs?.items ?? []), ...transitions, ...builtin],
   stickers,
+  fonts: textFonts,
   onEffectError: (key: string, message: string) => (effectErrors[key] = message),
 });
 
@@ -558,7 +563,7 @@ async function run(name: string, tolerance: number, images = false) {
   if (!test) throw new Error(`No case ${name}`);
   const canvas = document.createElement("canvas");
   // Stickers are decoded first (asynchronously), as export waits for them.
-  const gpu = test.layers.some((l) => l.sticker)
+  const gpu = test.layers.some((l) => l.sticker || l.text)
     ? ((
         await renderGoldenReady(canvas, WIDTH, HEIGHT, [test.layers], test.background, gpuOptions())
       )[0] as Uint8Array)
@@ -665,10 +670,15 @@ void Promise.all([
   loadTransitions(),
   loadBuiltin(),
   stickerGolden(base, WIDTH, HEIGHT),
+  textGolden(base, WIDTH, HEIGHT),
 ]).then(
-  ([loaded, builtinTransitions, own, stickerSet]) => {
+  ([loaded, builtinTransitions, own, stickerSet, textSet]) => {
     stickers = stickerSet.stickers;
-    stickerDeterminism = stickerSet.determinism;
+    // Text cases need the Noto fonts in .cache/fonts; without them they are left out (and said).
+    stickerDeterminism = { ...stickerSet.determinism, ...(textSet?.determinism ?? {}) };
+    textFonts = textSet?.fonts ?? [];
+    if (textSet) Object.assign(CASES, textSet.cases);
+    else document.getElementById("results")?.append("Text cases skipped: no fonts in .cache/fonts");
     Object.assign(CASES, stickerSet.cases);
     packs = loaded;
     transitions = builtinTransitions;
@@ -695,6 +705,7 @@ void Promise.all([
             gpuOptions(),
           ),
         effectErrors: () => ({ ...effectErrors }),
+        textCases: () => textSet !== null,
         keys: () => ({ broken: `${loaded.broken.pack}/${loaded.broken.item.id}@1.0.0` }),
       },
       pageReadyAt: performance.now(),
