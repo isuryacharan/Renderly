@@ -516,24 +516,29 @@ const scenarios = {
     await dropClips(page);
     await until(page, () => window.renderlyViewer.updates > 0, null, { timeout: 30_000 });
     await page.evaluate(() => window.renderlyViewer.settled());
-    // A fast GPU writes the 150 frames in about half a second: the export is paused from the
-    // page as its progress passes 3 frames, so the worker is always ended mid-export.
+    // A fast GPU writes the 150 frames in about a third of a second, with progress after the
+    // first frame and then every 500 ms, and a worker that busy may not see a pause message
+    // before it is done. So the worker is ended from the page at the first progress report:
+    // terminating a worker takes effect at once, whatever its loop is doing.
     await page.evaluate(() => {
-      const jobs = window.renderlyExports.jobs;
-      const off = jobs.subscribe(() => {
-        const job = jobs.list()[0];
-        if (job?.state === "running" && (job.progress?.done ?? 0) > 3) {
+      const exports = window.renderlyExports;
+      const off = exports.jobs.subscribe(() => {
+        const job = exports.jobs.list()[0];
+        if (job?.state === "running" && (job.progress?.done ?? 0) >= 1) {
           off();
-          jobs.pause(job.id);
+          window.killedAt = job.progress.done;
+          window.killed = exports.testKill(job.id);
         }
       });
     });
     const id = await exportSmall(page, "killed.mp4", 30_000);
-    await until(page, (id) => window.renderlyExports.jobs.get(id)?.state === "paused", id, {
-      timeout: 60_000,
-    });
-    const atKill = (await jobOf(page, id)).progress?.done ?? 0;
-    const killed = await page.evaluate((id) => window.renderlyExports.testKill(id), id);
+    await until(page, () => window.killed !== undefined, null, { timeout: 60_000 }).catch(
+      async (e) => {
+        throw new Error(`${e.message} (the job: ${JSON.stringify(await jobOf(page, id))})`);
+      },
+    );
+    const atKill = await page.evaluate(() => window.killedAt);
+    const killed = await page.evaluate(() => window.killed);
     check(killed, "no exporter was running for the job");
     const failed = await waitJob(page, id, 60_000);
     check(failed.state === "failed", `the killed export ended ${failed.state}`);
