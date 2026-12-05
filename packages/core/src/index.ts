@@ -340,6 +340,15 @@ export {
   findInCaptions,
 } from "./caption-commands";
 export {
+  GenerateCaptions,
+  captionSources,
+  captionWordsFrom,
+  type CaptionScope,
+  type CaptionSkipReason,
+  type CaptionSource,
+  type CaptionSourcesResult,
+} from "./caption-generate";
+export {
   FLICKS_PER_MS,
   captionClipSpan,
   clipCues,
