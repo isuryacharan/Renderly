@@ -72,6 +72,7 @@ export class Exports {
       },
       Object.fromEntries(itemLibrary.stickers().map((s) => [s.key, s.data])),
       textFontFeed?.current() ?? [],
+      itemLibrary.textItems(),
     );
   }
 
@@ -153,6 +154,7 @@ export class Exports {
           effects: snap.effects,
           stickers: snap.stickers,
           fonts: snap.fonts,
+          textItems: snap.textItems,
         },
         time,
       );
@@ -185,6 +187,7 @@ export class Exports {
         effects: snap.effects,
         stickers: snap.stickers,
         fonts: snap.fonts,
+        textItems: snap.textItems,
       };
       let cancelled = false;
       const exporter = createExporter();

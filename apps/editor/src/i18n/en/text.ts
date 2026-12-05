@@ -116,4 +116,6 @@ export const text = {
   "text.anim.sink": "Sink by word",
   "text.anim.wave": "Wave",
   "text.anim.pulse": "Pulse",
+  "text.anim.missing":
+    "{pack} {version} is missing: the text draws without this animation until it is back ({reasons}).",
 } as const;

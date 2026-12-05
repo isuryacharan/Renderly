@@ -80,7 +80,7 @@ import { layerCoordinate } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { StickerRuntime, type StickerData } from "./sticker-runtime";
 import type { GraphText } from "@renderly/core";
-import type { TextFontData } from "./text-layouts";
+import type { TextFontData, TextItemData } from "./text-layouts";
 import { TextRuntime } from "./text-runtime";
 import { LruKeys } from "./scrub";
 import type { CutPair, Transform } from "./timeline";
@@ -406,6 +406,15 @@ export class Compositor {
   /** Gives every font text clips may use (text-layouts.ts), replacing what was given before. */
   setTextFonts(fonts: readonly TextFontData[]): void {
     this.texts.setFonts(fonts);
+  }
+
+  /**
+   * Gives the compositor a text-related pack item texts name by `key` (`pack/item@version`): a
+   * `textAnimation` (S4.5) or a `captionStyle` (S4.8); null takes it away. A text naming an item
+   * that was not given (or another copy than its pin) draws without it.
+   */
+  setTextItem(key: string, data: TextItemData | null): void {
+    this.texts.setItem(key, data);
   }
 
   /** Resolves once the given texts can be drawn (fonts loaded, laid out); export waits for it. */

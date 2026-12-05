@@ -9,9 +9,18 @@
 // - Effects: 2.5 s of a clip with the item at its defaults, timed by the clip (they animate).
 // - Transitions: 0.5 s of one clip, the item over 1.5 s into a second clip, 0.5 s of it.
 // - Filters (LUT packs, .cube only): 2.5 s of a clip through the LUT at its starting intensity.
+// - Text animations (S4.5): two lines over a clip, one Latin and one right to left ("Hello
+//   there", then Arabic), in Noto Sans and Noto Sans Arabic from .cache/fonts: an in animation
+//   from 0.25 s, an out animation ending at 2.25 s, a loop over the whole preview (two cycles).
 // Footage is chosen by the item's place in its pack, so a regenerated preview looks the same.
 
-import { flicksPerFrame, type EffectUse, type TransitionUse } from "@renderly/core";
+import {
+  flicksPerFrame,
+  TextStyle,
+  type EffectUse,
+  type GraphText,
+  type TransitionUse,
+} from "@renderly/core";
 import {
   effectDataKey,
   loadEffectPack,
@@ -19,7 +28,10 @@ import {
   parseCube,
   type LutData,
   StillRenderer,
+  textItemsOf,
   toTransform,
+  type TextFontData,
+  type TextItemData,
   type CutPair,
   type EffectItemData,
   type Image,
@@ -91,6 +103,8 @@ interface Entry {
   data: EffectItemData;
   /** A filter item (a LUT pack): its table and starting intensity; `data` is unused. */
   filter?: { lut: LutData; intensity: number };
+  /** A text animation (S4.5): the item as the renderer is given it; `data` is unused. */
+  text?: TextItemData;
   /** Its place in its pack. */
   index: number;
 }
@@ -131,7 +145,91 @@ async function addPack(files: PackFileMap, builtin: boolean): Promise<string[]> 
     });
     keys.push(key);
   });
+  // Text animations: any copy serves (the preview's texts pin none).
+  const texts = textItemsOf(pack.pack, "");
+  pack.pack.items.forEach((item, index) => {
+    if (item.type !== "textAnimation") return;
+    const key = `${id}/${item.def.id}@${version}`;
+    const text = texts[key];
+    if (!text) return;
+    const data = { pack: id, version, hash: "", item: item.def, passFiles: [], shaders: {} };
+    items.set(key, { data: data as unknown as EffectItemData, text, index });
+    keys.push(key);
+  });
   return keys;
+}
+
+/** The fonts text previews are drawn in (none when .cache/fonts is missing). */
+let textFonts: TextFontData[] = [];
+
+async function loadTextFonts(): Promise<void> {
+  const files = { "Noto Sans": "NotoSans.ttf", "Noto Sans Arabic": "NotoSansArabic.ttf" };
+  const list: TextFontData[] = [];
+  for (const [family, file] of Object.entries(files)) {
+    const response = await fetch(`/__text-fonts/${file}`);
+    if (!response.ok) return;
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    list.push({ key: { family, weight: 400, italic: false }, files: [{ subset: "", bytes }] });
+  }
+  textFonts = list;
+}
+
+const SECOND = flicksPerFrame([1, 1]);
+/** Frames before an in animation's text starts. */
+const TEXT_LEAD = Math.round(0.25 * FPS);
+
+/** A text preview's text: two lines, the second right to left, the item in its slot. */
+function previewText(entry: Entry): GraphText {
+  const def = (entry.text as TextItemData).def as { id: string; kind: "in" | "out" | "loop" };
+  const seconds = def.kind === "loop" ? SECONDS / 2 : 1;
+  const duration = def.kind === "loop" ? FRAMES * FRAME : (FRAMES - TEXT_LEAD) * FRAME;
+  return {
+    content: "Hello there\nمرحبا بالعالم",
+    style: TextStyle.parse({ font: { family: "Noto Sans" }, size: 150 }),
+    runs: [],
+    boxMode: "auto",
+    width: 1200,
+    duration,
+    animation: {
+      [def.kind]: {
+        duration: Math.round(seconds * SECOND),
+        pack: entry.data.pack,
+        item: def.id,
+        version: entry.data.version,
+      },
+    },
+  };
+}
+
+/** The clip time of a text preview's text at frame `i`, or null before it starts. */
+function textTime(entry: Entry, i: number): number | null {
+  const kind = ((entry.text as TextItemData).def as { kind: string }).kind;
+  if (kind === "in") return i < TEXT_LEAD ? null : (i - TEXT_LEAD) * FRAME;
+  if (kind === "out") return i * FRAME < previewText(entry).duration ? i * FRAME : null;
+  return i * FRAME;
+}
+
+/** A renderer for an item's preview and checks, given what the item needs. */
+function rendererFor(
+  entry: Entry,
+  width: number,
+  height: number,
+  onEffectError: (key: string, message: string) => void,
+): StillRenderer {
+  return new StillRenderer(new OffscreenCanvas(width, height), width, height, {
+    effects: entry.filter || entry.text ? [] : [entry.data],
+    ...(entry.text
+      ? { fonts: textFonts, textItems: { [effectDataKey(entry.data)]: entry.text } }
+      : {}),
+    onEffectError,
+  });
+}
+
+/** Waits until `still` can draw every frame of the item's preview. */
+async function readyFor(still: StillRenderer, entry: Entry): Promise<void> {
+  if (!entry.text) return still.compositor.effectsReady();
+  if (textFonts.length === 0) throw new Error("text previews need the fonts in .cache/fonts");
+  await still.ready(Array.from({ length: FRAMES }, (_, i) => frameLayers(entry, i)));
 }
 
 /** A pack sent by the pack tooling (`renderly-pack preview`): its files as base64. */
@@ -202,6 +300,13 @@ function frameLayers(entry: Entry, i: number): ReferenceLayer[] {
         lut: entry.filter.lut,
       },
     ];
+  if (entry.text) {
+    const time = textTime(entry, i);
+    const clip = plain(a[i] as Image);
+    if (time === null) return [clip];
+    const text = previewText(entry);
+    return [clip, { ...plain(a[i] as Image), text: { text, time, scene: null } }];
+  }
   if (data.kind !== "transition") {
     const use: EffectUse = {
       id: "preview".padEnd(16, "0"),
@@ -279,10 +384,7 @@ async function encode(
   const entry = items.get(key);
   if (!entry) throw new Error(`No item ${key}`);
   const errors: string[] = [];
-  const still = new StillRenderer(new OffscreenCanvas(WIDTH, HEIGHT), WIDTH, HEIGHT, {
-    effects: entry.filter ? [] : [entry.data],
-    onEffectError: (_key, message) => errors.push(message),
-  });
+  const still = rendererFor(entry, WIDTH, HEIGHT, (_key, message) => errors.push(message));
   const canvas = new OffscreenCanvas(WIDTH, HEIGHT);
   const output = new Output({ format: new WebMOutputFormat(), target: new BufferTarget() });
   const source = new CanvasSource(canvas, { codec: "vp9", bitrate, keyFrameInterval: SECONDS });
@@ -293,7 +395,7 @@ async function encode(
     entry.data.kind === "transition" ? LEAD + Math.round(WINDOW * 0.4) : Math.round(FRAMES / 2);
   let webp: Blob | null = null;
   try {
-    await still.compositor.effectsReady();
+    await readyFor(still, entry);
     for (let i = 0; i < FRAMES; i++) {
       paint(canvas, still.render(frameLayers(entry, i)));
       await source.add(i / FPS, 1 / FPS);
@@ -367,14 +469,15 @@ const median = (list: number[]) => {
 async function checkItem(key: string, timeFrames = true): Promise<ItemCheck> {
   const entry = items.get(key);
   if (!entry) throw new Error(`No item ${key}`);
-  const kind: string = entry.filter ? "filter" : (entry.data.kind ?? "effect");
+  const kind: string = entry.filter
+    ? "filter"
+    : entry.text
+      ? "textAnimation"
+      : (entry.data.kind ?? "effect");
   const errors: string[] = [];
   const make = (width = WIDTH, height = HEIGHT) =>
-    new StillRenderer(new OffscreenCanvas(width, height), width, height, {
-      effects: entry.filter ? [] : [entry.data],
-      onEffectError: (_key, message) => {
-        if (!errors.includes(message)) errors.push(message);
-      },
+    rendererFor(entry, width, height, (_key, message) => {
+      if (!errors.includes(message)) errors.push(message);
     });
   const transition = kind === "transition";
   // An odd frame inside the clip (inside the transition's window for a transition).
@@ -383,7 +486,7 @@ async function checkItem(key: string, timeFrames = true): Promise<ItemCheck> {
   const cold = make();
   let alone: Uint8Array;
   try {
-    await cold.compositor.effectsReady();
+    await readyFor(cold, entry);
     alone = cold.render(frameLayers(entry, n));
   } finally {
     cold.dispose();
@@ -393,7 +496,7 @@ async function checkItem(key: string, timeFrames = true): Promise<ItemCheck> {
   let start: Uint8Array | null = null;
   let end: Uint8Array | null = null;
   try {
-    await played.compositor.effectsReady();
+    await readyFor(played, entry);
     for (let i = 0; i <= n; i++) last = played.render(frameLayers(entry, i));
     if (transition) {
       start = played.render(frameLayers(entry, LEAD));
@@ -432,7 +535,7 @@ async function checkItem(key: string, timeFrames = true): Promise<ItemCheck> {
       result.frameTime = { skipped: "no GPU (software renderer)" };
       return result;
     }
-    await big.compositor.effectsReady();
+    await readyFor(big, entry);
     const at = transition ? LEAD + Math.floor(WINDOW / 2) : Math.round(FRAMES / 2);
     const a = footage[entry.index % footage.length] as Image[];
     const without = () => [plain(a[at] as Image)];
@@ -471,6 +574,7 @@ declare global {
 try {
   await loadItems();
   await loadFootage();
+  await loadTextFonts();
   window.renderlyPreviews = {
     keys: () => [...items.keys()],
     add: addFromTool,

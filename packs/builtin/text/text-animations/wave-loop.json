@@ -1,0 +1,34 @@
+{
+  "id": "wave-loop",
+  "name": "Wave",
+  "description": "A wave runs through the letters, lifting each in turn.",
+  "category": "loop",
+  "tags": ["wave", "letters"],
+  "kind": "loop",
+  "duration": 1.2,
+  "animators": [
+    {
+      "unit": "character",
+      "order": "forward",
+      "spread": 0.6,
+      "properties": {
+        "position": [
+          {
+            "t": 0,
+            "v": [0, 0],
+            "ease": "easeInOut"
+          },
+          {
+            "t": 0.5,
+            "v": [0, -0.18],
+            "ease": "easeInOut"
+          },
+          {
+            "t": 1,
+            "v": [0, 0]
+          }
+        ]
+      }
+    }
+  ]
+}

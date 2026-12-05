@@ -1,0 +1,98 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "builtin.text",
+  "version": "1.0.0",
+  "name": "Renderly text animations",
+  "description": "Text animations that ship with Renderly: fades, slides, pops, typewriter, waves, blurs and bounces, to bring text in, take it out or keep it moving.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "Apache-2.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "textAnimation",
+      "path": "text-animations/fade-in.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/slide-in.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/pop-in.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/typewriter-in.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/wave-in.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/blur-in.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/bounce-in.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/fade-out.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/slide-out.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/pop-out.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/typewriter-out.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/wave-out.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/blur-out.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/bounce-out.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/fade-loop.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/slide-loop.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/pop-loop.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/wave-loop.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/blur-loop.json"
+    },
+    {
+      "type": "textAnimation",
+      "path": "text-animations/bounce-loop.json"
+    }
+  ]
+}

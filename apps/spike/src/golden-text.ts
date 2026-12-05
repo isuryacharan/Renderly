@@ -10,15 +10,43 @@
 import {
   FieldAtlases,
   TextLayouts,
+  textItemsOf,
   toTransform,
   type Image,
   type ReferenceLayer,
   type TextFontData,
+  type TextItemData,
   type TransformInput,
 } from "@renderly/engine";
-import { TextStyle, type GraphText, type TextAnimationSlots } from "@renderly/core";
+import {
+  TextStyle,
+  type GraphText,
+  type TextAnimationSlots,
+  type TextAnimationUseValue,
+} from "@renderly/core";
+import { fileMapSource, loadPackFromFiles, packContentHash } from "@renderly/packs";
 
 const S = 705_600_000;
+
+// The app's own text animations (builtin.text, S4.5): JSON files only.
+const TEXT_PACK = import.meta.glob("../../../packs/builtin/text/**/*.json", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
+
+/** builtin.text's items as the renderer is given them, by key. */
+export async function builtinTextItems(): Promise<Record<string, TextItemData>> {
+  const files = Object.fromEntries(
+    Object.entries(TEXT_PACK).map(([path, text]) => [
+      path.replace("../../../packs/builtin/text/", ""),
+      text,
+    ]),
+  );
+  const loaded = await loadPackFromFiles(files, { allowBuiltin: true });
+  if (!loaded.ok) throw new Error("builtin.text does not validate");
+  return textItemsOf(loaded.pack, await packContentHash(fileMapSource(files)));
+}
 
 const FILES: Record<string, string> = {
   "Noto Sans": "NotoSans.ttf",
@@ -107,7 +135,40 @@ export interface TextGolden {
   cases: Record<string, { layers: ReferenceLayer[] }>;
   /** Layers for the determinism check at frame `n` of a 30 fps timeline. */
   determinism: Record<string, (n: number) => ReferenceLayer[]>;
+  /** builtin.text's items (S4.5), which the cases and the determinism check name. */
+  textItems: Record<string, TextItemData>;
+  /**
+   * Noto Color Emoji, given to the GPU only for the cases named "emoji" (25 MB: every other case
+   * would read it again), or null when it is not in .cache/fonts.
+   */
+  emoji: TextFontData | null;
 }
+
+/** A text clip using `item` of builtin.text in its `slot`, `duration` long. */
+function packText(
+  content: string,
+  family: string,
+  slot: "in" | "out" | "loop",
+  item: string,
+  seconds: number,
+  style: unknown = {},
+  duration = 2 * S,
+): GraphText {
+  const use: TextAnimationUseValue = {
+    duration: Math.round(seconds * S),
+    pack: "builtin.text",
+    item,
+    version: "1.0.0",
+  };
+  return text(
+    content,
+    { font: { family }, size: 160, ...(style as object) },
+    { animation: { [slot]: use }, duration },
+  );
+}
+
+/** Two lines of Arabic (read right to left, top line first). */
+const ARABIC = "مرحبا بالعالم\nسلام عليكم";
 
 /** The text cases, or null when the fonts are not in .cache/fonts (then they are skipped). */
 export async function textGolden(
@@ -117,8 +178,10 @@ export async function textGolden(
 ): Promise<TextGolden | null> {
   const given = await fonts();
   if (!given) return null;
+  const textItems = await builtinTextItems();
   const layouts = new TextLayouts();
   layouts.setFonts(given);
+  for (const [key, item] of Object.entries(textItems)) layouts.setItem(key, item);
   const size = { width, height };
   const clip: ReferenceLayer = { image: base, transform: toTransform({}) };
 
@@ -236,7 +299,7 @@ export async function textGolden(
   };
 
   const frame = (n: number) => Math.round((n * S) / 30);
-  const determinism = {
+  const determinism: Record<string, (n: number) => ReferenceLayer[]> = {
     "text: animated in": (n: number) => [
       clip,
       {
@@ -246,5 +309,85 @@ export async function textGolden(
       },
     ],
   };
-  return { fonts: given, cases, determinism };
+  // Every builtin.text animation (S4.5) on two lines, frame 12 (0.4 s): an out animation on a
+  // 0.8 s clip, so its out slot runs through the frame.
+  const textLayer = (t: GraphText, time: number): ReferenceLayer[] => [
+    clip,
+    { image: base, transform: toTransform({}), text: { text: t, time, scene: null } },
+  ];
+  for (const item of Object.values(textItems)) {
+    const def = item.def as { id: string; kind: "in" | "out" | "loop"; duration?: number };
+    const seconds = def.duration ?? (def.kind === "loop" ? 1 : 0.5);
+    const t = packText(
+      "Hello there\nsecond line",
+      "Noto Sans",
+      def.kind,
+      def.id,
+      seconds,
+      { size: 120 },
+      def.kind === "out" ? Math.round(0.8 * S) : 2 * S,
+    );
+    Object.assign(determinism, {
+      [`builtin.text: ${def.id}`]: (n: number) => textLayer(t, frame(n)),
+    });
+  }
+  // Right to left on two lines: typewriter, slide and wave against the CPU reference (the order
+  // itself is measured in packages/engine/src/text-items.test.ts and the timeline scenario).
+  Object.assign(cases, {
+    "text: typewriter, Arabic, two lines, 10%": await over(
+      packText(ARABIC, "Noto Sans Arabic", "in", "typewriter-in", 1),
+      0.1 * S,
+    ),
+    "text: slide in, Arabic, two lines, 30%": await over(
+      packText(ARABIC, "Noto Sans Arabic", "in", "slide-in", 1),
+      0.3 * S,
+    ),
+    "text: wave, Arabic, two lines": await over(
+      packText(ARABIC, "Noto Sans Arabic", "loop", "wave-loop", 1),
+      0.15 * S,
+    ),
+    "text: blur in, Hebrew": await over(
+      packText("שלום עולם\nשורה שנייה", "Noto Sans Hebrew", "in", "blur-in", 1),
+      0.35 * S,
+    ),
+  });
+  // Colour glyphs (S4.5): emoji among Latin words, drawn by the browser from Noto Color Emoji on
+  // both sides; also turned, faded and scaled by an animation, which colour glyphs follow.
+  const emoji = await emojiFont();
+  if (emoji) {
+    const withEmoji = new TextLayouts();
+    withEmoji.setFonts([...given, emoji]);
+    for (const [key, item] of Object.entries(textItems)) withEmoji.setItem(key, item);
+    const emojiLayer = async (t: GraphText, time: number, input: TransformInput = {}) => {
+      const transform = toTransform(input);
+      await withEmoji.ready([{ text: t, time }], size);
+      const scene = withEmoji.scene(t, time, transform, size, new FieldAtlases());
+      if (typeof scene === "string") throw new Error(`text "${t.content}" is ${scene}`);
+      if (!scene?.passes.some((p) => p.kind === "colour" && p.quads.length > 0))
+        throw new Error("the emoji case draws no colour glyph");
+      return { layers: [clip, { image: base, transform, text: { text: t, time, scene } }] };
+    };
+    Object.assign(cases, {
+      "text: emoji": await emojiLayer(
+        text("Hi \u{1F600}\u{1F389}\n\u{1F680} go", { size: 200 }),
+        0,
+      ),
+      "text: emoji, turned and popping in": await emojiLayer(
+        packText("\u{1F308} Rainbow \u{2764}\u{FE0F}", "Noto Sans", "in", "pop-in", 1),
+        0.2 * S,
+        { rotation: 12, scale: 1.1 },
+      ),
+    });
+  }
+  return { fonts: given, cases, determinism, textItems, emoji };
+}
+
+async function emojiFont(): Promise<TextFontData | null> {
+  const response = await fetch("/__text-fonts/NotoColorEmoji.ttf");
+  if (!response.ok) return null;
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return {
+    key: { family: "Noto Color Emoji", weight: 400, italic: false },
+    files: [{ subset: "", bytes }],
+  };
 }

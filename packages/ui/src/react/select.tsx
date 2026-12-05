@@ -17,6 +17,10 @@ export interface SelectOption<T extends string | number = string> {
   value: T;
   label: string;
   disabled?: boolean | undefined;
+  /** A still of the option (a library item's), shown before its label. */
+  thumbnail?: string | undefined;
+  /** A short looping video of the option, played over the still while it is highlighted. */
+  preview?: string | undefined;
 }
 
 export interface SelectProps<T extends string | number = string> {
@@ -34,12 +38,18 @@ export interface SelectProps<T extends string | number = string> {
   /** "sm" inside the inspector and track headers. */
   size?: "sm" | "md";
   className?: string | undefined;
+  /**
+   * Called with the highlighted option's value while the list is open (by pointer or keys), and
+   * with null when it closes: a hover preview of the option, which must change nothing.
+   */
+  onHighlight?: ((value: T | null) => void) | undefined;
 }
 
 export function Select<T extends string | number = string>({
   value,
   options,
   onChange,
+  onHighlight,
   id,
   placeholder = "–",
   disabled = false,
@@ -57,6 +67,23 @@ export function Select<T extends string | number = string>({
   const search = useRef({ text: "", at: 0 });
   const chosen = options.findIndex((o) => o.value === value);
   const current = chosen >= 0 ? options[chosen] : undefined;
+
+  // The hover preview follows the highlighted option, and ends when the list closes.
+  const highlighted = open && highlight >= 0 ? (options[highlight]?.value ?? null) : null;
+  const onHighlightRef = useRef(onHighlight);
+  onHighlightRef.current = onHighlight;
+  const reported = useRef<T | null>(null);
+  useEffect(() => {
+    if (highlighted === reported.current) return;
+    reported.current = highlighted;
+    onHighlightRef.current?.(highlighted);
+  }, [highlighted]);
+  useEffect(
+    () => () => {
+      if (reported.current !== null) onHighlightRef.current?.(null);
+    },
+    [],
+  );
 
   // Keep the highlighted option in view while moving through a long list.
   useEffect(() => {
@@ -218,6 +245,14 @@ export function Select<T extends string | number = string>({
               onPointerMove={() => !option.disabled && i !== highlight && setHighlight(i)}
               onClick={() => choose(i)}
             >
+              {(option.thumbnail || option.preview) && (
+                <span className="r-select__media" aria-hidden="true">
+                  {option.thumbnail && <img src={option.thumbnail} alt="" />}
+                  {option.preview && i === highlight && (
+                    <video src={option.preview} autoPlay muted loop playsInline />
+                  )}
+                </span>
+              )}
               {option.label}
               {i === chosen && (
                 <span className="r-menu__shortcut">

@@ -1,0 +1,48 @@
+{
+  "id": "wave-in",
+  "name": "Wave in",
+  "description": "Letters rise from below in a wave, lift a little and settle.",
+  "category": "in",
+  "tags": ["wave", "letters"],
+  "kind": "in",
+  "duration": 0.9,
+  "animators": [
+    {
+      "unit": "character",
+      "order": "forward",
+      "spread": 0.7,
+      "properties": {
+        "position": [
+          {
+            "t": 0,
+            "v": [0, 0.6],
+            "ease": "easeOut"
+          },
+          {
+            "t": 0.6,
+            "v": [0, -0.2],
+            "ease": "easeInOut"
+          },
+          {
+            "t": 1,
+            "v": [0, 0]
+          }
+        ],
+        "opacity": [
+          {
+            "t": 0,
+            "v": 0
+          },
+          {
+            "t": 0.4,
+            "v": 1
+          },
+          {
+            "t": 1,
+            "v": 1
+          }
+        ]
+      }
+    }
+  ]
+}

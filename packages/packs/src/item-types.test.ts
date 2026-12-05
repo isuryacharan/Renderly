@@ -17,7 +17,7 @@ const issues = (result: Awaited<ReturnType<typeof loadPackFromFiles>>) =>
   result.issues.map((i) => `${i.file} ${i.path} ${i.message}`);
 
 describe("built-in packs of the new item types", () => {
-  it.each(["presets", "stickers"])(
+  it.each(["presets", "stickers", "text"])(
     "builtin.%s validates with no errors or warnings",
     async (name) => {
       const result = await loadPackFromFiles(readFolder(join(REPO, "packs", "builtin", name)), {

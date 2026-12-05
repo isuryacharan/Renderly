@@ -29,3 +29,4 @@ record.
 | [0016](0016-speech-recognition.md) | Speech recognition: Whisper through Transformers.js on device, models downloaded on consent | Proposed |
 | [0017](0017-text-editing.md) | Text editing on the viewer: a gesture per session, visual arrow keys, a hidden field | Proposed |
 | [0018](0018-text-rendering.md) | Text rendering: distance-field passes placed in the frame, drawn the same on the CPU | Proposed |
+| [0019](0019-text-items.md) | Text items from packs: delivered by item key, a starter pack, colour emoji from the browser | Proposed |

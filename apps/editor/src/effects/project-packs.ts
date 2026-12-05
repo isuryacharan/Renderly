@@ -55,13 +55,23 @@ export function builtinPacksUsed(project: {
         // A sticker of the app's own (S3.10).
         if (clip.sticker?.pack.startsWith("builtin."))
           out.add(`${clip.sticker.pack}@${clip.sticker.version}`);
-        for (const c of clip.components as { type: string; pack?: string; version?: string }[])
+        for (const c of clip.components as { type: string; pack?: string; version?: string }[]) {
+          // A text's animation slots naming the app's own text animations (S4.5).
+          if (c.type === "textAnimation")
+            for (const slot of ["in", "out", "loop"]) {
+              const use = (c as unknown as Record<string, { pack?: string; version?: string }>)[
+                slot
+              ];
+              if (use?.pack?.startsWith("builtin.") && use.version)
+                out.add(`${use.pack}@${use.version}`);
+            }
           if (
             (c.type === "effect" || c.type === "transitionOut") &&
             c.pack?.startsWith("builtin.") &&
             c.version
           )
             out.add(`${c.pack}@${c.version}`);
+        }
       }
   return out;
 }

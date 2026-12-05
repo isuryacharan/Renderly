@@ -1,0 +1,33 @@
+{
+  "id": "fade-loop",
+  "name": "Breathe",
+  "description": "The text gently fades down and back up.",
+  "category": "loop",
+  "tags": ["fade", "simple"],
+  "kind": "loop",
+  "duration": 2.0,
+  "animators": [
+    {
+      "unit": "all",
+      "order": "forward",
+      "properties": {
+        "opacity": [
+          {
+            "t": 0,
+            "v": 1,
+            "ease": "easeInOut"
+          },
+          {
+            "t": 0.5,
+            "v": 0.55,
+            "ease": "easeInOut"
+          },
+          {
+            "t": 1,
+            "v": 1
+          }
+        ]
+      }
+    }
+  ]
+}

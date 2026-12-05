@@ -16,6 +16,13 @@ export interface CanvasColourRasteriser {
   prepare(fonts: readonly LoadedFont[]): Promise<void>;
 }
 
+/**
+ * Family names are numbered across every rasteriser in this realm: several rasterisers (the
+ * preview's compositors, a golden page's GPU and reference) share one FontFaceSet, and two faces
+ * under one name would let one draw with the other's font.
+ */
+let registered = 0;
+
 export function canvasColourRasteriser(): CanvasColourRasteriser {
   const families = new Map<LoadedFont, string>();
   const scope = globalThis as unknown as { fonts?: Fonts; document?: { fonts: Fonts } };
@@ -26,7 +33,7 @@ export function canvasColourRasteriser(): CanvasColourRasteriser {
     async prepare(fonts) {
       for (const font of fonts) {
         if (!font.colour || families.has(font) || !set) continue;
-        const family = `renderly-colour-${families.size}`;
+        const family = `renderly-colour-${registered++}`;
         const face = new FontFace(family, font.bytes.slice().buffer as ArrayBuffer);
         await face.load();
         set.add(face);

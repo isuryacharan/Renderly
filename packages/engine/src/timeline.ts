@@ -23,6 +23,8 @@ import {
   type EffectUse,
   type GraphText,
   type LayerTransform,
+  type TextAnimationSlot,
+  type TextAnimationUseValue,
   type TransformKeys,
   type TransitionUse,
 } from "@renderly/core";
@@ -464,27 +466,54 @@ export interface PreviewOverride {
   end: Flicks;
   /** The clip is an adjustment layer's. */
   adjustment: boolean;
-  use: EffectUse;
+  /** An effect added to the clip's draw. */
+  use?: EffectUse;
+  /**
+   * A text clip's animation slot shown with another animation (S4.5): a hovered text animation.
+   * `time` is the clip time the text is drawn at while it is shown (a moment the animation is
+   * visible at); left out, the playhead's.
+   */
+  text?: { slot: TextAnimationSlot; use: TextAnimationUseValue; time?: Flicks };
 }
 
 /**
  * `draws` at timeline time `t` with the override's effect added to the draw it names (after the
- * clip's own effects, as a newly added effect would be), timed from that clip's start. The same
- * compositor then draws it: the override is data for the one render path, not a path of its own.
+ * clip's own effects, as a newly added effect would be), timed from that clip's start, or with a
+ * text animation slot replaced. The same compositor then draws it: the override is data for the
+ * one render path, not a path of its own.
  */
 export function withOverride<
-  D extends { layer: number; transform: Transform; adjustment?: boolean; clipTime?: number },
+  D extends {
+    layer: number;
+    transform: Transform;
+    adjustment?: boolean;
+    clipTime?: number;
+    text?: { text: GraphText; time: number };
+  },
 >(draws: readonly D[], override: PreviewOverride | null, t: Flicks): D[] {
   if (!override || t < override.start || t >= override.end) return [...draws];
-  return draws.map((draw) =>
-    draw.layer === override.layer && (draw.adjustment === true) === override.adjustment
-      ? {
-          ...draw,
-          transform: { ...draw.transform, effects: [...draw.transform.effects, override.use] },
-          clipTime: t - override.start,
-        }
-      : draw,
-  );
+  return draws.map((draw) => {
+    if (draw.layer !== override.layer || (draw.adjustment === true) !== override.adjustment)
+      return draw;
+    const shown = override.text;
+    if (shown) {
+      if (!draw.text) return draw;
+      const text = draw.text.text;
+      return {
+        ...draw,
+        text: {
+          text: { ...text, animation: { ...text.animation, [shown.slot]: shown.use } },
+          time: shown.time ?? draw.text.time,
+        },
+      };
+    }
+    if (!override.use) return draw;
+    return {
+      ...draw,
+      transform: { ...draw.transform, effects: [...draw.transform.effects, override.use] },
+      clipTime: t - override.start,
+    };
+  });
 }
 
 /** True when the adjustment layers look different at `a` and `b` (other runs, keys, or grain). */
