@@ -11,7 +11,8 @@ import {
   type ProjectStore,
   type ViewStore,
 } from "@renderly/core";
-import { createExporter, type ExportSettings } from "@renderly/engine";
+import { createExporter, type Exporter, type ExportSettings } from "@renderly/engine";
+import { t } from "../i18n";
 import type { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
 import { transitionLibrary } from "../effects/transitions";
@@ -21,7 +22,6 @@ import type { MediaStatus } from "../editor/media-status";
 import { blamedEncoders, rememberEncoders } from "./memory";
 import { toSettings, type ExportChoice, type ExportRange } from "./options";
 import { snapshotForExport, type ExportSnapshot } from "./snapshot";
-import { t } from "../i18n";
 
 export interface ExportOutcome {
   file: string;
@@ -41,13 +41,15 @@ export class Exports {
   readonly jobs = new Jobs();
   /** The settings each job was started with (tests read them). */
   readonly started = new Map<number, ExportSettings>();
-  /** How to run each export again (the same snapshot into the same file), by job id. */
+  /** How to run each export again: the same snapshot into the same file (decisions 0021, 0022). */
   private readonly again = new Map<
     number,
     () => { id: number; done: Promise<JobResult<ExportOutcome>> }
   >();
   /** The running exports' exporter jobs (the GPU checks lose their context). */
   private readonly runningJobs = new Map<number, { loseContext(atFrame?: number): void }>();
+  /** The exporters running now, by job (tests end their workers). */
+  private readonly running = new Map<number, Exporter>();
 
   constructor(
     private readonly store: ProjectStore,
@@ -129,6 +131,7 @@ export class Exports {
         const settings = toSettings(choice, withFonts, range);
         this.started.set(job.id, settings);
         const exporter = createExporter();
+        this.running.set(job.id, exporter);
         running = exporter.start({
           file,
           sources: withFonts.files,
@@ -151,6 +154,16 @@ export class Exports {
             // The GPU was reset part way: nothing is wrong with the settings; try again.
             if (result.reason === "failed" && result.gpuLost)
               return { ok: false, reason: "failed", message: t("export.error.gpuLost") };
+            // The export's worker died (decision 0022): no encoder is to blame, and the job says
+            // so in plain words. The file keeps what it had (the browser drops a write that was
+            // never closed), and "Try again" writes into the same file.
+            if (result.reason === "failed" && result.crashed) {
+              return {
+                ok: false,
+                reason: "failed",
+                message: t("app.recover.export", { reason: result.message }),
+              };
+            }
             // Only an encoder the failure names is remembered as failing (not a full disk).
             if (result.reason === "failed")
               rememberEncoders(blamedEncoders(encoders, result.message), "failed");
@@ -158,6 +171,7 @@ export class Exports {
           })
           .finally(() => {
             this.runningJobs.delete(job.id);
+            this.running.delete(job.id);
             exporter.dispose();
           });
       })();
@@ -204,6 +218,13 @@ export class Exports {
     const job = this.runningJobs.get(id);
     job?.loseContext(atFrame);
     return job !== undefined;
+  }
+
+  /** Tests only: ends the worker (or a decoder) of the export running as job `id`. */
+  testKill(id: number, which: "export" | "decode" = "export"): boolean {
+    const exporter = this.running.get(id);
+    exporter?.testKill(which);
+    return exporter !== undefined;
   }
 
   /**

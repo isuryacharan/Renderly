@@ -6,7 +6,7 @@ import type { EffectStatus } from "./effect-runtime";
 import type { StickerData } from "./sticker-runtime";
 import type { TextFontData, TextItemData } from "./text-layouts";
 import type { BackgroundSettings } from "@renderly/core";
-import type { Flicks, MediaInput, OpenResult } from "@renderly/media";
+import type { DeviceInfo, DeviceTier, Flicks, MediaInput, OpenResult } from "@renderly/media";
 import type { PreviewScale, Size, ViewerView } from "./layout";
 import type { Cut, PreviewOverride } from "./timeline";
 
@@ -86,7 +86,16 @@ export interface RenderStats {
    * GPU memory the renderer accounts for: render targets, the upload texture, decoded frames on
    * loan. Peak since the last play started. `refused`: targets not created at the ceiling.
    */
-  memory: { usedMB: number; peakMB: number; ceilingMB: number; refused: number };
+  memory: {
+    usedMB: number;
+    peakMB: number;
+    ceilingMB: number;
+    refused: number;
+    /** Times the GPU reported running out of memory (each halved the ceiling). */
+    outOfMemory: number;
+  };
+  /** The device's tier (decision 0022): its budgets are smaller below "high". */
+  tier: DeviceTier;
   /** Pack effects (S3.2): those that cannot run, and the time per frame of those that ran. */
   effects: EffectStatus[];
   /**
@@ -137,6 +146,8 @@ export type ToRenderer =
       playhead?: SharedArrayBuffer;
       /** Tests only: every decoder seek waits this long first (see `testSeekDelayMs`). */
       testSeekDelayMs?: number;
+      /** What the main thread measured of the device (decision 0022); the GPU is added here. */
+      device?: DeviceInfo;
     }
   /** The canvas's size in device pixels changed. */
   | { type: "resize"; size: Size }
@@ -210,6 +221,8 @@ export type ToRenderer =
 
 export type FromRenderer =
   | { type: "ready" }
+  /** The GPU the renderer draws with (decision 0022), once at start. */
+  | { type: "gpu"; maxTextureSize: number; renderer: string; software: boolean }
   | { type: "loaded"; id: number; result: LoadResult }
   | { type: "seeked"; id: number; time: Flicks | null }
   | { type: "paused"; id: number; time: Flicks }
@@ -224,6 +237,6 @@ export type FromRenderer =
    * The GPU context was lost (a driver fault, the graphics process restarting, too little graphics
    * memory) or came back; the picture is drawn again once it is back (decision record 0021).
    */
-  | { type: "gpu"; lost: boolean }
+  | { type: "gpu-context"; lost: boolean }
   /** `id` is set when the error belongs to a request (open, seek); that request fails. */
   | { type: "error"; id?: number; message: string };

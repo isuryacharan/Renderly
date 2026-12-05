@@ -16,6 +16,7 @@
 // the browser has them, else CPU time), reported once a second.
 
 import type { EffectParamValue } from "@renderly/core";
+import { superviseWorker } from "@renderly/media";
 import type { EffectItemData } from "./effect-program";
 import type { EffectStatus } from "./effect-runtime";
 
@@ -93,6 +94,16 @@ export function createStudioRenderer(canvas: HTMLCanvasElement): StudioRenderer 
   post({ type: "init", canvas: offscreen }, [offscreen]);
   let next = 1;
   const waiting = new Map<number, (reply: StudioReply) => void>();
+  // A Studio worker that dies (decision 0022) answers what waits with nothing; reopening Pack
+  // Studio starts a new one (its canvas went with the old worker).
+  const watch = superviseWorker(worker, {
+    name: "Pack Studio",
+    timeoutMs: 60_000,
+    onFailure: () => {
+      for (const done of waiting.values()) done({ type: "pixels", id: 0, pixels: null });
+      waiting.clear();
+    },
+  });
   const checkListeners = new Set<(checks: StudioChecks) => void>();
   const timeListeners = new Set<(effects: EffectStatus[]) => void>();
   worker.onmessage = (event: MessageEvent<StudioReply>) => {
@@ -131,6 +142,7 @@ export function createStudioRenderer(canvas: HTMLCanvasElement): StudioRenderer 
       return reply.type === "pixels" ? reply.pixels : null;
     },
     dispose() {
+      watch.dispose();
       worker.terminate();
       for (const done of waiting.values()) done({ type: "pixels", id: 0, pixels: null });
       waiting.clear();

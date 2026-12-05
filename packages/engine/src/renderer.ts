@@ -14,9 +14,14 @@
 import type { LutData } from "./grade-shader";
 import { ClockBuffer, heardSessionTime, PlaybackState } from "@renderly/audio";
 import {
+  budgetsFor,
   DecodeClient,
   DEFAULT_MAX_FRAMES_IN_FLIGHT,
   FLICKS_PER_SECOND,
+  UNKNOWN_DEVICE,
+  withGpu,
+  type Budgets,
+  type DeviceInfo,
   type DecodedFrame,
   type Endpoint,
   type MediaInput,
@@ -134,6 +139,8 @@ const STATS_INTERVAL_MS = 1000;
  * never looks steady.
  */
 const PREROLL_FRAMES = DEFAULT_MAX_FRAMES_IN_FLIGHT;
+/** The smallest GPU memory ceiling an allocation failure lowers it to. */
+const MIN_GPU_CEILING = 128 * 1024 * 1024;
 const STEADY_REFRESHES = 3;
 const MAX_START_WAIT_MS = 1000;
 /**
@@ -184,6 +191,16 @@ const MIN_KEYFRAME_SEEK_GAP_MS = 25;
  */
 export const GPU_MEMORY_CEILING = 1536 * 1024 * 1024;
 
+/**
+ * Whether a decoder failure is the machine running out of decoding resources (WebCodecs reports
+ * "QuotaExceededError", a reclaimed codec, or insufficient resources) rather than a bad file.
+ */
+export function isResourceError(message: string): boolean {
+  return /QuotaExceeded|reclaim|insufficient resources|out of memory|allocation failed|too many/i.test(
+    message,
+  );
+}
+
 const newLayerState = (): LayerState => ({
   currentRun: -1,
   shown: null,
@@ -201,6 +218,23 @@ const newLayerState = (): LayerState => ({
 export function serveRenderer(scope: RendererScope): void {
   let gpu: Gpu | null = null;
   const budget = new MemoryBudget(GPU_MEMORY_CEILING);
+  /**
+   * The device's budgets (decision 0022): from the main thread's measurements and this worker's
+   * own GPU. On a "high" device they are the M0 values above.
+   */
+  let budgets: Budgets = budgetsFor(UNKNOWN_DEVICE);
+  /** Frames each decoder may have out, and what a stream needs before playback starts. */
+  let framesInFlight = DEFAULT_MAX_FRAMES_IN_FLIGHT;
+  let prerollFrames = PREROLL_FRAMES;
+  /** Times the GPU said it was out of memory, and the ceiling was lowered for it. */
+  let outOfMemory = 0;
+  /** Errors in the refresh loop: reported once each, the loop goes on. */
+  const tickErrors = new Set<string>();
+  /**
+   * Runs whose decoder stream failed: not tried again before `until` (250 ms, doubling to 4 s),
+   * so a file that keeps failing neither spins the refresh loop nor repeats its message.
+   */
+  const streamBackoff = new Map<number, { count: number; until: number }>();
   /** Decoders for streams; the last decoder in the pool is kept for keyframe updates and seeks. */
   let slots: Slot[] = [];
   let reserved: Slot | null = null;
@@ -320,6 +354,7 @@ export function serveRenderer(scope: RendererScope): void {
     size: Size,
     playheadBuffer?: SharedArrayBuffer,
     testSeekDelayMs = 0,
+    device: DeviceInfo = UNKNOWN_DEVICE,
   ): void {
     clock = new ClockBuffer(audioClock);
     if (playheadBuffer) playheadOut = new Float64Array(playheadBuffer);
@@ -333,15 +368,16 @@ export function serveRenderer(scope: RendererScope): void {
     });
     renderer.setPixelRatio(1);
     renderer.autoClear = false;
+    applyDevice(device, renderer.getContext());
     // three.js prevents the default on loss, so the browser gives the context back when it can.
     canvas.addEventListener("webglcontextlost", () => {
       contextLost = true;
-      post({ type: "gpu", lost: true });
+      post({ type: "gpu-context", lost: true });
     });
     canvas.addEventListener("webglcontextrestored", () => {
       contextLost = false;
       contextRestores++;
-      post({ type: "gpu", lost: false });
+      post({ type: "gpu-context", lost: false });
       // three.js re-creates its GPU objects on next use; the pictures must be redrawn.
       repaint();
     });
@@ -355,7 +391,7 @@ export function serveRenderer(scope: RendererScope): void {
         gpu?.cache.clear();
         if (!playing) composite();
       }),
-      cache: new FrameCache(renderer, budget),
+      cache: new FrameCache(renderer, budget, budgets.frameCacheEntries),
       scrubCompositor: new Compositor(renderer, budget, "scrub ", reportEffect),
       fastUploader: new FrameUploader(renderer, false),
     };
@@ -394,6 +430,51 @@ export function serveRenderer(scope: RendererScope): void {
     post({ type: "ready" });
   }
 
+  /**
+   * The budgets for this device, with this worker's GPU (its largest texture and whether it
+   * draws in software), and tells the main thread what the GPU is.
+   */
+  function applyDevice(
+    device: DeviceInfo,
+    gl: WebGLRenderingContext | WebGL2RenderingContext,
+  ): void {
+    let info = device;
+    try {
+      const debug = gl.getExtension("WEBGL_debug_renderer_info");
+      const name = String(
+        gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? "",
+      );
+      const maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
+      info = withGpu(device, { maxTextureSize, renderer: name });
+      post({ type: "gpu", maxTextureSize, renderer: name, software: info.softwareGpu === true });
+    } catch {
+      // A context that cannot say: the budgets from the main thread's figures.
+    }
+    budgets = budgetsFor(info);
+    budget.setCeiling(budgets.gpuMemoryMB * 1024 * 1024);
+    framesInFlight = budgets.framesInFlight;
+    prerollFrames = Math.min(PREROLL_FRAMES, framesInFlight);
+  }
+
+  /**
+   * The GPU ran out of memory (WebGL's OUT_OF_MEMORY): the ceiling halves (to 128 MB at least),
+   * the scrub cache is emptied, and the picture is drawn again inside the new ceiling. Targets
+   * past it are refused, so the preview shows less instead of failing.
+   */
+  function checkOutOfMemory(): void {
+    const gl = gpu?.renderer.getContext();
+    if (!gl || contextLost) return;
+    if (gl.getError() !== gl.OUT_OF_MEMORY) return;
+    outOfMemory++;
+    budget.setCeiling(Math.max(MIN_GPU_CEILING, Math.floor(budget.ceiling / 2)));
+    gpu?.cache.clear();
+    post({
+      type: "error",
+      message: `The GPU ran out of memory: the preview now keeps under ${Math.round(budget.ceiling / 1048576)} MB.`,
+    });
+    if (!playing) compositeDue = true;
+  }
+
   function resize(size: Size): void {
     canvasSize = { width: Math.max(1, size.width), height: Math.max(1, size.height) };
     gpu?.renderer.setSize(canvasSize.width, canvasSize.height, false);
@@ -424,7 +505,7 @@ export function serveRenderer(scope: RendererScope): void {
   async function openOn(slot: Slot, source: number): Promise<OpenResult> {
     const entry = sources[source];
     if (!entry) throw new Error(`No source ${source}`);
-    const result = await slot.client.open(entry.input);
+    const result = await slot.client.open(entry.input, framesInFlight);
     slot.source = result.ok ? source : -1;
     opens++;
     return result;
@@ -447,6 +528,8 @@ export function serveRenderer(scope: RendererScope): void {
   function ensureStream(id: number, t: number): void {
     const run = timeline.runs[id];
     if (!run || streams.has(id)) return;
+    const backoff = streamBackoff.get(id);
+    if (backoff && performance.now() < backoff.until) return;
     const slot = idleSlot(run.source);
     if (!slot) return;
     const stream: Stream = {
@@ -466,10 +549,25 @@ export function serveRenderer(scope: RendererScope): void {
     // stream is unpaced once its run plays (`advance`).
     const atPlayhead = t >= run.start && t < run.end;
     const paceMs = clockStart === null && atPlayhead ? 0 : PREPARE_PACE_MS;
-    startStream(stream, run, from, paceMs).catch((error: unknown) => {
-      post({ type: "error", message: `Run ${id}: ${String(error)}` });
-      retire(stream);
-    });
+    startStream(stream, run, from, paceMs)
+      .then(() => streamBackoff.delete(id))
+      .catch((error: unknown) => {
+        const text = error instanceof Error ? error.message : String(error);
+        const count = (streamBackoff.get(id)?.count ?? 0) + 1;
+        streamBackoff.set(id, {
+          count,
+          until: performance.now() + Math.min(4000, 250 * 2 ** (count - 1)),
+        });
+        // A decoder out of resources (decision 0022): each decoder may hold fewer frames from
+        // now on, and this one opens its file again under the new budget.
+        if (isResourceError(text) && framesInFlight > 2) {
+          framesInFlight--;
+          prerollFrames = Math.min(prerollFrames, framesInFlight);
+          slot.source = -1;
+        }
+        if (count === 1) post({ type: "error", message: `Run ${id}: ${text}` });
+        retire(stream);
+      });
   }
 
   async function startStream(stream: Stream, run: Run, from: number, paceMs: number) {
@@ -935,13 +1033,27 @@ export function serveRenderer(scope: RendererScope): void {
       if (!stream) continue;
       any = true;
       const ready =
-        stream.queue.length >= PREROLL_FRAMES || (stream.ended && stream.queue.length > 0);
+        stream.queue.length >= prerollFrames || (stream.ended && stream.queue.length > 0);
       if (!ready) return false;
     }
     return any || layers.every((state) => state.currentRun < 0);
   }
 
   function tick(now: number): void {
+    // The next refresh is asked for first: an error in this one must not stop the picture.
+    scope.requestAnimationFrame(tick);
+    try {
+      refresh(now);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      if (!tickErrors.has(text)) {
+        tickErrors.add(text);
+        post({ type: "error", message: `Preview: ${text}` });
+      }
+    }
+  }
+
+  function refresh(now: number): void {
     const start = performance.now();
     // Previews or items changed while paused: one composite for the newest (see "preview-effect").
     if (compositeDue) {
@@ -985,10 +1097,10 @@ export function serveRenderer(scope: RendererScope): void {
     tickMax = Math.max(tickMax, elapsed);
     ticks++;
     if (now - lastReport >= STATS_INTERVAL_MS) {
+      checkOutOfMemory();
       report(now - lastReport);
       lastReport = now;
     }
-    scope.requestAnimationFrame(tick);
   }
 
   /** Moves playback to timeline time `time`: schedules decoders and shows each layer's frame. */
@@ -1213,7 +1325,9 @@ export function serveRenderer(scope: RendererScope): void {
         peakMB: mb(budget.peak),
         ceilingMB: mb(budget.ceiling),
         refused: gpu?.compositor.refused ?? 0,
+        outOfMemory,
       },
+      tier: budgets.tier,
       effects: gpu?.compositor.effectStatus() ?? [],
       text: textStats(gpu?.compositor.textStats() ?? { times: [], glyphs: 0, frames: 0 }),
     };
@@ -1268,6 +1382,7 @@ export function serveRenderer(scope: RendererScope): void {
     const resolved =
       cuts ?? (first?.ok ? [{ source: 0, in: 0, out: first.duration, start: 0 }] : []);
     timeline = toTimeline(resolved);
+    streamBackoff.clear();
     layers = timeline.layers.map(() => newLayerState());
     const bottom = timeline.runs[timeline.layers[0]?.ids[0] ?? 0];
     const opening = sources[bottom?.source ?? 0]?.info ?? (first?.ok ? first : null);
@@ -1362,6 +1477,7 @@ export function serveRenderer(scope: RendererScope): void {
       return state;
     });
     timeline = next;
+    streamBackoff.clear();
     layers = nextLayers;
     const appliedAt = refreshCount;
     if (background) setCanvasBackground(background);
@@ -1403,6 +1519,7 @@ export function serveRenderer(scope: RendererScope): void {
           message.size,
           message.playhead,
           message.testSeekDelayMs,
+          message.device,
         );
         return;
       case "resize":

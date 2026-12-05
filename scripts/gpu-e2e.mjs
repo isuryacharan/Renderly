@@ -118,12 +118,19 @@ function check(condition, message) {
 
 const pageErrors = [];
 const reloads = [];
+/** "Too many active WebGL contexts" warnings seen (a context left behind would cause them). */
+const tooMany = [];
+
 function watch(page) {
   page.on("pageerror", (error) => {
     log("page error:", error.message);
     pageErrors.push(error.message);
   });
   page.on("crash", () => pageErrors.push("the page crashed"));
+  // Past its limit of live WebGL contexts the browser drops the oldest one and says so.
+  page.on("console", (message) => {
+    if (/too many active webgl contexts/i.test(message.text())) tooMany.push(message.text());
+  });
   // A route is a hash change; a reload loads the document again.
   let loads = 0;
   page.on("load", () => {
@@ -140,7 +147,7 @@ async function openLab(context) {
 }
 
 /** A project with two coloured clips on the timeline, open in the editor. */
-async function clipProject(context, name) {
+async function clipProject(context, name, query = "") {
   const lab = await openLab(context);
   const folder = await lab.evaluate(async (name) => {
     await mediaLab.makeClip("g1.webm", 3, "one");
@@ -154,7 +161,7 @@ async function clipProject(context, name) {
   await lab.close();
   reloads.length = 0;
   const page = watch(await context.newPage());
-  await page.goto(`${BASE}/#/project/browser/${folder}`);
+  await page.goto(`${BASE}/${query}#/project/browser/${folder}`);
   await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
     timeout: 20_000,
   });
@@ -315,6 +322,101 @@ const jobState = (page, id) =>
   page.evaluate((id) => JSON.parse(JSON.stringify(window.renderlyExports.jobs.get(id))), id);
 
 const scenarios = {
+  async "a preview started again many times leaves no GPU context behind"({ context }) {
+    // Heartbeats every second, so a worker ended on purpose is found quickly (decision 0022).
+    const { page } = await clipProject(context, "Restarts", "?heartbeat=1000");
+    await settled(page);
+    const viewer = page.locator(".viewer__canvas");
+    const reference = await viewer.screenshot(PICTURE_ONLY);
+    // A GPU context lives in the page or in a worker: one left behind would keep a worker alive
+    // (a terminated worker's contexts go with it) or warn in the page past the browser's limit.
+    const renderWorkers = () => page.workers().filter((w) => w.url().includes("render-worker"));
+    const workersBefore = page.workers().length;
+    check(renderWorkers().length === 1, `${renderWorkers().length} render workers at the start`);
+    tooMany.length = 0;
+    const RESTARTS = 10;
+    for (let i = 0; i < RESTARTS; i++) {
+      // The render worker ends as in a crash: the preview starts again from the project (0022).
+      const old = await page.evaluateHandle(() => window.renderlyViewer);
+      await page.evaluate(() => window.renderlyViewer.preview.testKill("render"));
+      await until(
+        page,
+        (old) =>
+          (window.renderlyViewer !== undefined && window.renderlyViewer !== old) ||
+          [...document.querySelectorAll("button")].some(
+            (b) => b.textContent === "Start the preview again",
+          ),
+        old,
+        { timeout: 20_000 },
+      );
+      // The third failure in two minutes leaves the preview off until the person starts it.
+      const button = page.getByRole("button", { name: "Start the preview again" });
+      if (await button.isVisible()) await button.click();
+      await until(page, (old) => window.renderlyViewer && window.renderlyViewer !== old, old, {
+        timeout: 20_000,
+      });
+      await settled(page);
+      // Then its GPU context is lost and comes back (0021): the same preview draws again.
+      const before = await page.evaluate(() => window.renderlyGpu?.total ?? 0);
+      await until(
+        page,
+        (before) => {
+          if ((window.renderlyGpu?.total ?? 0) > before) return true;
+          window.renderlyViewer?.preview.loseContext(50);
+          return false;
+        },
+        before,
+        { timeout: 10_000 },
+      );
+      await until(page, () => window.renderlyGpu.state !== "lost", null, { timeout: 10_000 });
+    }
+    // A context lost for good, then the worker ends: the new preview has a new context, so the
+    // viewer does not go on saying the picture is lost (nor, 6 s later, that graphics are off).
+    await until(
+      page,
+      () => {
+        if (window.renderlyGpu.lostNow) return true;
+        window.renderlyViewer?.preview.loseContext(-1);
+        return false;
+      },
+      null,
+      { timeout: 10_000 },
+    );
+    const old = await page.evaluateHandle(() => window.renderlyViewer);
+    await page.evaluate(() => window.renderlyViewer.preview.testKill("render"));
+    await until(
+      page,
+      (old) =>
+        (window.renderlyViewer !== undefined && window.renderlyViewer !== old) ||
+        [...document.querySelectorAll("button")].some(
+          (b) => b.textContent === "Start the preview again",
+        ),
+      old,
+      { timeout: 20_000 },
+    );
+    const button = page.getByRole("button", { name: "Start the preview again" });
+    if (await button.isVisible()) await button.click();
+    await until(page, (old) => window.renderlyViewer && window.renderlyViewer !== old, old, {
+      timeout: 20_000,
+    });
+    await settled(page);
+    await until(page, () => !window.renderlyGpu.lostNow, null, { timeout: 5_000 }).catch(() => {
+      throw new Error("after a restart the viewer still says the picture is lost");
+    });
+    const backMs = await pictureBack(page, viewer, reference, "after the restarts");
+    const restarts = await page.evaluate(() => window.renderlyViewerRestarts ?? 0);
+    const losses = await page.evaluate(() => window.renderlyGpu?.total ?? 0);
+    const state = await page.evaluate(() => window.renderlyGpu?.state);
+    check(state !== "gone", "the viewer says graphics are off after the restarts");
+    check(renderWorkers().length === 1, `${renderWorkers().length} render workers at the end`);
+    check(
+      page.workers().length <= workersBefore,
+      `${page.workers().length} workers at the end against ${workersBefore} at the start`,
+    );
+    check(tooMany.length === 0, `the browser dropped contexts: ${tooMany[0]}`);
+    return `${restarts} restarts from the project, ${losses} context losses: 1 render worker and ${page.workers().length} workers as at the start (${workersBefore}), no context dropped; the picture at the playhead back ${backMs} ms after the last`;
+  },
+
   async "gpu crash while a new project opens (the reported flow)"({ browser, context }) {
     const page = watch(await context.newPage());
     await page.goto(`${BASE}/`);

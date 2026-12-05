@@ -1043,7 +1043,7 @@ export class Compositor {
  */
 export class FrameCache {
   private readonly entries = new Map<number, THREE.WebGLRenderTarget>();
-  private readonly order = new LruKeys<number>(FRAME_CACHE_ENTRIES);
+  private readonly order: LruKeys<number>;
   private readonly copy = new Pass(COPY, { tImage: { value: null } });
   private size: Size = { width: 2, height: 2 };
   hits = 0;
@@ -1051,7 +1051,11 @@ export class FrameCache {
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
     private readonly budget: MemoryBudget,
-  ) {}
+    /** Entries kept (the device's budget, decision 0022). */
+    entries = FRAME_CACHE_ENTRIES,
+  ) {
+    this.order = new LruKeys<number>(entries);
+  }
 
   /** Sets the working size; drops every entry. */
   resize(working: Size): void {

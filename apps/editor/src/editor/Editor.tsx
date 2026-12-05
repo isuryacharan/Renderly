@@ -40,6 +40,8 @@ import { MediaStatus } from "./media-status";
 import { t } from "../i18n";
 import { registerOpenProject } from "../recovery";
 import { Tour, tourPending } from "./Tour";
+import { budgets } from "@renderly/media";
+import { isOutOfMemory, onStrayError } from "../problems";
 import type { Dir } from "@renderly/storage";
 
 type State =
@@ -133,6 +135,21 @@ function Frame({
   const toast = useToast();
   const [role, setRole] = useState<Role>(session.role);
   const [save, setSave] = useState<SaveEvent | null>(session.autosave?.state ?? null);
+
+  // Low memory (decision 0022): said once, in plain words, on a low-spec device or when something
+  // ran out of memory; the budgets already keep the app inside what the machine has.
+  useEffect(() => {
+    let said = false;
+    const say = () => {
+      if (said) return;
+      said = true;
+      toast(t("app.memory.low"));
+    };
+    if (budgets().tier === "low") say();
+    return onStrayError((problem) => {
+      if (isOutOfMemory(problem.message)) say();
+    });
+  }, [toast]);
 
   useEffect(
     () =>

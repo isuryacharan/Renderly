@@ -8,6 +8,7 @@
 // blank: it is drawn again on a new context, up to ATTEMPTS times, and otherwise answered with no
 // picture (the library shows none and asks again later), never a blank one.
 
+import { serveHeartbeat } from "@renderly/media";
 import { flicksPerFrame, type EffectUse, type TransitionUse } from "@renderly/core";
 import { effectDataKey, type EffectItemData } from "./effect-program";
 import { StillRenderer } from "./golden";
@@ -21,6 +22,7 @@ interface WorkerScope {
   postMessage(message: ThumbnailReply): void;
 }
 const scope = self as unknown as WorkerScope;
+serveHeartbeat(self);
 
 /** Without a request for this long, the renderer and its GPU context are given back. */
 const IDLE_MS = 30_000;

@@ -25,12 +25,14 @@ import {
   type StudioRequest,
 } from "./studio";
 import { toTransform } from "./timeline";
+import { serveHeartbeat } from "@renderly/media";
 
 interface WorkerScope {
   onmessage: ((event: MessageEvent<StudioRequest>) => void) | null;
   postMessage(message: StudioReply, transfer?: Transferable[]): void;
 }
 const scope = self as unknown as WorkerScope;
+serveHeartbeat(self);
 
 const FRAME = flicksPerFrame(STUDIO_RATE);
 const SEED = 0x5eed;

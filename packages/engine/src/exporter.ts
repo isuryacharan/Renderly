@@ -136,8 +136,11 @@ export type ExportResult =
       gpuPeakMB: number;
     }
   | { ok: false; reason: "cancelled" }
-  /** `gpuLost`: the GPU context was lost part way (decision record 0021); running it again may work. */
-  | { ok: false; reason: "failed"; message: string; gpuLost?: true };
+  /**
+   * `gpuLost`: the GPU context was lost part way (decision 0021); `crashed`: the export's worker
+   * died (decision 0022). Running it again may well work after either.
+   */
+  | { ok: false; reason: "failed"; message: string; gpuLost?: true; crashed?: boolean };
 
 /**
  * Why an export stopped when its GPU context was lost: the frames after the loss would be blank,

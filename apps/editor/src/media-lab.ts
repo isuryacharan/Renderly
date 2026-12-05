@@ -53,7 +53,29 @@ function need(): ProjectSession {
   return session;
 }
 
+let proberRestarts = 0;
+prober.onRestart(() => proberRestarts++);
+
 const mediaLab = {
+  /**
+   * Worker-kill check (decision 0022): imports `paths` and, as soon as a probe job is out, ends
+   * the busiest probe worker the way a crash does. The import must still finish.
+   */
+  async importWhileKillingProber(paths: string[]) {
+    let killed = false;
+    const watch = setInterval(() => {
+      if (killed || prober.pending === 0) return;
+      killed = true;
+      prober.testKill();
+    }, 1);
+    try {
+      const result = await mediaLab.importOutside(paths);
+      return { ...result, killed, restarts: proberRestarts };
+    } finally {
+      clearInterval(watch);
+    }
+  },
+
   /** Empties the projects and the outside folder. */
   async reset(): Promise<void> {
     await session?.close();

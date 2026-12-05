@@ -56,11 +56,11 @@ export interface ExportApi {
   exportFrame(): void;
   /** Shows or hides the jobs list. */
   toggleJobs(): void;
+  /** Runs a failed export again: the same snapshot into the same file (decisions 0021, 0022). */
+  retry(job: number): void;
+  /** Whether a job failed and can be started again. */
+  canRetry(job: number): boolean;
   jobs: Jobs;
-  /** Whether failed job `id` can be run again. */
-  canRetry(id: number): boolean;
-  /** Runs failed job `id` again (the same export into the same file). */
-  retry(id: number): void;
 }
 
 /** Dialogs and panels the editing actions open (S2.9). */

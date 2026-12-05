@@ -28,6 +28,7 @@ export default tseslint.config(
       "scripts/gpu-e2e.mjs",
       "scripts/text-e2e.mjs",
       "scripts/text-editing-scenario.mjs",
+      "scripts/lowspec-e2e.mjs",
       "scripts/make-pack-previews.mjs",
     ],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },

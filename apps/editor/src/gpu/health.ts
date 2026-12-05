@@ -49,6 +49,11 @@ export class GpuHealth {
     return this.state;
   }
 
+  /** Whether the context is lost now (whatever the viewer says about earlier losses). */
+  get lostNow(): boolean {
+    return this.lostAt !== null;
+  }
+
   /** Losses within the window, as of now. */
   get recent(): number {
     const now = this.now();

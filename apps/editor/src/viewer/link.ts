@@ -326,6 +326,10 @@ export class EngineLink {
     // send the project as it is now.
     this.loaded = true;
     await this.sync();
+    // A preview started again (after a worker failure or a GPU reset: decisions 0021, 0022)
+    // starts where the playhead is, not at the start of the sequence.
+    const { playhead } = this.view.get();
+    if (playhead > 0 && !this.closed) this.seek(playhead);
   }
 
   dispose(): void {

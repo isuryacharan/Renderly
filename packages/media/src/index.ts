@@ -15,3 +15,17 @@ export { createProber } from "./prober";
 export type { PeaksJob, Prober } from "./prober";
 export { computePeaks, PEAKS_PER_SECOND } from "./peaks";
 export type { PeaksChunk, PeaksResult } from "./peaks";
+export {
+  budgets,
+  budgetsFor,
+  device,
+  HIGH_BUDGETS,
+  isSoftwareRenderer,
+  measureDevice,
+  setDevice,
+  UNKNOWN_DEVICE,
+  withGpu,
+} from "./device";
+export type { Budgets, DeviceInfo, DeviceTier } from "./device";
+export { HEARTBEAT, serveHeartbeat, superviseWorker, testHeartbeatMs } from "./supervise";
+export type { Supervised, SuperviseOptions } from "./supervise";

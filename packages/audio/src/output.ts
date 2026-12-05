@@ -5,7 +5,7 @@
 // 100 ms, writes the output-time mapping into the clock buffer. The mix itself runs in the
 // AudioWorklet, from one ring per lane that the decode worker fills.
 
-import type { Flicks, MediaInput } from "@renderly/media";
+import { superviseWorker, type Flicks, type MediaInput } from "@renderly/media";
 import {
   OUTPUT_SAMPLE_RATE,
   type AudioOpenResult,
@@ -58,10 +58,20 @@ export interface AudioOutput {
   lastFill(): FillResult | null;
   resetDiagnostics(): void;
   readonly context: AudioContext;
+  /** Tests only: ends the decode worker the way a crash does. */
+  testKill(): void;
   dispose(): void;
 }
 
-export async function createAudioOutput(): Promise<AudioOutput> {
+export interface AudioOutputOptions {
+  /**
+   * The decode worker died (decision 0022): the sound cannot go on. The owner disposes this
+   * output and starts another. Until then the worklet plays silence (its rings run dry).
+   */
+  onFailure?: (reason: string) => void;
+}
+
+export async function createAudioOutput(options: AudioOutputOptions = {}): Promise<AudioOutput> {
   const context = new AudioContext({ sampleRate: OUTPUT_SAMPLE_RATE, latencyHint: "interactive" });
   await context.audioWorklet.addModule(processorUrl);
   const clock = new ClockBuffer();
@@ -77,6 +87,14 @@ export async function createAudioOutput(): Promise<AudioOutput> {
   const worker = new Worker(new URL("./audio-worker.ts", import.meta.url), {
     type: "module",
     name: "audio-decode",
+  });
+  const watch = superviseWorker(worker, {
+    name: "audio decode",
+    onFailure: (reason) => {
+      for (const resolve of pending.values()) resolve(new Error(reason));
+      pending.clear();
+      options.onFailure?.(reason);
+    },
   });
   const toDecoder = (message: ToAudioDecoder) => worker.postMessage(message);
   let nextId = 1;
@@ -113,6 +131,7 @@ export async function createAudioOutput(): Promise<AudioOutput> {
     async load(sources) {
       const id = nextId++;
       const results = await new Promise<AudioOpenResult[] | Error>((resolve) => {
+        if (watch.failed) return resolve(new Error("The audio decoder stopped"));
         pending.set(id, resolve);
         toDecoder({ type: "load", id, sources });
       });
@@ -160,7 +179,9 @@ export async function createAudioOutput(): Promise<AudioOutput> {
     onSourceError: (listener) => void sourceErrorListeners.push(listener),
     lastFill: () => lastFill,
     resetDiagnostics: () => clock.resetDiagnostics(),
+    testKill: () => watch.kill(),
     dispose() {
+      watch.dispose();
       clearInterval(mapping);
       worker.terminate();
       void context.close();

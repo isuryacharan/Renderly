@@ -5,6 +5,8 @@
 // so neither does its preview) and as an object URL for the page's life, so playing it again
 // fetches nothing, offline too.
 
+import { budgets } from "@renderly/media";
+
 const CACHE = "renderly-pack-previews";
 
 const urls = new Map<string, string>();
@@ -30,6 +32,8 @@ async function fetchPreview(url: string): Promise<Blob | null> {
 
 /** Fetches a preview (once); listeners hear when it is ready. */
 export function requestPreview(url: string): Promise<string | null> {
+  // A low-spec device plays no hover video (decision 0022): the still stays.
+  if (!budgets().hoverPreviews) return Promise.resolve(null);
   const known = urls.get(url);
   if (known) return Promise.resolve(known);
   let running = pending.get(url);

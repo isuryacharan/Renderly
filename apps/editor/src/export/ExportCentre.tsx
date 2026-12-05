@@ -121,13 +121,13 @@ export function ExportCentre({
           );
       },
       toggleJobs: () => jobsList.current?.toggle(),
-      canRetry: (id) => exports.canRetry(id),
-      retry: (id) => {
-        const job = exports.retry(id);
-        if (!job) return;
-        ended(job.done);
+      retry: (job) => {
+        const started = exports.retry(job);
+        if (!started) return;
+        ended(started.done);
         jobsList.current?.show();
       },
+      canRetry: (job) => exports.canRetry(job),
     };
   }, [exports, store, view, ended]);
 
