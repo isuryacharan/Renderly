@@ -63,6 +63,9 @@ importers:
       '@renderly/storage':
         specifier: workspace:*
         version: link:../../packages/storage
+      '@renderly/text':
+        specifier: workspace:*
+        version: link:../../packages/text
       '@renderly/ui':
         specifier: workspace:*
         version: link:../../packages/ui

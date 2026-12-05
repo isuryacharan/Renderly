@@ -165,6 +165,8 @@ export function Layout({
           className="r-panel"
           style={{ width: sizes.inspector, ...shown(sizes.showInspector && !studioOpen) }}
           aria-label={t("editor.panel.inspector")}
+          // A text being typed on the viewer stays open while the inspector styles it (S4.4).
+          data-text-edit-keep=""
         >
           <h2 className="r-panel__header text-body-strong">{t("editor.panel.inspector")}</h2>
           <div className="r-panel__body">

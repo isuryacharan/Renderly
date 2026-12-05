@@ -307,6 +307,7 @@ function Frame({
           fonts.library.retry();
           toast(t("fonts.retried"));
         },
+        provider: fonts.provider,
       },
     });
     return () => actions.attach({ fonts: null });

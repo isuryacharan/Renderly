@@ -15,6 +15,7 @@ import { library } from "./library";
 import { studio } from "./studio";
 import { store } from "./store";
 import { timeline } from "./timeline";
+import { textEdit } from "./textEdit";
 
 export const areas = {
   app,
@@ -31,6 +32,7 @@ export const areas = {
   captions,
   fonts,
   ai,
+  textEdit,
 };
 
 export const en = {
@@ -48,4 +50,5 @@ export const en = {
   ...captions,
   ...fonts,
   ...ai,
+  ...textEdit,
 } as const;
