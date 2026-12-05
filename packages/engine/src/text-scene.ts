@@ -28,6 +28,7 @@
 // block's centre is the layer's centre. Crop does not apply to text.
 
 import {
+  captionPlacement,
   frameTextAt,
   textGlyphStates,
   type AnimatorValue,
@@ -277,6 +278,7 @@ export function layoutUnits(layout: TextLayout): TextUnits {
         width: g.advance,
         height: line?.height ?? 0,
         size: g.size,
+        offset: g.start,
       };
     }),
     characters: layout.graphemes.length,
@@ -291,7 +293,32 @@ export function glyphStates(
   frame: FrameText,
   resolve?: (item: string, hash: string) => readonly AnimatorValue[] | undefined,
 ): GlyphState[] {
-  return textGlyphStates(layoutUnits(layout), frame.animations, resolve);
+  return textGlyphStates(layoutUnits(layout), frame.animations, resolve, frame.caption);
+}
+
+/**
+ * The transform a caption (S4.8) is drawn with: the clip's own, moved to where its caption style
+ * places a block of the layout's size (lower centre by default) and shrunk to fit the style's
+ * width. Other texts keep the clip's transform.
+ */
+export function placedTransform(
+  frame: FrameText,
+  layout: { width: number; height: number },
+  transform: Transform,
+  size: Size,
+): Transform {
+  if (!frame.caption) return transform;
+  const place = captionPlacement(frame.caption.placement, layout, size, {
+    x: transform.scaleX,
+    y: transform.scaleY,
+  });
+  return {
+    ...transform,
+    x: transform.x + place.x,
+    y: transform.y + place.y,
+    scaleX: transform.scaleX * place.fit,
+    scaleY: transform.scaleY * place.fit,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------

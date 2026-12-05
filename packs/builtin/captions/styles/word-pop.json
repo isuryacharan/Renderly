@@ -1,0 +1,31 @@
+{
+  "id": "word-pop",
+  "name": "Word pop-in",
+  "description": "Words pop in one by one as they are spoken.",
+  "category": "pop",
+  "tags": ["pop", "word", "bounce"],
+  "base": {
+    "font": { "family": "Geist", "weight": 800 },
+    "size": 72,
+    "strokes": [{ "color": "#000000", "width": 6, "position": "outside" }]
+  },
+  "emphasis": {
+    "fill": { "color": "#ffd23c" }
+  },
+  "words": [
+    {
+      "drive": "enter",
+      "duration": 0.2,
+      "properties": {
+        "opacity": [
+          { "t": 0, "v": 0 },
+          { "t": 0.3, "v": 1 }
+        ],
+        "scale": [
+          { "t": 0, "v": 0.4, "ease": [0.34, 1.56, 0.64, 1] },
+          { "t": 1, "v": 1 }
+        ]
+      }
+    }
+  ]
+}

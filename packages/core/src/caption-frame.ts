@@ -37,6 +37,8 @@ export interface GraphCaption {
   style: CaptionStyleValue;
   /** The style's item (pack/item@version) when it came from one; none: the default style. */
   key?: string;
+  /** The clip has a `text` component whose style it is drawn with, whatever the caption style. */
+  ownStyle?: true;
 }
 
 /**
@@ -67,6 +69,7 @@ export function captionGraphOf(
       timing: clipTiming(clip),
       style,
       ...(found && plain ? { key: captionStyleKey(plain) } : {}),
+      ...(own ? { ownStyle: true as const } : {}),
     },
     style: own ? own.style : captionBaseStyle(style),
   };

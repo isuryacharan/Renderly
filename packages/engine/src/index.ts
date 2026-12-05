@@ -92,12 +92,15 @@ export {
 export { blurPlan, hexColor } from "./blend";
 // Text clips (S4.3, S4.5): fonts as data, layouts, scenes (shared by the GPU and the reference).
 export { TextLayouts, type TextFontData } from "./text-layouts";
+// Caption styles (S4.8): pack items to core's style data.
+export { captionStyleFromItem, type CaptionStyleItemData } from "./caption-styles";
 export {
   FieldAtlases,
   frameTextFor,
   glyphStates,
   layoutUnits,
   applyCase,
+  placedTransform,
   textInput,
   textScene,
   textView,

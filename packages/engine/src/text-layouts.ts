@@ -10,7 +10,7 @@
 // the order given (the editor lists the project's fonts first, then stand-ins for scripts no
 // project font covers).
 
-import type { AnimatorValue, GraphText } from "@renderly/core";
+import { captionPageTimes, type AnimatorValue, type GraphText } from "@renderly/core";
 import {
   fontKeyId,
   TextEngine,
@@ -26,6 +26,7 @@ import {
   frameTextFor,
   glyphStates,
   inputKey,
+  placedTransform,
   textInput,
   textScene,
   textView,
@@ -240,12 +241,27 @@ export class TextLayouts {
   /** Resolves once the text engine has loaded and every text in `texts` (at time 0) is laid out. */
   async ready(texts: readonly { text: GraphText; time: number }[], size: Size): Promise<void> {
     // Each round starts what is missing (the engine, then each text's fonts) and waits for it.
+    // A caption clip (S4.8) shows a page at a time: each page is asked for, once per set of fonts
+    // (what loads depends on the requested fonts only, see `layout`).
+    const inputs: TextInput[] = [];
+    const seen = new Set<string>();
+    for (const { text, time } of texts) {
+      const times = text.caption ? captionPageTimes(text.caption, text.duration) : [time];
+      for (const t of times) {
+        const input = textInput(frameTextFor(text, t, size));
+        if (!input) continue;
+        const fonts = [...new Set((input.runs ?? []).map((r) => faceId(r.style.font)))]
+          .sort()
+          .join("/");
+        if (text.caption && seen.has(fonts)) continue;
+        seen.add(fonts);
+        inputs.push(input);
+      }
+    }
     for (let round = 0; round < 8; round++) {
       let waiting = false;
-      for (const { text, time } of texts) {
-        const input = textInput(frameTextFor(text, time, size));
-        if (input && this.given(input) && this.layout(input) === "waiting") waiting = true;
-      }
+      for (const input of inputs)
+        if (this.given(input) && this.layout(input) === "waiting") waiting = true;
       if (!waiting) return;
       const pending: Promise<unknown>[] = [...this.preparing.values()];
       if (this.engine) pending.push(this.engine);
@@ -273,6 +289,7 @@ export class TextLayouts {
       const found = this.animations.get(item);
       return found && (hash === "" || found.hash === hash) ? found.animators : undefined;
     });
-    return textScene(layout, frame, states, textView(layout, transform, size), size, atlases);
+    const placed = placedTransform(frame, layout, transform, size);
+    return textScene(layout, frame, states, textView(layout, placed, size), size, atlases);
   }
 }

@@ -17,6 +17,14 @@ import {
   type TransformInput,
 } from "@renderly/engine";
 import { TextStyle, type GraphText, type TextAnimationSlots } from "@renderly/core";
+import {
+  ARABIC,
+  builtinCaptionStyles,
+  captionText,
+  ENGLISH,
+  HINDI,
+  timedWords,
+} from "./golden-captions";
 
 const S = 705_600_000;
 
@@ -24,6 +32,7 @@ const FILES: Record<string, string> = {
   "Noto Sans": "NotoSans.ttf",
   "Noto Sans Arabic": "NotoSansArabic.ttf",
   "Noto Sans Hebrew": "NotoSansHebrew.ttf",
+  "Noto Sans Devanagari": "NotoSansDevanagari.ttf",
 };
 
 async function fonts(): Promise<TextFontData[] | null> {
@@ -236,15 +245,44 @@ export async function textGolden(
   };
 
   const frame = (n: number) => Math.round((n * S) / 30);
-  const determinism = {
-    "text: animated in": (n: number) => [
-      clip,
-      {
-        image: base,
-        transform: toTransform({}),
-        text: { text: animated, time: frame(n), scene: null },
-      },
-    ],
+  const on = (t: GraphText) => (n: number) => [
+    clip,
+    {
+      image: base,
+      transform: toTransform({}),
+      text: { text: t, time: frame(n), scene: null },
+    },
+  ];
+  const determinism: Record<string, (n: number) => ReferenceLayer[]> = {
+    "text: animated in": on(animated),
   };
+
+  // Caption styles (S4.8): every built-in style at two times, Arabic and Hindi captions, and
+  // each in the determinism check over words a few frames long (frame 12 falls inside a word,
+  // not on a page start, where some styles have not appeared yet).
+  const styles = builtinCaptionStyles();
+  const english = timedWords(ENGLISH, 0.3, 0.25, [3]);
+  for (const [id, style] of Object.entries(styles)) {
+    const t = captionText(english, style);
+    cases[`caption: ${id} at 0.35 s`] = await over(t, 0.35 * S);
+    cases[`caption: ${id} at 0.8 s`] = await over(t, 0.8 * S);
+    determinism[`caption: ${id}`] = on(captionText(timedWords(ENGLISH, 0.07, 0.065, [2]), style));
+  }
+  const karaoke = styles["karaoke"];
+  const pop = styles["word-pop"];
+  if (karaoke && pop) {
+    cases["caption: Arabic karaoke at 0.4 s"] = await over(
+      captionText(timedWords(ARABIC, 0.3, 0.25), karaoke),
+      0.4 * S,
+    );
+    cases["caption: Hindi word pop at 0.7 s"] = await over(
+      captionText(timedWords(HINDI, 0.3, 0.25, [2]), pop),
+      0.7 * S,
+    );
+    determinism["caption: Arabic karaoke"] = on(
+      captionText(timedWords(ARABIC, 0.09, 0.085), karaoke),
+    );
+    determinism["caption: Hindi word pop"] = on(captionText(timedWords(HINDI, 0.09, 0.085), pop));
+  }
   return { fonts: given, cases, determinism };
 }

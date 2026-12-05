@@ -15,10 +15,12 @@
 
 import {
   IDENTITY_TRANSFORM,
+  captionBaseStyle,
   clipOffset,
   hasEffectKeys,
   sourceOffset,
   transformAt,
+  type CaptionStyleValue,
   type ClipTiming,
   type EffectUse,
   type GraphText,
@@ -377,7 +379,9 @@ export function textsChange(timeline: Timeline, a: Flicks, b: Flicks): boolean {
       (run.keys !== undefined ||
         run.transform.effects.length > 0 ||
         run.text?.keys !== undefined ||
-        run.text?.animation !== undefined)
+        run.text?.animation !== undefined ||
+        // A caption clip shows another page, or another spoken word, as time passes (S4.8).
+        run.text?.caption !== undefined)
     );
   });
 }
@@ -464,7 +468,13 @@ export interface PreviewOverride {
   end: Flicks;
   /** The clip is an adjustment layer's. */
   adjustment: boolean;
-  use: EffectUse;
+  /** The effect to add. */
+  use?: EffectUse;
+  /**
+   * Or, on a caption clip (S4.8), the caption style to show it in instead of its own (the style
+   * picker's hover preview).
+   */
+  captionStyle?: CaptionStyleValue;
 }
 
 /**
@@ -473,18 +483,40 @@ export interface PreviewOverride {
  * compositor then draws it: the override is data for the one render path, not a path of its own.
  */
 export function withOverride<
-  D extends { layer: number; transform: Transform; adjustment?: boolean; clipTime?: number },
+  D extends {
+    layer: number;
+    transform: Transform;
+    adjustment?: boolean;
+    clipTime?: number;
+    text?: { text: GraphText; time: Flicks };
+  },
 >(draws: readonly D[], override: PreviewOverride | null, t: Flicks): D[] {
   if (!override || t < override.start || t >= override.end) return [...draws];
-  return draws.map((draw) =>
-    draw.layer === override.layer && (draw.adjustment === true) === override.adjustment
-      ? {
-          ...draw,
-          transform: { ...draw.transform, effects: [...draw.transform.effects, override.use] },
-          clipTime: t - override.start,
-        }
-      : draw,
-  );
+  const { use, captionStyle } = override;
+  return draws.map((draw) => {
+    if (draw.layer !== override.layer || (draw.adjustment === true) !== override.adjustment)
+      return draw;
+    const caption = draw.text?.text.caption;
+    if (captionStyle && draw.text && caption)
+      return {
+        ...draw,
+        text: {
+          ...draw.text,
+          text: {
+            ...draw.text.text,
+            // The clip's own text style stays; else the hovered style's base.
+            ...(caption.ownStyle ? {} : { style: captionBaseStyle(captionStyle) }),
+            caption: { ...caption, style: captionStyle },
+          },
+        },
+      };
+    if (!use) return draw;
+    return {
+      ...draw,
+      transform: { ...draw.transform, effects: [...draw.transform.effects, use] },
+      clipTime: t - override.start,
+    };
+  });
 }
 
 /** True when the adjustment layers look different at `a` and `b` (other runs, keys, or grain). */

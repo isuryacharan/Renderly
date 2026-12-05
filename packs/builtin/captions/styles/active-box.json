@@ -1,0 +1,35 @@
+{
+  "id": "active-box",
+  "name": "Active-word box",
+  "description": "A coloured box sits behind the word being spoken.",
+  "category": "highlight",
+  "tags": ["box", "highlight", "word"],
+  "base": {
+    "font": { "family": "Geist", "weight": 700 },
+    "size": 64,
+    "strokes": [{ "color": "#000000", "width": 5, "position": "outside" }]
+  },
+  "emphasis": {
+    "fill": { "color": "#ffd23c" }
+  },
+  "words": [
+    {
+      "select": "active",
+      "properties": {
+        "box": [{ "t": 0, "v": "#7b4dffff" }],
+        "stroke": [{ "t": 0, "v": "#7b4dffff" }]
+      }
+    },
+    {
+      "select": "active",
+      "drive": "enter",
+      "duration": 0.12,
+      "properties": {
+        "scale": [
+          { "t": 0, "v": 0.9, "ease": "easeOut" },
+          { "t": 1, "v": 1.06 }
+        ]
+      }
+    }
+  ]
+}
