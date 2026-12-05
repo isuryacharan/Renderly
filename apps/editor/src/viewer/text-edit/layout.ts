@@ -8,78 +8,20 @@
 // block's centre, and the layer's scale, rotation and anchor apply about it as for a picture.
 
 import type { FrameText, TextStyleValue } from "@renderly/core";
-import {
-  TextEngine,
-  type Align,
-  type FontKey,
-  type FontProvider,
-  type TextInput,
-  type TextLayout,
-  type TextStyle,
-} from "@renderly/text";
-
-const fontKey = (style: TextStyleValue): FontKey => ({
-  family: style.font.family,
-  weight: style.font.weight,
-  italic: style.font.italic,
-  ...(style.font.axes ? { axes: style.font.axes } : {}),
-});
-
-const ALIGN: Record<FrameText["align"], Align> = {
-  left: "left",
-  center: "center",
-  right: "right",
-  // Justified lines are not stretched yet: they read from the paragraph's start.
-  justify: "start",
-};
+import { textInput } from "@renderly/engine";
+import { TextEngine, type FontProvider, type TextInput, type TextLayout } from "@renderly/text";
 
 /**
- * A text case applied without changing the text's length, so offsets in the layout are offsets
- * in the content: a character whose upper or lower case is longer (ß) keeps its own form.
+ * The engine's input for a text at one time, in style units: the renderer's own helper
+ * (`textInput` in `@renderly/engine`, at one layout pixel per style unit), so carets sit on the
+ * glyphs it draws (case, line height, alignment and box all as drawn).
  */
-export function applyCase(text: string, mode: TextStyleValue["case"], wordStart: boolean): string {
-  if (mode === "none") return text;
-  let out = "";
-  let start = wordStart;
-  for (const ch of text) {
-    const upper = mode === "upper" || (mode === "title" && start);
-    const next = upper ? ch.toUpperCase() : mode === "lower" ? ch.toLowerCase() : ch;
-    out += next.length === ch.length ? next : ch;
-    start = /\s/.test(ch);
-  }
-  return out;
-}
-
-/** The engine's input for a text at one time, in style units. */
-export function layoutInput(
-  text: FrameText,
-  base: TextStyleValue,
-  lineFactor: (style: TextStyleValue) => number = (s) => s.lineSpacing,
-): TextInput {
-  const style = (s: TextStyleValue): TextStyle => ({
-    font: fontKey(s),
-    size: s.size,
-    letterSpacing: s.letterSpacing * s.size,
-    lineSpacing: lineFactor({ ...s, lineSpacing: text.lineSpacing }),
-  });
-  let content = "";
-  for (const span of text.spans) {
-    const piece = text.content.slice(span.start, span.end);
-    const before = text.content[span.start - 1];
-    content += applyCase(piece, span.style.case, before === undefined || /\s/.test(before));
-  }
-  content += text.content.slice(content.length);
-  return {
-    text: content,
-    style: style(text.spans[0]?.style ?? base),
-    runs: text.spans.map((span) => ({
-      start: span.start,
-      end: span.end,
-      style: style(span.style),
-    })),
-    align: ALIGN[text.align],
-    box: text.boxMode === "fixed" ? { mode: "fixed", width: text.width } : { mode: "auto" },
-  };
+export function layoutInput(text: FrameText, base: TextStyleValue): TextInput | null {
+  const input = textInput(text, 1);
+  if (input) return input;
+  // An empty text still has a line, for the caret: the base style's, with no characters.
+  const one = textInput({ ...text, content: " ", spans: [{ start: 0, end: 1, style: base }] }, 1);
+  return one && { ...one, text: "", runs: [] };
 }
 
 /** The laid-out block's size in style units. */
@@ -137,16 +79,9 @@ export class TextLayouts {
       this.pending.add(key);
       void engine
         .then(async (e) => {
-          const first = layoutInput(text, base);
-          await e.prepare(first);
-          // The style's line spacing is a multiple of the font size; the engine's of the font's
-          // natural line height.
-          const input = layoutInput(text, base, (s) => {
-            const font = e.fonts.get(fontKey(s));
-            if (!font) return s.lineSpacing;
-            const natural = (font.ascender + font.descender + font.lineGap) / font.upem;
-            return natural > 0 ? s.lineSpacing / natural : s.lineSpacing;
-          });
+          const input = layoutInput(text, base);
+          if (!input) return;
+          await e.prepare(input);
           const result = e.layout(input);
           if (this.engine !== engine) return;
           this.cache.set(key, result);
