@@ -152,11 +152,7 @@ async function render(request: DrawRequest) {
   }
 }
 
-async function answer(
-  request: DrawRequest,
-  pixels: Uint8Array,
-  error: string | null,
-) {
+async function answer(request: DrawRequest, pixels: Uint8Array, error: string | null) {
   const { width, height } = request;
   // Rows come bottom first: flip them into a canvas for the encoder.
   const canvas = new OffscreenCanvas(width, height);
