@@ -514,7 +514,13 @@ async function startMirror(files) {
   });
   return {
     requests,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    // `close` alone waits for the browser's kept-alive connections, which stay open while the
+    // page does (about ten minutes in Chrome); the mirror is done with them, so end them.
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
   };
 }
 
@@ -2622,9 +2628,14 @@ const scenarios = {
               requestAnimationFrame(step);
             };
             requestAnimationFrame(step);
+            // Animation frames stop altogether in a page that is not shown.
+            setTimeout(
+              () => resolve(`no quiet half second; visibility ${document.visibilityState}`),
+              12_000,
+            );
           }),
       );
-      check(settled !== null, "the page never went quiet for half a second");
+      check(typeof settled === "number", `the page never went quiet: ${settled}`);
       const result = await page.evaluate(async () => {
         const list = document.querySelector("[data-font-list]");
         const total = Number(
@@ -2637,20 +2648,34 @@ const scenarios = {
         observer.observe({ type: "longtask", buffered: false });
         const frames = [];
         let rendered = 0;
-        await new Promise((resolve) => {
-          let last = performance.now();
+        // Never wait for ever: a scroll that stops short of the end is reported, not hung on.
+        const stuck = await new Promise((resolve) => {
+          const begun = performance.now();
+          let last = begun;
           const step = (now) => {
             frames.push(now - last);
             last = now;
             // The rows on screen must be the ones for this scroll position.
             const top = Math.floor(list.scrollTop / 44);
             if (list.querySelector(`li[data-index="${top}"]`)) rendered++;
-            if (list.scrollTop + list.clientHeight >= list.scrollHeight - 1) return resolve();
+            if (list.scrollTop + list.clientHeight >= list.scrollHeight - 1) return resolve(null);
+            if (now - begun > 20_000)
+              return resolve(
+                `scrollTop ${list.scrollTop}, clientHeight ${list.clientHeight}, scrollHeight ${list.scrollHeight}, ${frames.length} frames, visibility ${document.visibilityState}`,
+              );
             list.scrollTop += 260;
             requestAnimationFrame(step);
           };
           requestAnimationFrame(step);
+          setTimeout(
+            () =>
+              resolve(
+                `no animation frames: ${frames.length} frames, scrollTop ${list.scrollTop}, visibility ${document.visibilityState}`,
+              ),
+            25_000,
+          );
         });
+        if (stuck) return { stuck };
         observer.disconnect();
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const lastRow = list.querySelector(`li[data-index="${total - 1}"]`);
@@ -2670,6 +2695,7 @@ const scenarios = {
           rows: list.querySelectorAll("li").length,
         };
       });
+      check(!result.stuck, `the scroll never reached the end: ${result.stuck}`);
       check(result.total > 1700, `the list has ${result.total} families`);
       check(result.lastRow !== null, "the last family was not rendered at the bottom");
       check(result.rows < 40, `${result.rows} rows rendered at once (not virtualised)`);
