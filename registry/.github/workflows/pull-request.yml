@@ -18,7 +18,7 @@ permissions:
 
 env:
   # The Renderly commit whose `renderly-pack` the registry trusts. Raised by a reviewed pull request.
-  RENDERLY_REPOSITORY: OWNER/Renderly # to be set by the owner
+  RENDERLY_REPOSITORY: isuryacharan/Renderly
   RENDERLY_REF: main # pin to a commit before going live
 
 jobs:

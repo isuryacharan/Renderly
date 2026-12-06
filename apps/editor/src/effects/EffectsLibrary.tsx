@@ -415,7 +415,7 @@ function Tile({
       >
         <span className="r-library__thumb">
           {url ? (
-            <img src={url} alt="" loading="lazy" draggable={false} />
+            <img src={url} alt="" loading="lazy" draggable={false} crossOrigin="anonymous" />
           ) : (
             <Icon name={source.icon} />
           )}

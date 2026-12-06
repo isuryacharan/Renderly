@@ -123,11 +123,16 @@ JSON form) or a detached one over the exact bytes.
    its root), set `RENDERLY_REPOSITORY` and pin `RENDERLY_REF` to a commit in its workflows,
    protect `main` (required check "Pack checks", one review, CODEOWNERS for `registry.json` and
    `.github/`), name the reviewers in `REVIEWERS.md`.
-2. **Hosting.** Choose the CDN (open question 2). It must serve every file with
-   `Access-Control-Allow-Origin: *` and `Cross-Origin-Resource-Policy: cross-origin` (the app is
-   cross-origin isolated), must never delete or overwrite archives, and should keep old copies of
-   `index.json`. Put its address in `registry.json` (`cdnBaseUrl`) and in the app's
-   `VITE_RENDERLY_STORE_URL`; replace the upload placeholder in `publish.yml`.
+2. **Hosting.** Decided by the owner on 2026-12-06: GitHub Pages, from the registry repository's
+   `gh-pages` branch (https://isuryacharan.github.io/renderly-packs/), with no domain for now.
+   The publish job works in a checkout of that branch and commits only additions (it refuses a
+   commit that deletes a file or changes one other than `index.json`, `index.json.sig` and
+   `search.json`); old indexes stay in the branch's history. GitHub Pages sends
+   `Access-Control-Allow-Origin: *` but cannot send `Cross-Origin-Resource-Policy`, so the app
+   reads everything from the store in CORS mode: fetches, and `crossorigin` on the store's
+   pictures (the test store sends only the CORS header, so the store checks catch a picture
+   loaded otherwise). Any later host must send at least that header. The address is in
+   `registry.json` (`cdnBaseUrl`) and goes in the hosted app's `VITE_RENDERLY_STORE_URL`.
 3. **Key.** On a trusted machine, from a Renderly checkout: `pnpm pack:cli keygen --out <dir>`.
    Store the private key (`index-signing.private.txt`, PKCS #8 base64) as the secret
    `RENDERLY_INDEX_SIGNING_KEY` of a protected `cdn` environment in the registry repository, keep

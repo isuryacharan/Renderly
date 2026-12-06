@@ -4,8 +4,11 @@
 #
 # The signing key is the repository secret RENDERLY_INDEX_SIGNING_KEY (PKCS #8, base64), made
 # once by the owner with `renderly-pack keygen` (docs/decisions/0010-registry.md); its public
-# half is in registry.json and in the app. The upload step depends on the hosting, which is not
-# decided (open question 2): it is a placeholder.
+# half is in registry.json and in the app.
+#
+# The CDN is GitHub Pages, served from this repository's gh-pages branch. The publish works in a
+# checkout of that branch and commits what it adds; a commit that would delete a file, or change
+# one other than the index files, is refused. Old indexes stay in the branch's history.
 
 name: Publish packs
 
@@ -16,14 +19,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # the gh-pages branch
 
 concurrency:
   group: publish # one publish at a time: each builds on the index the last one wrote
   cancel-in-progress: false
 
 env:
-  RENDERLY_REPOSITORY: OWNER/Renderly # to be set by the owner
+  RENDERLY_REPOSITORY: isuryacharan/Renderly
   RENDERLY_REF: main # pin to a commit before going live
 
 jobs:
@@ -48,15 +51,18 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
         working-directory: renderly
-      # The CDN's current index and signature: the publish builds on them (and checks the
-      # signature first). Archives are not downloaded except for a yank that offers an older
-      # version again; the publish reads those from the folder, so fetch them on demand there.
-      - name: Fetch the published index
+      # The CDN as it is: the gh-pages branch (empty on the first publish). The publish builds on its
+      # index (checking the signature first) and adds to it.
+      - name: Check out the CDN
         run: |
-          base=$(jq -r .cdnBaseUrl registry/registry.json)
-          mkdir -p cdn
-          curl -fsS "${base}index.json" -o cdn/index.json || rm -f cdn/index.json
-          curl -fsS "${base}index.json.sig" -o cdn/index.json.sig || true
+          if git ls-remote --exit-code --heads "https://github.com/${GITHUB_REPOSITORY}.git" gh-pages >/dev/null; then
+            git clone --quiet --single-branch --branch gh-pages "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" cdn
+          else
+            git init --quiet -b gh-pages cdn
+            git -C cdn remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Publish
         env:
           RENDERLY_INDEX_SIGNING_KEY: ${{ secrets.RENDERLY_INDEX_SIGNING_KEY }}
@@ -66,7 +72,16 @@ jobs:
           --browser chrome
           | tee publish.log
       - name: Upload to the CDN
+        working-directory: cdn
         run: |
-          echo "Placeholder: upload cdn/ to the CDN without deleting anything, archives and"
-          echo "previews first, then search.json, index.json.sig and index.json (open question 2)."
-          exit 1
+          touch .nojekyll # serve every file as it is
+          git add -A
+          deleted=$(git diff --cached --name-only --diff-filter=D)
+          changed=$(git diff --cached --name-only --diff-filter=MR | grep -vxE 'index\.json|index\.json\.sig|search\.json' || true)
+          if [ -n "$deleted$changed" ]; then
+            echo "Refused: publishing only adds files. Deleted or changed:"; echo "$deleted"; echo "$changed"
+            exit 1
+          fi
+          if git diff --cached --quiet; then echo "Nothing new to publish."; exit 0; fi
+          git -c user.name="renderly-registry" -c user.email="registry@users.noreply.github.com"             commit --quiet -m "Publish ${GITHUB_SHA::7}"
+          git push --quiet origin gh-pages
