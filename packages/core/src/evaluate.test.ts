@@ -58,7 +58,7 @@ const media = (mediaId: string) => ({
 function fixture(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 16,
+    version: 17,
     id: id("pj"),
     name: "Evaluate",
     revision: 0,

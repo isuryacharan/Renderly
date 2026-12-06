@@ -10,6 +10,7 @@ import {
   valueAt,
   type BlendMode,
   isAdjustment,
+  captionsOf,
   isCaptionTrack,
   isText,
   type Clip,
@@ -44,7 +45,7 @@ import { ColourSection } from "./ColourSection";
 import { EffectsSection } from "./EffectsSection";
 import { ChromaKeySection, MaskSection } from "./MaskSection";
 import { TransitionSection } from "./TransitionSection";
-import { TextSection } from "./TextSection";
+import { CaptionLookSection, TextSection } from "./TextSection";
 import { TextAnimationSection } from "./TextAnimationSection";
 import type { ProjectLuts } from "../colour/luts";
 import { inspectorTabs, rememberTab, shownTab, storedTab, type InspectorTab } from "./tabs";
@@ -124,11 +125,12 @@ export function Inspector({
     project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
   const clips = pictureClips(sequence, selection);
   const sounding = soundClips(project, sequence, selection);
-  if (!sequence || (clips.length === 0 && sounding.length === 0))
+  const captions = captionClipsOf(sequence, selection);
+  if (!sequence || (clips.length === 0 && sounding.length === 0 && captions.length === 0))
     return (
       <ProjectProperties store={store} project={project} sequence={sequence} readOnly={readOnly} />
     );
-  const all = new Set([...clips, ...sounding]);
+  const all = new Set([...clips, ...sounding, ...captions]);
   const first = [...all][0];
   // Speed applies to clips that play media (not compound clips or text).
   const timed = [...all].filter((clip) => clip.media !== undefined);
@@ -146,6 +148,7 @@ export function Inspector({
     timed: timed.length,
     sounding: sounding.length,
     texts: texts.length,
+    captions: captions.length,
   });
   // The last tab chosen stays chosen while the selection has it; otherwise the first one shows.
   const tab = shownTab(tabs, wanted);
@@ -176,6 +179,14 @@ export function Inspector({
         role="tabpanel"
         aria-labelledby={`${TABS_ID}-${tab}`}
       >
+        {tab === "captions" && (
+          <CaptionLookSection
+            store={store}
+            project={project}
+            clips={captions}
+            readOnly={readOnly}
+          />
+        )}
         {tab === "text" && (
           <TextSection store={store} project={project} clips={texts} readOnly={readOnly} />
         )}
@@ -245,6 +256,7 @@ export function Inspector({
 const TABS_ID = "inspector-tab";
 
 const TAB_LABELS: Record<InspectorTab, string> = {
+  captions: t("inspector.tab.captions"),
   text: t("inspector.tab.text"),
   video: t("inspector.tab.video"),
   animation: t("inspector.tab.animation"),
@@ -273,12 +285,23 @@ function soundClips(
   );
 }
 
+/** Selected caption clips, in timeline order. */
+function captionClipsOf(sequence: Sequence | undefined, selection: readonly string[]): Clip[] {
+  const wanted = new Set(selection);
+  return (
+    sequence?.tracks
+      .filter(isCaptionTrack)
+      .flatMap((track) => track.clips)
+      .filter((clip) => wanted.has(clip.id)) ?? []
+  );
+}
+
 /** Selected clips on picture tracks (the transform applies to them), in timeline order. */
 function pictureClips(sequence: Sequence | undefined, selection: readonly string[]): Clip[] {
   const wanted = new Set(selection);
   return (
     sequence?.tracks
-      // Caption tracks (S4.6) are edited in the caption editor; their styling comes in S4.8.
+      // Caption tracks have a tab of their own (`captionClipsOf`).
       .filter((track) => track.kind !== "audio" && !isCaptionTrack(track))
       .flatMap((track) => track.clips)
       .filter((clip) => wanted.has(clip.id)) ?? []
@@ -323,6 +346,8 @@ function AdjustmentLayerSection({
 
 function clipName(project: Project, clip: Clip | undefined): string {
   if (!clip) return "";
+  const captions = captionsOf(clip);
+  if (captions) return captions.words.map((w) => w.text).join(" ") || t("inspector.tab.captions");
   if (isAdjustment(clip)) return t("inspector.adjustmentLayer");
   if (isText(clip)) return textLabel(clip) || t("inspector.tab.text");
   if (clip.media !== undefined)

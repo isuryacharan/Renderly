@@ -684,9 +684,16 @@ function compareSnapshots(online, offline) {
   check(offline.canvas === online.canvas, "the canvas drawn offline differs from the online one");
 }
 
+/**
+ * Base64 characters moved between the page and this script in one answer. A project with large
+ * fonts is tens of MB; returned in one answer, Chrome sometimes never delivers it and the page
+ * stops responding (about 1 run in 4 with the ten families' 52 MB), so files move in pieces.
+ */
+const PIECE = 4 * 1024 * 1024;
+
 /** A project folder's files (base64 by path), read from browser storage. */
-function readFolder(page, folder) {
-  return page.evaluate(async (folder) => {
+async function readFolder(page, folder) {
+  const sizes = await page.evaluate(async (folder) => {
     const opfs = await navigator.storage.getDirectory();
     const projects = await opfs.getDirectoryHandle("projects");
     const out = {};
@@ -705,34 +712,55 @@ function readFolder(page, folder) {
       }
     };
     await walk(await projects.getDirectoryHandle(folder), "");
-    return out;
+    window.folderRead = out;
+    return Object.fromEntries(Object.entries(out).map(([path, text]) => [path, text.length]));
   }, folder);
+  const files = {};
+  for (const [path, length] of Object.entries(sizes)) {
+    const pieces = [];
+    for (let at = 0; at < length; at += PIECE)
+      pieces.push(
+        await page.evaluate(
+          ({ path, at, PIECE }) => window.folderRead[path].slice(at, at + PIECE),
+          { path, at, PIECE },
+        ),
+      );
+    files[path] = pieces.join("");
+  }
+  await page.evaluate(() => delete window.folderRead);
+  return files;
 }
 
 /** Writes a project folder into another profile's browser storage. */
-function writeFolder(page, folder, files) {
-  return page.evaluate(
-    async ({ folder, files }) => {
-      const opfs = await navigator.storage.getDirectory();
-      const projects = await opfs.getDirectoryHandle("projects", { create: true });
-      const root = await projects.getDirectoryHandle(folder, { create: true });
-      for (const [path, base64] of Object.entries(files)) {
-        const parts = path.split("/");
-        let dir = root;
-        for (const part of parts.slice(0, -1))
-          dir = await dir.getDirectoryHandle(part, { create: true });
-        const text = atob(base64);
-        const bytes = new Uint8Array(text.length);
-        for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
-        const writable = await (
-          await dir.getFileHandle(parts.at(-1), { create: true })
-        ).createWritable();
-        await writable.write(bytes);
-        await writable.close();
-      }
-    },
-    { folder, files },
-  );
+async function writeFolder(page, folder, files) {
+  await page.evaluate(() => (window.folderWrite = {}));
+  for (const [path, text] of Object.entries(files))
+    for (let at = 0; at === 0 || at < text.length; at += PIECE)
+      await page.evaluate(
+        ({ path, piece }) => (window.folderWrite[path] = (window.folderWrite[path] ?? "") + piece),
+        { path, piece: text.slice(at, at + PIECE) },
+      );
+  return page.evaluate(async (folder) => {
+    const files = window.folderWrite;
+    delete window.folderWrite;
+    const opfs = await navigator.storage.getDirectory();
+    const projects = await opfs.getDirectoryHandle("projects", { create: true });
+    const root = await projects.getDirectoryHandle(folder, { create: true });
+    for (const [path, base64] of Object.entries(files)) {
+      const parts = path.split("/");
+      let dir = root;
+      for (const part of parts.slice(0, -1))
+        dir = await dir.getDirectoryHandle(part, { create: true });
+      const text = atob(base64);
+      const bytes = new Uint8Array(text.length);
+      for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+      const writable = await (
+        await dir.getFileHandle(parts.at(-1), { create: true })
+      ).createWritable();
+      await writable.write(bytes);
+      await writable.close();
+    }
+  }, folder);
 }
 
 /** A fresh profile: empty storage, and no network but the app's own server (blocked URLs kept). */
@@ -887,6 +915,14 @@ const scenarios = {
     const cap = await accessibility(page);
     done(`Captions tab ${cap.controls}`);
     check(cap.problems.length === 0, `Captions tab:\n  ${cap.problems.join("\n  ")}`);
+    // The caption clip's own look in the inspector.
+    await page.evaluate(() =>
+      window.renderlyTimeline["options"].view.set({ selection: ["capc1p0000000000"] }),
+    );
+    await inspectorTab(page, "Captions");
+    const look = await accessibility(page);
+    done(`inspector Captions ${look.controls}`);
+    check(look.problems.length === 0, `inspector Captions:\n  ${look.problems.join("\n  ")}`);
     await page.getByRole("tab", { name: "Media" }).click();
     // Every other tab of the inspector, each on its own (only the shown tab's sections exist).
     for (const tab of ["Animation", "Colour", "Transition", "Audio", "Speed", "Video"]) {
@@ -2160,6 +2196,154 @@ const scenarios = {
     } finally {
       await offline.close();
     }
+  },
+
+  async "captions: the Captions tab moves and restyles captions; one undo step each; preview equals export"({
+    context,
+  }) {
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(() => mediaLab.createProject("Caption look"));
+    await lab.close();
+    const page = await openWithFonts(context, folder, "mirror");
+    const T = Math.round(1.2 * SECOND);
+    await page.evaluate(
+      ({ SECOND, T }) => {
+        const store = window.renderlyFonts["store"];
+        const t = window.renderlyTimeline;
+        const words = "Captions you can style yourself".split(" ");
+        for (const command of [
+          {
+            type: "captions.addTrack",
+            payload: { sequence: t.sequence.id, id: "c100000000000000" },
+          },
+          {
+            type: "captions.add",
+            payload: {
+              track: "c100000000000000",
+              id: "c200000000000000",
+              start: 0,
+              duration: 4 * SECOND,
+              words: words.map((w, i) => ({
+                start: (i * SECOND) / 2,
+                end: ((i + 1) * SECOND) / 2,
+                text: w,
+              })),
+              paginate: true,
+            },
+          },
+        ]) {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(result.error.message);
+        }
+        t["options"].view.set({ selection: ["c200000000000000"], playhead: T });
+      },
+      { SECOND, T },
+    );
+    await inspectorTab(page, "Captions");
+    // The frame at T, and the middle row of its lit pixels as a share of the height from the top.
+    const frame = async () => {
+      const f = await settledTextFrame(page, T);
+      const row = await page.evaluate(() => {
+        const bytes = window.textFrame;
+        const { width, height } = window.renderlyTimeline.sequence;
+        const w = Math.round(Math.sqrt(((bytes.length / 4) * width) / height));
+        const h = bytes.length / 4 / w;
+        let sum = 0;
+        let n = 0;
+        for (let i = 0; i < bytes.length; i += 4)
+          if (bytes[i] > 128) {
+            sum += Math.floor(i / 4 / w);
+            n++;
+          }
+        // GPU read-back rows run from the bottom of the picture.
+        return 1 - sum / n / h;
+      });
+      return { ...f, row };
+    };
+    const steps = () => page.evaluate(() => window.renderlyFonts["store"].undoLabels.length);
+    const oneMore = (n) =>
+      until(page, (n) => window.renderlyFonts["store"].undoLabels.length === n + 1, n);
+    const plain = await frame();
+    check(plain.row > 0.75, `the default caption sits at ${plain.row.toFixed(2)} of the height`);
+
+    // Top, by the Placement section's button: one undo step, the caption drawn near the top.
+    let before = await steps();
+    await page
+      .getByRole("group", { name: "Position" })
+      .getByRole("button", { name: "Top" })
+      .click();
+    await oneMore(before);
+    const top = await frame();
+    check(top.row < 0.25, `the caption at the top sits at ${top.row.toFixed(2)} of the height`);
+
+    // A bigger size, typed in its property row: more lit pixels, one undo step.
+    before = await steps();
+    const size = page.getByRole("textbox", { name: "Size value" });
+    await size.fill("120");
+    await size.press("Enter");
+    await oneMore(before);
+    const big = await frame();
+    check(big.lit > top.lit * 2, `size 120 lit ${big.lit} pixels against ${top.lit}`);
+    const label = await page.evaluate(() => window.renderlyFonts["store"].undoLabels[0]);
+    check(label === "Style captions", `the undo step is "${label}"`);
+
+    // Preview equals export.
+    const versus = await page.evaluate(async (T) => {
+      const exported = await window.renderlyExports.exportPixels(T);
+      const shown = window.textFrame;
+      let max = 0;
+      for (let i = 0; i < shown.length; i++) max = Math.max(max, Math.abs(shown[i] - exported[i]));
+      return { max, sizes: [shown.length, exported.length] };
+    }, T);
+    check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+    check(versus.max === 0, `export differs from the preview by up to ${versus.max} steps`);
+
+    // Undo goes back to the top caption byte for byte; reset to the style, to the plain one.
+    await page.evaluate(() => window.renderlyFonts["store"].undo());
+    check((await frame()).hash === top.hash, "undoing the size did not restore the frame");
+    await page.getByRole("button", { name: "Reset to the style" }).click();
+    await until(page, () =>
+      window.renderlyFonts["store"].project.sequences[0].tracks
+        .flatMap((t) => t.clips)
+        .every((c) => !c.components.some((k) => k.type === "captionLook")),
+    );
+    check((await frame()).hash === plain.hash, "reset to the style did not restore the frame");
+
+    // No viewer handles on a caption: a selected text draws them, a selected caption draws none.
+    const inked = () => {
+      const canvas = document.querySelector(".viewer__overlay");
+      const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+      let n = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i] > 0) n++;
+      return n;
+    };
+    await page.evaluate((SECOND) => {
+      const store = window.renderlyFonts["store"];
+      const sequence = window.renderlyTimeline.sequence.id;
+      for (const command of [
+        { type: "track.add", payload: { sequence, id: "t100000000000000", kind: "text" } },
+        {
+          type: "text.add",
+          payload: {
+            track: "t100000000000000",
+            id: "t200000000000000",
+            start: 0,
+            duration: 2 * SECOND,
+            content: "Handles",
+          },
+        },
+      ]) {
+        const result = store.dispatch(command);
+        if (!result.ok) throw new Error(result.error.message);
+      }
+      window.renderlyTimeline["options"].view.set({ selection: ["t200000000000000"] });
+    }, SECOND);
+    await until(page, `(${inked})() > 0`);
+    await page.evaluate(() =>
+      window.renderlyTimeline["options"].view.set({ selection: ["c200000000000000"] }),
+    );
+    await until(page, `(${inked})() === 0`);
+    return `the Captions tab moved the caption from ${plain.row.toFixed(2)} to ${top.row.toFixed(2)} of the height and size 120 lit ${big.lit} pixels against ${top.lit}, one undo step each; preview equals export (max 0); undo and reset restore the frames byte for byte; a selected caption draws no viewer handles (a selected text does)`;
   },
 
   async "text: an export started while a text's fonts load waits for them"({ context }) {

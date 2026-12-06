@@ -257,6 +257,15 @@ export function upgrade15to16(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 16 → 17 (caption looks): nothing stored changes. A caption clip may now hold a `captionLook`
+ * component, its own text style and placement changes over its caption style; older caption clips
+ * have none and draw exactly as their style says.
+ */
+export function upgrade16to17(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -273,6 +282,7 @@ const UPGRADES: Record<number, Upgrade> = {
   13: upgrade13to14,
   14: upgrade14to15,
   15: upgrade15to16,
+  16: upgrade16to17,
 };
 
 export function migrate(raw: unknown): MigrateResult {
