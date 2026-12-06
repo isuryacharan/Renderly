@@ -63,6 +63,16 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ github.token }}
+      # Never publish an unsigned index: once registry.json lists public keys, the next publish
+      # (and the app) would refuse it.
+      - name: Require the signing key
+        env:
+          RENDERLY_INDEX_SIGNING_KEY: ${{ secrets.RENDERLY_INDEX_SIGNING_KEY }}
+        run: |
+          if [ -z "$RENDERLY_INDEX_SIGNING_KEY" ]; then
+            echo "The cdn environment has no RENDERLY_INDEX_SIGNING_KEY: nothing is published."
+            exit 1
+          fi
       - name: Publish
         env:
           RENDERLY_INDEX_SIGNING_KEY: ${{ secrets.RENDERLY_INDEX_SIGNING_KEY }}
