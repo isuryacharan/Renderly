@@ -22,8 +22,10 @@ import {
   commentMarkdown,
   DEFAULT_LIMITS,
   findUrls,
+  previewLinksFor,
   publishRegistry,
   type RegistryConfig,
+  type RegistryReport,
   staticChecks,
 } from "./registry";
 
@@ -216,6 +218,73 @@ describe("pull request checks", () => {
     expect(comment).toContain("### community.remote-grain@1.0.0: FAILED");
     expect(comment).toContain("| No external URLs | **FAIL** | packs never reach the network");
     expect(comment).toContain("| Rendering | skipped | earlier checks failed |");
+  });
+});
+
+describe("preview links in the comment", () => {
+  const report: RegistryReport = {
+    ok: true,
+    removed: [],
+    gpu: null,
+    packs: [
+      {
+        folder: "me.glow",
+        id: "me.glow",
+        version: "1.0.0",
+        ok: true,
+        checks: [],
+        issues: [],
+        items: [
+          {
+            key: "me.glow/soft@1.0.0",
+            name: "Soft glow",
+            kind: "effect",
+            webp: "me.glow@1.0.0/soft.webp",
+            webm: "me.glow@1.0.0/soft.webm",
+          },
+        ],
+      },
+    ],
+  };
+  const run = "https://github.com/me/packs/actions/runs/42";
+  const actions = {
+    GITHUB_ACTIONS: "true",
+    GITHUB_RUN_ID: "42",
+    GITHUB_REPOSITORY: "me/packs",
+    GITHUB_SERVER_URL: "https://github.com",
+  };
+
+  it("points to the run's artifact in GitHub Actions, never to files inside the run", () => {
+    const links = previewLinksFor(undefined, actions);
+    expect(links).toEqual({ run, artifact: "pack-checks" });
+    const comment = commentMarkdown(report, links);
+    expect(comment).toContain(
+      `Previews are in the \`pack-checks\` artifact of [this check run](${run}#artifacts)`,
+    );
+    expect(comment).toContain(
+      "- Soft glow (effect): `previews/me.glow@1.0.0/soft.webp`, `previews/me.glow@1.0.0/soft.webm`",
+    );
+    expect(comment).not.toContain(`${run}/`);
+  });
+
+  it("reads a run's address given as --preview-base as that run's artifact", () => {
+    expect(previewLinksFor(`${run}/`, {}, "checks")).toEqual({ run, artifact: "checks" });
+    expect(previewLinksFor(undefined, { ...actions, GITHUB_SERVER_URL: undefined })).toEqual({
+      run,
+      artifact: "pack-checks",
+    });
+  });
+
+  it("links each file on a preview host, and names local paths outside Actions", () => {
+    const host = previewLinksFor("https://previews.example/pr-1", {});
+    expect(host).toEqual({ files: "https://previews.example/pr-1" });
+    expect(commentMarkdown(report, host)).toContain(
+      "- Soft glow (effect): [still](https://previews.example/pr-1/me.glow@1.0.0/soft.webp), [animated](https://previews.example/pr-1/me.glow@1.0.0/soft.webm)",
+    );
+    expect(previewLinksFor(undefined, { GITHUB_RUN_ID: "42" })).toBeUndefined();
+    expect(commentMarkdown(report, previewLinksFor(undefined, {}))).toContain(
+      "- Soft glow (effect): [still](me.glow@1.0.0/soft.webp), [animated](me.glow@1.0.0/soft.webm)",
+    );
   });
 });
 

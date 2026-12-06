@@ -132,7 +132,7 @@ Parameters are declared in the item's JSON and become controls in the inspector;
 (`range`, `toggle`, `select`, `color`, `point`, `angle`, `curve`, `gradient`, `image`) and what
 each looks like in the shader are in [format.md, Parameters](format.md#parameters).
 
-**Prefer a vocabulary key.** The app knows about 44 keys, such as `intensity`, `amount`,
+**Prefer a vocabulary key.** The app knows about 43 keys, such as `intensity`, `amount`,
 `radius`, `softness`, `angle`, `color`, `center` and `invert`
 ([the full table](format.md#the-vocabulary)). A vocabulary key gets its label from the app,
 translated, and means the same thing in every pack, so people

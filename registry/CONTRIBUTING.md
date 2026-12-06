@@ -20,8 +20,8 @@
 
 ## What the checks do
 
-Every pull request runs these on each pack it changes; a bot comment lists the results with
-links to the previews.
+Every pull request runs these on each pack it changes; a bot comment lists the results and
+points to the run's `pack-checks` artifact, which holds the previews.
 
 | Check | Passes when |
 |---|---|

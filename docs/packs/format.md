@@ -658,7 +658,7 @@ Some keys allow only certain types:
 
 | Keys | Types |
 |---|---|
-| `intensity`, `amount`, `mix`, `opacity`, `speed`, `size`, `scale`, `radius`, `length`, `thickness`, `blur`, `softness`, `feather`, `sharpness`, `detail`, `threshold`, `brightness`, `contrast`, `saturation`, `glow`, `grain`, `noise`, `distortion`, `frequency`, `amplitude`, `density`, `count`, `spread`, `variation` | range |
+| `intensity`, `amount`, `opacity`, `speed`, `size`, `scale`, `radius`, `length`, `thickness`, `blur`, `softness`, `feather`, `sharpness`, `detail`, `threshold`, `brightness`, `contrast`, `saturation`, `glow`, `grain`, `noise`, `distortion`, `frequency`, `amplitude`, `density`, `count`, `spread`, `variation` | range |
 | `hue` | range or angle |
 | `offset` | range or point |
 | `angle`, `rotation` | angle |

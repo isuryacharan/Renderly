@@ -10,7 +10,6 @@ import type { ParamType } from "./params";
 export const VOCABULARY = {
   intensity: { types: ["range"] },
   amount: { types: ["range"] },
-  mix: { types: ["range"] },
   opacity: { types: ["range"] },
   speed: { types: ["range"] },
   size: { types: ["range"] },
@@ -68,7 +67,6 @@ export function vocabularyTypes(key: VocabularyKey): readonly ParamType[] {
 const EN: Record<VocabularyKey, string> = {
   intensity: "Intensity",
   amount: "Amount",
-  mix: "Mix",
   opacity: "Opacity",
   speed: "Speed",
   size: "Size",
