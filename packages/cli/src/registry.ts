@@ -563,10 +563,44 @@ async function writeReport(out: string, report: RegistryReport): Promise<void> {
 }
 
 /**
- * The bot's comment on the pull request, as Markdown. Statuses are words (no colour alone);
- * previews link to `previewBase` (the workflow's artifact or a preview host) when given.
+ * Where the comment's readers find the previews: a host serving the `previews` folder (each
+ * file linked), or a CI run whose artifact holds the whole `--out` folder (the run's artifact
+ * list linked once; GitHub serves no single file of an artifact).
  */
-export function commentMarkdown(report: RegistryReport, previewBase?: string): string {
+export type PreviewLinks = { files: string } | { run: string; artifact: string };
+
+/** The artifact name the registry's pull-request workflow uploads `--out` under. */
+export const PREVIEW_ARTIFACT = "pack-checks";
+
+const RUN_URL = /^(https?:\/\/[^/]+\/[^/]+\/[^/]+\/actions\/runs\/\d+)\/?$/;
+
+/**
+ * The preview links for a check: `--preview-base` when given (a GitHub Actions run's address
+ * counts as that run's artifact, not a file host), else the run this job is part of when it
+ * runs in GitHub Actions, else none (the comment names local paths).
+ */
+export function previewLinksFor(
+  previewBase: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+  artifact = PREVIEW_ARTIFACT,
+): PreviewLinks | undefined {
+  if (previewBase !== undefined) {
+    const run = RUN_URL.exec(previewBase)?.[1];
+    return run ? { run, artifact } : { files: previewBase };
+  }
+  const { GITHUB_ACTIONS, GITHUB_RUN_ID, GITHUB_REPOSITORY, GITHUB_SERVER_URL } = env;
+  if (GITHUB_ACTIONS !== "true" || !GITHUB_RUN_ID || !GITHUB_REPOSITORY) return undefined;
+  const server = (GITHUB_SERVER_URL || "https://github.com").replace(/\/+$/, "");
+  return { run: `${server}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`, artifact };
+}
+
+/**
+ * The bot's comment on the pull request, as Markdown. Statuses are words (no colour alone).
+ * Previews link to a preview host's files, or to the run's artifact list, or are named by
+ * their local paths when neither is given (a string is a preview host).
+ */
+export function commentMarkdown(report: RegistryReport, previews?: string | PreviewLinks): string {
+  const where = typeof previews === "string" ? { files: previews } : previews;
   const lines: string[] = ["<!-- renderly-registry-checks -->", "## Pack checks", ""];
   if (report.packs.length === 0) lines.push("No pack folder changed in this pull request.", "");
   lines.push(
@@ -590,13 +624,23 @@ export function commentMarkdown(report: RegistryReport, previewBase?: string): s
     lines.push("");
     const shown = pack.items.filter((i) => i.webp);
     if (shown.length) {
-      lines.push("Previews:", "");
-      for (const item of shown) {
-        const link = (file = "") =>
-          previewBase ? `${previewBase.replace(/\/?$/, "/")}${file}` : file;
+      if (where && "run" in where) {
         lines.push(
-          `- ${item.name} (${item.kind}): [still](${link(item.webp)}), [animated](${link(item.webm)})`,
+          `Previews are in the \`${where.artifact}\` artifact of [this check run](${where.run}#artifacts) (a zip; download it from the run's page):`,
+          "",
         );
+        for (const item of shown)
+          lines.push(
+            `- ${item.name} (${item.kind}): \`previews/${item.webp}\`, \`previews/${item.webm ?? ""}\``,
+          );
+      } else {
+        lines.push("Previews:", "");
+        for (const item of shown) {
+          const link = (file = "") => (where ? `${where.files.replace(/\/?$/, "/")}${file}` : file);
+          lines.push(
+            `- ${item.name} (${item.kind}): [still](${link(item.webp)}), [animated](${link(item.webm)})`,
+          );
+        }
       }
       lines.push("");
     }

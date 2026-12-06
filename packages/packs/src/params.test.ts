@@ -13,6 +13,7 @@ import {
   paramValueSchema,
   PARAM_TYPES,
   pointToUv,
+  RESERVED_KEYS,
   VOCABULARY,
 } from "./index";
 
@@ -197,5 +198,9 @@ describe("labels", () => {
       expect(entry.types.length).toBeGreaterThan(0);
       expect(parameterLabel({ key })).not.toBe(key);
     }
+  });
+
+  it("no vocabulary key is reserved (a pack could never use it)", () => {
+    expect(Object.keys(VOCABULARY).filter((key) => RESERVED_KEYS.includes(key))).toEqual([]);
   });
 });

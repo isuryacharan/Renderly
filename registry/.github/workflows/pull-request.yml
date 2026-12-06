@@ -58,7 +58,6 @@ jobs:
           --frame-time skip
           --browser chrome
           --out out
-          --preview-base "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
       # The comment and previews go to post-comment.yml even when a check failed.
       - name: Keep the comment
         if: always()

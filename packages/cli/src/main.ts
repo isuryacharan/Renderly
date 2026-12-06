@@ -7,7 +7,7 @@ import { isAbsolute, resolve } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { generateSigningKeys } from "@renderly/packs";
 import { buildPack } from "./build";
-import { checkRegistry, commentMarkdown, publishRegistry } from "./registry";
+import { checkRegistry, commentMarkdown, previewLinksFor, publishRegistry } from "./registry";
 import { newPack, templateTypes } from "./new";
 import { previewPack } from "./preview";
 import { formatIssue, formatReport, validateTarget, type ValidateReport } from "./validate";
@@ -46,9 +46,12 @@ Usage:
   renderly-pack build <folder> [--out <dir>] [--builtin]
       Validates, then writes <id>@<version>.zip and <id>@<version>.json. Default --out: dist
   renderly-pack check <registry> [--base <git ref>] [--published <dir|url|none>] [--out <dir>]
-      [--frame-time auto|skip|only] [--no-browser] [--preview-base <url>] [--browser ...] [--port <n>]
+      [--frame-time auto|skip|only] [--no-browser] [--preview-base <url>] [--preview-artifact <name>]
+      [--browser ...] [--port <n>]
       The registry's pull-request checks on the packs changed since --base (all without it).
       Writes report.json, comment.md and previews/ into --out (default registry-check).
+      In GitHub Actions the comment points to the run's --preview-artifact (default pack-checks);
+      --preview-base links each preview on a host serving the previews folder instead.
   renderly-pack publish <registry> --cdn <dir> [--builtin-packs <dir,...>] [--previews-from <dir,...>]
       [--no-previews] [--date YYYY-MM-DD] [--browser ...] [--port <n>]
       Publishes every new version into the CDN folder (archives, previews, index, search index,
@@ -74,6 +77,7 @@ const VALUED = new Set([
   "published",
   "frame-time",
   "preview-base",
+  "preview-artifact",
   "cdn",
   "builtin-packs",
   "previews-from",
@@ -219,7 +223,10 @@ export async function run(args: readonly string[], io: Io = defaultIo()): Promis
         ...(port !== undefined ? { port: Number(port) } : {}),
         log: (line) => io.err(line),
       });
-      const comment = commentMarkdown(report, text("preview-base"));
+      const comment = commentMarkdown(
+        report,
+        previewLinksFor(text("preview-base"), process.env, text("preview-artifact")),
+      );
       await writeFile(resolve(out, "comment.md"), comment);
       for (const pack of report.packs) {
         io.out(
