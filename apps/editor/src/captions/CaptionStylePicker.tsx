@@ -81,7 +81,11 @@ export function CaptionStylePicker({
         onClick={() => void apply(key)}
       >
         <span className="r-library__thumb">
-          {thumbnail ? <img src={thumbnail} alt="" loading="lazy" /> : <Icon name="text" />}
+          {thumbnail ? (
+            <img src={thumbnail} alt="" loading="lazy" crossOrigin="anonymous" />
+          ) : (
+            <Icon name="text" />
+          )}
         </span>
         <span className="r-library__name">{name}</span>
       </button>

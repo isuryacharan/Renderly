@@ -1,9 +1,10 @@
 # Renderly pack registry
 
-> **Draft for the owner's approval.** This folder is laid out exactly as the separate registry
-> repository will be. Nothing here is live: there is no public repository, no CDN and no signing
-> key yet (hosting is open question 2, governance open question 7). See
-> `docs/decisions/0010-registry.md` in the Renderly repository.
+> The registry repository is github.com/isuryacharan/renderly-packs; Renderly keeps its source in
+> `registry/`. The CDN is GitHub Pages, served from this repository's `gh-pages` branch
+> (https://isuryacharan.github.io/renderly-packs/), to which the publish job only adds files. The
+> governance documents (content guidelines, reviewers) are drafts until the owner accepts them
+> (open question 7). See `docs/decisions/0010-registry.md` in the Renderly repository.
 
 The registry holds the source of every community pack offered in Renderly's pack store. A pack
 is submitted as a pull request; automated checks run on it; a maintainer reviews it; merging

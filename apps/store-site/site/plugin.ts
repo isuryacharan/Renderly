@@ -15,9 +15,10 @@
 // - RENDERLY_APP_URL: where the app is; "Open in Renderly" goes to `<app url>#/store/<pack id>`.
 //   Hosting is not decided yet (open question 2): the default is a local dev server.
 //
-// The dev server serves every page and file with CORS and `Cross-Origin-Resource-Policy:
-// cross-origin`, because the app is cross-origin isolated (COEP) and reads the store from another
-// origin. A real host must send the same headers.
+// The dev server serves every page and file with CORS (`Access-Control-Allow-Origin: *`) and
+// nothing more, as GitHub Pages does, where the store is hosted. The app is cross-origin isolated
+// (COEP) and reads the store from another origin, so it reads everything in CORS mode: fetches,
+// and `crossorigin` on the pictures it shows from the store. A host must send that header.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { delimiter, join, relative } from "node:path";
@@ -334,7 +335,6 @@ export function storeSite(): Plugin {
         TYPES[name.split(".").pop() ?? ""] ?? "application/octet-stream",
       );
       res.setHeader("Access-Control-Allow-Origin", "*");
-      res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
       res.setHeader("Cache-Control", "no-cache");
       res.end(body);
     };

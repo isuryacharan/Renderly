@@ -290,7 +290,11 @@ function PackCard({ pack, used, onOpen }: { pack: StorePack; used: boolean; onOp
     <li className="r-store__card" data-pack={pack.id}>
       <button type="button" className="r-store__open" onClick={onOpen}>
         <span className="r-store__cover">
-          {still ? <img src={packStore.url(still)} alt="" loading="lazy" /> : <Icon name="pack" />}
+          {still ? (
+            <img src={packStore.url(still)} alt="" loading="lazy" crossOrigin="anonymous" />
+          ) : (
+            <Icon name="pack" />
+          )}
         </span>
         <span className="r-store__name text-body-strong">{pack.latest.name}</span>
         <span className="r-store__meta text-small">
@@ -550,7 +554,11 @@ function ItemPreview({
       onBlur={() => show(false)}
     >
       <span className="r-store__cover">
-        {still ? <img src={still} alt="" loading="lazy" /> : <Icon name="effect" />}
+        {still ? (
+          <img src={still} alt="" loading="lazy" crossOrigin="anonymous" />
+        ) : (
+          <Icon name="effect" />
+        )}
         {playing && <video src={playing} autoPlay loop muted playsInline aria-hidden="true" />}
       </span>
       <span className="r-store__name text-small">{name}</span>
