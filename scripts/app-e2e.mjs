@@ -2280,7 +2280,42 @@ const scenarios = {
         .every((c) => !c.components.some((k) => k.type === "captionLook")),
     );
     check((await frame()).hash === plain.hash, "reset to the style did not restore the frame");
-    return `the Captions tab moved the caption from ${plain.row.toFixed(2)} to ${top.row.toFixed(2)} of the height and size 120 lit ${big.lit} pixels against ${top.lit}, one undo step each; preview equals export (max 0); undo and reset restore the frames byte for byte`;
+
+    // No viewer handles on a caption: a selected text draws them, a selected caption draws none.
+    const inked = () => {
+      const canvas = document.querySelector(".viewer__overlay");
+      const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+      let n = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i] > 0) n++;
+      return n;
+    };
+    await page.evaluate((SECOND) => {
+      const store = window.renderlyFonts["store"];
+      const sequence = window.renderlyTimeline.sequence.id;
+      for (const command of [
+        { type: "track.add", payload: { sequence, id: "t100000000000000", kind: "text" } },
+        {
+          type: "text.add",
+          payload: {
+            track: "t100000000000000",
+            id: "t200000000000000",
+            start: 0,
+            duration: 2 * SECOND,
+            content: "Handles",
+          },
+        },
+      ]) {
+        const result = store.dispatch(command);
+        if (!result.ok) throw new Error(result.error.message);
+      }
+      window.renderlyTimeline["options"].view.set({ selection: ["t200000000000000"] });
+    }, SECOND);
+    await until(page, `(${inked})() > 0`);
+    await page.evaluate(() =>
+      window.renderlyTimeline["options"].view.set({ selection: ["c200000000000000"] }),
+    );
+    await until(page, `(${inked})() === 0`);
+    return `the Captions tab moved the caption from ${plain.row.toFixed(2)} to ${top.row.toFixed(2)} of the height and size 120 lit ${big.lit} pixels against ${top.lit}, one undo step each; preview equals export (max 0); undo and reset restore the frames byte for byte; a selected caption draws no viewer handles (a selected text does)`;
   },
 
   async "text: an export started while a text's fonts load waits for them"({ context }) {

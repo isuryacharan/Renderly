@@ -12,6 +12,7 @@
 import {
   evaluateSequence,
   frameAt,
+  isCaptionTrack,
   type FrameLayer,
   type Gesture,
   type LayerTransform,
@@ -242,11 +243,19 @@ export class ViewerOverlay {
   }
 
   /** Layers showing at the playhead, bottom first. */
+  /**
+   * The clips in the picture that can be grabbed and moved. Captions are left out: they have no
+   * transform of their own (the Captions tab places them), so they get no handles, and a click
+   * on one in the picture neither selects nor drags it.
+   */
   private layers(): FrameLayer[] {
     const sequence = this.sequence;
     if (!sequence) return [];
+    const captions = new Set(sequence.tracks.filter(isCaptionTrack).map((t) => t.id));
     const graph = evaluateSequence(this.options.store.project, sequence.id);
-    return frameAt(graph, this.options.view.get().playhead).layers;
+    return frameAt(graph, this.options.view.get().playhead).layers.filter(
+      (l) => !captions.has(l.track),
+    );
   }
 
   /** A point of the layer (fractions from its centre, before mirroring) on screen. */
