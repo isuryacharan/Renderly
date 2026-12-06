@@ -3,7 +3,7 @@
 Project memory for Renderly. Keep it short and current: decisions, open questions, status.
 Detail belongs in `docs/decisions/` (committed) or in the local spec and plans (git-ignored).
 
-Last updated: 2026-12-06
+Last updated: 2026-12-07
 
 ## Status
 
@@ -26,9 +26,10 @@ Last updated: 2026-12-06
   committed as they were; the integration ran their checks again. The rest of M3 (S3.6
   authoring tools, S3.7 registry, S3.8 stores, S3.9 scripted sandbox, S3.10 item types) was built
   by six agents on 2026-12-04 while the owner was away and integrated on `m3-batch2` (schema
-  version 12). The registry and stores are built and proven against a local stand-in for the
-  CDN, but are not live: hosting, the signing key, the registry repository and the reviewers
-  wait for the owner (open questions 2 and 7; "Going live" in `docs/decisions/0010-registry.md`).
+  version 12). The registry and the in-app store are **live** since 2026-12-07 (decision row
+  below): the registry repository `isuryacharan/renderly-packs`, its signed index on GitHub
+  Pages, and the hosted editor reading it. The store lists no packs yet. The web store site and
+  a domain wait for the owner (open question 2).
   Decision records 0006-0011 are proposed and wait for the owner.
   M4 (text and captions) was built by agents in three waves on 2026-12-05 while the owner was away
   and integrated on `m4-batch` (schema version 16); its exit scenario passes (`pnpm test:ai --only
@@ -163,17 +164,18 @@ Last updated: 2026-12-06
 | 2026-12-06 | Project covers (owner noticed the empty cards; spec §4.3, M1 feature table), `docs/decisions/0023-project-covers.md` (proposed): one frame drawn by the export path's `renderFrame` at the sequence's shape inside 320 × 180, a JPEG at `cache/cover.jpg` (so duplicates copy it and the recycle bin keeps it), named in `project.meta.json` version 2 (`cover`, null for none; `upgradeMeta` turns version 1 into 2). The frame is the playhead's when a picture is there, else the first picture's first frame; no picture, no cover. Drawn 4 s after the last edit while nothing plays and on leaving the project, by the writer only, never by a save; offline media or a failure keep the old cover. Home shows it as `<img alt="">`; over a picture the card's menu button keeps a `surface-raised` fill. |
 | 2026-12-06 | Hosting (owner): the hosted app is built from a private deployment repository that pins a Renderly commit and adds only what the hosted service needs (landing page, cookieless analytics on the landing page only); Renderly itself is unchanged. One Netlify site serves the landing page at `/` and the editor at `/app/` (Vite base, no code change); only `/app/*` is cross-origin isolated. No domain yet. |
 | 2026-12-06 | Pack store hosting (owner), decision 0010: GitHub Pages from the registry repository `isuryacharan/renderly-packs` (branch `gh-pages`, publish adds only). GitHub Pages cannot send `Cross-Origin-Resource-Policy`, so the app loads store pictures with `crossorigin` (CORS) like its fetches; the test store now sends only the CORS header. |
+| 2026-12-07 | The pack store is live (owner). Registry repository `isuryacharan/renderly-packs` (public), made from `registry/` with CODEOWNERS and `REVIEWERS.md` naming the owner; `main` requires the "check" status and one code-owner review; `gh-pages` cannot be force-pushed or deleted; Pages serves it at https://isuryacharan.github.io/renderly-packs/. The owner made the Ed25519 signing key themself and keeps it only as the secret `RENDERLY_INDEX_SIGNING_KEY` of the repository's `cdn` environment (no agent saw it); its public key `zy3+A2DTb4PhVvssaPiIwIMeTwccj7gMz+tKRqX4wZs=` is in `registry.json` (`publicKeys`) and in the deployment's build settings (`VITE_RENDERLY_STORE_URL`, `VITE_RENDERLY_STORE_KEYS`), not in the app's code, whose tests use their own keys. The publish workflow refuses to run without the key, and `publish` refuses to sign when `registry.json` lists keys and none is given. The first signed index is empty. The hosted editor (renderly-deploy, Renderly 2193dad) opens the store and reads the index and its signature with no errors. |
 
 ## Open questions
 
 | # | Question | Blocks |
 |---|---|---|
-| 2 | A domain (none yet), and where the web store site is hosted. The app and the pack CDN are hosted (2026-12-06 decisions); the rest of going live is in `docs/decisions/0010-registry.md`. | A custom address; the web store going live |
+| 2 | A domain (none yet), and where the web store site (`apps/store-site`) is hosted. The app and the pack store are live (2026-12-06 and 2026-12-07 decisions). | A custom address; the web store site |
 | 3 | Allow optional cloud AI with the user's own key later? (On-device only is assumed for v1.) | Nothing before M7 |
 | 4 | Should the assistant move earlier than M8? | Position of S8.3–S8.5 |
 | 5 | Scripted-pack sandbox mechanism: QuickJS in the render worker is proposed in `docs/decisions/0008-scripted-sandbox.md`; the owner accepts or not | Removing the worker prototype |
 | 6 | How much launch content is required at 1.0? | R.5 |
-| 7 | Registry governance: who approves pull requests; accepting the draft content guidelines and reviewer roles in `registry/` | The registry going live |
+| 7 | Registry governance: more reviewers than the owner (the only one in `REVIEWERS.md` and CODEOWNERS); accepting the draft content guidelines and reviewer roles | Reviewing community packs at scale |
 
 ## Unproven assumptions
 
@@ -198,6 +200,8 @@ These come from the spec and have no proof of concept behind them yet.
 Ask the project owner for the locations.
 
 ## Log
+
+- 2026-12-07 — Pack store live. A first publish, run before the signing key existed, put an unsigned empty index on `gh-pages`; it was removed and the workflow now refuses to run without the key. The signed empty index verifies with the owner's public key and is refused under another. Pull request #47 (the key in `registry.json`) failed CI three times, each fixed: the CLI tests copied the live `registry.json` with its key (the copy now starts with none); the cover check read covers before they decoded (it now polls); and the home keyboard check renamed "Keyboard project" to "Keyboard projectRenamed by keys" about 1 run in 6, a real bug: the name dialog selected its text before the name was in the field, so typing appended (it now selects once the name is there; 20 of 20 runs and the whole `test:editor` pass in Chrome). The hosted editor at Renderly 0a91664, then 2193dad: the Pack store dialog loads `index.json` and `index.json.sig` (200) and says "The store lists no packs.", no errors.
 
 - 2026-12-06 — Text alone did not play: the renderer refused to start when no clip needed decoding (it counted only decoded runs as pictures), so a timeline of texts, stickers or adjustment layers said "Playback did not start." after 2 s. Found on the first hosted deploy (Netlify). They now play on the display clock like a gap. New `test:app --only "text alone"` fails without the fix (playhead never moves) and passes with it; the whole `test:app` and `test:timeline --only "sample rates"` (sound alone) pass in Edge.
 - 2026-12-06 — Project covers (branch `claude/project-covers-9b3043`, run beside another agent's verify, so on ports of its own). Unit tests: meta upgrade and cover writes (`packages/storage/src/projects.test.ts`), frame choice and size (`apps/editor/src/export/cover.test.ts`). `pnpm test:editor` (new scenario: a text's cover appears in the meta while still in the editor, the card shows 320 × 180 with `alt=""` and 96 bright pixels, a duplicate shows the identical picture, deleting the text in the copy and leaving clears its cover while the original's stays): 3 of 3 in Edge, once at 6× CPU slowdown, once in Chrome; `test:storage` passes. Found on the way: a Playwright `waitForFunction` whose check is async passes at once (the promise is truthy), so the first version of the scenario waited for nothing; it now polls. Checked by eye in dark and light; the card's menu button was nearly invisible over a dark picture in light, now filled. `pnpm verify --changed` did not complete: its one run shared ports with another agent's run (4 steps refused or ran against the other server); under the 2026-12-06 rule the checks above stand and CI judges.
