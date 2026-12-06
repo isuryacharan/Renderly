@@ -20,7 +20,7 @@ import {
 } from "./caption-style";
 import { captionsOf, paginate, type CaptionWordValue } from "./captions";
 import type { Command } from "./commands";
-import { evaluateSequence, frameAt } from "./evaluate";
+import { evaluateSequence, frameAt, graphHash } from "./evaluate";
 import { CURRENT_VERSION, projectSchema, type Clip, type Project, type Track } from "./schema";
 import { ProjectStore } from "./store";
 import {
@@ -628,6 +628,150 @@ describe("caption styles: commands and evaluation", () => {
     });
     expect(found?.style.size).toBe(30);
     expect(captionsOf(clip)?.words.length).toBe(4);
+  });
+});
+
+describe("caption looks: a clip's own changes over its style", () => {
+  const STYLE = { pack: "builtin.captions", item: "karaoke", version: "1.0.0" };
+  const resolve = (key: string, hash: string) =>
+    key === "builtin.captions/karaoke@1.0.0" && hash === "" ? KARAOKE : undefined;
+  const lookOf = (clip: Clip) =>
+    clip.components.find((c) => (c as { type: string }).type === "captionLook") as
+      { style: Record<string, unknown>; placement: Record<string, unknown> } | undefined;
+  const frameText = (p: Project, t: number) =>
+    frameAt(evaluateSequence(p, SEQ), s(t), resolve).layers.find((l) => l.track === CT)!.text!;
+
+  it("merges font, size and fill over the style's base, under the emphasis style", () => {
+    const { ok, store, caption } = setup();
+    ok({ type: "captions.setStyle", payload: { clips: [CAP], style: STYLE } });
+    ok({
+      type: "captions.emphasis",
+      payload: { clip: CAP, words: [1], emphasis: true },
+    });
+    ok({
+      type: "captions.setLook",
+      payload: {
+        clips: [CAP],
+        style: { font: { family: "Inter", weight: 700 }, size: 120, fill: { color: "#00ff00" } },
+      },
+    });
+    expect(store.undoLabels[0]).toBe("Style captions");
+    expect(lookOf(caption())?.style).toEqual({
+      font: { family: "Inter", weight: 700 },
+      size: 120,
+      fill: { color: "#00ff00" },
+    });
+    const text = frameText(store.project, 3);
+    const plain = text.spans.find((span) => span.start === 0)!.style;
+    expect(plain.size).toBe(120);
+    expect(plain.font.family).toBe("Inter");
+    expect(plain.font.weight).toBe(700);
+    expect(plain.fill.color).toBe("#00ff00");
+    // The emphasis style still wins on emphasised words ("there,").
+    const emphasised = text.spans.find((span) => span.start === 6)!.style;
+    expect(emphasised.fill.color).toBe("#ffd23c");
+    expect(emphasised.size).toBe(120);
+  });
+
+  it("moves the caption with placement changes and keeps the style's other fields", () => {
+    const { ok, store } = setup();
+    ok({ type: "captions.setStyle", payload: { clips: [CAP], style: STYLE } });
+    ok({
+      type: "captions.setLook",
+      payload: { clips: [CAP], placement: { anchor: "top", margin: 0.05 } },
+    });
+    expect(frameText(store.project, 3).caption?.placement).toEqual({
+      ...KARAOKE.placement,
+      anchor: "top",
+      margin: 0.05,
+    });
+  });
+
+  it("keeps the changes when another style is chosen", () => {
+    const { ok, store, caption } = setup();
+    ok({ type: "captions.setLook", payload: { clips: [CAP], style: { size: 50 } } });
+    ok({ type: "captions.setStyle", payload: { clips: [CAP], style: STYLE } });
+    expect(lookOf(caption())?.style).toEqual({ size: 50 });
+    expect(frameText(store.project, 3).spans[0]?.style.size).toBe(50);
+  });
+
+  it("clears paths back to the style's, and drops the component when nothing is left", () => {
+    const { ok, fails, caption, store } = setup();
+    ok({
+      type: "captions.setLook",
+      payload: {
+        clips: [CAP],
+        style: { size: 50, fill: { color: "#123456" } },
+        placement: { anchor: "middle" },
+      },
+    });
+    ok({ type: "captions.setLook", payload: { clips: [CAP], clear: ["fill.color"] } });
+    expect(lookOf(caption())).toEqual({
+      type: "captionLook",
+      style: { size: 50 },
+      placement: { anchor: "middle" },
+    });
+    ok({
+      type: "captions.setLook",
+      payload: { clips: [CAP], clear: ["size", "placement.anchor"] },
+    });
+    expect(lookOf(caption())).toBeUndefined();
+    ok({ type: "captions.setLook", payload: { clips: [CAP], style: { size: 70 } } });
+    ok({ type: "captions.setLook", payload: { clips: [CAP], reset: true } });
+    expect(lookOf(caption())).toBeUndefined();
+    expect(store.undoLabels[0]).toBe("Reset the caption look");
+    // Nothing to change; not a caption clip; a value out of range.
+    fails({ type: "captions.setLook", payload: { clips: [CAP] } });
+    fails({ type: "captions.setLook", payload: { clips: [CLIP], style: { size: 50 } } });
+    fails({ type: "captions.setLook", payload: { clips: [CAP], placement: { margin: 0.9 } } });
+  });
+
+  it("styles every caption of a sequence in one undo step, refusing a locked track's", () => {
+    const { ok, fails, store, caption } = setup();
+    ok({
+      type: "captions.add",
+      payload: {
+        track: CT,
+        id: id("ccap2"),
+        start: s(12),
+        duration: s(2),
+        words: words(["Bye"], 12),
+      },
+    });
+    const steps = store.undoLabels.length;
+    ok({ type: "captions.setLook", payload: { sequence: SEQ, style: { case: "upper" } } });
+    expect(store.undoLabels.length).toBe(steps + 1);
+    expect(store.undoLabels[0]).toBe("Style all captions");
+    for (const clip of [caption(), caption(id("ccap2"))])
+      expect(lookOf(clip)?.style).toEqual({ case: "upper" });
+    store.undo();
+    for (const clip of [caption(), caption(id("ccap2"))]) expect(lookOf(clip)).toBeUndefined();
+    // "Apply to all": this look in place of every caption's own.
+    ok({ type: "captions.setLook", payload: { clips: [CAP], style: { size: 40 } } });
+    ok({
+      type: "captions.setLook",
+      payload: { sequence: SEQ, reset: true, style: { case: "lower" } },
+    });
+    expect(store.undoLabels[0]).toBe("Apply the caption look to all captions");
+    for (const clip of [caption(), caption(id("ccap2"))])
+      expect(lookOf(clip)?.style).toEqual({ case: "lower" });
+    ok({ type: "track.set", payload: { tracks: [CT], locked: true } });
+    fails({ type: "captions.setLook", payload: { clips: [CAP], style: { size: 50 } } });
+    fails({ type: "captions.setLook", payload: { sequence: SEQ, style: { size: 50 } } });
+  });
+
+  it("changes the graph hash, so the preview redraws", () => {
+    const { ok, store } = setup();
+    const before = graphHash(evaluateSequence(store.project, SEQ));
+    ok({ type: "captions.setLook", payload: { clips: [CAP], style: { size: 50 } } });
+    expect(graphHash(evaluateSequence(store.project, SEQ))).not.toBe(before);
+  });
+
+  it("refuses a caption look on another clip in the schema", () => {
+    const p = project();
+    const clip = p.sequences[0]!.tracks[0]!.clips[0]!;
+    (clip.components as unknown[]).push({ type: "captionLook", style: { size: 50 } });
+    expect(projectSchema().safeParse(p).success).toBe(false);
   });
 });
 

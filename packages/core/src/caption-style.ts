@@ -13,7 +13,9 @@
 // - `show`: the whole page, or only the word being spoken.
 //
 // A caption clip names its style with a `captionStyle` component ({pack, item, version}), pinned
-// like an effect's pack (builtin. packs never are). The core does not read packs: the caller of
+// like an effect's pack (builtin. packs never are). Its own changes sit in a `captionLook`
+// component (version 17): a text style patch over the style's base and placement fields over the
+// style's placement, so choosing another style keeps them. The core does not read packs: the caller of
 // `evaluateSequence` resolves the item to a `CaptionStyleValue` (the editor from the item's pack,
 // the golden page from its cases). Durations are integer flicks here; pack items say seconds.
 
@@ -65,6 +67,29 @@ export const CaptionPlacement = z.strictObject({
   maxWidth: z.number().min(0.1).max(1).default(0.9),
 });
 export type CaptionPlacementValue = z.output<typeof CaptionPlacement>;
+
+/** Placement fields a caption clip sets over its style's (`captionLook`); the rest is the style's. */
+export const CaptionPlacementPatch = z.strictObject({
+  anchor: z.enum(CAPTION_ANCHORS).optional(),
+  margin: z.number().min(0).max(0.45).optional(),
+  side: z.enum(CAPTION_SIDES).optional(),
+  sideMargin: z.number().min(0).max(0.45).optional(),
+  maxWidth: z.number().min(0.1).max(1).optional(),
+});
+export type CaptionPlacementPatchValue = z.output<typeof CaptionPlacementPatch>;
+
+/**
+ * A caption clip's own look (version 17): `style` is merged over its caption style's base text
+ * style (and so under the emphasis style), `placement` over the style's placement. Never keyed:
+ * captions animate through their style. Left off the clip when it changes nothing.
+ */
+export const CaptionLook = z.strictObject({
+  style: StylePatch.default({}),
+  placement: CaptionPlacementPatch.default({}),
+});
+export type CaptionLookValue = z.output<typeof CaptionLook>;
+
+registerComponent("captionLook", CaptionLook.shape);
 
 /** Which words an animator acts on, by where the spoken word is. */
 export const CAPTION_SELECTS = ["all", "active", "spoken", "upcoming", "notActive"] as const;

@@ -40,6 +40,11 @@ describe("inspector tabs", () => {
       "transition",
       "speed",
     ]);
+    // Caption clips: their Captions tab; with a video clip, it comes first.
+    expect(inspectorTabs({ ...none, captions: 2 })).toEqual(["captions"]);
+    expect(inspectorTabs({ ...none, pictures: 1, clips: 1, timed: 1, captions: 1 })[0]).toBe(
+      "captions",
+    );
     expect(inspectorTabs(none)).toEqual([]);
   });
 

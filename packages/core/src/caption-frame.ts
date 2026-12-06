@@ -12,6 +12,7 @@ import {
   captionBaseStyle,
   captionStyleKey,
   DEFAULT_CAPTION_STYLE,
+  type CaptionLookValue,
   type CaptionStyleRefValue,
   type CaptionStyleValue,
 } from "./caption-style";
@@ -43,6 +44,19 @@ export interface GraphCaption {
   item?: { key: string; hash: string };
   /** The clip has a `text` component whose style it is drawn with, whatever the caption style. */
   ownStyle?: true;
+  /** The clip's own changes over its style (`captionLook`), when it has any. */
+  look?: CaptionLookValue;
+}
+
+/** A clip's `captionLook`, when it changes anything. */
+export function captionLookOf(clip: Pick<Clip, "components">): CaptionLookValue | undefined {
+  const found = (clip.components as { type: string }[]).find((c) => c.type === "captionLook") as
+    (CaptionLookValue & { type: string }) | undefined;
+  if (!found) return undefined;
+  const style = found.style ?? {};
+  const placement = found.placement ?? {};
+  if (Object.keys(style).length === 0 && Object.keys(placement).length === 0) return undefined;
+  return { style, placement };
 }
 
 /**
@@ -72,6 +86,7 @@ export function captionGraphOf(
   // The clip's own text style, when it has one, wins over the style's base.
   const own = (clip.components as { type: string }[]).find((c) => c.type === "text") as
     TextComponent | undefined;
+  const look = captionLookOf(clip);
   return {
     caption: {
       words: captions.words,
@@ -79,6 +94,7 @@ export function captionGraphOf(
       timing: clipTiming(clip),
       ...(plain ? { item: { key: captionStyleKey(plain), hash: pin?.hash ?? "" } } : {}),
       ...(own ? { ownStyle: true as const } : {}),
+      ...(look ? { look } : {}),
     },
     style: own ? own.style : captionBaseStyle(DEFAULT_CAPTION_STYLE),
   };
@@ -93,13 +109,27 @@ export function captionStyleOfGraph(
   return (item ? resolve?.(item.key, item.hash) : undefined) ?? DEFAULT_CAPTION_STYLE;
 }
 
-/** The text style a caption draws its words in: the clip's own, else its style's base. */
+/**
+ * The text style a caption draws its words in: the clip's own text style, else its style's base;
+ * then the clip's `captionLook` changes over it.
+ */
 export function captionTextStyle(
   graph: GraphCaption,
   own: TextStyleValue,
   style: CaptionStyleValue,
 ): TextStyleValue {
-  return graph.ownStyle ? own : captionBaseStyle(style);
+  const base = graph.ownStyle ? own : captionBaseStyle(style);
+  return graph.look ? mergeStyle(base, graph.look.style) : base;
+}
+
+/** Where a caption sits: its style's placement with the clip's own changes over it. */
+export function captionPlacementOf(
+  graph: Pick<GraphCaption, "look">,
+  style: CaptionStyleValue,
+): CaptionStyleValue["placement"] {
+  if (!graph.look) return style.placement;
+  const own = Object.entries(graph.look.placement).filter(([, v]) => v !== undefined);
+  return { ...style.placement, ...Object.fromEntries(own) };
 }
 
 /** The last index in a sorted list whose key is <= t, or -1. */
@@ -205,7 +235,7 @@ export function captionFrameAt(
       time: style.words.length > 0 ? s : 0,
       active: style.words.length > 0 ? active - from : 0,
       animators: style.words,
-      placement: style.placement,
+      placement: captionPlacementOf(graph, style),
       ...(graph.item ? { item: `${graph.item.key}#${graph.item.hash}` } : {}),
     },
   };

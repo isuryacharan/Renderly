@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { CommandError, defineCommand } from "./commands";
 import { FontFile, Id, ProjectFontFace, type Project } from "./schema";
+import { DEFAULT_CAPTION_TEXT_STYLE } from "./caption-style";
 
 const sameStyle = (
   a: { family: string; weight: number; italic: boolean },
@@ -45,6 +46,18 @@ export function textFontsInUse(project: Project): UsedFont[] {
       if (track.kind !== "text") continue;
       for (const clip of track.clips)
         for (const component of clip.components as TextLike[]) {
+          // A caption's own font (`captionLook`): its weight and slant over the default caption
+          // style's, as the style's own are pack data the core does not read.
+          if (component.type === "captionLook") {
+            const font = component.style?.font;
+            if (font?.family)
+              add({
+                family: font.family,
+                weight: font.weight ?? DEFAULT_CAPTION_TEXT_STYLE.font.weight,
+                italic: font.italic ?? DEFAULT_CAPTION_TEXT_STYLE.font.italic,
+              });
+            continue;
+          }
           if (component.type !== "text") continue;
           const base = component.style?.font;
           const family = base?.family ?? "Geist";

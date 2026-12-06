@@ -21,6 +21,7 @@ import {
   upgrade13to14,
   upgrade14to15,
   upgrade15to16,
+  upgrade16to17,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
@@ -147,8 +148,13 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 15 projects to exactly the current fixture", () => {
-    for (const old of [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15]) {
+  const v16 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v16.project.json"),
+    "utf8",
+  );
+
+  it("upgrade version 1 to 16 projects to exactly the current fixture", () => {
+    for (const old of [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
       expect(serialiseProject(result.project)).toBe(fixture);
@@ -159,6 +165,13 @@ describe("upgrades", () => {
     const document = JSON.parse(v15) as Record<string, unknown>;
     const before = JSON.stringify(document);
     expect(upgrade15to16(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("16 → 17 changes nothing stored, without touching the input", () => {
+    const document = JSON.parse(v16) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade16to17(document)).toEqual(document);
     expect(JSON.stringify(document)).toBe(before);
   });
 
@@ -191,7 +204,7 @@ describe("upgrades", () => {
     });
     const result = parseProject(JSON.stringify(document));
     if (!result.ok) throw new Error(JSON.stringify(result));
-    expect(result.project.version).toBe(16);
+    expect(result.project.version).toBe(CURRENT_VERSION);
     const clip = result.project.sequences[0]?.tracks.at(-1)?.clips[0];
     expect(clip?.components.some((c) => (c as { type: string }).type === "captionStyle")).toBe(
       false,

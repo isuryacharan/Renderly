@@ -66,7 +66,7 @@ const track = (trackId: string, kind: Track["kind"], clips: Clip[], magnetic = f
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 16,
+    version: 17,
     id: id("pj"),
     name: "Timeline",
     revision: 0,

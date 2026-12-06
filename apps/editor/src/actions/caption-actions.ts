@@ -4,6 +4,7 @@
 // attaches its selection and fields as `ctx.captions`.
 
 import {
+  captionLookOf,
   captionStyleKey,
   captionsOf,
   createId,
@@ -199,4 +200,45 @@ export const CAPTION_ACTIONS: Action[] = [
       });
     },
   },
+  {
+    // The selected caption clip's own look (font, size, placement...) on every caption clip.
+    id: "captions.lookToAll",
+    label: "Apply this caption look to all captions",
+    group: "Edit",
+    icon: "copy",
+    enabled: (ctx) =>
+      writable(ctx) &&
+      selectedCaptions(ctx).length === 1 &&
+      captionClips(sequenceOf(ctx)).length > 1,
+    run: (ctx) => {
+      const sequence = sequenceOf(ctx);
+      const clip = selectedCaptions(ctx)[0];
+      if (!sequence || !clip) return;
+      const look = captionLookOf(clip);
+      run(ctx, "captions.setLook", {
+        sequence: sequence.id,
+        reset: true,
+        style: look?.style ?? {},
+        placement: look?.placement ?? {},
+      });
+    },
+  },
+  {
+    id: "captions.resetLook",
+    label: "Reset the selected captions to their style",
+    group: "Edit",
+    icon: "reset",
+    enabled: (ctx) =>
+      writable(ctx) && selectedCaptions(ctx).some((clip) => captionLookOf(clip) !== undefined),
+    run: (ctx) => {
+      const clips = selectedCaptions(ctx).map((c) => c.id);
+      if (clips.length > 0) run(ctx, "captions.setLook", { clips, reset: true });
+    },
+  },
 ];
+
+/** The selected caption clips on unlocked caption tracks. */
+function selectedCaptions(ctx: ActionContext): Clip[] {
+  const selected = new Set(ctx.view.get().selection);
+  return captionClips(sequenceOf(ctx)).filter((clip) => selected.has(clip.id));
+}

@@ -15,6 +15,7 @@ export const inspector = {
   // What is selected: one clip's name, or how many clips.
   "inspector.subject.count": "{count} clips",
   "inspector.tabs": "Inspector sections",
+  "inspector.tab.captions": "Captions",
   "inspector.tab.text": "Text",
   "inspector.tab.video": "Video",
   "inspector.tab.animation": "Animation",
