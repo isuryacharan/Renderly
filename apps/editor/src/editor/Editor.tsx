@@ -4,7 +4,7 @@
 import { ViewStore, type Project } from "@renderly/core";
 import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/storage";
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AI_ACTIONS } from "../actions/ai-actions";
 import { APP_ACTIONS } from "../actions/app-actions";
 import { STUDIO_ACTIONS } from "../actions/studio-actions";
@@ -31,6 +31,7 @@ import { useStoreRevision } from "../store/StoreBrowser";
 import { AttributionsDialog, StoreDialog } from "../store/StoreWindows";
 import { SpeechWindows } from "../ai/SpeechDialogs";
 import { ExportCentre } from "../export/ExportCentre";
+import { CoverKeeper } from "../export/cover";
 import { Exports } from "../export/exports";
 import { EditingDialogs } from "./EditingDialogs";
 import { Layout } from "./Layout";
@@ -184,6 +185,10 @@ function Frame({
     () => new ViewStore({ sequence: session.store.project.sequences[0]?.id ?? null }),
     [session],
   );
+  // The home screen's cover (export/cover.ts) is drawn when the project is left. This effect is
+  // declared before the panels' and fonts' so its clean-up runs first, while they are still there.
+  const cover = useRef<CoverKeeper | null>(null);
+  useEffect(() => () => void cover.current?.leave(), [session]);
   const status = useMemo(() => new MediaStatus(), [session]);
   // The project's LUTs, read once per session: the viewer's engine, the inspector and export.
   const luts = useMemo(() => new ProjectLuts(session.dir, session.store), [session]);
@@ -242,6 +247,21 @@ function Frame({
       if (window.renderlyExports === exports) delete window.renderlyExports;
     };
   }, [exports]);
+  useEffect(() => {
+    const keeper = new CoverKeeper(
+      session.dir,
+      folder,
+      session.store,
+      view,
+      exports,
+      () => session.role === "writer",
+    );
+    cover.current = keeper;
+    return () => {
+      void keeper.leave();
+      if (cover.current === keeper) cover.current = null;
+    };
+  }, [session, folder, view, exports]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [keymapOpen, setKeymapOpen] = useState(false);

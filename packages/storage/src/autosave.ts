@@ -10,7 +10,7 @@
 import { parseProject, serialiseProject, type Problem, type ProjectStore } from "@renderly/core";
 import { backUp, DEFAULT_BACKUPS, type BackupPolicy } from "./backups";
 import { fileStamp, readText, writeText, type Dir } from "./fs";
-import { META_FILE, metaOf, PROJECT_FILE } from "./projects";
+import { META_FILE, metaOf, metaText, PROJECT_FILE, readMeta } from "./projects";
 
 export type SaveStatus = "saved" | "unsaved" | "saving" | "error" | "conflict";
 
@@ -214,7 +214,9 @@ export class Autosave {
       const now = this.now();
       this.lastStamp = await writeText(this.dir, PROJECT_FILE, text);
       this.lastText = text;
-      await writeText(this.dir, META_FILE, `${JSON.stringify(metaOf(project, now), null, 2)}\n`);
+      // The cover is written apart from saves (the editor's covers.ts); keep the one named.
+      const cover = (await readMeta(this.dir).catch(() => null))?.cover ?? null;
+      await writeText(this.dir, META_FILE, metaText(metaOf(project, now, cover)));
       if (this.backups) await backUp(this.dir, text, project.revision, now, this.backups);
       this.savedRevision = project.revision;
       this.failures = 0;

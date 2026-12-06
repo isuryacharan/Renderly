@@ -36,7 +36,7 @@ export async function fileStamp(dir: Dir, name: string): Promise<number | null> 
  * original only on `close()`, so a crash mid-write leaves the previous version. Returns the new
  * modification stamp.
  */
-export async function writeText(dir: Dir, name: string, text: string): Promise<number> {
+export async function writeText(dir: Dir, name: string, text: string | Blob): Promise<number> {
   const handle = await dir.getFileHandle(name, { create: true });
   const writable = await handle.createWritable();
   try {
