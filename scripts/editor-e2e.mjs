@@ -151,6 +151,21 @@ const until = (page, fn, arg) =>
       `${error instanceof Error ? error.message : String(error)} — waiting for: ${condition} (page at ${at})`,
     );
   });
+// Types a new name into the name dialog once its field has focus with the old name selected, as
+// a person would see it before typing; keys pressed before that reach the page and are lost.
+const typeName = async (page, text) => {
+  await until(page, () => {
+    const field = document.activeElement;
+    return (
+      field instanceof HTMLInputElement &&
+      field.closest("dialog[open]") !== null &&
+      field.value.length > 0 &&
+      field.selectionStart === 0 &&
+      field.selectionEnd === field.value.length
+    );
+  });
+  await page.keyboard.type(text);
+};
 const cardsAre = (page, names) =>
   until(
     page,
@@ -197,7 +212,7 @@ const scenarios = {
   async "home: create, rename, duplicate, delete, restore and purge by keyboard"({ context }) {
     const page = await openApp(context);
     await activate(page, "New project");
-    await page.keyboard.type("Keyboard project"); // the name is selected, so this replaces it
+    await typeName(page, "Keyboard project"); // the name is selected, so this replaces it
     await page.keyboard.press("Enter");
     await until(page, () => location.hash.startsWith("#/project/"));
     await until(page, () => document.title.startsWith("Keyboard project"));
@@ -208,7 +223,7 @@ const scenarios = {
     await page.keyboard.press("ArrowDown"); // Open → Rename…
     check((await focusedName(page)) === "Rename…", "the menu moves with the arrows");
     await page.keyboard.press("Enter");
-    await page.keyboard.type("Renamed by keys");
+    await typeName(page, "Renamed by keys");
     await page.keyboard.press("Enter");
     await cardsAre(page, ["Renamed by keys"]);
 
