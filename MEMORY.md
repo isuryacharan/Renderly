@@ -28,7 +28,8 @@ Last updated: 2026-12-07
   by six agents on 2026-12-04 while the owner was away and integrated on `m3-batch2` (schema
   version 12). The registry and the in-app store are **live** since 2026-12-07 (decision row
   below): the registry repository `isuryacharan/renderly-packs`, its signed index on GitHub
-  Pages, and the hosted editor reading it. The store lists no packs yet. The web store site and
+  Pages, and the hosted editor reading it. Its first pack, `renderly.spectrum` 1.0.0, was
+  published on 2026-12-07. The web store site and
   a domain wait for the owner (open question 2).
   Decision records 0006-0011 are proposed and wait for the owner.
   M4 (text and captions) was built by agents in three waves on 2026-12-05 while the owner was away
@@ -165,6 +166,7 @@ Last updated: 2026-12-07
 | 2026-12-06 | Hosting (owner): the hosted app is built from a private deployment repository that pins a Renderly commit and adds only what the hosted service needs (landing page, cookieless analytics on the landing page only); Renderly itself is unchanged. One Netlify site serves the landing page at `/` and the editor at `/app/` (Vite base, no code change); only `/app/*` is cross-origin isolated. No domain yet. |
 | 2026-12-06 | Pack store hosting (owner), decision 0010: GitHub Pages from the registry repository `isuryacharan/renderly-packs` (branch `gh-pages`, publish adds only). GitHub Pages cannot send `Cross-Origin-Resource-Policy`, so the app loads store pictures with `crossorigin` (CORS) like its fetches; the test store now sends only the CORS header. |
 | 2026-12-07 | The pack store is live (owner). Registry repository `isuryacharan/renderly-packs` (public), made from `registry/` with CODEOWNERS and `REVIEWERS.md` naming the owner; `main` requires the "check" status and one code-owner review; `gh-pages` cannot be force-pushed or deleted; Pages serves it at https://isuryacharan.github.io/renderly-packs/. The owner made the Ed25519 signing key themself and keeps it only as the secret `RENDERLY_INDEX_SIGNING_KEY` of the repository's `cdn` environment (no agent saw it); its public key `zy3+A2DTb4PhVvssaPiIwIMeTwccj7gMz+tKRqX4wZs=` is in `registry.json` (`publicKeys`) and in the deployment's build settings (`VITE_RENDERLY_STORE_URL`, `VITE_RENDERLY_STORE_KEYS`), not in the app's code, whose tests use their own keys. The publish workflow refuses to run without the key, and `publish` refuses to sign when `registry.json` lists keys and none is given. The first signed index is empty. The hosted editor (renderly-deploy, Renderly 2193dad) opens the store and reads the index and its signature with no errors. |
+| 2026-12-07 | First store pack (owner): `renderly.spectrum` 1.0.0, "Spectrum", by Renderly contributors under Apache-2.0, written for the store by an agent: effects Halation, Dream Glow, Prism, Light Sweep, Halftone, Kaleidoscope and transitions Prism Shift, Light Burst, Ripple, none repeating the built-in packs. GitHub never lets an author approve their own pull request and the owner is the only code owner, so the owner's own packs (opened from their account) are merged with the admin bypass; packs from other people take the owner's normal review. |
 
 ## Open questions
 
@@ -175,7 +177,7 @@ Last updated: 2026-12-07
 | 4 | Should the assistant move earlier than M8? | Position of S8.3–S8.5 |
 | 5 | Scripted-pack sandbox mechanism: QuickJS in the render worker is proposed in `docs/decisions/0008-scripted-sandbox.md`; the owner accepts or not | Removing the worker prototype |
 | 6 | How much launch content is required at 1.0? | R.5 |
-| 7 | Registry governance: more reviewers than the owner (the only one in `REVIEWERS.md` and CODEOWNERS); accepting the draft content guidelines and reviewer roles | Reviewing community packs at scale |
+| 7 | Registry governance: more reviewers than the owner (the only one in `REVIEWERS.md` and CODEOWNERS; the owner's own packs are merged with the admin bypass until there is a second); accepting the draft content guidelines and reviewer roles | Reviewing community packs at scale |
 
 ## Unproven assumptions
 
@@ -200,6 +202,8 @@ These come from the spec and have no proof of concept behind them yet.
 Ask the project owner for the locations.
 
 ## Log
+
+- 2026-12-07 — First pack live: `renderly.spectrum` 1.0.0 (renderly-packs pull request 1). `renderly-pack check` here (Edge, RTX 5060) and the registry's CI passed every check (frame time only here: worst item 1.16 ms at 1920×1080 against 4 ms); the publish job signed the index; the hosted editor's store lists the pack, shows its nine previews and installs it, and the owner used it in a project. Looking at the previews, not the checks, found four problems: Halation and Dream Glow were too faint (glow roll-off and Dream Glow's seed scaling its colour twice), a missing bracket made Halation's alpha 0 (a black picture), and Halftone was mush at the 320×180 preview size (the screen is now at least 4 px); each item takes the next preview clip in item order, so the items were ordered onto footage that suits them. Found on the way: the format reference listed `mix` as a vocabulary key while the validator reserves it, and the registry comment's preview links pointed at files GitHub does not serve (both fixed in pull request 50). Main's CI failed once more on the home keyboard check ("enamed by keys": it typed before the rename field had focus); it now waits for the field with its name selected (pull request 49; 15 of 15 runs).
 
 - 2026-12-07 — Pack store live. A first publish, run before the signing key existed, put an unsigned empty index on `gh-pages`; it was removed and the workflow now refuses to run without the key. The signed empty index verifies with the owner's public key and is refused under another. Pull request #47 (the key in `registry.json`) failed CI three times, each fixed: the CLI tests copied the live `registry.json` with its key (the copy now starts with none); the cover check read covers before they decoded (it now polls); and the home keyboard check renamed "Keyboard project" to "Keyboard projectRenamed by keys" about 1 run in 6, a real bug: the name dialog selected its text before the name was in the field, so typing appended (it now selects once the name is there; 20 of 20 runs and the whole `test:editor` pass in Chrome). The hosted editor at Renderly 0a91664, then 2193dad: the Pack store dialog loads `index.json` and `index.json.sig` (200) and says "The store lists no packs.", no errors.
 
