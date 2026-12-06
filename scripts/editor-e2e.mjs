@@ -159,7 +159,14 @@ const cardsAre = (page, names) =>
         [...document.querySelectorAll(".r-card__name")].map((el) => el.textContent).sort(),
       ) === JSON.stringify([...expected].sort()),
     names,
-  );
+  ).catch(async (error) => {
+    const shown = await page
+      .evaluate(() => [...document.querySelectorAll(".r-card__name")].map((el) => el.textContent))
+      .catch(() => "unreadable");
+    throw new Error(
+      `cards ${JSON.stringify(shown)}, wanted ${JSON.stringify(names)}: ${error.message}`,
+    );
+  });
 
 /** Every visible control that Tab should reach, by a selector-like description. */
 const tabbables = (page) =>
