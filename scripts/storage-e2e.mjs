@@ -298,8 +298,12 @@ Object.assign(scenarios, {
           page.evaluate(() => `still running, ${lab.status()}`).catch((e) => `gone (${e.message})`),
           new Promise((r) => setTimeout(() => r("not answering for 2 s"), 2_000)),
         ]);
-        log(`  round ${round}: no crash reported 10 s after Page.crash; page ${alive}; again`);
-        if (!(await crash()))
+        // Once on CI (2026-12-06) the page answered "Target crashed" but the event never came:
+        // the renderer is gone, which is all this needs.
+        if (/Target crashed/.test(alive))
+          log(`  round ${round}: crash not reported; page ${alive}`);
+        else log(`  round ${round}: no crash reported 10 s after Page.crash; page ${alive}; again`);
+        if (!/Target crashed/.test(alive) && !(await crash()))
           throw new Failure(`round ${round} (${status}): the page did not crash; page ${alive}`);
       }
       await page.close().catch(() => undefined);
