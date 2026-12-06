@@ -159,7 +159,14 @@ const cardsAre = (page, names) =>
         [...document.querySelectorAll(".r-card__name")].map((el) => el.textContent).sort(),
       ) === JSON.stringify([...expected].sort()),
     names,
-  );
+  ).catch(async (error) => {
+    const shown = await page
+      .evaluate(() => [...document.querySelectorAll(".r-card__name")].map((el) => el.textContent))
+      .catch(() => "unreadable");
+    throw new Error(
+      `cards ${JSON.stringify(shown)}, wanted ${JSON.stringify(names)}: ${error.message}`,
+    );
+  });
 
 /** Every visible control that Tab should reach, by a selector-like description. */
 const tabbables = (page) =>
@@ -323,8 +330,23 @@ const scenarios = {
           }) && document.querySelectorAll(".r-card").length === Object.keys(want).length,
         want,
       );
-    await coversAre({ "Cover project": true });
-    const first = (await covers())["Cover project"];
+    /**
+     * The covers once every wanted one can be read. The list may redraw a card between showing
+     * its picture and reading it (a new picture not decoded yet), so read until all are there.
+     */
+    const coversWhen = async (want) => {
+      const started = Date.now();
+      for (;;) {
+        await coversAre(want);
+        const read = await covers();
+        if (Object.entries(want).every(([name, shown]) => !shown || read[name] !== null))
+          return read;
+        if (Date.now() - started > 10_000)
+          throw new Error(`covers could not be read: ${JSON.stringify(read)}`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    };
+    const first = (await coversWhen({ "Cover project": true }))["Cover project"];
     check(first.width === 320 && first.height === 180, `cover ${first.width}×${first.height}`);
     check(first.alt === "", "the cover is decoration: the card's name says what it is");
     // "Your text" in white on black: some pixels are bright, most are not.
@@ -338,8 +360,7 @@ const scenarios = {
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await cardsAre(page, ["Cover project", "Cover project copy"]);
-    await coversAre({ "Cover project": true, "Cover project copy": true });
-    const both = await covers();
+    const both = await coversWhen({ "Cover project": true, "Cover project copy": true });
     check(
       both["Cover project copy"].sum === first.sum,
       "the duplicate shows the same picture as the original",
@@ -356,8 +377,7 @@ const scenarios = {
     await page.evaluate(() => window.renderlyActions.run("timeline.delete"));
     await until(page, () => !window.renderlyActions.isEnabled("timeline.selectAll"));
     await activate(page, "Home");
-    await coversAre({ "Cover project": true, "Cover project copy": false });
-    const after = await covers();
+    const after = await coversWhen({ "Cover project": true, "Cover project copy": false });
     check(after["Cover project"].sum === first.sum, "the original's cover is unchanged");
     return `cover 320×180 with ${first.bright} bright pixels; the duplicate's is identical; deleting the text cleared the copy's`;
   },

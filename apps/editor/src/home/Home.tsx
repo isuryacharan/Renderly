@@ -17,7 +17,7 @@ import {
   type ProjectEntry,
 } from "@renderly/storage";
 import { Button, Dialog, Icon, MenuButton, Tooltip, useToast } from "@renderly/ui/react";
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { COVER_EVENT } from "../export/cover";
 import { formatBytes, formatDate, formatDuration } from "../format";
 import { webgl2Available } from "../gpu/webgl";
@@ -389,9 +389,21 @@ interface NameDialogProps {
 function NameDialog({ open, title, confirm, initial, onClose, onConfirm }: NameDialogProps) {
   const [name, setName] = useState(initial);
   const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  // The dialog stays mounted, so on opening the field may take focus (and select) while it still
+  // holds the previous name; putting the new name in then drops the selection, and typing would
+  // add to the name instead of replacing it. Select once the name in the field is this one.
+  const selectPending = useRef(false);
   useEffect(() => {
-    if (open) setName(initial);
+    if (!open) return;
+    selectPending.current = true;
+    setName(initial);
   }, [open, initial]);
+  useEffect(() => {
+    if (!open || !selectPending.current || name !== initial) return;
+    selectPending.current = false;
+    if (document.activeElement === input.current) input.current?.select();
+  }, [open, initial, name]);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (name.trim()) onConfirm(name.trim());
@@ -416,6 +428,7 @@ function NameDialog({ open, title, confirm, initial, onClose, onConfirm }: NameD
         </label>
         <div className="r-field">
           <input
+            ref={input}
             id={`${id}-name`}
             autoFocus
             value={name}

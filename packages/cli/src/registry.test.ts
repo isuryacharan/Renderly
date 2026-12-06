@@ -59,6 +59,10 @@ const status = (checks: { check: string; status: string }[], name: string) =>
 function registryRepo(): string {
   const root = join(dir, "registry");
   cpSync(REGISTRY, root, { recursive: true });
+  // The live registry lists its real public key; the tests sign with keys of their own, so the
+  // copy starts with none (the tests that need one set it).
+  const settings = JSON.parse(readFileSync(join(root, "registry.json"), "utf8")) as object;
+  writeFileSync(join(root, "registry.json"), JSON.stringify({ ...settings, publicKeys: [] }));
   const git = (...args: string[]) =>
     execFileSync(
       "git",

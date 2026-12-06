@@ -2,7 +2,7 @@
   "format": "renderly-registry",
   "formatVersion": 1,
   "cdnBaseUrl": "https://isuryacharan.github.io/renderly-packs/",
-  "publicKeys": [],
+  "publicKeys": ["zy3+A2DTb4PhVvssaPiIwIMeTwccj7gMz+tKRqX4wZs="],
   "limits": { "packBytes": 8388608, "fileBytes": 4194304, "files": 256 },
   "frameTimeBudgetMs": 4
 }
