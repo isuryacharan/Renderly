@@ -3,8 +3,27 @@
 // open in another tab is never changed behind that tab's back.
 
 import { createId, parseProject, type Project } from "@renderly/core";
-import { copyDir, freeName, list, moveDir, readText, remove, subdir, type Dir } from "./fs";
-import { createProject, listProjects, PROJECT_FILE, type ProjectEntry } from "./projects";
+import {
+  copyDir,
+  freeName,
+  list,
+  moveDir,
+  readText,
+  remove,
+  subdir,
+  writeText,
+  type Dir,
+} from "./fs";
+import {
+  createProject,
+  listProjects,
+  META_FILE,
+  metaText,
+  PROJECT_FILE,
+  readCover,
+  readMeta,
+  type ProjectEntry,
+} from "./projects";
 import { ProjectSession } from "./session";
 
 /** Deleted projects wait here until restored or deleted for good. */
@@ -37,8 +56,8 @@ async function readProject(dir: Dir): Promise<Project> {
 }
 
 /**
- * Copies a project under a new id and name, with its copied media, cache and packs. Backups stay
- * with the original. Returns the new folder.
+ * Copies a project under a new id and name, with its copied media, cache (and so its cover) and
+ * packs. Backups stay with the original. Returns the new folder.
  */
 export async function duplicateProject(root: Dir, folder: string, name: string): Promise<string> {
   const source = await subdir(root, folder, false);
@@ -48,6 +67,10 @@ export async function duplicateProject(root: Dir, folder: string, name: string):
   for (const part of ["media", "cache", "packs"]) {
     await copyDir(await subdir(source, part), await subdir(target, part));
   }
+  const from = await readMeta(source);
+  const to = await readMeta(target);
+  if (from?.cover && to && (await readCover(target, from)))
+    await writeText(target, META_FILE, metaText({ ...to, cover: from.cover }));
   return copy;
 }
 

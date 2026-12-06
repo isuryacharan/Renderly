@@ -250,6 +250,118 @@ const scenarios = {
     return `storage holds ${folders.join(", ")}`;
   },
 
+  async "home: a project's cover is its picture, kept by a duplicate and redrawn after edits"({
+    context,
+  }) {
+    const page = await openApp(context);
+    await activate(page, "New project");
+    await page.keyboard.type("Cover project");
+    await page.keyboard.press("Enter");
+    await until(page, () => location.hash.startsWith("#/project/"));
+    await until(page, () => window.renderlyActions?.isEnabled("text.add") === true);
+    const folder = await page.evaluate(() => decodeURIComponent(location.hash.split("/").pop()));
+    /** The project's meta file as stored, read straight from browser storage. */
+    const metaOf = (name) =>
+      page.evaluate(async (name) => {
+        const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("projects");
+        const dir = await root.getDirectoryHandle(name);
+        const file = await (await dir.getFileHandle("project.meta.json")).getFile();
+        return JSON.parse(await file.text());
+      }, name);
+    check((await metaOf(folder)).cover === null, "a new project has no cover");
+
+    // A text at the playhead: its cover is drawn a few seconds after the edit, in the editor.
+    await page.evaluate(() => window.renderlyActions.run("text.add"));
+    // (Polled from here: a check that returns a promise would pass at once.)
+    const deadline = Date.now() + 30_000;
+    let meta = await metaOf(folder);
+    while (meta.cover !== "cache/cover.jpg") {
+      check(Date.now() < deadline, `no cover 30 s after the edit: ${JSON.stringify(meta)}`);
+      await page.waitForTimeout(250);
+      meta = await metaOf(folder);
+    }
+    check(meta.duration > 0, "the meta file has the text's length");
+
+    await activate(page, "Home");
+    await cardsAre(page, ["Cover project"]);
+    /** Each card's cover once decoded: its size, how many pixels are bright, and a checksum. */
+    const covers = () =>
+      page.evaluate(() =>
+        Object.fromEntries(
+          [...document.querySelectorAll(".r-card")].map((card) => {
+            const name = card.querySelector(".r-card__name").textContent;
+            const img = card.querySelector(".r-card__cover img");
+            if (!img || !img.complete || img.naturalWidth === 0) return [name, null];
+            const canvas = document.createElement("canvas");
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+            const context = canvas.getContext("2d");
+            context.drawImage(img, 0, 0);
+            const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+            let bright = 0;
+            let sum = 0;
+            for (let i = 0; i < data.length; i += 4) {
+              if (data[i] + data[i + 1] + data[i + 2] > 600) bright++;
+              sum = (sum * 31 + data[i] + data[i + 1] * 7 + data[i + 2] * 13) % 1_000_000_007;
+            }
+            return [
+              name,
+              { width: img.naturalWidth, height: img.naturalHeight, bright, sum, alt: img.alt },
+            ];
+          }),
+        ),
+      );
+    const coversAre = (want) =>
+      until(
+        page,
+        (want) =>
+          [...document.querySelectorAll(".r-card")].every((card) => {
+            const name = card.querySelector(".r-card__name").textContent;
+            const img = card.querySelector(".r-card__cover img");
+            const shown = img !== null && img.complete && img.naturalWidth > 0;
+            return name in want && want[name] === shown;
+          }) && document.querySelectorAll(".r-card").length === Object.keys(want).length,
+        want,
+      );
+    await coversAre({ "Cover project": true });
+    const first = (await covers())["Cover project"];
+    check(first.width === 320 && first.height === 180, `cover ${first.width}×${first.height}`);
+    check(first.alt === "", "the cover is decoration: the card's name says what it is");
+    // "Your text" in white on black: some pixels are bright, most are not.
+    check(
+      first.bright > 50 && first.bright < 320 * 180 * 0.5,
+      `${first.bright} bright pixels in the cover`,
+    );
+
+    await activate(page, "More actions for Cover project");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await cardsAre(page, ["Cover project", "Cover project copy"]);
+    await coversAre({ "Cover project": true, "Cover project copy": true });
+    const both = await covers();
+    check(
+      both["Cover project copy"].sum === first.sum,
+      "the duplicate shows the same picture as the original",
+    );
+
+    // An edit and leaving the project redraw the cover: with the text deleted there is nothing
+    // to show, and the card goes back to the plain fill. The original keeps its picture.
+    await page.evaluate(() => delete window.renderlyActions);
+    await activate(page, "More actions for Cover project copy");
+    await page.keyboard.press("Enter"); // Open
+    await until(page, () => window.renderlyActions?.isEnabled("timeline.selectAll") === true);
+    await page.evaluate(() => window.renderlyActions.run("timeline.selectAll"));
+    await until(page, () => window.renderlyActions.isEnabled("timeline.delete"));
+    await page.evaluate(() => window.renderlyActions.run("timeline.delete"));
+    await until(page, () => !window.renderlyActions.isEnabled("timeline.selectAll"));
+    await activate(page, "Home");
+    await coversAre({ "Cover project": true, "Cover project copy": false });
+    const after = await covers();
+    check(after["Cover project"].sum === first.sum, "the original's cover is unchanged");
+    return `cover 320×180 with ${first.bright} bright pixels; the duplicate's is identical; deleting the text cleared the copy's`;
+  },
+
   async "editor: panel sizes survive a reload"({ context }) {
     const page = await openApp(context);
     await activate(page, "New project");

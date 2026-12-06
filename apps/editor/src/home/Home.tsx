@@ -8,14 +8,17 @@ import {
   listProjects,
   listRecycled,
   purgeProject,
+  readCover,
   readQuota,
   recycleProject,
   renameProject,
   restoreProject,
+  subdir,
   type ProjectEntry,
 } from "@renderly/storage";
 import { Button, Dialog, Icon, MenuButton, Tooltip, useToast } from "@renderly/ui/react";
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { COVER_EVENT } from "../export/cover";
 import { formatBytes, formatDate, formatDuration } from "../format";
 import { webgl2Available } from "../gpu/webgl";
 import { t } from "../i18n";
@@ -75,7 +78,12 @@ export function Home() {
     void refresh().catch((error: unknown) => toast(message(error), { kind: "danger" }));
     const onFocus = () => void refresh().catch(() => undefined);
     addEventListener("focus", onFocus);
-    return () => removeEventListener("focus", onFocus);
+    // A project just left draws its cover after the home screen shows (export/cover.ts).
+    addEventListener(COVER_EVENT, onFocus);
+    return () => {
+      removeEventListener("focus", onFocus);
+      removeEventListener(COVER_EVENT, onFocus);
+    };
   }, [refresh, toast]);
 
   /** Runs an action on the ready root, then refreshes; failures become an error toast. */
@@ -195,7 +203,9 @@ export function Home() {
           <ul className="r-card-grid" aria-label={t("home.projects")}>
             {projects.map((entry) => (
               <li key={entry.folder} className="r-card">
-                <div className="r-card__cover" />
+                <div className="r-card__cover">
+                  {root?.status === "ready" && <Cover root={root.root} entry={entry} />}
+                </div>
                 <button type="button" className="r-card__open" onClick={() => open(entry.folder)}>
                   <span className="r-card__name">{entry.meta.name}</span>
                   <span className="r-card__meta">
@@ -416,6 +426,27 @@ function NameDialog({ open, title, confirm, initial, onClose, onConfirm }: NameD
       </form>
     </Dialog>
   );
+}
+
+/**
+ * The project's cover picture, read from its folder each time the list is read (a cover is
+ * redrawn under the same name). Nothing when there is none: the cover's viewer fill shows.
+ */
+function Cover({ root, entry }: { root: FileSystemDirectoryHandle; entry: ProjectEntry }) {
+  const [url, setUrl] = useState<string | null>(null);
+  // The previous picture stays on screen until the next one is read, then its URL is let go.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const file = await readCover(await subdir(root, entry.folder, false), entry.meta);
+      if (!cancelled) setUrl(file ? URL.createObjectURL(file) : null);
+    })().catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [root, entry]);
+  useEffect(() => (url ? () => URL.revokeObjectURL(url) : undefined), [url]);
+  return url ? <img src={url} alt="" decoding="async" data-cover="" /> : null;
 }
 
 function ThemeSwitch() {
