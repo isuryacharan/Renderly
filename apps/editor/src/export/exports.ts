@@ -238,25 +238,7 @@ export class Exports {
     const snap = await this.withFonts(taken, this.store.project);
     const exporter = createExporter();
     try {
-      return await exporter.renderFrame(
-        snap.files,
-        snap.cuts,
-        {
-          width: snap.width,
-          height: snap.height,
-          fps: Math.round(snap.fps[0] / snap.fps[1]),
-          frameRate: snap.fps,
-          videoBitrate: 0,
-          audioBitrate: 0,
-          background: snap.background,
-          luts: snap.luts,
-          effects: snap.effects,
-          stickers: snap.stickers,
-          fonts: snap.fonts,
-          textItems: snap.textItems,
-        },
-        time,
-      );
+      return await exporter.renderFrame(snap.files, snap.cuts, frameSettings(snap), time);
     } finally {
       exporter.dispose();
     }
@@ -283,23 +265,10 @@ export class Exports {
         try {
           const snap = await ready;
           if (cancelled) throw new Cancelled();
-          const settings: ExportSettings = {
-            width: snap.width,
-            height: snap.height,
-            fps: Math.round(snap.fps[0] / snap.fps[1]),
-            frameRate: snap.fps,
-            videoBitrate: 0,
-            audioBitrate: 0,
-            background: snap.background,
-            luts: snap.luts,
-            effects: snap.effects,
-            stickers: snap.stickers,
-            fonts: snap.fonts,
-            textItems: snap.textItems,
-          };
+          const settings = frameSettings(snap);
           const pixels = await exporter.renderFrame(snap.files, snap.cuts, settings, time);
           if (cancelled) throw new Cancelled();
-          const png = await encodePng(pixels, settings.width, settings.height);
+          const png = await encodeImage(pixels, settings.width, settings.height);
           if (cancelled) throw new Cancelled();
           const writable = await file.createWritable();
           await writable.write(png);
@@ -329,8 +298,36 @@ export class Exports {
 
 class Cancelled extends Error {}
 
-/** RGBA rows bottom first (as GL reads them) to a PNG. */
-async function encodePng(pixels: Uint8Array, width: number, height: number): Promise<Blob> {
+/** Settings to draw single frames of `snap` (the sequence's size unless another is given). */
+export function frameSettings(
+  snap: ExportSnapshot,
+  width = snap.width,
+  height = snap.height,
+): ExportSettings {
+  return {
+    width,
+    height,
+    fps: Math.round(snap.fps[0] / snap.fps[1]),
+    frameRate: snap.fps,
+    videoBitrate: 0,
+    audioBitrate: 0,
+    background: snap.background,
+    luts: snap.luts,
+    effects: snap.effects,
+    stickers: snap.stickers,
+    fonts: snap.fonts,
+    textItems: snap.textItems,
+  };
+}
+
+/** RGBA rows bottom first (as GL reads them) to a PNG, or another type the canvas encodes. */
+export async function encodeImage(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  type = "image/png",
+  quality?: number,
+): Promise<Blob> {
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext("2d");
   if (!context) throw new Error("No 2D canvas to encode the image");
@@ -339,7 +336,7 @@ async function encodePng(pixels: Uint8Array, width: number, height: number): Pro
   for (let y = 0; y < height; y++)
     image.data.set(pixels.subarray((height - 1 - y) * row, (height - y) * row), y * row);
   context.putImageData(image, 0, 0);
-  return canvas.convertToBlob({ type: "image/png" });
+  return canvas.convertToBlob(quality === undefined ? { type } : { type, quality });
 }
 
 /** A file the save picker made but nothing was written to. */
