@@ -1002,6 +1002,42 @@ const scenarios = {
     return `steps: ${titles.join(" → ")}; remembered; reopened from Help and dismissed with Escape`;
   },
 
+  async "playback: a timeline of text alone plays to its end"({ context }) {
+    // A title card and nothing else: no video to decode, no sound. The renderer used to refuse to
+    // play (it counted only decoded clips as pictures) and the editor said "Playback did not
+    // start." after two seconds.
+    const folder = await projectWith(context, "Title card", []);
+    const page = await openEditor(context, folder);
+    await page.evaluate(() => window.renderlyActions.run("text.add"));
+    await until(page, () => window.renderlyTimeline.sequence.tracks.some((t) => t.clips.length));
+    await until(page, () => window.renderlyViewer.updates > 0);
+    const end = await page.evaluate(() =>
+      Math.max(
+        ...window.renderlyTimeline.sequence.tracks.flatMap((t) =>
+          t.clips.map((c) => c.start + c.duration),
+        ),
+      ),
+    );
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await until(page, () => window.renderlyTimeline["options"].view.get().playhead > 0, null, {
+      timeout: 10_000,
+    });
+    const seconds = end / SECOND;
+    await until(page, () => !window.renderlyTimeline["options"].view.get().playing, null, {
+      timeout: seconds * 1000 + 15_000,
+    });
+    const playhead = await page.evaluate(
+      () => window.renderlyTimeline["options"].view.get().playhead,
+    );
+    check(
+      Math.abs(playhead - end) <= SECOND / 30,
+      `stopped at ${(playhead / SECOND).toFixed(3)} s, the text ends at ${seconds.toFixed(3)} s`,
+    );
+    const toast = await page.getByText("Playback did not start.").count();
+    check(toast === 0, "the editor said playback did not start");
+    return `played the ${seconds.toFixed(2)} s text alone and stopped at its end`;
+  },
+
   async "HUD while playing; preview quality 1/2 and 1/4, export still full size"({ context }) {
     const folder = await projectWith(context, "Hud", [["a.webm", 4, "a", true]]);
     const page = await openEditor(context, folder);

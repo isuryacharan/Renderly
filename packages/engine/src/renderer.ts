@@ -973,8 +973,14 @@ export function serveRenderer(scope: RendererScope): void {
 
   function play(from: number, session: number): void {
     // Nothing to play: no pictures, and no sound past `from` (a timeline of sound alone plays on
-    // the audio clock with an empty picture).
-    if (timeline.runs.length === 0 && !(session > 0 && soundEnd > from)) return;
+    // the audio clock with an empty picture). Texts, stickers and adjustment layers are pictures
+    // with nothing to decode: they play on the display clock like a gap does.
+    const pictures =
+      timeline.runs.length > 0 ||
+      timeline.texts.length > 0 ||
+      timeline.stickers.length > 0 ||
+      timeline.adjustments.length > 0;
+    if (!pictures && !(session > 0 && soundEnd > from)) return;
     endScrub();
     stopPlayback();
     playing = true;
