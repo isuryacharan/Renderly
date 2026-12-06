@@ -684,9 +684,16 @@ function compareSnapshots(online, offline) {
   check(offline.canvas === online.canvas, "the canvas drawn offline differs from the online one");
 }
 
+/**
+ * Base64 characters moved between the page and this script in one answer. A project with large
+ * fonts is tens of MB; returned in one answer, Chrome sometimes never delivers it and the page
+ * stops responding (about 1 run in 4 with the ten families' 52 MB), so files move in pieces.
+ */
+const PIECE = 4 * 1024 * 1024;
+
 /** A project folder's files (base64 by path), read from browser storage. */
-function readFolder(page, folder) {
-  return page.evaluate(async (folder) => {
+async function readFolder(page, folder) {
+  const sizes = await page.evaluate(async (folder) => {
     const opfs = await navigator.storage.getDirectory();
     const projects = await opfs.getDirectoryHandle("projects");
     const out = {};
@@ -705,34 +712,55 @@ function readFolder(page, folder) {
       }
     };
     await walk(await projects.getDirectoryHandle(folder), "");
-    return out;
+    window.folderRead = out;
+    return Object.fromEntries(Object.entries(out).map(([path, text]) => [path, text.length]));
   }, folder);
+  const files = {};
+  for (const [path, length] of Object.entries(sizes)) {
+    const pieces = [];
+    for (let at = 0; at < length; at += PIECE)
+      pieces.push(
+        await page.evaluate(
+          ({ path, at, PIECE }) => window.folderRead[path].slice(at, at + PIECE),
+          { path, at, PIECE },
+        ),
+      );
+    files[path] = pieces.join("");
+  }
+  await page.evaluate(() => delete window.folderRead);
+  return files;
 }
 
 /** Writes a project folder into another profile's browser storage. */
-function writeFolder(page, folder, files) {
-  return page.evaluate(
-    async ({ folder, files }) => {
-      const opfs = await navigator.storage.getDirectory();
-      const projects = await opfs.getDirectoryHandle("projects", { create: true });
-      const root = await projects.getDirectoryHandle(folder, { create: true });
-      for (const [path, base64] of Object.entries(files)) {
-        const parts = path.split("/");
-        let dir = root;
-        for (const part of parts.slice(0, -1))
-          dir = await dir.getDirectoryHandle(part, { create: true });
-        const text = atob(base64);
-        const bytes = new Uint8Array(text.length);
-        for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
-        const writable = await (
-          await dir.getFileHandle(parts.at(-1), { create: true })
-        ).createWritable();
-        await writable.write(bytes);
-        await writable.close();
-      }
-    },
-    { folder, files },
-  );
+async function writeFolder(page, folder, files) {
+  await page.evaluate(() => (window.folderWrite = {}));
+  for (const [path, text] of Object.entries(files))
+    for (let at = 0; at === 0 || at < text.length; at += PIECE)
+      await page.evaluate(
+        ({ path, piece }) => (window.folderWrite[path] = (window.folderWrite[path] ?? "") + piece),
+        { path, piece: text.slice(at, at + PIECE) },
+      );
+  return page.evaluate(async (folder) => {
+    const files = window.folderWrite;
+    delete window.folderWrite;
+    const opfs = await navigator.storage.getDirectory();
+    const projects = await opfs.getDirectoryHandle("projects", { create: true });
+    const root = await projects.getDirectoryHandle(folder, { create: true });
+    for (const [path, base64] of Object.entries(files)) {
+      const parts = path.split("/");
+      let dir = root;
+      for (const part of parts.slice(0, -1))
+        dir = await dir.getDirectoryHandle(part, { create: true });
+      const text = atob(base64);
+      const bytes = new Uint8Array(text.length);
+      for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+      const writable = await (
+        await dir.getFileHandle(parts.at(-1), { create: true })
+      ).createWritable();
+      await writable.write(bytes);
+      await writable.close();
+    }
+  }, folder);
 }
 
 /** A fresh profile: empty storage, and no network but the app's own server (blocked URLs kept). */
