@@ -66,7 +66,7 @@ const media = (mediaId: string, video: boolean, audio: { streams: number } | nul
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 16,
+    version: 17,
     id: id("pj"),
     name: "Audio",
     revision: 0,

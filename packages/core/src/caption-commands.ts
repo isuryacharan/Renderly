@@ -25,10 +25,17 @@ import {
   type CaptionWordValue,
   type CaptionPagingValue,
 } from "./captions";
-import { CaptionStyleRef, type CaptionStyleRefValue } from "./caption-style";
+import {
+  CaptionLook,
+  CaptionPlacementPatch,
+  CaptionStyleRef,
+  type CaptionStyleRefValue,
+} from "./caption-style";
 import { CommandError, defineCommand } from "./commands";
 import { dropUnusedPack, pinPack } from "./effect-commands";
 import { Flicks, Id, type Clip, type Project } from "./schema";
+import { mergeStyle, patchPaths } from "./text";
+import { StylePatch } from "./text-schema";
 import { AddClips } from "./timeline-commands";
 
 type DProject = Draft<Project>;
@@ -371,6 +378,93 @@ export const SetCaptionStyle = defineCommand({
     for (const key of released) {
       const at = key.lastIndexOf("@");
       dropUnusedPack(project, key.slice(0, at), key.slice(at + 1));
+    }
+  },
+});
+
+/** `patch` without the value at a dotted path, dropping objects the removal leaves empty. */
+function withoutPath(patch: Record<string, unknown>, path: string): void {
+  const [head = "", ...rest] = path.split(".");
+  if (rest.length === 0) {
+    Reflect.deleteProperty(patch, head);
+    return;
+  }
+  const inner = patch[head];
+  if (inner === null || typeof inner !== "object" || Array.isArray(inner)) return;
+  withoutPath(inner as Record<string, unknown>, rest.join("."));
+  if (Object.keys(inner).length === 0) Reflect.deleteProperty(patch, head);
+}
+
+/**
+ * Changes caption clips' own look (`captionLook`, version 17) over their caption style: `style`
+ * is merged into the text style changes (font, size, fill, strokes, shadow, glow, box, spacing,
+ * alignment, case), `placement` into the placement changes, after `clear` takes paths out
+ * ("size", "fill.color", "placement.anchor"): back to the style's. `reset` drops every change.
+ * On `clips`, or every caption clip of a `sequence` on unlocked tracks ("apply to all captions").
+ * A clip left with no changes loses the component. One undo step.
+ */
+export const SetCaptionLook = defineCommand({
+  type: "captions.setLook",
+  payload: z
+    .strictObject({
+      clips: z.array(Id).min(1).optional(),
+      sequence: Id.optional(),
+      style: StylePatch.default({}),
+      placement: CaptionPlacementPatch.default({}),
+      clear: z.array(z.string().min(1)).default([]),
+      reset: z.boolean().default(false),
+    })
+    .refine((p) => (p.clips === undefined) !== (p.sequence === undefined), {
+      message: "needs either `clips` or `sequence`",
+      path: ["clips"],
+    }),
+  label: ({ sequence, reset, style, placement }) => {
+    // A reset that sets values too is "this look on these captions" (apply to all).
+    const sets = patchPaths(style).length > 0 || Object.keys(placement).length > 0;
+    if (reset && !sets)
+      return sequence ? "Reset the look of all captions" : "Reset the caption look";
+    if (reset) return sequence ? "Apply the caption look to all captions" : "Set the caption look";
+    return sequence ? "Style all captions" : "Style captions";
+  },
+  apply: (project, { clips, sequence, style, placement, clear, reset }) => {
+    if (
+      !reset &&
+      patchPaths(style).length === 0 &&
+      Object.keys(placement).length === 0 &&
+      clear.length === 0
+    )
+      throw new CommandError("rejected", "The change changes nothing", "style");
+    let ids = clips ?? [];
+    if (sequence !== undefined) {
+      const found = project.sequences.find((s) => s.id === sequence);
+      if (!found) throw new CommandError("not-found", `No sequence ${sequence}`, "sequence");
+      ids = found.tracks
+        .filter((t) => isCaptionTrack(t) && !t.locked)
+        .flatMap((t) => t.clips.map((c) => c.id));
+      if (ids.length === 0)
+        throw new CommandError("rejected", "The sequence has no captions to style", "sequence");
+    }
+    for (const id of ids) {
+      const { clip } = captionClip(project, id, "clips");
+      const list = clip.components as Record<string, unknown>[];
+      const at = list.findIndex((c) => c["type"] === "captionLook");
+      const old =
+        at >= 0 && !reset
+          ? (list[at] as { style?: object; placement?: object })
+          : { style: {}, placement: {} };
+      const nextStyle = mergeStyle(
+        JSON.parse(JSON.stringify(old.style ?? {})) as Record<string, unknown>,
+        style,
+      );
+      const nextPlacement: Record<string, unknown> = { ...(old.placement ?? {}), ...placement };
+      for (const path of clear)
+        if (path.startsWith("placement.")) withoutPath(nextPlacement, path.slice(10));
+        else withoutPath(nextStyle, path);
+      const look = CaptionLook.parse({ style: nextStyle, placement: nextPlacement });
+      const empty =
+        Object.keys(look.style).length === 0 && Object.keys(look.placement).length === 0;
+      if (at >= 0) list.splice(at, 1);
+      if (!empty) list.push({ type: "captionLook", ...look });
     }
   },
 });

@@ -4,6 +4,7 @@ import "./text-commands";
 import "./timeline-commands";
 import "./basic-commands";
 import "./keyframe-commands";
+import "./caption-commands";
 import { fontsInUse, fontsWithoutFace, textFontsInUse } from "./font-commands";
 import type { Command } from "./commands";
 import { newProject } from "./new-project";
@@ -201,5 +202,34 @@ describe("font commands", () => {
       payload: { clips: [id("tc")], style: { font: { family: "Oswald" } } },
     });
     expect(fontsWithoutFace(store.project).map((f) => f.family)).toContain("Oswald");
+  });
+
+  it("counts a caption's own font as in use, so its face cannot be removed", () => {
+    const { store, ok, fails } = setup();
+    ok({ type: "font.add", payload: roboto });
+    const sequence = store.project.sequences[0]?.id ?? "";
+    ok({ type: "captions.addTrack", payload: { sequence, id: id("tc") } });
+    ok({
+      type: "captions.add",
+      payload: {
+        track: id("tc"),
+        id: id("cc"),
+        start: 0,
+        duration: 705_600_000,
+        words: [{ start: 0, end: 352_800_000, text: "Hello" }],
+      },
+    });
+    expect(fontsInUse(store.project).size).toBe(0);
+    ok({
+      type: "captions.setLook",
+      payload: { clips: [id("cc")], style: { font: { family: "Roboto", weight: 600 } } },
+    });
+    expect(textFontsInUse(store.project)).toEqual([
+      { family: "Roboto", weight: 600, italic: false },
+    ]);
+    expect(fontsInUse(store.project)).toEqual(new Set([roboto.id]));
+    expect(fails({ type: "font.remove", payload: { ids: [roboto.id] } })?.message).toBe(
+      "The font is used by text",
+    );
   });
 });

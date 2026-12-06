@@ -76,21 +76,16 @@ with graceful fallbacks; probe capabilities at run time instead of assuming.
   from 0); performance work is done when its benchmark runs in CI.
 - **Record decisions** in `docs/decisions/` when a slice settles a design question, and add a
   line to `MEMORY.md`.
-- **Verify locally before every push: `pnpm verify` must pass.** The owner's rule is to keep CI
-  failures, and the fixes they need, to a minimum: CI confirms a change, it does not find its
-  bugs. `pnpm verify` runs everything CI runs, in the same order, from a cold Vite cache, then the
-  timeline and viewer suite again as on a slow machine: every decoder seek slowed down and the
-  engine's first load held back (`slow-seek` and `slow-start`; races that only open on a slow
-  machine). For an everyday push, `pnpm verify --changed` is enough: it runs the static checks,
-  unit tests and build, and only the browser suites the branch's files can affect
-  (`scripts/verify-select.mjs`; a file no rule knows, and any change to the engine, media, sound
-  or core, runs everything; `--list` shows the plan). Run the full `pnpm verify` before merging a
-  batch of slices. For changes to playback, the engine, timing or the browser suites, run
-  `pnpm verify --repeat 3`. Do not push after a red or skipped step, and do not push on the
-  strength of one lucky run: a check that fails even once has a cause, so find it first. Put the
-  verify summary in the pull request. If CI still fails, find out why `pnpm verify` missed it and
-  make it catch that kind of failure too. In browser checks, wait for a condition (with a
-  timeout), never for a fixed time before asserting: fixed waits pass on a fast machine only.
+- **Push, and let CI judge.** Before pushing, run the checks that fit the change: typecheck,
+  lint, the unit tests, and the browser scenarios the change adds or touches. Then push and open
+  the pull request without waiting for a full local run. The agent that pushed watches CI: it
+  fixes a failure on the same branch and merges once CI is green (owner, 2026-12-06: holding
+  every push for `pnpm verify` cost more time than the CI failures it saved). `pnpm verify`
+  (everything CI runs from a cold Vite cache, plus the browser suites CI leaves out and the
+  slow-machine passes; `--changed` for the suites a branch can affect, `--list` for the plan)
+  stays available, and is worth running for changes to playback, the engine or timing, whose
+  suites CI does not run. In browser checks, wait for a condition (with a timeout), never for a
+  fixed time before asserting: fixed waits pass on a fast machine only.
 - **Report honestly.** If a test fails or a step was skipped, say so with the output.
 - **Do not commit or push unless asked.**
 - **Keep it small.** Prefer the simplest change that satisfies the slice. No speculative

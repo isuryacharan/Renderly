@@ -14,7 +14,15 @@
 
 import {
   BOX_EXTENTS,
+  CAPTION_ANCHORS,
+  CAPTION_SIDES,
   baseStyleAt,
+  captionGraphOf,
+  captionLookOf,
+  captionPlacementOf,
+  captionStyleKey,
+  captionStyleOfGraph,
+  captionTextStyle,
   colourToKey,
   diffText,
   isHexColour,
@@ -25,6 +33,7 @@ import {
   TEXT_ALIGNS,
   TEXT_CASES,
   TEXT_STYLE_PRESETS,
+  type CaptionPlacementValue,
   type Clip,
   type Gesture,
   type Project,
@@ -50,6 +59,8 @@ import {
 } from "@renderly/ui/react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { ActionTextButton, useActions } from "../actions/react";
+import { captionStyleRefOf, captionStyles } from "../captions/caption-styles";
+import { itemLibrary } from "../items/library";
 import { applyStyleId } from "../actions/text-actions";
 import type { FontChoice, TextEditingApi } from "../actions/registry";
 import { fontCatalogue } from "../fonts/catalogue";
@@ -94,10 +105,23 @@ function patchFor(path: string, value: unknown, base: TextStyleValue): Record<st
 }
 
 /**
- * The selected text clips' styles at the playhead (or at the selected range's start) and the
- * commands that change them.
+ * Caption clips (`CaptionLookSection`): each clip's text style as drawn (its caption style's base
+ * with its own look over it). Their changes go to `captions.setLook`, never keyed or on a range.
  */
-function useTextEditor(store: ProjectStore, clips: readonly Clip[], readOnly: boolean) {
+interface CaptionMode {
+  styles: TextStyleValue[];
+}
+
+/**
+ * The selected text clips' styles at the playhead (or at the selected range's start) and the
+ * commands that change them; or, with `caption`, the selected caption clips'.
+ */
+function useTextEditor(
+  store: ProjectStore,
+  clips: readonly Clip[],
+  readOnly: boolean,
+  caption?: CaptionMode,
+) {
   const toast = useToast();
   const actions = useActions();
   const view = actions.ctx.view;
@@ -112,19 +136,21 @@ function useTextEditor(store: ProjectStore, clips: readonly Clip[], readOnly: bo
     () => selectionKey(actions.ctx.textEditing ?? null),
   );
   const ids = clips.map((c) => c.id);
-  const texts = clips.map((clip) => textOf(clip) as TextComponent);
-  const range = parseSelection(selection, ids);
-  const styles = clips.map((clip, i) => {
-    const text = texts[i] as TextComponent;
-    const local = playhead - clip.start;
-    if (range && range.clip === clip.id) {
-      const span = resolveSpans(text, local).find(
-        (s) => s.start <= range.start && range.start < s.end,
-      );
-      if (span) return span.style;
-    }
-    return baseStyleAt(text, local);
-  });
+  const texts = caption ? [] : clips.map((clip) => textOf(clip) as TextComponent);
+  const range = caption ? null : parseSelection(selection, ids);
+  const styles =
+    caption?.styles ??
+    clips.map((clip, i) => {
+      const text = texts[i] as TextComponent;
+      const local = playhead - clip.start;
+      if (range && range.clip === clip.id) {
+        const span = resolveSpans(text, local).find(
+          (s) => s.start <= range.start && range.start < s.end,
+        );
+        if (span) return span.style;
+      }
+      return baseStyleAt(text, local);
+    });
   const base = styles[0] as TextStyleValue;
   const pick = <V,>(get: (s: TextStyleValue) => V): V | null => shared(styles.map(get));
   const keyedIn = (text: TextComponent, path: string) =>
@@ -132,6 +158,11 @@ function useTextEditor(store: ProjectStore, clips: readonly Clip[], readOnly: bo
   const keyed = (path: string) => texts.some((text) => keyedIn(text, path));
 
   const command = (path: string, value: unknown): Command => {
+    if (caption)
+      return {
+        type: "captions.setLook",
+        payload: { clips: ids, style: patchFor(path, value, base) },
+      };
     if (range && !LINE_PATHS.has(path) && !keyed(path))
       return {
         type: "text.setStyle",
@@ -228,7 +259,9 @@ function useTextEditor(store: ProjectStore, clips: readonly Clip[], readOnly: bo
   };
 
   /** The keyframe control of style paths (keys apply to the whole text). */
-  const keyframe = (paths: readonly string[]): KeyframeState => {
+  const keyframe = (paths: readonly string[]): KeyframeState | undefined => {
+    // Captions animate through their style: their own changes are never keyed.
+    if (caption) return undefined;
     const fields = paths.map((p) => `style.${p}`);
     const local = (clip: Clip) => playhead - clip.start;
     const keyTimes = clips.flatMap((clip, i) =>
@@ -273,8 +306,25 @@ function useTextEditor(store: ProjectStore, clips: readonly Clip[], readOnly: bo
     };
   };
 
+  /** The command setting a list (gradient stops) whole: never keyed. */
+  const listCommand = (path: string, value: unknown): Command =>
+    caption
+      ? command(path, value)
+      : {
+          type: "text.setStyle",
+          payload: range
+            ? {
+                clips: [range.clip],
+                range: [range.start, range.end],
+                style: patchFor(path, value, base),
+              }
+            : { clips: ids, style: patchFor(path, value, base) },
+        };
+
   return {
     store,
+    caption: caption !== undefined,
+    listCommand,
     begin,
     settle,
     ids,
@@ -351,6 +401,233 @@ export function TextSection({
         </div>
       </PropertySection>
     </>
+  );
+}
+
+/**
+ * The inspector's Captions tab: the selected caption clips' own look over their caption style
+ * (`captions.setLook`): the Text tab's font, fill, strokes, shadow, glow and box rows (never keyed,
+ * no range, no words: those are edited in the caption editor), where the block sits, and
+ * "apply to all captions" and "reset to the style". The values shown are the style's with the
+ * clip's changes over them, so they follow the style chosen in the Captions library tab.
+ */
+export function CaptionLookSection({
+  store,
+  project,
+  clips,
+  readOnly,
+}: {
+  store: ProjectStore;
+  project: Project;
+  clips: Clip[];
+  readOnly: boolean;
+}) {
+  // Styles arrive as their packs load; the values shown follow.
+  useSyncExternalStore(
+    (listener) => itemLibrary.subscribe(listener),
+    () => itemLibrary.revision,
+  );
+  useEffect(() => captionStyles.ensure(project), [project]);
+  const resolved = clips.map((clip) => {
+    const graph = captionGraphOf(clip, project.packs);
+    if (!graph) return null;
+    const style = captionStyleOfGraph(graph.caption, captionStyles.resolve);
+    return {
+      text: captionTextStyle(graph.caption, graph.style, style),
+      placement: captionPlacementOf(graph.caption, style),
+    };
+  });
+  const styles = resolved.map((r) => r?.text).filter((s): s is TextStyleValue => !!s);
+  const editor = useTextEditor(store, clips, readOnly, { styles });
+  if (styles.length === 0) return null;
+  const placements = resolved.map((r) => r?.placement).filter((p) => !!p);
+  const refs = clips.map((clip) => {
+    const ref = captionStyleRefOf(clip);
+    return ref ? captionStyleKey(ref) : "";
+  });
+  const key = shared(refs);
+  const name =
+    key === null
+      ? t("inspector.mixed")
+      : key === ""
+        ? t("captions.style.default")
+        : (captionStyles.tiles().find((tile) => tile.key === key)?.name ?? key);
+  const changed = clips.some((clip) => captionLookOf(clip) !== undefined);
+  return (
+    <>
+      <p className="inspector__note text-small" data-caption-style="">
+        {t("captions.look.style", { name })}
+        {changed ? ` ${t("captions.look.changed")}` : ""}
+      </p>
+      <FontSection project={project} editor={editor} readOnly={readOnly} />
+      <PlacementSection
+        ids={editor.ids}
+        placements={placements}
+        editor={editor}
+        readOnly={readOnly}
+      />
+      <FillSection editor={editor} readOnly={readOnly} />
+      <StrokesSection editor={editor} single={clips.length === 1} readOnly={readOnly} />
+      <ShadowSection editor={editor} readOnly={readOnly} />
+      <GlowSection editor={editor} readOnly={readOnly} />
+      <BoxSection editor={editor} readOnly={readOnly} />
+      <PropertySection title={t("captions.look.all")}>
+        <div className="inspector__toggles">
+          <ActionTextButton id="captions.lookToAll">{t("captions.look.toAll")}</ActionTextButton>
+          <ActionTextButton id="captions.resetLook">{t("captions.look.reset")}</ActionTextButton>
+        </div>
+      </PropertySection>
+    </>
+  );
+}
+
+// In reading order, as they sit on the frame.
+const ANCHOR_ORDER = [
+  "top",
+  "middle",
+  "bottom",
+] as const satisfies readonly (typeof CAPTION_ANCHORS)[number][];
+const SIDE_ORDER = [
+  "left",
+  "center",
+  "right",
+] as const satisfies readonly (typeof CAPTION_SIDES)[number][];
+
+const ANCHOR_LABELS = {
+  top: t("captions.look.top"),
+  middle: t("captions.look.middle"),
+  bottom: t("captions.look.bottom"),
+} as const;
+
+const SIDE_LABELS = {
+  left: t("captions.look.left"),
+  center: t("captions.look.center"),
+  right: t("captions.look.right"),
+} as const;
+
+/** Where the caption block sits: edge, margins and widest share of the frame. */
+function PlacementSection({
+  ids,
+  placements,
+  editor,
+  readOnly,
+}: {
+  ids: string[];
+  placements: CaptionPlacementValue[];
+  editor: Editor;
+  readOnly: boolean;
+}) {
+  const actions = useActions();
+  const gesture = useRef<Gesture | null>(null);
+  const pick = <K extends keyof CaptionPlacementValue>(field: K) =>
+    shared(placements.map((p) => p[field]));
+  const command = (field: keyof CaptionPlacementValue, value: unknown): Command => ({
+    type: "captions.setLook",
+    payload: { clips: ids, placement: { [field]: value } },
+  });
+  const set = (field: keyof CaptionPlacementValue, value: unknown) =>
+    editor.dispatch(command(field, value));
+  const handlers = (field: "margin" | "sideMargin" | "maxWidth") => ({
+    onBegin: () => {
+      if (actions.ctx.view.get().playing) actions.run("playback.pause");
+      gesture.current = editor.begin(`inspector:caption.${field}`, command(field, 0));
+    },
+    onPreview: (v: number) => void gesture.current?.preview(command(field, v).payload),
+    onCommit: (v: number) => {
+      const running = gesture.current;
+      gesture.current = null;
+      if (running) editor.report(running.commit(command(field, v).payload));
+      else set(field, v);
+    },
+    onCancel: () => {
+      gesture.current?.cancel();
+      gesture.current = null;
+    },
+    disabled: readOnly,
+  });
+  const anchor = pick("anchor");
+  const side = pick("side");
+  return (
+    <PropertySection title={t("captions.look.placement")}>
+      <PropertyChoice label={t("captions.look.anchor")}>
+        <div
+          className="r-segmented r-segmented--sm"
+          role="group"
+          aria-label={t("captions.look.anchor")}
+        >
+          {ANCHOR_ORDER.map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={anchor === value}
+              disabled={readOnly}
+              onClick={() => set("anchor", value)}
+            >
+              {ANCHOR_LABELS[value]}
+            </button>
+          ))}
+        </div>
+      </PropertyChoice>
+      {anchor !== "middle" && (
+        <PropertyRow
+          label={t("captions.look.margin")}
+          value={pick("margin")}
+          min={0}
+          max={0.45}
+          step={0.005}
+          display={100}
+          precision={1}
+          unit="%"
+          defaultValue={0.1}
+          {...handlers("margin")}
+        />
+      )}
+      <PropertyChoice label={t("captions.look.side")}>
+        <div
+          className="r-segmented r-segmented--sm"
+          role="group"
+          aria-label={t("captions.look.side")}
+        >
+          {SIDE_ORDER.map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={side === value}
+              disabled={readOnly}
+              onClick={() => set("side", value)}
+            >
+              {SIDE_LABELS[value]}
+            </button>
+          ))}
+        </div>
+      </PropertyChoice>
+      {side !== "center" && (
+        <PropertyRow
+          label={t("captions.look.sideMargin")}
+          value={pick("sideMargin")}
+          min={0}
+          max={0.45}
+          step={0.005}
+          display={100}
+          precision={1}
+          unit="%"
+          defaultValue={0.1}
+          {...handlers("sideMargin")}
+        />
+      )}
+      <PropertyRow
+        label={t("captions.look.maxWidth")}
+        value={pick("maxWidth")}
+        min={0.1}
+        max={1}
+        step={0.01}
+        display={100}
+        precision={0}
+        unit="%"
+        defaultValue={0.9}
+        {...handlers("maxWidth")}
+      />
+    </PropertySection>
   );
 }
 
@@ -493,7 +770,7 @@ function ColourRow({
   label: string;
   value: string | null;
   onChange: (hex: string) => void;
-  keyframe: KeyframeState;
+  keyframe: KeyframeState | undefined;
   readOnly: boolean;
 }) {
   const id = useId();
@@ -849,18 +1126,18 @@ function FillSection({ editor, readOnly }: { editor: Editor; readOnly: boolean }
             readOnly={readOnly}
             gesture={{
               begin: () => {
-                gesture.current = editor.begin("inspector:text.fill.stops", {
-                  type: "text.setStyle",
-                  payload: styleCommand(editor, "fill.stops", stops ?? []),
-                });
+                gesture.current = editor.begin(
+                  "inspector:text.fill.stops",
+                  editor.listCommand("fill.stops", stops ?? []),
+                );
               },
               preview: (next) =>
-                void gesture.current?.preview(styleCommand(editor, "fill.stops", next)),
+                void gesture.current?.preview(editor.listCommand("fill.stops", next).payload),
               commit: (next) => {
                 const running = gesture.current;
                 gesture.current = null;
                 if (running)
-                  editor.report(running.commit(styleCommand(editor, "fill.stops", next)));
+                  editor.report(running.commit(editor.listCommand("fill.stops", next).payload));
                 else setNow("fill.stops", next);
               },
               cancel: () => {
@@ -886,17 +1163,6 @@ function FillSection({ editor, readOnly }: { editor: Editor; readOnly: boolean }
       )}
     </PropertySection>
   );
-}
-
-/** The gradient's stops are a list: never keyed, set whole (on the range, or the texts). */
-function styleCommand(editor: Editor, path: string, value: unknown): Record<string, unknown> {
-  return editor.range
-    ? {
-        clips: [editor.range.clip],
-        range: [editor.range.start, editor.range.end],
-        style: patchFor(path, value, editor.base),
-      }
-    : { clips: editor.ids, style: patchFor(path, value, editor.base) };
 }
 
 const POSITION_LABELS = {
