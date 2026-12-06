@@ -94,6 +94,9 @@ function check(condition, message) {
 async function openApp(context, hash = "#/") {
   const page = await context.newPage();
   page.on("pageerror", (error) => log("page error:", error.message));
+  // A reload in the middle of a check (Vite optimising a dependency it found late) loses its state.
+  let loads = 0;
+  page.on("load", () => ++loads > 1 && log("page reloaded:", page.url()));
   if (slowdown > 1)
     await (
       await context.newCDPSession(page)
@@ -137,7 +140,17 @@ async function activate(page, name) {
   await page.keyboard.press("Enter");
 }
 
-const until = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 10_000, polling: 50 });
+/** Waits for `fn` to be true in the page; on a timeout, says what it waited for and where. */
+const until = (page, fn, arg) =>
+  page.waitForFunction(fn, arg, { timeout: 10_000, polling: 50 }).catch(async (error) => {
+    const condition = String(fn).replace(/\s+/g, " ").slice(0, 160);
+    const at = await page
+      .evaluate(() => `${location.hash || "/"}, "${document.title}"`)
+      .catch(() => "no answer");
+    throw new Error(
+      `${error instanceof Error ? error.message : String(error)} — waiting for: ${condition} (page at ${at})`,
+    );
+  });
 const cardsAre = (page, names) =>
   until(
     page,
