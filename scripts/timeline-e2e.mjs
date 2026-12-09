@@ -7950,7 +7950,9 @@ const scenarios = {
     const at = (t) =>
       page
         .evaluate((t) => window.renderlyTimeline.movePlayhead(t), t)
-        .then(() => page.waitForTimeout(50));
+        .then(() =>
+          until(page, (t) => window.renderlyTimeline["options"].view.get().playhead === t, t),
+        );
     const revision = await page.evaluate(() => window.renderlyTimeline["options"].store.revision);
 
     // Forward from 2 s by key: c (starts at 2 s) and b, not a (it started before), not the locked clip.
