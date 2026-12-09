@@ -5,11 +5,15 @@ An open source video editor that runs entirely in the browser. The aim is native
 projects stay on your device. Effects, transitions, caption styles and templates will be
 community-made packs, distributed through a free store.
 
-> **Status: early engine spike (milestone M0).** There is no editor yet. The code here proves
-> the playback engine: WebCodecs decoding and WebGL2 rendering in workers, on an audio clock. The
-> editor itself is built only after the engine passes its go / no-go measurements.
+**Try it:** https://renderly-web.netlify.app (the editor is at
+[/app/](https://renderly-web.netlify.app/app/)). Chrome or Edge on a desktop computer get every
+feature. The pack store is at https://isuryacharan.github.io/renderly-packs/.
 
-## What works so far
+> **Status: in development.** The editor is usable: timeline, keyframes, colour, masks, audio
+> mixing, speed, text and on-device captions, effects and transitions from packs, and export.
+> Milestones M0 to M4 are built; the table below is the engine's first milestone (M0).
+
+## The engine (milestone M0)
 
 | Slice | What it does | Measured (Chrome, RTX 5060) |
 |---|---|---|
