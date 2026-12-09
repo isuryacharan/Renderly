@@ -2,6 +2,7 @@
 // tour. Kept apart from editor-actions.ts; registered next to it by the editor frame. None has a
 // default key, so none can clash with the keymap.
 
+import { diagnostics } from "../diagnostics";
 import type { Action, ActionContext } from "./registry";
 
 const hasPreview = (ctx: ActionContext) => !!ctx.preview;
@@ -36,5 +37,13 @@ export const APP_ACTIONS: readonly Action[] = [
     icon: "tour",
     enabled: (ctx) => !!ctx.openTour,
     run: (ctx) => ctx.openTour?.(),
+  },
+  {
+    id: "help.diagnostics",
+    label: "Diagnostics",
+    group: "Help",
+    icon: "info",
+    enabled: (ctx) => !!ctx.openDiagnostics && diagnostics.available,
+    run: (ctx) => ctx.openDiagnostics?.(),
   },
 ];

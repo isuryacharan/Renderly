@@ -4,6 +4,7 @@ import "./app.css";
 import { budgets, device, measureDevice, setDevice } from "@renderly/media";
 import { createRoot } from "react-dom/client";
 import { App, Unsupported } from "./App";
+import { diagnostics } from "./diagnostics";
 import { watchStrayErrors } from "./problems";
 import { probe } from "./probe";
 import { registerServiceWorker } from "./pwa";
@@ -17,6 +18,7 @@ declare global {
 }
 
 watchStrayErrors();
+diagnostics.start();
 applyTheme(savedTheme());
 const missing = probe();
 const root = createRoot(document.getElementById("root") as HTMLElement);

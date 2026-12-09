@@ -3,7 +3,7 @@
 Project memory for Renderly. Keep it short and current: decisions, open questions, status.
 Detail belongs in `docs/decisions/` (committed) or in the local spec and plans (git-ignored).
 
-Last updated: 2026-12-07
+Last updated: 2026-12-09
 
 ## Status
 
@@ -167,6 +167,7 @@ Last updated: 2026-12-07
 | 2026-12-06 | Pack store hosting (owner), decision 0010: GitHub Pages from the registry repository `isuryacharan/renderly-packs` (branch `gh-pages`, publish adds only). GitHub Pages cannot send `Cross-Origin-Resource-Policy`, so the app loads store pictures with `crossorigin` (CORS) like its fetches; the test store now sends only the CORS header. |
 | 2026-12-07 | The pack store is live (owner). Registry repository `isuryacharan/renderly-packs` (public), made from `registry/` with CODEOWNERS and `REVIEWERS.md` naming the owner; `main` requires the "check" status and one code-owner review; `gh-pages` cannot be force-pushed or deleted; Pages serves it at https://isuryacharan.github.io/renderly-packs/. The owner made the Ed25519 signing key themself and keeps it only as the secret `RENDERLY_INDEX_SIGNING_KEY` of the repository's `cdn` environment (no agent saw it); its public key `zy3+A2DTb4PhVvssaPiIwIMeTwccj7gMz+tKRqX4wZs=` is in `registry.json` (`publicKeys`) and in the deployment's build settings (`VITE_RENDERLY_STORE_URL`, `VITE_RENDERLY_STORE_KEYS`), not in the app's code, whose tests use their own keys. The publish workflow refuses to run without the key, and `publish` refuses to sign when `registry.json` lists keys and none is given. The first signed index is empty. The hosted editor (renderly-deploy, Renderly 2193dad) opens the store and reads the index and its signature with no errors. |
 | 2026-12-07 | First store pack (owner): `renderly.spectrum` 1.0.0, "Spectrum", by Renderly contributors under Apache-2.0, written for the store by an agent: effects Halation, Dream Glow, Prism, Light Sweep, Halftone, Kaleidoscope and transitions Prism Shift, Light Burst, Ripple, none repeating the built-in packs. GitHub never lets an author approve their own pull request and the owner is the only code owner, so the owner's own packs (opened from their account) are merged with the admin bypass; packs from other people take the owner's normal review. |
+| 2026-12-09 | Opt-in diagnostics (owner), `docs/decisions/0024-diagnostics.md` (accepted): a beacon on the editor was refused (it sees no crashes and would run unasked). The editor records crashes, recoveries, export results and per-action counts in the tab, scrubbed of addresses, paths, quoted text and file names, and sends them only when the build has an address (`VITE_RENDERLY_DIAGNOSTICS_URL`) and the person said yes (banner asked once; Diagnostics dialog shows the next report as sent). No dependency; random per-load session id. The hosted deployment receives them with a same-origin Netlify Function. |
 
 ## Open questions
 

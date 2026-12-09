@@ -16,10 +16,20 @@ import {
   subdir,
   type ProjectEntry,
 } from "@renderly/storage";
-import { Button, Dialog, Icon, MenuButton, Tooltip, useToast } from "@renderly/ui/react";
+import {
+  Button,
+  Dialog,
+  Icon,
+  IconButton,
+  MenuButton,
+  Tooltip,
+  useToast,
+} from "@renderly/ui/react";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { COVER_EVENT } from "../export/cover";
 import { formatBytes, formatDate, formatDuration } from "../format";
+import { diagnostics } from "../diagnostics";
+import { DiagnosticsBanner, DiagnosticsDialog } from "../diagnostics/Diagnostics";
 import { webgl2Available } from "../gpu/webgl";
 import { t } from "../i18n";
 import {
@@ -48,6 +58,7 @@ export function Home() {
   const toast = useToast();
   // Without WebGL 2 projects can be managed here but not edited (decision record 0021).
   const [gpu] = useState(webgl2Available);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [place, setPlace] = useState<Place>(savedPlace);
   const [root, setRoot] = useState<RootState | null>(null);
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
@@ -113,8 +124,18 @@ export function Home() {
           <Icon name="store" />
           {t("home.store")}
         </Button>
+        {diagnostics.available && (
+          <IconButton
+            icon="info"
+            size="sm"
+            label={t("app.diagnostics.title")}
+            onClick={() => setDiagnosticsOpen(true)}
+          />
+        )}
         <ThemeSwitch />
       </header>
+      <DiagnosticsBanner onWhat={() => setDiagnosticsOpen(true)} />
+      <DiagnosticsDialog open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
       {!gpu && (
         <div className="r-banner r-banner--warning" role="alert" data-gpu="unavailable">
           <span className="r-banner__kind">

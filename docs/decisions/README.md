@@ -34,3 +34,4 @@ record.
 | [0021](0021-gpu-resilience.md) | GPU resilience: canvases redrawn after a reset, losses reported, exports fail cleanly, home without WebGL 2 | Proposed |
 | [0022](0022-low-spec-budgets-and-recovery.md) | Low-spec budgets and recovery: one device profile, supervised workers | Proposed |
 | [0023](0023-project-covers.md) | Project covers: one export-path frame, kept in the cache, named in the meta file | Proposed |
+| [0024](0024-diagnostics.md) | Opt-in diagnostics: anonymous crash reports and action counts, sent only when turned on | Accepted |

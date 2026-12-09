@@ -5,6 +5,7 @@
 
 import { Button, Icon } from "@renderly/ui/react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { diagnostics } from "./diagnostics";
 import { t } from "./i18n";
 
 interface Props {
@@ -30,6 +31,11 @@ export class PanelBoundary extends Component<Props, State> {
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error(`The ${this.props.name} panel stopped:`, error, info.componentStack);
+    diagnostics.record({
+      kind: "crash",
+      where: this.props.name,
+      message: `${error.name}: ${error.message}`,
+    });
   }
 
   override render(): ReactNode {

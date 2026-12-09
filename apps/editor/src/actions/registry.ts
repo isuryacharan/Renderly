@@ -137,6 +137,8 @@ export interface ActionContext {
   preview?: PreviewApi | null;
   /** Opens the first-run tour again (S2.11). */
   openTour?: (() => void) | undefined;
+  /** Opens the diagnostics setting (decision 0024); absent in a build without diagnostics. */
+  openDiagnostics?: (() => void) | undefined;
   /** The open project's packs; attached by the editor frame (S3.5). */
   packs?: PacksApi | null;
   /** Applying and importing LUTs; attached by the library's LUTs tab. */
@@ -405,6 +407,8 @@ export class Actions {
   /** Keys chosen in the keymap (S2.10); actions not in it keep their default keys. */
   private bindings: Readonly<Record<string, readonly string[]>> = {};
   private readonly listeners = new Set<() => void>();
+  /** Told the id of every action that runs (the opt-in diagnostics count them). */
+  private readonly runListeners = new Set<(id: string) => void>();
   private version = 0;
 
   constructor(private context: ActionContext) {}
@@ -478,8 +482,15 @@ export class Actions {
   run(id: string, args?: Record<string, unknown>): boolean {
     if (!this.isEnabled(id)) return false;
     void this.get(id).run(this.context, args);
+    for (const listener of this.runListeners) listener(id);
     this.changed();
     return true;
+  }
+
+  /** Calls `listener` with the id of each action that runs from now on; returns the way to stop. */
+  onRun(listener: (id: string) => void): () => void {
+    this.runListeners.add(listener);
+    return () => this.runListeners.delete(listener);
   }
 
   /** Runs the action bound to a key event. Returns true when one ran. */
