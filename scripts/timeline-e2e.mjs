@@ -4162,7 +4162,10 @@ const scenarios = {
     const previewed = await frame(T);
     const exported = await frame(T, true);
     const same = await difference(previewed, exported);
-    check(same.max === 0, `star with stroke and shadow: preview equals export (max ${same.max})`);
+    check(
+      same.max === 0,
+      `star with stroke and shadow: preview equals export (${JSON.stringify(same)})`,
+    );
     // Heart and polygon draw too.
     for (const shape of ["heart", "polygon"]) {
       await choose(page, "#inspector-mask-shape", shape);
@@ -4181,7 +4184,17 @@ const scenarios = {
     check((await difference(words, hi)).mean > 0.2, "other words, another picture");
     const hiExported = await frame(T, true);
     const textSame = await difference(hi, hiExported);
-    check(textSame.max === 0, `text mask: preview equals export (max ${textSame.max})`);
+    const lit = (name) =>
+      page.evaluate((name) => {
+        const d = window.shapeFrames[name];
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 24) n++;
+        return n;
+      }, name);
+    check(
+      textSame.max === 0,
+      `text mask: preview equals export (${JSON.stringify(textSame)}; lit ${await lit(words)} words, ${await lit(hi)} preview, ${await lit(hiExported)} export, ${await lit(plain)} plain)`,
+    );
 
     // A picture background: Picture in the canvas section asks for a file, copies it into
     // images/ and names it in one undo step; the frame outside the clips shows the picture.
@@ -4225,7 +4238,7 @@ const scenarios = {
     const pictureSame = await difference(pictured, pictureExported);
     check(
       pictureSame.max === 0,
-      `picture background: preview equals export (max ${pictureSame.max})`,
+      `picture background: preview equals export (${JSON.stringify(pictureSame)}; corner preview ${await pixelOf(pictured, 0.03, 0.05)} export ${await pixelOf(pictureExported, 0.03, 0.05)}; centre preview ${await pixelOf(pictured, 0.5, 0.5)} export ${await pixelOf(pictureExported, 0.5, 0.5)})`,
     );
     // Undo takes the picture away (the colour again); the file stays for redo.
     await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
@@ -4402,6 +4415,8 @@ const scenarios = {
     const picture = (t) =>
       page.evaluate(async (t) => {
         const link = window.renderlyViewer;
+        // The engine has the newest edit first (a freeze just made is not read as before it).
+        await link.settled();
         const sequence = window.renderlyTimeline.sequence;
         const pixels = await link.preview.readFrame(t);
         const n = pixels.length / 4;

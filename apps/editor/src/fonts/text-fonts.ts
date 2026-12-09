@@ -154,12 +154,30 @@ export class TextFontFeed {
     if (!force && wanted === this.wanted) return;
     this.wanted = wanted;
     const generation = ++this.generation;
-    void Promise.all(keys.map((key) => this.resolve(key))).then((list) => {
-      if (generation !== this.generation) return;
-      this.list = list;
-      this.resolvedFor = wanted;
-      for (const listener of this.listeners) listener();
-    });
+    this.pending = Promise.all(keys.map((key) => this.resolve(key))).then(
+      (list) => {
+        if (generation !== this.generation) return;
+        this.list = list;
+        this.resolvedFor = wanted;
+        for (const listener of this.listeners) listener();
+      },
+      () => undefined,
+    );
+  }
+
+  private pending: Promise<void> = Promise.resolve();
+
+  /**
+   * Resolves once the fonts the project's texts (and text masks) need now are resolved and given
+   * to the listeners (the preview), so a frame read next has them (tests, before they compare).
+   */
+  async idle(): Promise<void> {
+    for (;;) {
+      this.refresh(false);
+      const generation = this.generation;
+      await this.pending;
+      if (generation === this.generation) return;
+    }
   }
 
   private async resolve(key: FontKey): Promise<TextFontData> {

@@ -75,7 +75,7 @@ import type { ScriptedRuntime, ScriptBackend } from "./scripted-runtime";
 import type { ScriptedItemData } from "@renderly/packs/scripted";
 import { effectItemKey } from "@renderly/core";
 import type { Size } from "./layout";
-import { MATTE_GLSL, applyMatte, matteUniforms } from "./matte-shader";
+import { applyMatte, matteGlsl, matteUniforms, needsFullMask } from "./matte-shader";
 import { layerCoordinate } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { StickerRuntime, type StickerData } from "./sticker-runtime";
@@ -96,7 +96,7 @@ export const FRAME_CACHE_ENTRIES = 12;
  * scale, add the anchor, mirror. Pixels outside the picture's box less the crop sample nothing.
  * The same mapping, written separately on the CPU, is the golden-frame reference (reference.ts).
  */
-const MAPPING = /* glsl */ `
+const MAPPING_UNIFORMS = /* glsl */ `
 uniform sampler2D tLayer;
 uniform vec2 uSize;      // composite size in pixels
 uniform vec2 uOffset;    // where the anchor sits, as a fraction of the frame from its centre (y down)
@@ -113,6 +113,57 @@ uniform sampler2D tProcessed;
 in vec2 vUv;
 out vec4 fragColor;
 
+`;
+
+/** `layerAt` with the plain mask (`matteGlsl(false)`): the program clips use by default. */
+const PLAIN_LAYER = /* glsl */ `
+/**
+ * The layer's colour (premultiplied: keyed, graded, masked, times the opacity) at this pixel;
+ * false outside it.
+ */
+bool layerAt(out vec4 color) {
+  vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
+  vec2 q = (d - 0.5 - uOffset) * uSize;               // pixels from the anchor's place
+  float c = cos(uRotation);
+  float s = sin(uRotation);
+  q = vec2(c * q.x + s * q.y, -s * q.x + c * q.y);     // undo a clockwise rotation (y down)
+  vec2 l = (q / (uScale * uSize) + uAnchor) * uFlip;  // layer, from its centre
+  vec2 p = l + 0.5;
+  vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
+  if (uProcessed == 1) {
+    // Keyed, graded and through its effects already; effects may reach past the picture's edges.
+    color = texture(tProcessed, vUv);
+    if (uMaskOn == 1) color *= maskAt(picture, uBox * uSize);
+    color *= uOpacity;
+    return color.a > 0.0;
+  }
+  vec2 lo = 0.5 - 0.5 * uBox + uCrop.xy * uBox;
+  vec2 hi = 0.5 + 0.5 * uBox - uCrop.zw * uBox;
+  if (any(lessThan(p, lo)) || any(greaterThan(p, hi))) return false;
+  vec2 uv = vec2(p.x, 1.0 - p.y);
+  color = sharpenedAt(tLayer, uv);
+  if (uKeyOn == 1) color = keyed(tLayer, uv, color);
+  if (uGradeOn == 1 && color.a > 0.0) {
+    float aspect = (uBox.x * uSize.x) / (uBox.y * uSize.y);
+    // Grain is seeded by the output pixel: an exact integer on every GPU (a position in the
+    // layer, turned or scaled, can round onto its neighbour and get other noise).
+    vec3 graded = gradeColor(color.rgb / color.a, picture, aspect, ivec2(gl_FragCoord.xy));
+    color = vec4(graded * color.a, color.a);
+  }
+  if (uMaskOn == 1) color *= maskAt(picture, uBox * uSize);
+  if (uMatte == 1) {
+    color = vec4(vec3(color.a), 1.0);
+    return true;
+  }
+  color *= uOpacity;
+  return true;
+}`;
+
+/**
+ * `layerAt` with the full mask (`matteGlsl(true)`): the stroke and shadow may fall outside the
+ * picture's box, so the mask runs outside it too.
+ */
+const FULL_LAYER = /* glsl */ `
 /**
  * The layer's colour (premultiplied: keyed, graded, masked, times the opacity) at this pixel;
  * false outside it.
@@ -127,18 +178,15 @@ bool layerAt(out vec4 color) {
   vec2 p = l + 0.5;
   vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
   vec2 px = uBox * uSize;
-  if (uProcessed == 1) {
-    // Keyed, graded and through its effects already; effects may reach past the picture's edges.
-    color = texture(tProcessed, vUv);
-    if (uMaskOn == 1) color = masked(color, picture, px, uCrop, vUv);
-    color *= uOpacity;
-    return color.a > 0.0;
-  }
+  bool processed = uProcessed == 1;
   vec2 lo = 0.5 - 0.5 * uBox + uCrop.xy * uBox;
   vec2 hi = 0.5 + 0.5 * uBox - uCrop.zw * uBox;
   bool inside = !(any(lessThan(p, lo)) || any(greaterThan(p, hi)));
   color = vec4(0.0);
-  if (inside) {
+  if (processed) {
+    // Keyed, graded and through its effects already; effects may reach past the picture's edges.
+    color = texture(tProcessed, vUv);
+  } else if (inside) {
     vec2 uv = vec2(p.x, 1.0 - p.y);
     color = sharpenedAt(tLayer, uv);
     if (uKeyOn == 1) color = keyed(tLayer, uv, color);
@@ -150,8 +198,13 @@ bool layerAt(out vec4 color) {
       color = vec4(graded * color.a, color.a);
     }
   }
-  // The mask's stroke and shadow may fall outside the picture's box (where the clip is not).
+  // The mask's stroke and shadow may fall outside the picture's box (where the clip is not). One
+  // call for both paths: the shapes are inlined at every call, and each copy adds compile time.
   if (uMaskOn == 1) color = masked(color, picture, px, uCrop, vUv);
+  if (processed) {
+    color *= uOpacity;
+    return color.a > 0.0;
+  }
   if (!inside && color.a <= 0.0) return false;
   if (uMatte == 1) {
     color = vec4(vec3(color.a), 1.0);
@@ -161,24 +214,33 @@ bool layerAt(out vec4 color) {
   return true;
 }`;
 
+/** The mapping and `layerAt`, with the plain or the full mask (see `matteGlsl`). */
+const mapping = (full: boolean) =>
+  `${GRADE_GLSL}\n${matteGlsl(full)}\n${MAPPING_UNIFORMS}\n${full ? FULL_LAYER : PLAIN_LAYER}`;
+
 /** A normal layer: drawn with the GPU's premultiplied blending. */
-const NORMAL = /* glsl */ `
-${GRADE_GLSL}
-${MATTE_GLSL}
-${MAPPING}
+const normalShader = (full: boolean) => /* glsl */ `
+${mapping(full)}
 void main() {
   vec4 color;
   if (!layerAt(color)) discard;
   fragColor = color;
 }`;
 
+const makeNormal = (full: boolean) =>
+  new Pass(normalShader(full), mappingUniforms(), { premultiplied: true });
+const makeBlended = (full: boolean) =>
+  new Pass(blendedShader(full), {
+    ...mappingUniforms(),
+    tBackdrop: { value: null },
+    uMode: { value: 0 },
+  });
+
 /** Any other blend mode: reads the composite so far and writes the whole result. */
-const BLENDED = /* glsl */ `
+const blendedShader = (full: boolean) => /* glsl */ `
 uniform sampler2D tBackdrop;
 uniform int uMode;
-${GRADE_GLSL}
-${MATTE_GLSL}
-${MAPPING}
+${mapping(full)}
 ${BLEND_GLSL}
 void main() {
   vec4 b = texture(tBackdrop, vUv);
@@ -339,12 +401,10 @@ export class Compositor {
   /** Per layer: the share of its target the picture covers (set at upload). */
   private readonly boxes = new Map<number, readonly [number, number]>();
   private background: BackgroundSettings = BLACK_BACKGROUND;
-  private readonly normal = new Pass(NORMAL, mappingUniforms(), { premultiplied: true });
-  private readonly blended = new Pass(BLENDED, {
-    ...mappingUniforms(),
-    tBackdrop: { value: null },
-    uMode: { value: 0 },
-  });
+  private readonly normal = makeNormal(false);
+  private readonly blended = makeBlended(false);
+  /** The clip programs with the full mask (version 18), made when a clip's mask first needs it. */
+  private full: { normal: Pass; blended: Pass } | null = null;
   private readonly blurFill = new Pass(BLUR_FILL, {
     tLayer: { value: null },
     uSmall: { value: new THREE.Vector2(2, 2) },
@@ -691,7 +751,8 @@ export class Compositor {
   ): void {
     if (!this.output) return;
     const spare = mode === 0 ? null : this.spareTarget();
-    const pass = spare ? this.blended : this.normal;
+    const passes = this.passesFor(own ? draw : null);
+    const pass = spare ? passes.blended : passes.normal;
     this.setMapping(pass.uniforms, target, draw);
     bindColor(this.grades, pass.uniforms, draw.transform, draw.seed ?? 0);
     (pass.uniforms["uMatte"] as THREE.IUniform).value = 0;
@@ -783,14 +844,25 @@ export class Compositor {
     r.setClearColor(new THREE.Color(0, 0, 0), 0);
     r.clear(true, false, false);
     if (!target || draw.transform.opacity <= 0) return true;
-    const u = this.normal.uniforms;
+    const pass = this.passesFor(draw).normal;
+    const u = pass.uniforms;
     this.setMapping(u, target, draw);
     bindColor(this.grades, u, draw.transform, draw.seed ?? 0);
     (u["uMatte"] as THREE.IUniform).value = 0;
     (u["uProcessed"] as THREE.IUniform).value = processed ? 1 : 0;
     (u["tProcessed"] as THREE.IUniform).value = processed;
-    this.normal.run(r, into);
+    pass.run(r, into);
     return true;
+  }
+
+  /**
+   * The clip programs for `draw`: the plain ones unless its mask needs the full mask (null: a
+   * draw with no mask of its own).
+   */
+  private passesFor(draw: LayerDraw | null): { normal: Pass; blended: Pass } {
+    if (!needsFullMask(draw?.transform.mask)) return { normal: this.normal, blended: this.blended };
+    this.full ??= { normal: makeNormal(true), blended: makeBlended(true) };
+    return this.full;
   }
 
   /** The two pictures a transition's clips are drawn into; null past the memory ceiling. */
@@ -821,13 +893,14 @@ export class Compositor {
     if (!draw || !target || !this.output) return;
     this.prepareMask(draw);
     r.setRenderTarget(this.output);
-    const u = this.normal.uniforms;
+    const pass = this.passesFor(draw).normal;
+    const u = pass.uniforms;
     this.setMapping(u, target, draw);
     // The grade does not change alpha: it is left out.
     (u["uGradeOn"] as THREE.IUniform).value = 0;
     (u["uProcessed"] as THREE.IUniform).value = 0;
     (u["uMatte"] as THREE.IUniform).value = 1;
-    this.normal.run(r, this.output);
+    pass.run(r, this.output);
     (u["uMatte"] as THREE.IUniform).value = 0;
   }
 
@@ -1154,8 +1227,10 @@ export class Compositor {
       this.pick,
       this.mix,
       this.backgroundImage,
+      this.full?.normal,
+      this.full?.blended,
     ])
-      pass.dispose();
+      pass?.dispose();
   }
 }
 

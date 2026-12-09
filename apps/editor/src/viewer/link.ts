@@ -20,7 +20,7 @@ import { catalogue } from "../effects/catalogue";
 import { effectLibrary } from "../effects/library";
 import { itemLibrary } from "../items/library";
 import { captionStyles } from "../captions/caption-styles";
-import { onTextFontFeed } from "../fonts/text-fonts";
+import { onTextFontFeed, textFontFeed } from "../fonts/text-fonts";
 import { transitionLibrary } from "../effects/transitions";
 import {
   audioGraphHash,
@@ -154,7 +154,7 @@ export class EngineLink {
     private readonly status: MediaStatus,
     private readonly onError: (message: string) => void,
     /** The project's colour lookup tables, handed to the renderer as they are read. */
-    luts?: ProjectLuts,
+    private readonly luts?: ProjectLuts,
   ) {
     if (luts) {
       const sent = new Set<string>();
@@ -610,6 +610,11 @@ export class EngineLink {
     // Packs the project just started using are fetched first (they load on demand).
     await catalogue.idle();
     for (;;) {
+      // Texts' and text masks' fonts are resolved and given to the preview (they load apart from
+      // the edit list; a frame read before they arrive lacks the words).
+      await textFontFeed?.idle();
+      // Background pictures (version 18) are read from the project folder and handed on likewise.
+      await this.luts?.pictures.idle();
       while (this.syncing || !this.loaded) {
         if (this.closed) return;
         await new Promise((resolve) => setTimeout(resolve, 10));
