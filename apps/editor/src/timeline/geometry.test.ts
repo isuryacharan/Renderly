@@ -7,8 +7,10 @@ import {
 } from "@renderly/core";
 import { describe, expect, it } from "vitest";
 import {
+  clipsFromTime,
   clipsInBox,
   cutAt,
+  modifiersOverlap,
   edgeScroll,
   firstVisible,
   hitClip,
@@ -208,11 +210,85 @@ describe("wheel", () => {
     expect(pinch.kind === "zoom" && pinch.factor < 1).toBe(true);
   });
 
+  it("follows the chosen modifiers, and a trackpad pinch always zooms", () => {
+    const notch = { ...base, deltaY: 100, wheelDeltaY: -120 };
+    const zoomsDefault = (e: typeof base) => wheelIntent(e).kind === "zoom";
+    expect(zoomsDefault({ ...notch, ctrlKey: true })).toBe(true);
+    expect(zoomsDefault({ ...notch, altKey: true })).toBe(true);
+    expect(zoomsDefault({ ...notch, metaKey: true })).toBe(true);
+
+    // Shift zooms, Alt scrolls the tracks; Ctrl with a notched wheel now scrolls time.
+    const swapped = { zoom: "shift", tracks: "alt" } as const;
+    const zoom = wheelIntent({ ...notch, shiftKey: true }, swapped);
+    expect(zoom.kind === "zoom" && zoom.factor > 1).toBe(true);
+    expect(wheelIntent({ ...notch, altKey: true }, swapped)).toEqual({
+      kind: "scroll",
+      dx: 0,
+      dy: 100,
+    });
+    expect(wheelIntent({ ...notch, ctrlKey: true }, swapped)).toEqual({
+      kind: "scroll",
+      dx: 100,
+      dy: 0,
+    });
+    // Chromium on Windows turns Shift+wheel into sideways movement: still the same notch.
+    const sideways = wheelIntent(
+      { ...base, deltaX: 100, wheelDeltaX: -120, shiftKey: true },
+      swapped,
+    );
+    expect(sideways.kind === "zoom" && sideways.factor > 1).toBe(true);
+    expect(wheelIntent({ ...base, deltaX: 100, wheelDeltaX: -120, shiftKey: true })).toEqual({
+      kind: "scroll",
+      dx: 0,
+      dy: 100,
+    });
+
+    const pinch = wheelIntent({ ...base, deltaY: -10, ctrlKey: true }, swapped);
+    expect(pinch.kind === "zoom" && pinch.factor < 1).toBe(true);
+  });
+
+  it("tells which choices share a modifier", () => {
+    expect(modifiersOverlap("mod-alt", "alt")).toBe(true);
+    expect(modifiersOverlap("mod-alt", "shift")).toBe(false);
+    expect(modifiersOverlap("shift", "shift")).toBe(true);
+    expect(modifiersOverlap("mod", "alt")).toBe(false);
+  });
+
   it("scrolls faster nearer the edge", () => {
     expect(edgeScroll(500, 0, 1000)).toBe(0);
     expect(edgeScroll(990, 0, 1000)).toBeGreaterThan(edgeScroll(975, 0, 1000));
     expect(edgeScroll(5, 0, 1000)).toBeLessThan(0);
     expect(edgeScroll(5000, 0, 1000)).toBe(32);
+  });
+});
+
+describe("clipsFromTime", () => {
+  const a = clip(0, S);
+  const b = clip(S, S); // starts exactly at 1 s
+  const c = clip(3 * S, S);
+  const d = clip(0, 2 * S); // ends exactly at 2 s
+  const e = clip(1.5 * S, S); // under the playhead at 2 s
+  const lockedClip = clip(5 * S, S);
+  const v1 = track("video", [a, b, c]);
+  const v2 = track("video", [d, e]);
+  const locked = { ...track("video", [lockedClip]), locked: true };
+  const tracks = [v1, v2, locked];
+
+  it("selects forward from clips starting at the playhead, on unlocked tracks", () => {
+    expect(clipsFromTime(tracks, S, "forward")).toEqual([b.id, c.id, e.id]);
+    expect(clipsFromTime(tracks, 2 * S, "forward")).toEqual([c.id]);
+    expect(clipsFromTime(tracks, 10 * S, "forward")).toEqual([]);
+  });
+
+  it("selects backward the clips ending at or before the playhead", () => {
+    expect(clipsFromTime(tracks, 2 * S, "backward")).toEqual([a.id, b.id, d.id]);
+    expect(clipsFromTime(tracks, 0, "backward")).toEqual([]);
+    expect(clipsFromTime(tracks, 10 * S, "backward")).toEqual([a.id, b.id, c.id, d.id, e.id]);
+  });
+
+  it("keeps to the given tracks", () => {
+    expect(clipsFromTime(tracks, 0, "forward", new Set([v2.id]))).toEqual([d.id, e.id]);
+    expect(clipsFromTime(tracks, 0, "forward", new Set([locked.id]))).toEqual([]);
   });
 });
 

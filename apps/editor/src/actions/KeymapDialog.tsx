@@ -20,6 +20,26 @@ import {
 } from "./keymap";
 import { ACTION_GROUPS, useActions } from "./react";
 import { eventKey, formatKey, type Action } from "./registry";
+import { t } from "../i18n";
+import type { WheelModifier } from "../timeline/geometry";
+import {
+  DEFAULT_WHEEL,
+  trackChoices,
+  wheelStore,
+  withZoom,
+  ZOOM_MODIFIERS,
+  type WheelSettings,
+} from "../timeline/wheel-settings";
+
+const mac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** A wheel modifier as the person's keyboard names it: "Ctrl or Alt", "Cmd", "Shift". */
+function modifierName(modifier: WheelModifier): string {
+  const mod = mac() ? t("dialogs.wheel.key.modMac") : t("dialogs.wheel.key.mod");
+  const alt = mac() ? t("dialogs.wheel.key.altMac") : t("dialogs.wheel.key.alt");
+  if (modifier === "mod-alt") return t("dialogs.wheel.either", { mod, alt });
+  return modifier === "mod" ? mod : modifier === "alt" ? alt : t("dialogs.wheel.key.shift");
+}
 
 export function KeymapDialog({
   open,
@@ -38,6 +58,8 @@ export function KeymapDialog({
   const [capturing, setCapturing] = useState<string | null>(null);
   const [note, setNote] = useState<{ id: string; text: string } | null>(null);
   const [filter, setFilter] = useState("");
+  const wheel = wheelStore();
+  const [wheelDraft, setWheelDraft] = useState<WheelSettings>(() => wheel.get());
   const capturingRef = useRef(capturing);
   capturingRef.current = capturing;
 
@@ -50,7 +72,8 @@ export function KeymapDialog({
     setCapturing(null);
     setNote(null);
     setFilter("");
-  }, [open, keymap, actions]);
+    setWheelDraft(wheel.get());
+  }, [open, keymap, actions, wheel]);
 
   const conflicts = findConflicts(list, draft);
   const clashes = new Map<string, { key: string; others: string[] }[]>();
@@ -89,7 +112,10 @@ export function KeymapDialog({
 
   const save = () => {
     if (conflicts.length > 0) return;
-    const stored = keymap.set({ version: 1, preset, overrides: overridesFor(list, preset, draft) });
+    const wheelStored = wheel.set(wheelDraft);
+    const stored =
+      keymap.set({ version: 1, preset, overrides: overridesFor(list, preset, draft) }) &&
+      wheelStored;
     onClose();
     toast(
       stored
@@ -113,7 +139,13 @@ export function KeymapDialog({
       title="Change keyboard shortcuts"
       actions={
         <>
-          <Button className="keymap__reset-all" onClick={() => choosePreset("default")}>
+          <Button
+            className="keymap__reset-all"
+            onClick={() => {
+              choosePreset("default");
+              setWheelDraft(DEFAULT_WHEEL);
+            }}
+          >
             Reset all
           </Button>
           <Button onClick={onClose}>Cancel</Button>
@@ -149,6 +181,37 @@ export function KeymapDialog({
       <p className="r-dialog__text">
         {presetById(preset).description} Choosing a keymap replaces your own changes.
       </p>
+      <fieldset className="keymap__wheel">
+        <legend className="text-body-strong">{t("dialogs.wheel.title")}</legend>
+        <div className="keymap__preset">
+          <label className="text-small" htmlFor="keymap-wheel-zoom">
+            {t("dialogs.wheel.zoom")}
+          </label>
+          <Select
+            id="keymap-wheel-zoom"
+            value={wheelDraft.zoom}
+            options={ZOOM_MODIFIERS.map((m) => ({ value: m, label: modifierName(m) }))}
+            onChange={(zoom) => setWheelDraft((d) => withZoom(d, zoom as WheelModifier))}
+          />
+        </div>
+        <div className="keymap__preset">
+          <label className="text-small" htmlFor="keymap-wheel-tracks">
+            {t("dialogs.wheel.tracks")}
+          </label>
+          <Select
+            id="keymap-wheel-tracks"
+            value={wheelDraft.tracks}
+            options={trackChoices(wheelDraft.zoom).map((m) => ({
+              value: m,
+              label: modifierName(m),
+            }))}
+            onChange={(tracks) =>
+              setWheelDraft((d) => ({ ...d, tracks: tracks as WheelSettings["tracks"] }))
+            }
+          />
+        </div>
+        <p className="text-small keymap__wheel-hint">{t("dialogs.wheel.hint")}</p>
+      </fieldset>
       {conflicts.length > 0 && (
         <p className="keymap__summary" role="alert">
           <Icon name="warning" />

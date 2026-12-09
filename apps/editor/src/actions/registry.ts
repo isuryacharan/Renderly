@@ -43,6 +43,11 @@ export interface ViewerApi {
   /** The eyedropper is waiting for a click on the picture (S2.7). */
   picking: boolean;
   setPicking(on: boolean): void;
+  /** The viewer fills the screen (Fullscreen API; spec §9.2). */
+  fullscreen: boolean;
+  setFullscreen(on: boolean): void;
+  /** Why this page cannot go full screen, or null when it can. */
+  fullscreenUnavailable: string | null;
 }
 
 /** What exporting offers to actions (S2.8). */
@@ -304,6 +309,8 @@ export interface Action {
   enabled?: (ctx: ActionContext) => boolean;
   /** For toggles: whether it is on. */
   pressed?: (ctx: ActionContext) => boolean;
+  /** Why it cannot run now (shown on its button and in the palette while it is disabled). */
+  reason?: (ctx: ActionContext) => string | null;
   run: (ctx: ActionContext, args?: Record<string, unknown>) => unknown;
 }
 
@@ -467,6 +474,12 @@ export class Actions {
   isEnabled(id: string): boolean {
     const action = this.get(id);
     return action.enabled ? action.enabled(this.context) : true;
+  }
+
+  /** Why a disabled action cannot run, when it says; null while it is enabled. */
+  whyDisabled(id: string): string | null {
+    if (this.isEnabled(id)) return null;
+    return this.get(id).reason?.(this.context) ?? null;
   }
 
   isPressed(id: string): boolean | undefined {

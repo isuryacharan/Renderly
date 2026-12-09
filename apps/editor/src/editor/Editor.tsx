@@ -19,6 +19,7 @@ import { EDITOR_ACTIONS } from "../actions/editor-actions";
 import { ActionButton, ActionsProvider, ActionTextButton, ShortcutsDialog } from "../actions/react";
 import { KeymapDialog } from "../actions/KeymapDialog";
 import { KEYMAP_STORAGE_KEY, KeymapStore, resolveKeymap } from "../actions/keymap";
+import { WHEEL_STORAGE_KEY, wheelStore } from "../timeline/wheel-settings";
 import { CommandPalette } from "../actions/Palette";
 import { Actions } from "../actions/registry";
 import { openRoot, reconnectFolder, saveLastProject, type Place } from "../places";
@@ -423,6 +424,7 @@ function Frame({
     const stop = keymap.subscribe(apply);
     const onStorage = (event: StorageEvent) => {
       if (event.key === KEYMAP_STORAGE_KEY) keymap.reload();
+      if (event.key === WHEEL_STORAGE_KEY) wheelStore().reload();
     };
     addEventListener("storage", onStorage);
     return () => {

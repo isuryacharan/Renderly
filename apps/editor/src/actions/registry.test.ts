@@ -147,3 +147,71 @@ describe("the editor's actions", () => {
     expect(ctx.store.project.name).toBe("Test");
   });
 });
+
+describe("the full screen viewer", () => {
+  const viewer = (unavailable: string | null) => {
+    const calls: boolean[] = [];
+    const api = {
+      zoom: null,
+      setZoom: () => {},
+      safeArea: false,
+      thirds: false,
+      setOverlay: () => {},
+      matte: false,
+      setMatte: () => {},
+      picking: false,
+      setPicking: () => {},
+      fullscreen: false,
+      setFullscreen: (on: boolean) => {
+        calls.push(on);
+        api.fullscreen = on;
+      },
+      fullscreenUnavailable: unavailable,
+    };
+    return { api, calls };
+  };
+
+  it("toggles full screen with F, and Leave full screen only runs while it is on", () => {
+    const a = new Actions(context());
+    a.register(EDITOR_ACTIONS);
+    const { api, calls } = viewer(null);
+    a.attach({ viewer: api });
+    expect(a.keysOf("viewer.fullscreen")).toEqual(["F"]);
+    expect(a.isEnabled("viewer.exitFullscreen")).toBe(false);
+    expect(a.handleKey(key("KeyF", "f"))).toBe(true);
+    expect(calls).toEqual([true]);
+    expect(a.isPressed("viewer.fullscreen")).toBe(true);
+    expect(a.run("viewer.exitFullscreen")).toBe(true);
+    expect(calls).toEqual([true, false]);
+    expect(a.whyDisabled("viewer.fullscreen")).toBeNull();
+  });
+
+  it("is disabled with the reason when the browser does not allow it", () => {
+    const a = new Actions(context());
+    a.register(EDITOR_ACTIONS);
+    const { api, calls } = viewer("This browser does not allow this page to go full screen.");
+    a.attach({ viewer: api });
+    expect(a.isEnabled("viewer.fullscreen")).toBe(false);
+    expect(a.whyDisabled("viewer.fullscreen")).toBe(
+      "This browser does not allow this page to go full screen.",
+    );
+    expect(a.run("viewer.fullscreen")).toBe(false);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("select forward and backward", () => {
+  it("have their keys and need clips (and a selection, for the per-track variants)", () => {
+    const a = new Actions(context());
+    a.register(EDITOR_ACTIONS);
+    expect(a.keysOf("timeline.selectForward")).toEqual(["Mod+Shift+ArrowRight"]);
+    expect(a.keysOf("timeline.selectBackward")).toEqual(["Mod+Shift+ArrowLeft"]);
+    for (const id of [
+      "timeline.selectForward",
+      "timeline.selectBackward",
+      "timeline.selectForwardOnTracks",
+      "timeline.selectBackwardOnTracks",
+    ])
+      expect(a.isEnabled(id), id).toBe(false);
+  });
+});

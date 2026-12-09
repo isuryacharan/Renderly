@@ -65,6 +65,7 @@ import {
   snapSpan,
   timeToX,
   wheelIntent,
+  clipsFromTime,
   xToTime,
   zoomAround,
   zoomLimits,
@@ -75,6 +76,7 @@ import {
 import { onCanvasRestored } from "../gpu/canvas-loss";
 import { thumbKey, Thumbnails, type ThumbRequest } from "./thumbnails";
 import type { Peaks, Waveforms } from "./waveforms";
+import { wheelStore } from "./wheel-settings";
 
 /** Waveform pictures kept, and the widest clip (CSS pixels) drawn through one. */
 /** Waveform pictures kept (the device profile, decision 0022: 400 on a "high" device). */
@@ -1106,7 +1108,10 @@ export class TimelineView {
 
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
-    const intent = wheelIntent(e as WheelEvent & { wheelDeltaY?: number; wheelDeltaX?: number });
+    const intent = wheelIntent(
+      e as WheelEvent & { wheelDeltaY?: number; wheelDeltaX?: number },
+      wheelStore().get(),
+    );
     if (intent.kind === "zoom") {
       this.zoomBy(intent.factor, this.local(e).x);
       return;
@@ -1195,6 +1200,26 @@ export class TimelineView {
         .filter((c) => c.start <= t && t < clipEnd(c))
         .map((c) => c.id) ?? [];
     this.select(ids);
+  }
+
+  /**
+   * Selects every clip starting at or after the playhead (forward) or ending at or before it
+   * (backward) on unlocked tracks; with `selectedTracks`, only on the tracks that hold a selected
+   * clip (all unlocked tracks when nothing is selected).
+   */
+  selectFromPlayhead(direction: "forward" | "backward", selectedTracks = false): void {
+    const sequence = this.sequence;
+    if (!sequence) return;
+    const chosen = new Set(this.selection);
+    const tracks = selectedTracks
+      ? new Set(
+          sequence.tracks
+            .filter((track) => track.clips.some((c) => chosen.has(c.id)))
+            .map((track) => track.id),
+        )
+      : undefined;
+    const on = tracks && tracks.size > 0 ? tracks : undefined;
+    this.select(clipsFromTime(sequence.tracks, this.options.view.get().playhead, direction, on));
   }
 
   /** Puts a media item on the timeline at the playhead, on the first track that takes it. */

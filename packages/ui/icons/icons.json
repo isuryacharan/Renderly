@@ -120,8 +120,24 @@
       "tabler": "color-picker",
       "usage": "Pick a colour from the viewer, such as a chroma key's"
     },
+    { "name": "fullscreen", "tabler": "maximize", "usage": "Show the viewer full screen" },
+    {
+      "name": "fullscreen-exit",
+      "tabler": "minimize",
+      "usage": "Leave full screen (the viewer back in its panel)"
+    },
     { "name": "zoom-in", "tabler": "zoom-in", "usage": "Zoom the timeline in" },
     { "name": "zoom-out", "tabler": "zoom-out", "usage": "Zoom the timeline out" },
+    {
+      "name": "select-forward",
+      "tabler": "arrow-bar-to-right",
+      "usage": "Select every clip from the playhead to the end"
+    },
+    {
+      "name": "select-backward",
+      "tabler": "arrow-bar-to-left",
+      "usage": "Select every clip from the start to the playhead"
+    },
     {
       "name": "zoom-fit",
       "tabler": "arrow-autofit-width",
