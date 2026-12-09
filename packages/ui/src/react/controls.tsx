@@ -17,6 +17,7 @@ import {
 import { Icon, type IconName } from "./icons";
 import { MenuButton } from "./overlays";
 import { fitTabs } from "./tabs-fit";
+import { cssZoom } from "./zoom";
 
 // --- button ---
 
@@ -190,7 +191,8 @@ export function Tabs({
     const next = fitTabs({
       widths: items.map((item) => item.getBoundingClientRect().width),
       gap,
-      available: row.clientWidth,
+      // Tab widths are window pixels; the row's own width is in its zoomed CSS pixels.
+      available: row.clientWidth * cssZoom(row),
       more: (moreButton?.getBoundingClientRect().width ?? 0) + barGap,
       current: ids.indexOf(value),
     }).map((i) => ids[i] ?? "");
@@ -391,8 +393,10 @@ export function Splitter({
   const start = useRef<{ pointer: number; value: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const clamp = useCallback((n: number) => Math.round(Math.min(max, Math.max(min, n))), [min, max]);
+  // In the splitter's own CSS pixels (the sizes it sets), not window pixels: they differ under
+  // the interface scale's zoom.
   const axis = (event: ReactPointerEvent) =>
-    orientation === "vertical" ? event.clientX : event.clientY;
+    (orientation === "vertical" ? event.clientX : event.clientY) / cssZoom(event.currentTarget);
   const sign = invert ? -1 : 1;
   return (
     <div

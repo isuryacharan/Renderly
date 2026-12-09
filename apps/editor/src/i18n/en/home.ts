@@ -88,6 +88,7 @@ export const home = {
   "home.rename.confirm": "Rename",
   "home.name": "Name",
 
+  "home.scale": "Interface size",
   "home.theme": "Theme",
   "home.theme.dark": "Dark theme",
   "home.theme.light": "Light theme",

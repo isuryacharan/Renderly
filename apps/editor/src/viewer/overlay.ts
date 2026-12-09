@@ -23,8 +23,10 @@ import {
   type ViewStore,
 } from "@renderly/core";
 import { colors } from "@renderly/ui/tokens";
+import { cssZoom, localPoint, windowPoint } from "@renderly/ui/react";
 import { fitUvScale, heartDistance, pictureBox, viewRect, type ViewerView } from "@renderly/engine";
 import type { FontProvider } from "@renderly/text";
+import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { TextEditor } from "./text-edit/editor";
 import { onCanvasRestored } from "../gpu/canvas-loss";
@@ -129,6 +131,8 @@ export class ViewerOverlay {
     const resize = new ResizeObserver(() => this.resize());
     resize.observe(host);
     this.cleanup.push(() => resize.disconnect());
+    // The interface scale changes the canvas's size on screen but not its CSS size.
+    this.cleanup.push(onScaleChange(() => this.resize()));
     this.cleanup.push(options.store.subscribe(() => this.invalidate()));
     this.cleanup.push(options.view.subscribe(() => this.invalidate()));
     this.cleanup.push(onThemeChange(() => this.invalidate()));
@@ -210,7 +214,9 @@ export class ViewerOverlay {
   // --- geometry ---
 
   private resize(): void {
-    this.dpr = devicePixelRatio || 1;
+    // Device pixels per CSS pixel of the canvas, the interface scale's zoom included: the same
+    // ratio the picture's canvas has (its size comes from its device-pixel box).
+    this.dpr = (devicePixelRatio || 1) * cssZoom(this.canvas);
     this.width = this.host.clientWidth;
     this.height = this.host.clientHeight;
     this.canvas.width = Math.max(1, Math.round(this.width * this.dpr));
@@ -365,8 +371,7 @@ export class ViewerOverlay {
   }
 
   private local(e: { clientX: number; clientY: number }): Point {
-    const r = this.canvas.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    return localPoint(this.canvas, e);
   }
 
   // --- pointer ---
@@ -1057,16 +1062,14 @@ export class ViewerOverlay {
     const frame = layer && this.maskFrame(layer);
     const found = frame && this.maskHandles(frame).find((h) => h.handle === handle);
     if (!found) return null;
-    const r = this.canvas.getBoundingClientRect();
-    return { x: r.left + found.at.x, y: r.top + found.at.y };
+    return windowPoint(this.canvas, found.at.x, found.at.y);
   }
 
   /** Test hook: where the frame point (fractions from the top left) is, in page pixels. */
   framePointAt(x: number, y: number): Point | null {
     const p = this.picture();
     if (!p) return null;
-    const r = this.canvas.getBoundingClientRect();
-    return { x: r.left + p.x + x * p.width, y: r.top + p.y + y * p.height };
+    return windowPoint(this.canvas, p.x + x * p.width, p.y + y * p.height);
   }
 
   /** Test hook: where a handle of the one selected clip is, in page pixels. */
@@ -1078,7 +1081,6 @@ export class ViewerOverlay {
         ? { at: this.toScreen(layer.transform, 0, 0) }
         : this.handles(layer.transform).find((h) => h.handle === handle);
     if (!found?.at) return null;
-    const r = this.canvas.getBoundingClientRect();
-    return { x: r.left + found.at.x, y: r.top + found.at.y };
+    return windowPoint(this.canvas, found.at.x, found.at.y);
   }
 }

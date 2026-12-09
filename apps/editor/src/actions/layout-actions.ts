@@ -1,6 +1,7 @@
-// Actions for fitting the editor to the person (S2.10): the command palette, the keymap editor
-// and the panel layouts.
+// Actions for fitting the editor to the person (S2.10): the command palette, the keymap editor,
+// the panel layouts and the interface scale (decision 0025).
 
+import { applyScale, SCALES, scaleLabel, scaleSupported, uiScale } from "../scale";
 import type { Action, ActionContext } from "./registry";
 
 const hasLayout = (ctx: ActionContext) => (ctx.layout ?? null) !== null;
@@ -101,4 +102,14 @@ export const LAYOUT_ACTIONS: Action[] = [
       if (typeof name === "string") ctx.layout?.remove(name);
     },
   },
+  // Interface size: one action per step, so the palette finds "interface 125". No default keys
+  // (Ctrl and = or - is the browser's own page zoom).
+  ...SCALES.map((scale): Action => ({
+    id: `interface.scale${Math.round(scale * 100)}`,
+    label: `Interface size ${scaleLabel(scale)}`,
+    group: "Layout",
+    enabled: scaleSupported,
+    pressed: () => uiScale() === scale,
+    run: () => applyScale(scale),
+  })),
 ];

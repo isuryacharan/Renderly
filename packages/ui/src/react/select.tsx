@@ -12,6 +12,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "./icons";
 import { place } from "./overlays";
 import { moveHighlight, typeahead, TYPEAHEAD_MS } from "./select-keys";
+import { cssZoom } from "./zoom";
 
 export interface SelectOption<T extends string | number = string> {
   value: T;
@@ -102,7 +103,7 @@ export function Select<T extends string | number = string>({
     const el = list.current;
     const anchor = button.current;
     if (!el || !anchor || disabled) return;
-    el.style.minWidth = `${anchor.getBoundingClientRect().width}px`;
+    el.style.minWidth = `${anchor.getBoundingClientRect().width / cssZoom(anchor)}px`;
     if (!el.matches(":popover-open")) el.showPopover();
     place(anchor, el);
     setOpen(true);

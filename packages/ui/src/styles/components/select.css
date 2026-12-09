@@ -40,7 +40,7 @@
 /* The list: a menu at least as wide as its field, scrolling when it is long. */
 .r-select__list {
   min-width: 0;
-  max-height: min(320px, 50vh);
+  max-height: min(320px, calc(50vh / var(--ui-scale, 1)));
   overflow-y: auto;
 }
 /* Options are menu items: the highlighted one fills with the accent, the chosen one has a

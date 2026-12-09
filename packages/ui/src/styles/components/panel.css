@@ -5,7 +5,9 @@
 .r-app {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  /* Viewport units are multiplied by the interface scale's zoom (root `zoom`, `--ui-scale`):
+     divided back so the frame fills the window at any scale. */
+  height: calc(100vh / var(--ui-scale, 1));
   overflow: hidden;
   background: var(--bg);
 }
