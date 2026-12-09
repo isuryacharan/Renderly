@@ -11,7 +11,7 @@ import { textComponentProblems } from "./text";
 import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 17;
+export const CURRENT_VERSION = 18;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -168,17 +168,29 @@ function trackSchema() {
 }
 
 /**
+ * A picture kept in the project folder (version 18): `file` is its path there, images/<name>,
+ * and `name` the name of the file it was copied from (shown to people).
+ */
+export const ProjectImage = z.strictObject({
+  file: z.string().regex(/^images\/[A-Za-z0-9][A-Za-z0-9._-]*$/, "must be a file in images/"),
+  name: z.string().min(1).max(256),
+});
+
+/**
  * What fills the canvas behind the clips (schema version 3): a colour, or the bottom clip at the
- * playhead blurred to fill the frame (`blur` 0 to 1 sets how much). `color` is `#rrggbb` and is
- * also what shows where there is no clip, in either kind.
+ * playhead blurred to fill the frame (`blur` 0 to 1 sets how much), or (version 18) a still
+ * picture kept in the project folder, magnified to cover the frame (`image`). `color` is
+ * `#rrggbb` and is also what shows where there is no clip, under the picture's transparent parts,
+ * and while the picture loads; an `image` background without a picture shows the colour.
  */
 export const Background = z.strictObject({
-  kind: z.enum(["color", "blur"]).default("color"),
+  kind: z.enum(["color", "blur", "image"]).default("color"),
   color: z
     .string()
     .regex(/^#[0-9a-f]{6}$/, "must be a colour like #1a2b3c")
     .default("#000000"),
   blur: z.number().min(0).max(1).default(0.5),
+  image: ProjectImage.optional(),
 });
 
 /**
@@ -528,6 +540,7 @@ export type Clip = Track["clips"][number];
 export type MediaItem = z.infer<typeof Media>;
 export type BackgroundSettings = z.infer<typeof Background>;
 export type ProjectLut = z.infer<typeof Lut>;
+export type ProjectImage = z.infer<typeof ProjectImage>;
 export type ProjectFont = z.infer<typeof ProjectFontFace>;
 export type ProjectFontFile = z.infer<typeof FontFile>;
 export type FontCategory = (typeof FONT_CATEGORIES)[number];

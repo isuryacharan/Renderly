@@ -4,6 +4,7 @@ import type { LutData } from "./grade-shader";
 import type { PackItemData } from "./compositor";
 import type { EffectStatus } from "./effect-runtime";
 import type { StickerData } from "./sticker-runtime";
+import type { BackgroundImageData } from "./background-image";
 import type { TextFontData, TextItemData } from "./text-layouts";
 import type { BackgroundSettings } from "@renderly/core";
 import type { DeviceInfo, DeviceTier, Flicks, MediaInput, OpenResult } from "@renderly/media";
@@ -182,6 +183,8 @@ export type ToRenderer =
   | { type: "effect-item"; key: string; item: PackItemData | null }
   /** A sticker item sticker clips name by `key` (pack/item@version), or null to forget it (S3.10). */
   | { type: "sticker-item"; key: string; item: StickerData | null }
+  /** A background picture a sequence's background names by its file, or null to forget it. */
+  | { type: "background-image"; file: string; image: BackgroundImageData | null }
   /**
    * A text-related pack item (S4.5 text animation, S4.8 caption style) texts name by `key`
    * (pack/item@version), or null to forget it.

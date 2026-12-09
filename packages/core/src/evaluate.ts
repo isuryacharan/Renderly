@@ -18,6 +18,7 @@ import {
   type BlendMode,
   type EffectParamValue,
   type MaskShape,
+  MASK_TEXT_FONT,
 } from "./components";
 import { isHexColour, keyToColour, valueAt, type Key } from "./keyframes";
 import { clipEnd, clipTiming, sequenceDuration, sourceSpan } from "./timeline";
@@ -142,7 +143,47 @@ export interface MaskValues {
   expand: number;
   radius: number;
   invert: boolean;
+  /** A star's points or a polygon's sides (version 18). */
+  points: number;
+  /** A star's inner corners as a share of its outer ones. */
+  inner: number;
+  /** A text mask's words and font. */
+  text: string;
+  font: { family: string; weight: number; italic: boolean };
+  /** The stroke along the edge: width as a share of the picture's shorter side, 0 for none. */
+  strokeWidth: number;
+  strokeColor: string;
+  /** The shadow of what the mask keeps: opacity (0 for none), colour, offset and softness. */
+  shadowOpacity: number;
+  shadowColor: string;
+  shadowX: number;
+  shadowY: number;
+  shadowBlur: number;
 }
+
+/** A mask's values with every field at the component's default but its shape. */
+export const DEFAULT_MASK_VALUES: Omit<MaskValues, "shape"> = {
+  x: 0,
+  y: 0,
+  width: 0.5,
+  height: 0.5,
+  rotation: 0,
+  feather: 0,
+  expand: 0,
+  radius: 0,
+  invert: false,
+  points: 5,
+  inner: 0.5,
+  text: "TEXT",
+  font: { ...MASK_TEXT_FONT },
+  strokeWidth: 0,
+  strokeColor: "#ffffff",
+  shadowOpacity: 0,
+  shadowColor: "#000000",
+  shadowX: 0,
+  shadowY: 0,
+  shadowBlur: 0,
+};
 
 export type GradeValues = Record<AdjustField, number>;
 
@@ -198,7 +239,12 @@ export type TransformKeys = Partial<
     | "maskRotation"
     | "maskFeather"
     | "maskExpand"
-    | "maskRadius",
+    | "maskRadius"
+    | "maskInner"
+    | "maskStrokeWidth"
+    | "maskShadowOpacity"
+    | "maskShadowOffset"
+    | "maskShadowBlur",
     Key[]
   >
 >;
@@ -303,7 +349,18 @@ export function transformAt(
       feather: edge("maskFeather", mask.feather),
       expand: edge("maskExpand", mask.expand, -1, 1),
       radius: edge("maskRadius", mask.radius),
+      inner: edge("maskInner", mask.inner, 0.05, 1),
+      strokeWidth: edge("maskStrokeWidth", mask.strokeWidth),
+      shadowOpacity: edge("maskShadowOpacity", mask.shadowOpacity),
+      shadowBlur: edge("maskShadowBlur", mask.shadowBlur),
     };
+    const offset = at("maskShadowOffset");
+    if (Array.isArray(offset)) {
+      const clampOffset = (v: number | undefined, fallback: number) =>
+        Math.min(1, Math.max(-1, v ?? fallback));
+      mask.shadowX = clampOffset(offset[0], mask.shadowX);
+      mask.shadowY = clampOffset(offset[1], mask.shadowY);
+    }
   }
   return {
     ...transform,
@@ -510,6 +567,18 @@ interface MaskComponent {
   expand?: number;
   radius?: number;
   invert?: boolean;
+  points?: number;
+  inner?: number;
+  text?: string;
+  fontFamily?: string;
+  fontWeight?: number;
+  fontItalic?: boolean;
+  strokeWidth?: number;
+  strokeColor?: string;
+  shadowOpacity?: number;
+  shadowColor?: string;
+  shadowOffset?: [number, number];
+  shadowBlur?: number;
 }
 
 function componentOf<T>(clip: Clip, type: string): T | undefined {
@@ -723,6 +792,21 @@ function transformOf(clip: Clip, effects: EffectUse[] = []): LayerTransform {
             expand: mask.expand ?? 0,
             radius: mask.radius ?? 0,
             invert: mask.invert ?? false,
+            points: mask.points ?? 5,
+            inner: mask.inner ?? 0.5,
+            text: mask.text ?? "TEXT",
+            font: {
+              family: mask.fontFamily ?? MASK_TEXT_FONT.family,
+              weight: mask.fontWeight ?? MASK_TEXT_FONT.weight,
+              italic: mask.fontItalic ?? MASK_TEXT_FONT.italic,
+            },
+            strokeWidth: mask.strokeWidth ?? 0,
+            strokeColor: mask.strokeColor ?? "#ffffff",
+            shadowOpacity: mask.shadowOpacity ?? 0,
+            shadowColor: mask.shadowColor ?? "#000000",
+            shadowX: mask.shadowOffset?.[0] ?? 0,
+            shadowY: mask.shadowOffset?.[1] ?? 0,
+            shadowBlur: mask.shadowBlur ?? 0,
           }
         : null,
     effects,
@@ -750,6 +834,11 @@ const MASK_KEYS = [
   ["feather", "maskFeather"],
   ["expand", "maskExpand"],
   ["radius", "maskRadius"],
+  ["inner", "maskInner"],
+  ["strokeWidth", "maskStrokeWidth"],
+  ["shadowOpacity", "maskShadowOpacity"],
+  ["shadowOffset", "maskShadowOffset"],
+  ["shadowBlur", "maskShadowBlur"],
 ] as const;
 
 /** The keyframes of the transform, crop, colour, key and mask, when any field is animated. */

@@ -4,7 +4,7 @@ import "./keyframe-commands";
 import "./timeline-commands";
 import type { Command } from "./commands";
 import { componentDefaults } from "./components";
-import { evaluateSequence, frameAt } from "./evaluate";
+import { DEFAULT_MASK_VALUES, evaluateSequence, frameAt } from "./evaluate";
 import { projectSchema, type Project } from "./schema";
 import { ProjectStore } from "./store";
 
@@ -18,7 +18,7 @@ const CLIP = id("ca");
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 17,
+    version: 18,
     id: id("pj"),
     name: "Masks",
     revision: 0,
@@ -106,6 +106,7 @@ describe("mask and chromaKey components", () => {
     ok(set("chromaKey", "enabled", true));
     ok(set("chromaKey", "color", "#10e020"));
     expect(shown().mask).toEqual({
+      ...DEFAULT_MASK_VALUES,
       shape: "ellipse",
       x: 0.1,
       y: -0.2,
@@ -137,7 +138,10 @@ describe("mask and chromaKey components", () => {
     const { fails, set } = setup();
     expect(fails(set("mask", "feather", 1.5))?.code).toBe("invalid-result");
     expect(fails(set("mask", "expand", -2))?.code).toBe("invalid-result");
-    expect(fails(set("mask", "shape", "star"))?.code).toBe("invalid-result");
+    expect(fails(set("mask", "shape", "hexagon"))?.code).toBe("invalid-result");
+    expect(fails(set("mask", "points", 2))?.code).toBe("invalid-result");
+    expect(fails(set("mask", "strokeColor", "white"))?.code).toBe("invalid-result");
+    expect(fails(set("mask", "shadowOffset", [0, 1.5]))?.code).toBe("invalid-result");
     expect(fails(set("chromaKey", "color", "green"))?.code).toBe("invalid-result");
     expect(fails(set("chromaKey", "spill", -0.1))?.code).toBe("invalid-result");
   });
@@ -191,6 +195,75 @@ describe("mask and chromaKey components", () => {
     ok({ type: "component.reset", payload: { clips: [CLIP], component: "chromaKey" } });
     expect(shown().mask).toBeNull();
     expect(shown().key).toBeNull();
+  });
+
+  it("evaluate the shapes, stroke and shadow of version 18", () => {
+    const { ok, set, shown } = setup();
+    ok(set("mask", "shape", "star"));
+    ok(set("mask", "points", 7));
+    ok(set("mask", "inner", 0.3));
+    ok(set("mask", "strokeWidth", 0.02));
+    ok(set("mask", "strokeColor", "#ff8800"));
+    ok(set("mask", "shadowOpacity", 0.6));
+    ok(set("mask", "shadowOffset", [0.03, 0.05]));
+    ok(set("mask", "shadowBlur", 0.04));
+    expect(shown().mask).toMatchObject({
+      shape: "star",
+      points: 7,
+      inner: 0.3,
+      strokeWidth: 0.02,
+      strokeColor: "#ff8800",
+      shadowOpacity: 0.6,
+      shadowX: 0.03,
+      shadowY: 0.05,
+      shadowBlur: 0.04,
+    });
+    ok(set("mask", "shape", "text"));
+    ok(set("mask", "text", "HELLO"));
+    ok(set("mask", "fontFamily", "Geist Mono"));
+    ok(set("mask", "fontWeight", 400));
+    expect(shown().mask).toMatchObject({
+      shape: "text",
+      text: "HELLO",
+      font: { family: "Geist Mono", weight: 400, italic: false },
+    });
+    for (const shape of ["heart", "polygon"] as const) {
+      ok(set("mask", "shape", shape));
+      expect(shown().mask?.shape).toBe(shape);
+    }
+  });
+
+  it("key the stroke, the shadow and a star's inner corners", () => {
+    const { ok, set, shown } = setup();
+    ok(set("mask", "shape", "star"));
+    ok({
+      type: "keyframe.add",
+      payload: {
+        clips: [CLIP],
+        component: "mask",
+        fields: ["inner", "strokeWidth", "shadowOpacity", "shadowOffset", "shadowBlur"],
+        time: 0,
+      },
+    });
+    ok(set("mask", "inner", 0.9, s(2)));
+    ok(set("mask", "strokeWidth", 0.1, s(2)));
+    ok(set("mask", "shadowOpacity", 1, s(2)));
+    ok(set("mask", "shadowOffset", [0.2, -0.4], s(2)));
+    ok(set("mask", "shadowBlur", 0.2, s(2)));
+    const end = shown(s(2)).mask;
+    expect(end?.inner).toBeCloseTo(0.9, 6);
+    expect(end?.strokeWidth).toBeCloseTo(0.1, 6);
+    expect(end?.shadowOpacity).toBeCloseTo(1, 6);
+    expect(end?.shadowX).toBeCloseTo(0.2, 6);
+    expect(end?.shadowY).toBeCloseTo(-0.4, 6);
+    expect(end?.shadowBlur).toBeCloseTo(0.2, 6);
+    const start = shown(0).mask;
+    expect(start?.inner).toBeCloseTo(0.5, 6);
+    expect(start?.shadowX).toBeCloseTo(0, 6);
+    // Between the keys, somewhere between.
+    const half = shown(s(1)).mask;
+    expect(half?.strokeWidth).toBeGreaterThan(0);
+    expect(half?.strokeWidth).toBeLessThan(0.1);
   });
 
   it("change the graph hash, so the engine is sent the edit", () => {

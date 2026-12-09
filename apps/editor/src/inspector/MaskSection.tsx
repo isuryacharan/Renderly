@@ -1,11 +1,15 @@
 // The inspector's mask and chroma key (S2.7). The mask cuts a shape out of the clip after its
 // colour; it also has handles in the viewer. The chroma key makes the clip's key colour
 // transparent; the eyedropper (an action) picks that colour from the clip's own picture in the
-// viewer. Every number is keyframable.
+// viewer. Every number is keyframable. Version 18 adds star, heart, polygon and text shapes, and a
+// stroke and a shadow along the mask's edge (not for text masks).
 
+import { useState } from "react";
 import {
   KEY_ANIMATABLE,
   MASK_ANIMATABLE,
+  MASK_BOX_SHAPES,
+  MASK_TEXT_FONT,
   type Clip,
   type MaskShape,
   type ProjectStore,
@@ -24,6 +28,18 @@ interface MaskFields extends Fields {
   expand: number;
   radius: number;
   invert: boolean;
+  points: number;
+  inner: number;
+  text: string;
+  fontFamily: string;
+  fontWeight: number;
+  fontItalic: boolean;
+  strokeWidth: number;
+  strokeColor: string;
+  shadowOpacity: number;
+  shadowColor: string;
+  shadowOffset: [number, number];
+  shadowBlur: number;
 }
 
 interface KeyFields extends Fields {
@@ -42,10 +58,28 @@ const SHAPE_LABELS: Record<MaskShape, string> = {
   linear: t("inspector.mask.linear"),
   mirror: t("inspector.mask.mirror"),
   circle: t("inspector.mask.circle"),
+  star: t("inspector.mask.star"),
+  heart: t("inspector.mask.heart"),
+  polygon: t("inspector.mask.polygon"),
+  text: t("inspector.mask.text"),
 };
 
 /** The shapes in the order the menu lists them: the closed shapes first, circle by ellipse. */
-const SHAPE_ORDER: MaskShape[] = ["none", "rectangle", "ellipse", "circle", "linear", "mirror"];
+const SHAPE_ORDER: MaskShape[] = [
+  "none",
+  "rectangle",
+  "ellipse",
+  "circle",
+  "star",
+  "heart",
+  "polygon",
+  "text",
+  "linear",
+  "mirror",
+];
+
+/** The built-in faces a text mask can use without adding a font to the project. */
+const BUILT_IN_FAMILIES = ["Geist", "Geist Mono"];
 
 /** A share of something shown as a percentage. */
 const percent = { step: 0.001, display: 100, precision: 1, unit: "%" } as const;
@@ -69,7 +103,15 @@ export function MaskSection({
   const shape = pick((m) => m.shape);
   const invert = pick((m) => m.invert);
   const on = shape !== null && shape !== "none";
-  const sized = shape === "rectangle" || shape === "ellipse";
+  const sized = shape !== null && MASK_BOX_SHAPES.includes(shape);
+  const text = shape === "text";
+  const families = [
+    ...new Set([...BUILT_IN_FAMILIES, ...store.project.fonts.map((f) => f.family)]),
+  ];
+  const family = pick((m) => m.fontFamily);
+  const weight = pick((m) => m.fontWeight);
+  const strokeColor = pick((m) => m.strokeColor);
+  const shadowColor = pick((m) => m.shadowColor);
   return (
     <PropertySection
       title={t("inspector.mask")}
@@ -122,10 +164,14 @@ export function MaskSection({
               {...handlers("size", 0)}
             />
           )}
-          {(sized || shape === "mirror") && (
+          {(sized || shape === "mirror" || text) && (
             <PropertyRow
               label={
-                shape === "mirror" ? t("inspector.mask.bandWidth") : t("inspector.mask.height")
+                shape === "mirror"
+                  ? t("inspector.mask.bandWidth")
+                  : text
+                    ? t("inspector.mask.letterSize")
+                    : t("inspector.mask.height")
               }
               keyframe={keyframe(["size"])}
               value={pick((m) => m.size[1])}
@@ -164,26 +210,98 @@ export function MaskSection({
               {...handlers("rotation")}
             />
           )}
-          <PropertyRow
-            label={t("inspector.mask.feather")}
-            keyframe={keyframe(["feather"])}
-            value={pick((m) => m.feather)}
-            min={0}
-            max={1}
-            defaultValue={0}
-            {...percent}
-            {...handlers("feather")}
-          />
-          <PropertyRow
-            label={t("inspector.mask.expand")}
-            keyframe={keyframe(["expand"])}
-            value={pick((m) => m.expand)}
-            min={-1}
-            max={1}
-            defaultValue={0}
-            {...percent}
-            {...handlers("expand")}
-          />
+          {(shape === "star" || shape === "polygon") && (
+            <PropertyRow
+              label={shape === "star" ? t("inspector.mask.points") : t("inspector.mask.corners")}
+              value={pick((m) => m.points)}
+              min={3}
+              max={24}
+              step={1}
+              precision={0}
+              defaultValue={5}
+              {...handlers("points")}
+            />
+          )}
+          {shape === "star" && (
+            <PropertyRow
+              label={t("inspector.mask.inner")}
+              keyframe={keyframe(["inner"])}
+              value={pick((m) => m.inner)}
+              min={0.05}
+              max={1}
+              defaultValue={0.5}
+              {...percent}
+              {...handlers("inner")}
+            />
+          )}
+          {text && (
+            <>
+              <MaskWords
+                value={pick((m) => m.text)}
+                readOnly={readOnly}
+                onCommit={(words) => setNow("text", words)}
+              />
+              <PropertyChoice label={t("inspector.mask.font")} id="inspector-mask-font">
+                <Select
+                  id="inspector-mask-font"
+                  size="sm"
+                  value={family}
+                  placeholder={t("inspector.mixed")}
+                  disabled={readOnly}
+                  options={families.map((f) => ({ value: f, label: f }))}
+                  onChange={(f) => setNow("fontFamily", f)}
+                />
+              </PropertyChoice>
+              <PropertyChoice label={t("inspector.mask.weight")}>
+                <div
+                  className="r-segmented r-segmented--sm"
+                  role="group"
+                  aria-label={t("inspector.mask.weight")}
+                >
+                  {(
+                    [
+                      [400, t("inspector.mask.regular")],
+                      [MASK_TEXT_FONT.weight, t("inspector.mask.bold")],
+                    ] as const
+                  ).map(([w, label]) => (
+                    <button
+                      key={w}
+                      type="button"
+                      aria-pressed={weight === w}
+                      disabled={readOnly}
+                      onClick={() => setNow("fontWeight", w)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </PropertyChoice>
+            </>
+          )}
+          {!text && (
+            <>
+              <PropertyRow
+                label={t("inspector.mask.feather")}
+                keyframe={keyframe(["feather"])}
+                value={pick((m) => m.feather)}
+                min={0}
+                max={1}
+                defaultValue={0}
+                {...percent}
+                {...handlers("feather")}
+              />
+              <PropertyRow
+                label={t("inspector.mask.expand")}
+                keyframe={keyframe(["expand"])}
+                value={pick((m) => m.expand)}
+                min={-1}
+                max={1}
+                defaultValue={0}
+                {...percent}
+                {...handlers("expand")}
+              />
+            </>
+          )}
           {shape === "rectangle" && (
             <PropertyRow
               label={t("inspector.mask.radius")}
@@ -220,9 +338,149 @@ export function MaskSection({
               </button>
             </div>
           </PropertyChoice>
+          {!text && (
+            <>
+              <PropertyRow
+                label={t("inspector.mask.strokeWidth")}
+                keyframe={keyframe(["strokeWidth"])}
+                value={pick((m) => m.strokeWidth)}
+                min={0}
+                max={0.25}
+                defaultValue={0}
+                {...percent}
+                {...handlers("strokeWidth")}
+              />
+              <ColourChoice
+                id="inspector-mask-stroke-colour"
+                label={t("inspector.mask.strokeColour")}
+                value={strokeColor}
+                readOnly={readOnly}
+                onChange={(c) => setNow("strokeColor", c)}
+              />
+              <PropertyRow
+                label={t("inspector.mask.shadowOpacity")}
+                keyframe={keyframe(["shadowOpacity"])}
+                value={pick((m) => m.shadowOpacity)}
+                min={0}
+                max={1}
+                defaultValue={0}
+                {...percent}
+                {...handlers("shadowOpacity")}
+              />
+              <ColourChoice
+                id="inspector-mask-shadow-colour"
+                label={t("inspector.mask.shadowColour")}
+                value={shadowColor}
+                readOnly={readOnly}
+                onChange={(c) => setNow("shadowColor", c)}
+              />
+              <PropertyRow
+                label={t("inspector.mask.shadowX")}
+                keyframe={keyframe(["shadowOffset"])}
+                value={pick((m) => m.shadowOffset[0])}
+                min={-1}
+                max={1}
+                defaultValue={0}
+                {...percent}
+                {...handlers("shadowOffset", 0)}
+              />
+              <PropertyRow
+                label={t("inspector.mask.shadowY")}
+                keyframe={keyframe(["shadowOffset"])}
+                value={pick((m) => m.shadowOffset[1])}
+                min={-1}
+                max={1}
+                defaultValue={0}
+                {...percent}
+                {...handlers("shadowOffset", 1)}
+              />
+              <PropertyRow
+                label={t("inspector.mask.shadowBlur")}
+                keyframe={keyframe(["shadowBlur"])}
+                value={pick((m) => m.shadowBlur)}
+                min={0}
+                max={1}
+                defaultValue={0}
+                {...percent}
+                {...handlers("shadowBlur")}
+              />
+            </>
+          )}
         </>
       )}
     </PropertySection>
+  );
+}
+
+/** A colour of the mask (stroke, shadow): one value for every selected clip, set at once. */
+function ColourChoice({
+  id,
+  label,
+  value,
+  readOnly,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string | null;
+  readOnly: boolean;
+  onChange: (colour: string) => void;
+}) {
+  return (
+    <PropertyChoice label={label} id={id}>
+      <div
+        className={`r-field r-field--sm inspector__colour${readOnly ? " r-field--disabled" : ""}`}
+      >
+        <input
+          id={id}
+          type="color"
+          value={value ?? "#000000"}
+          disabled={readOnly}
+          onChange={(event) => onChange(event.target.value.toLowerCase())}
+        />
+        <span className="r-tabular">{value ?? "–"}</span>
+      </div>
+    </PropertyChoice>
+  );
+}
+
+/** A text mask's words: edited as a draft, set when the field is left or Enter is pressed. */
+function MaskWords({
+  value,
+  readOnly,
+  onCommit,
+}: {
+  value: string | null;
+  readOnly: boolean;
+  onCommit: (words: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft !== null && draft !== value) onCommit(draft.slice(0, 200));
+    setDraft(null);
+  };
+  return (
+    <PropertyChoice label={t("inspector.mask.words")} id="inspector-mask-words">
+      <div className={`r-field r-field--sm${readOnly ? " r-field--disabled" : ""}`}>
+        <input
+          id="inspector-mask-words"
+          type="text"
+          maxLength={200}
+          value={draft ?? value ?? ""}
+          placeholder={value === null ? t("inspector.mixed") : undefined}
+          disabled={readOnly}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              setDraft(null);
+            }
+            if (event.key === "Enter") commit();
+          }}
+        />
+      </div>
+    </PropertyChoice>
   );
 }
 

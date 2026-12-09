@@ -8,6 +8,7 @@ import {
   ADJUST_POSITIVE,
   ADJUST_SIGNED,
   BLEND_MODES,
+  DEFAULT_MASK_VALUES,
   NO_GRADE_VALUES,
   type AdjustField,
   type BackgroundSettings,
@@ -23,6 +24,7 @@ import {
   runTransformAt,
   testPattern,
   toTransform,
+  type BackgroundImageData,
   type EffectItemData,
   type Image,
   type LutData,
@@ -51,6 +53,8 @@ interface Case {
   /** Layers bottom first. */
   layers: ReferenceLayer[];
   background?: BackgroundSettings;
+  /** A picture background's file (given to the GPU) and its pixels (for the reference). */
+  backgroundImage?: { data: BackgroundImageData; image: Image };
 }
 
 const base = testPattern(WIDTH, HEIGHT);
@@ -170,16 +174,8 @@ const animated = runTransformAt(
 
 /** A mask with every field given (the rest at their defaults). */
 const mask = (shape: MaskValues["shape"], fields: Partial<MaskValues> = {}): MaskValues => ({
+  ...DEFAULT_MASK_VALUES,
   shape,
-  x: 0,
-  y: 0,
-  width: 0.5,
-  height: 0.5,
-  rotation: 0,
-  feather: 0,
-  expand: 0,
-  radius: 0,
-  invert: false,
   ...fields,
 });
 
@@ -290,6 +286,83 @@ const maskCases: Record<string, Case> = {
   "mask: circle, moved, feathered and turned (turning changes nothing)": maskCase(
     mask("circle", { x: 0.12, y: -0.08, width: 0.6, height: 0.2, rotation: 40, feather: 0.06 }),
   ),
+  // Version 18: star, heart and polygon shapes, the mask's stroke and its shadow.
+  "mask: star": maskCase(mask("star", { width: 0.6, height: 0.8 })),
+  "mask: star of seven thin points, moved, turned and feathered": maskCase(
+    mask("star", {
+      points: 7,
+      inner: 0.3,
+      x: -0.08,
+      y: 0.05,
+      width: 0.7,
+      height: 0.7,
+      rotation: 20,
+      feather: 0.05,
+    }),
+  ),
+  "mask: heart": maskCase(mask("heart", { width: 0.55, height: 0.7 })),
+  "mask: heart, inverted and expanded": maskCase(
+    mask("heart", { width: 0.5, height: 0.6, expand: 0.03, invert: true, rotation: -15 }),
+  ),
+  "mask: hexagon": maskCase(mask("polygon", { points: 6, width: 0.6, height: 0.8 })),
+  "mask: triangle, turned and feathered": maskCase(
+    mask("polygon", { points: 3, width: 0.7, height: 0.7, rotation: 30, feather: 0.08 }),
+  ),
+  "mask: stroke on a rounded rectangle": maskCase(
+    mask("rectangle", {
+      width: 0.6,
+      height: 0.5,
+      radius: 0.3,
+      strokeWidth: 0.04,
+      strokeColor: "#ffd23c",
+    }),
+  ),
+  "mask: stroke and shadow on a star": maskCase(
+    mask("star", {
+      width: 0.6,
+      height: 0.8,
+      strokeWidth: 0.03,
+      strokeColor: "#ffffff",
+      shadowOpacity: 0.8,
+      shadowColor: "#2040ff",
+      shadowX: 0.06,
+      shadowY: 0.04,
+      shadowBlur: 0.05,
+    }),
+  ),
+  "mask: soft shadow under a heart": maskCase(
+    mask("heart", {
+      width: 0.5,
+      height: 0.6,
+      shadowOpacity: 0.6,
+      shadowX: -0.05,
+      shadowY: 0.08,
+      shadowBlur: 0.1,
+    }),
+  ),
+  "mask: stroke and shadow reaching past a cropped picture": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      {
+        image: negative,
+        transform: toTransform({
+          scale: 0.7,
+          rotation: 8,
+          cropLeft: 0.1,
+          cropBottom: 0.15,
+          mask: mask("rectangle", {
+            width: 1.1,
+            height: 0.9,
+            strokeWidth: 0.05,
+            strokeColor: "#ff2020",
+            shadowOpacity: 1,
+            shadowX: 0.08,
+            shadowY: 0.08,
+          }),
+        }),
+      },
+    ],
+  },
   "mask: circle within a letterboxed picture, inverted and expanded": {
     layers: [
       { image: base, transform: toTransform({}) },
@@ -528,6 +601,63 @@ const CASES: Record<string, Case> = {
   ...keyCases,
 };
 
+/**
+ * A picture background (version 18): a portrait picture (so covering the frame cuts its top and
+ * bottom), opaque, as PNG bytes for the GPU and as 0-1 straight RGBA for the reference.
+ */
+async function backgroundCases(): Promise<Record<string, Case>> {
+  const width = 90;
+  const height = 160;
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const checker = (Math.floor(x / 10) + Math.floor(y / 10)) % 2;
+      pixels.set(
+        [
+          Math.round((x / (width - 1)) * 255),
+          checker ? 200 : 40,
+          Math.round((y / (height - 1)) * 255),
+          255,
+        ],
+        (y * width + x) * 4,
+      );
+    }
+  const canvas = new OffscreenCanvas(width, height);
+  canvas
+    .getContext("2d")
+    ?.putImageData(new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, width, height), 0, 0);
+  const blob = await canvas.convertToBlob({ type: "image/png" });
+  const data: BackgroundImageData = {
+    file: "images/golden.png",
+    bytes: new Uint8Array(await blob.arrayBuffer()),
+    mime: "image/png",
+  };
+  const image: Image = { width, height, data: Float32Array.from(pixels, (v) => v / 255) };
+  const background: BackgroundSettings = {
+    kind: "image",
+    color: "#000000",
+    blur: 0.5,
+    image: { file: data.file, name: "golden.png" },
+  };
+  return {
+    "background: a picture covering the frame": {
+      layers: [{ image: overlay, transform: toTransform({ scale: 0.5, rotation: 10 }) }],
+      background,
+      backgroundImage: { data, image },
+    },
+    "background: a picture behind a masked clip": {
+      layers: [
+        {
+          image: negative,
+          transform: toTransform({ mask: mask("heart", { width: 0.4, height: 0.7 }) }),
+        },
+      ],
+      background,
+      backgroundImage: { data, image },
+    },
+  };
+}
+
 /** 8-bit RGBA, rows top first, as a PNG data URL (for failure reports). */
 function png(rgba: Uint8ClampedArray): string {
   const canvas = document.createElement("canvas");
@@ -569,19 +699,25 @@ async function run(name: string, tolerance: number, images = false) {
   if (!test) throw new Error(`No case ${name}`);
   const canvas = document.createElement("canvas");
   // Stickers are decoded first (asynchronously), as export waits for them.
-  const gpu = test.layers.some((l) => l.sticker || l.text)
-    ? ((
-        await renderGoldenReady(
-          canvas,
-          WIDTH,
-          HEIGHT,
-          [test.layers],
-          test.background,
-          gpuOptions(name.includes("emoji")),
-        )
-      )[0] as Uint8Array)
-    : renderGolden(canvas, WIDTH, HEIGHT, test.layers, test.background, gpuOptions());
-  const reference = referenceComposite(WIDTH, HEIGHT, test.layers, test.background, effect);
+  const options = {
+    ...gpuOptions(name.includes("emoji")),
+    backgroundImages: test.backgroundImage ? [test.backgroundImage.data] : [],
+  };
+  const gpu =
+    test.layers.some((l) => l.sticker || l.text || l.maskScene) || test.backgroundImage
+      ? ((
+          await renderGoldenReady(canvas, WIDTH, HEIGHT, [test.layers], test.background, options)
+        )[0] as Uint8Array)
+      : renderGolden(canvas, WIDTH, HEIGHT, test.layers, test.background, options);
+  const reference = referenceComposite(
+    WIDTH,
+    HEIGHT,
+    test.layers,
+    test.background,
+    effect,
+    undefined,
+    test.backgroundImage?.image,
+  );
   const difference = compare(gpu, reference, tolerance);
   const result: Record<string, unknown> = { name, ...difference };
   if (images) {
@@ -697,8 +833,10 @@ void Promise.all([
   loadBuiltin(),
   stickerGolden(base, WIDTH, HEIGHT),
   textGolden(base, WIDTH, HEIGHT),
+  backgroundCases(),
 ]).then(
-  ([loaded, builtinTransitions, own, stickerSet, textSet]) => {
+  ([loaded, builtinTransitions, own, stickerSet, textSet, backgrounds]) => {
+    Object.assign(CASES, backgrounds);
     stickers = stickerSet.stickers;
     // Text cases need the Noto fonts in .cache/fonts; without them they are left out (and said).
     stickerDeterminism = { ...stickerSet.determinism, ...(textSet?.determinism ?? {}) };

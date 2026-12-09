@@ -204,6 +204,38 @@ describe("font commands", () => {
     expect(fontsWithoutFace(store.project).map((f) => f.family)).toContain("Oswald");
   });
 
+  it("counts a text mask's font as in use (version 18)", () => {
+    const { store, ok, fails } = setup();
+    ok({ type: "font.add", payload: roboto });
+    const sequence = store.project.sequences[0]?.id ?? "";
+    ok({ type: "track.add", payload: { sequence, id: id("tt"), kind: "text" } });
+    ok({
+      type: "text.add",
+      payload: { track: id("tt"), id: id("tc"), start: 0, duration: 705_600_000, content: "Hi" },
+    });
+    const set = (field: string, value: unknown) =>
+      ok({
+        type: "component.setMany",
+        payload: { clips: [id("tc")], component: "mask", field, value },
+      });
+    set("fontFamily", "Roboto");
+    set("fontWeight", 400);
+    // Only a text mask writes words.
+    expect(textFontsInUse(store.project)).not.toContainEqual({
+      family: "Roboto",
+      weight: 400,
+      italic: false,
+    });
+    set("shape", "text");
+    expect(textFontsInUse(store.project)).toContainEqual({
+      family: "Roboto",
+      weight: 400,
+      italic: false,
+    });
+    expect(fontsInUse(store.project).has(roboto.id)).toBe(true);
+    expect(fails({ type: "font.remove", payload: { ids: [roboto.id] } })?.code).toBe("rejected");
+  });
+
   it("counts a caption's own font as in use, so its face cannot be removed", () => {
     const { store, ok, fails } = setup();
     ok({ type: "font.add", payload: roboto });

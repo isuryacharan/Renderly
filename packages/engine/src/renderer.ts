@@ -41,6 +41,7 @@ import type { FromRenderer, LayerStats, LoadResult, RenderStats, ToRenderer } fr
 import { RefreshMeter } from "./refresh-meter";
 import { LatestWins, SETTLE_MS } from "./scrub";
 import type { StickerData } from "./sticker-runtime";
+import type { BackgroundImageData } from "./background-image";
 import type { TextFontData, TextItemData } from "./text-layouts";
 import { textStats } from "./text-runtime";
 import {
@@ -277,6 +278,8 @@ export function serveRenderer(scope: RendererScope): void {
   const effectItems = new Map<string, PackItemData>();
   /** Sticker items clips name (S3.10), kept to give a new compositor after a context loss. */
   const stickerItems = new Map<string, StickerData>();
+  /** Background pictures by file (version 18), kept likewise. */
+  const backgroundImages = new Map<string, BackgroundImageData>();
   let textFonts: TextFontData[] = [];
   /** Text-related pack items (S4.5 text animations, S4.8 caption styles), kept likewise. */
   const textItems = new Map<string, TextItemData>();
@@ -406,6 +409,10 @@ export function serveRenderer(scope: RendererScope): void {
     for (const [key, item] of stickerItems) {
       gpu.compositor.setSticker(key, item);
       gpu.scrubCompositor.setSticker(key, item);
+    }
+    for (const [file, image] of backgroundImages) {
+      gpu.compositor.setBackgroundImage(file, image);
+      gpu.scrubCompositor.setBackgroundImage(file, image);
     }
     gpu.compositor.setTextFonts(textFonts);
     gpu.scrubCompositor.setTextFonts(textFonts);
@@ -1570,6 +1577,14 @@ export function serveRenderer(scope: RendererScope): void {
         else stickerItems.delete(message.key);
         gpu?.compositor.setSticker(message.key, message.item);
         gpu?.scrubCompositor.setSticker(message.key, message.item);
+        gpu?.cache.clear();
+        if (!playing) compositeDue = true;
+        return;
+      case "background-image":
+        if (message.image) backgroundImages.set(message.file, message.image);
+        else backgroundImages.delete(message.file);
+        gpu?.compositor.setBackgroundImage(message.file, message.image);
+        gpu?.scrubCompositor.setBackgroundImage(message.file, message.image);
         gpu?.cache.clear();
         if (!playing) compositeDue = true;
         return;

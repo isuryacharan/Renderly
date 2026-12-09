@@ -66,7 +66,7 @@ const track = (trackId: string, kind: Track["kind"], clips: Clip[], magnetic = f
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 17,
+    version: 18,
     id: id("pj"),
     name: "Timeline",
     revision: 0,
@@ -745,6 +745,34 @@ describe("sequence.set", () => {
     expect(fails({ type: "sequence.set", payload: odd })?.code).toBe("invalid-payload");
     const colour = { sequence: SEQ, background: { color: "blue" } };
     expect(fails({ type: "sequence.set", payload: colour })?.code).toBe("invalid-payload");
+  });
+
+  it("sets a picture background (version 18) in one step, and refuses one without a picture", () => {
+    const { store, ok, fails } = setup();
+    const before = store.undoLabels.length;
+    expect(
+      fails({ type: "sequence.set", payload: { sequence: SEQ, background: { kind: "image" } } })
+        ?.code,
+    ).toBe("rejected");
+    const image = { file: "images/sky00000000000000.png", name: "Sky.png" };
+    ok({
+      type: "sequence.set",
+      payload: { sequence: SEQ, background: { kind: "image", image } },
+    });
+    expect(store.project.sequences[0]?.background).toEqual({
+      kind: "image",
+      color: "#000000",
+      blur: 0.5,
+      image,
+    });
+    expect(store.undoLabels.length).toBe(before + 1);
+    // Back to a colour: the picture stays named, so choosing "Picture" again brings it back.
+    ok({ type: "sequence.set", payload: { sequence: SEQ, background: { kind: "color" } } });
+    expect(store.project.sequences[0]?.background.image).toEqual(image);
+    const outside = { kind: "image", image: { file: "media/x.png", name: "x" } };
+    expect(
+      fails({ type: "sequence.set", payload: { sequence: SEQ, background: outside } })?.code,
+    ).toBe("invalid-payload");
   });
 
   it("moves every clip edge and marker onto the new frame grid", () => {

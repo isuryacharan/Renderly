@@ -79,6 +79,8 @@ import { MATTE_GLSL, applyMatte, matteUniforms } from "./matte-shader";
 import { layerCoordinate } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { StickerRuntime, type StickerData } from "./sticker-runtime";
+import { BackgroundImages, coverScale, type BackgroundImageData } from "./background-image";
+import { textMaskDraw } from "./mask-text";
 import type { GraphText } from "@renderly/core";
 import type { TextFontData, TextItemData } from "./text-layouts";
 import { TextRuntime, type TextDrawStats } from "./text-runtime";
@@ -124,27 +126,33 @@ bool layerAt(out vec4 color) {
   vec2 l = (q / (uScale * uSize) + uAnchor) * uFlip;  // layer, from its centre
   vec2 p = l + 0.5;
   vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
+  vec2 px = uBox * uSize;
   if (uProcessed == 1) {
     // Keyed, graded and through its effects already; effects may reach past the picture's edges.
     color = texture(tProcessed, vUv);
-    if (uMaskOn == 1) color *= maskAt(picture, uBox * uSize);
+    if (uMaskOn == 1) color = masked(color, picture, px, uCrop, vUv);
     color *= uOpacity;
     return color.a > 0.0;
   }
   vec2 lo = 0.5 - 0.5 * uBox + uCrop.xy * uBox;
   vec2 hi = 0.5 + 0.5 * uBox - uCrop.zw * uBox;
-  if (any(lessThan(p, lo)) || any(greaterThan(p, hi))) return false;
-  vec2 uv = vec2(p.x, 1.0 - p.y);
-  color = sharpenedAt(tLayer, uv);
-  if (uKeyOn == 1) color = keyed(tLayer, uv, color);
-  if (uGradeOn == 1 && color.a > 0.0) {
-    float aspect = (uBox.x * uSize.x) / (uBox.y * uSize.y);
-    // Grain is seeded by the output pixel: an exact integer on every GPU (a position in the
-    // layer, turned or scaled, can round onto its neighbour and get other noise).
-    vec3 graded = gradeColor(color.rgb / color.a, picture, aspect, ivec2(gl_FragCoord.xy));
-    color = vec4(graded * color.a, color.a);
+  bool inside = !(any(lessThan(p, lo)) || any(greaterThan(p, hi)));
+  color = vec4(0.0);
+  if (inside) {
+    vec2 uv = vec2(p.x, 1.0 - p.y);
+    color = sharpenedAt(tLayer, uv);
+    if (uKeyOn == 1) color = keyed(tLayer, uv, color);
+    if (uGradeOn == 1 && color.a > 0.0) {
+      float aspect = (uBox.x * uSize.x) / (uBox.y * uSize.y);
+      // Grain is seeded by the output pixel: an exact integer on every GPU (a position in the
+      // layer, turned or scaled, can round onto its neighbour and get other noise).
+      vec3 graded = gradeColor(color.rgb / color.a, picture, aspect, ivec2(gl_FragCoord.xy));
+      color = vec4(graded * color.a, color.a);
+    }
   }
-  if (uMaskOn == 1) color *= maskAt(picture, uBox * uSize);
+  // The mask's stroke and shadow may fall outside the picture's box (where the clip is not).
+  if (uMaskOn == 1) color = masked(color, picture, px, uCrop, vUv);
+  if (!inside && color.a <= 0.0) return false;
   if (uMatte == 1) {
     color = vec4(vec3(color.a), 1.0);
     return true;
@@ -246,6 +254,23 @@ void main() {
   fragColor = c.a > 0.0 ? vec4(clamp(c.rgb / c.a, 0.0, 1.0), c.a) : vec4(0.0);
 }`;
 
+/**
+ * A picture background (version 18): the picture magnified to cover the frame (uScale: picture
+ * coordinates per frame coordinate about the centre), over the background colour by its alpha.
+ * The picture is straight RGBA, rows top first.
+ */
+const BACKGROUND_IMAGE = /* glsl */ `
+uniform sampler2D tImage;
+uniform vec2 uScale;
+uniform vec3 uColor;
+in vec2 vUv;
+out vec4 fragColor;
+void main() {
+  vec2 d = vec2(vUv.x, 1.0 - vUv.y);
+  vec4 c = texture(tImage, 0.5 + (d - 0.5) * uScale);
+  fragColor = vec4(c.rgb * c.a + uColor * (1.0 - c.a), 1.0);
+}`;
+
 /** An adjustment layer: what its effects made of everything below, mixed in by its opacity. */
 const MIX = /* glsl */ `
 uniform sampler2D tBackdrop;
@@ -333,6 +358,16 @@ export class Compositor {
     uWeights: { value: new Array<number>(49).fill(0) },
   });
   private readonly copy = new Pass(COPY, { tImage: { value: null } });
+  private readonly backgroundImage = new Pass(BACKGROUND_IMAGE, {
+    tImage: { value: null },
+    uScale: { value: new THREE.Vector2(1, 1) },
+    uColor: { value: new THREE.Vector3() },
+  });
+  /** Background pictures (version 18), by file. */
+  private readonly backgroundImages: BackgroundImages;
+  /** A text mask's words placed in the frame, for the layer drawn now (version 18). */
+  private maskText: THREE.WebGLRenderTarget | null = null;
+  private maskTextFor: LayerDraw | null = null;
   private readonly pick = new Pass(PICK, {
     tImage: { value: null },
     uAt: { value: new THREE.Vector2() },
@@ -380,6 +415,7 @@ export class Compositor {
     this.effects = new EffectRuntime(renderer, budget, name, onEffectError, onEffectImages);
     this.stickers = new StickerRuntime(renderer, onEffectImages);
     this.texts = new TextRuntime(renderer, budget, name, onEffectImages, onEffectError);
+    this.backgroundImages = new BackgroundImages(budget, name, onEffectImages);
     this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
   }
 
@@ -402,7 +438,19 @@ export class Compositor {
     this.stickers.set(key, data);
   }
 
-  /** Resolves once every sticker given so far is decoded (export waits for it). */
+  /**
+   * Gives the compositor a background picture by its file (images/<name>), or takes it away
+   * (null). A picture background whose picture is not given (or not decoded yet) shows its colour.
+   */
+  setBackgroundImage(file: string, data: BackgroundImageData | null): void {
+    this.backgroundImages.set(file, data);
+  }
+
+  /** Resolves once every background picture given so far is decoded (export waits for it). */
+  backgroundReady(): Promise<void> {
+    return this.backgroundImages.ready();
+  }
+
   /** Gives every font text clips may use (text-layouts.ts), replacing what was given before. */
   setTextFonts(fonts: readonly TextFontData[]): void {
     this.texts.setFonts(fonts);
@@ -505,6 +553,7 @@ export class Compositor {
     this.releaseBlur();
     this.releasePlaced();
     this.releaseSides();
+    this.releaseMaskText();
     this.effects.releaseTargetsAll();
     this.scripted?.releaseTargetsAll();
     this.texts.releaseTargets();
@@ -577,6 +626,7 @@ export class Compositor {
     r.clear(true, false, false);
     const bottom = draws.find((d) => this.layers.has(d.layer));
     if (this.background.kind === "blur" && bottom) this.drawBlurredFill(bottom.layer);
+    if (this.background.kind === "image") this.drawBackgroundImage();
     for (const draw of draws) {
       if (draw.adjustment) this.drawAdjustment(draw);
       else if (draw.transition) this.drawTransition(draw);
@@ -602,6 +652,7 @@ export class Compositor {
     const target = this.layers.get(draw.layer);
     const t = draw.transform;
     if (!target || !this.output || t.opacity <= 0) return;
+    this.prepareMask(draw);
     const processed = this.runClipEffects(target, draw);
     this.drawPicture(target, draw, processed, blendIndex(t.blend), true);
   }
@@ -615,6 +666,8 @@ export class Compositor {
     const text = draw.text;
     const t = draw.transform;
     if (!text || !this.output || t.opacity <= 0) return;
+    // The mask's words first: the text runtime draws the clip's own text into the same picture.
+    this.prepareMask(draw);
     const picture = this.texts.draw(text.text, text.time, t, this.size);
     if (!picture) return;
     const steps = this.packSteps(draw);
@@ -724,6 +777,7 @@ export class Compositor {
   private drawWhole(draw: LayerDraw, into: THREE.WebGLRenderTarget): boolean {
     const r = this.renderer;
     const target = this.layers.get(draw.layer);
+    this.prepareMask(draw);
     const processed = target ? this.runClipEffects(target, draw) : null;
     r.setRenderTarget(into);
     r.setClearColor(new THREE.Color(0, 0, 0), 0);
@@ -765,6 +819,8 @@ export class Compositor {
     r.clear(true, false, false);
     const target = draw && this.layers.get(draw.layer);
     if (!draw || !target || !this.output) return;
+    this.prepareMask(draw);
+    r.setRenderTarget(this.output);
     const u = this.normal.uniforms;
     this.setMapping(u, target, draw);
     // The grade does not change alpha: it is left out.
@@ -907,8 +963,9 @@ export class Compositor {
   private setMapping(
     u: Record<string, THREE.IUniform>,
     target: THREE.WebGLRenderTarget,
-    { layer, transform: t }: LayerDraw,
+    draw: LayerDraw,
   ): void {
+    const { layer, transform: t } = draw;
     const box = this.boxes.get(layer) ?? [1, 1];
     (u["tLayer"] as THREE.IUniform).value = target.texture;
     (u["uSize"]?.value as THREE.Vector2).set(this.size.width, this.size.height);
@@ -920,7 +977,70 @@ export class Compositor {
     (u["uOpacity"] as THREE.IUniform).value = t.opacity;
     (u["uBox"]?.value as THREE.Vector2).set(box[0], box[1]);
     (u["uCrop"]?.value as THREE.Vector4).set(t.cropLeft, t.cropTop, t.cropRight, t.cropBottom);
-    applyMatte(u, t.key, t.mask);
+    applyMatte(
+      u,
+      t.key,
+      t.mask,
+      this.maskTextFor === draw ? (this.maskText?.texture ?? null) : null,
+    );
+  }
+
+  /**
+   * A text mask (version 18): its words drawn where the mask sits in the frame, copied into a
+   * picture of their own (the text runtime reuses its picture for the next text). Bound by
+   * `setMapping` for this draw; transparent while the words' fonts load.
+   */
+  private prepareMask(draw: LayerDraw): void {
+    this.maskTextFor = null;
+    const mask = draw.transform.mask;
+    if (mask?.shape !== "text") return;
+    const target = this.maskTextTarget();
+    if (!target) return;
+    const box = this.boxes.get(draw.layer) ?? [1, 1];
+    const placed = textMaskDraw(mask, draw.transform, box, this.size);
+    const picture = placed && this.texts.draw(placed.text, 0, placed.transform, this.size);
+    const r = this.renderer;
+    if (picture) {
+      (this.copy.uniforms["tImage"] as THREE.IUniform).value = picture.texture;
+      this.copy.run(r, target);
+    } else {
+      r.setRenderTarget(target);
+      r.setClearColor(new THREE.Color(0, 0, 0), 0);
+      r.clear(true, false, false);
+    }
+    this.maskTextFor = draw;
+  }
+
+  private maskTextTarget(): THREE.WebGLRenderTarget | null {
+    if (this.maskText) return this.maskText;
+    const { width, height } = this.size;
+    if (!this.budget.reserve(`${this.name}mask text`, halfFloatTargetBytes(width, height))) {
+      this.refused++;
+      return null;
+    }
+    this.maskText = makeTarget(width, height);
+    return this.maskText;
+  }
+
+  private releaseMaskText(): void {
+    this.maskText?.dispose();
+    this.maskText = null;
+    this.maskTextFor = null;
+    this.budget.release(`${this.name}mask text`);
+  }
+
+  /** Fills the composite with the background picture covering the frame, over the colour. */
+  private drawBackgroundImage(): void {
+    const file = this.background.image?.file;
+    const picture = file ? this.backgroundImages.get(file) : null;
+    if (!picture || !this.output) return;
+    const u = this.backgroundImage.uniforms;
+    (u["tImage"] as THREE.IUniform).value = picture.texture;
+    const [sx, sy] = coverScale(this.size, picture.size);
+    (u["uScale"]?.value as THREE.Vector2).set(sx, sy);
+    const [red, green, blue] = hexColor(this.background.color);
+    (u["uColor"]?.value as THREE.Vector3).set(red, green, blue);
+    this.backgroundImage.run(this.renderer, this.output);
   }
 
   /** The second composite target; null (draw as normal) past the memory ceiling. */
@@ -1017,6 +1137,8 @@ export class Compositor {
     this.releaseBlur();
     this.releasePlaced();
     this.releaseSides();
+    this.releaseMaskText();
+    this.backgroundImages.dispose();
     this.effects.dispose();
     this.stickers.dispose();
     this.texts.dispose();
@@ -1031,6 +1153,7 @@ export class Compositor {
       this.copy,
       this.pick,
       this.mix,
+      this.backgroundImage,
     ])
       pass.dispose();
   }

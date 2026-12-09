@@ -14,6 +14,7 @@ import {
   captionScriptFamilies,
   captionStyleOfGraph,
   captionTextStyle,
+  MASK_TEXT_FONT,
   type CaptionStyleResolver,
   type Project,
 } from "@renderly/core";
@@ -32,6 +33,11 @@ interface FontPatch {
 }
 interface TextLike {
   type: string;
+  /** A mask's shape and its words' font (version 18). */
+  shape?: string;
+  fontFamily?: string;
+  fontWeight?: number;
+  fontItalic?: boolean;
   style?: { font?: FontPatch };
   runs?: { style?: { font?: FontPatch } }[];
 }
@@ -76,6 +82,15 @@ export function textFontKeys(project: Project, resolve?: CaptionStyleResolver): 
             add(keyOf({ family, weight: base.weight }));
         }
         for (const component of clip.components as TextLike[]) {
+          // A text mask (version 18) draws its words in its own font.
+          if (component.type === "mask" && component.shape === "text")
+            add(
+              keyOf({
+                family: component.fontFamily ?? MASK_TEXT_FONT.family,
+                weight: component.fontWeight ?? MASK_TEXT_FONT.weight,
+                italic: component.fontItalic ?? MASK_TEXT_FONT.italic,
+              }),
+            );
           if (component.type !== "text") continue;
           const base = component.style?.font ?? {};
           add(keyOf(base));

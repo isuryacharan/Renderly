@@ -172,6 +172,23 @@ export class EngineLink {
       };
       push();
       this.cleanup.push(luts.subscribe(push));
+      // Background pictures (version 18) travel the same way.
+      const pictures = luts.pictures;
+      const sentPictures = new Map<string, unknown>();
+      const pushPictures = () => {
+        for (const [file, image] of pictures.all())
+          if (sentPictures.get(file) !== image) {
+            sentPictures.set(file, image);
+            preview.setBackgroundImage(file, image);
+          }
+        for (const file of [...sentPictures.keys()])
+          if (!pictures.get(file)) {
+            sentPictures.delete(file);
+            preview.setBackgroundImage(file, null);
+          }
+      };
+      pushPictures();
+      this.cleanup.push(pictures.subscribe(pushPictures));
     }
     // Pack effects (S3.2): every item the project may run goes to the renderer (S3.5: the copy
     // it pins; one missing everywhere is taken away, so its effects are passed through). One that

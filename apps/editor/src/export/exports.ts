@@ -22,7 +22,7 @@ import { textFontFeed } from "../fonts/text-fonts";
 import type { MediaStatus } from "../editor/media-status";
 import { blamedEncoders, rememberEncoders } from "./memory";
 import { toSettings, type ExportChoice, type ExportRange } from "./options";
-import { snapshotForExport, type ExportSnapshot } from "./snapshot";
+import { drawsWords, snapshotForExport, type ExportSnapshot } from "./snapshot";
 
 export interface ExportOutcome {
   file: string;
@@ -85,6 +85,7 @@ export class Exports {
       Object.fromEntries(itemLibrary.stickers().map((s) => [s.key, s.data])),
       textFontFeed?.current() ?? [],
       itemLibrary.textItems(),
+      this.luts.pictures.all(),
     );
   }
 
@@ -94,7 +95,7 @@ export class Exports {
    * a text's fonts load never writes frames without its words.
    */
   private withFonts(snap: ExportSnapshot, project: Project): Promise<ExportSnapshot> {
-    if (snap.fonts.length === 0 && !snap.cuts.some((cut) => cut.text)) return Promise.resolve(snap);
+    if (snap.fonts.length === 0 && !snap.cuts.some(drawsWords)) return Promise.resolve(snap);
     if (!textFontFeed) return Promise.resolve(snap);
     return textFontFeed.fontsFor(project).then((fonts) => ({ ...snap, fonts }));
   }
@@ -328,6 +329,7 @@ export function frameSettings(
     stickers: snap.stickers,
     fonts: snap.fonts,
     textItems: snap.textItems,
+    backgroundImages: snap.backgroundImages,
   };
 }
 
