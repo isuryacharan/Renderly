@@ -5343,7 +5343,7 @@ const scenarios = {
       layoutStored.version === 2 && layoutStored.saved[0]?.name === "Tall picture",
       `layouts are stored: ${JSON.stringify(layoutStored)}`,
     );
-    return `S→G survived a reload, a clash kept Save off, palette ran an action and refused a disabled one; presets and a saved layout applied`;
+    return `S→G survived a reload, a clash kept Save off, palette ran an action and refused a disabled one; presets (Captions on Alt+4: library 400 px on its Captions tab, no inspector, timeline 240 px) and a saved layout applied`;
   },
 
   async "drag from the bin, then move, trim, split and delete with the mouse and keys"({

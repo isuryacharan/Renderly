@@ -2581,7 +2581,22 @@ const scenarios = {
       JSON.parse(JSON.stringify(window.renderlyExports.jobs.list()[0])),
     );
     check(out1.state === "done", `export ended ${out1.state}: ${JSON.stringify(out1.result)}`);
+    // The exported file's frame at T, decoded at its 640 × 360 and counted: pixels lit like text.
+    const litInFile = async () => {
+      const lab = await openLab(context);
+      try {
+        return await lab.evaluate(async (at) => {
+          const bytes = atob(await mediaLab.frameAt("Captions out.mp4", at, 640, 360));
+          let n = 0;
+          for (let i = 0; i < bytes.length; i += 4) if (bytes.charCodeAt(i) > 128) n++;
+          return n;
+        }, T / SECOND);
+      } finally {
+        await lab.close();
+      }
+    };
     const outFile = await inspect(context, "Captions out.mp4");
+    const litOut = await litInFile();
     // The subtitle file was asked for next to the video and holds the words (written a moment
     // after the export starts: polled here, as an async check in waitForFunction passes at once).
     let srt = "";
@@ -2613,13 +2628,15 @@ const scenarios = {
       JSON.parse(JSON.stringify(window.renderlyExports.jobs.list()[0])),
     );
     check(out2.state === "done", `export ended ${out2.state}: ${JSON.stringify(out2.result)}`);
-    const brightest = (r) => Math.max(...r.video.thumbs.flat());
     const inFile = await inspect(context, "Captions out.mp4");
-    check(outFile.video.frames === inFile.video.frames, "both exports have the same frames");
-    const [darkOut, darkIn] = [brightest(outFile), brightest(inFile)];
+    const litIn = await litInFile();
     check(
-      darkOut < 16 && darkIn > darkOut * 2 + 16,
-      `brightest thumbnail pixel: ${darkOut} without captions, ${darkIn} with them`,
+      outFile.video.frames === inFile.video.frames && outFile.video.frames === 90,
+      `frames: ${outFile.video.frames} without captions, ${inFile.video.frames} with them (want 90)`,
+    );
+    check(
+      litOut === 0 && litIn > 200,
+      `lit pixels in the exported frame at 1.2 s: ${litOut} without captions, ${litIn} with them`,
     );
     const stored = await page.evaluate(() =>
       JSON.parse(localStorage.getItem("renderly:export:v1")),
@@ -2628,7 +2645,7 @@ const scenarios = {
       stored.choice.captions === "burn" && stored.choice.sidecar === "none",
       `remembered ${JSON.stringify(stored.choice)}`,
     );
-    return `left out: 0 caption pixels on the export path (burned in: ${versus.burnedLit}, equal to the preview), project and preview unchanged; the dialog turned the SRT file on (${srt.split("\n").length} lines) and remembered the choice; exported files' brightest thumbnail pixel ${darkOut} without captions, ${darkIn} with them`;
+    return `left out: 0 caption pixels on the export path (burned in: ${versus.burnedLit}, equal to the preview), project and preview unchanged; the dialog turned the SRT file on (${srt.split("\n").length} lines) and remembered the choice; exported files ${outFile.video.frames} frames each, the frame at 1.2 s lit on ${litOut} pixels without captions and ${litIn} with them`;
   },
 
   async "text: an export started while a text's fonts load waits for them"({ context }) {

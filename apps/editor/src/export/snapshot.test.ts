@@ -1,6 +1,7 @@
 import { newProject, ProjectStore, type Command } from "@renderly/core";
 import { describe, expect, it } from "vitest";
-import { snapshotForExport, withoutCaptions } from "./snapshot";
+import { DEFAULT_CHOICE } from "./options";
+import { exportSettings, snapshotForExport, withoutCaptions } from "./snapshot";
 
 const SEC = 705_600_000;
 const id = (prefix: string) => prefix.padEnd(16, "0");
@@ -69,5 +70,31 @@ describe("the export snapshot's captions", () => {
     expect(off.duration).toBe(burned.duration);
     expect(off.mix).toEqual(burned.mix);
     expect(withoutCaptions(burned.cuts)).toEqual(off.cuts);
+  });
+
+  it("runs an export without its captions to the sequence's end (no cuts at all here)", () => {
+    // Only the caption is a picture here once the text is gone: the cuts end at 0.
+    const { project: p, sequence } = project();
+    const store = new ProjectStore(p);
+    const removed = store.dispatch({ type: "clip.delete", payload: { clips: [id("tx")] } });
+    expect(removed.ok).toBe(true);
+    const off = snapshotForExport(
+      store.project,
+      sequence,
+      () => null,
+      new Map(),
+      {},
+      {},
+      [],
+      {},
+      {
+        captions: false,
+      },
+    );
+    expect(off.cuts).toEqual([]);
+    expect(exportSettings(DEFAULT_CHOICE, off, null).duration).toBe(3 * SEC);
+    // Burned in, the cuts already run to the end: no length is added.
+    const burned = snapshotForExport(store.project, sequence, () => null, new Map());
+    expect(exportSettings(DEFAULT_CHOICE, burned, null).duration).toBeUndefined();
   });
 });

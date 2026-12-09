@@ -21,8 +21,13 @@ import { itemLibrary } from "../items/library";
 import { textFontFeed } from "../fonts/text-fonts";
 import type { MediaStatus } from "../editor/media-status";
 import { blamedEncoders, rememberEncoders } from "./memory";
-import { burnsCaptions, toSettings, type ExportChoice, type ExportRange } from "./options";
-import { snapshotForExport, type ExportSnapshot, type SnapshotOptions } from "./snapshot";
+import { burnsCaptions, type ExportChoice, type ExportRange } from "./options";
+import {
+  exportSettings,
+  snapshotForExport,
+  type ExportSnapshot,
+  type SnapshotOptions,
+} from "./snapshot";
 
 export interface ExportOutcome {
   file: string;
@@ -130,7 +135,7 @@ export class Exports {
       const done = (async (): Promise<JobResult<ExportOutcome>> => {
         const withFonts = await ready;
         if (cancelled) return { ok: false, reason: "cancelled" };
-        const settings = toSettings(choice, withFonts, range);
+        const settings = exportSettings(choice, withFonts, range);
         this.started.set(job.id, settings);
         const exporter = createExporter();
         this.running.set(job.id, exporter);
@@ -193,7 +198,7 @@ export class Exports {
         },
       };
     });
-    if (snap) this.started.set(job.id, toSettings(choice, snap, range));
+    if (snap) this.started.set(job.id, exportSettings(choice, snap, range));
     this.again.set(job.id, () => this.start(choice, range, file, { project, snap }));
     void job.done.then((result) => {
       if (result.ok || result.reason === "failed")

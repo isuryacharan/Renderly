@@ -21,7 +21,9 @@ import {
   type StickerData,
   type TextFontData,
   type TextItemData,
+  type ExportSettings,
 } from "@renderly/engine";
+import { toSettings, type ExportChoice, type ExportRange } from "./options";
 
 export interface ExportSnapshot {
   /** The engine's source list: `cuts` and `mix` index into it. */
@@ -127,4 +129,18 @@ export function snapshotForExport(
     missing: graph.skipped.filter((s) => s.reason === "unavailable").length,
     captionsLeftOut: all.length - cuts.length,
   };
+}
+
+/**
+ * The engine's settings for `choice` of `snap`. With captions left out of the picture the cuts
+ * may end before the sequence (a sequence of captions alone has none): the export still runs to
+ * the sequence's end, as long as it would with them burned in.
+ */
+export function exportSettings(
+  choice: ExportChoice,
+  snap: ExportSnapshot,
+  range: ExportRange | null,
+): ExportSettings {
+  const settings = toSettings(choice, snap, range);
+  return snap.captionsLeftOut > 0 ? { ...settings, duration: snap.duration } : settings;
 }
