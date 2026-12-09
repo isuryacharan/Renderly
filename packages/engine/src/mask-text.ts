@@ -12,7 +12,7 @@
 
 import { TextStyle, type GraphText, type MaskValues } from "@renderly/core";
 import type { Size } from "./layout";
-import type { Transform } from "./timeline";
+import type { Timeline, Transform } from "./timeline";
 
 /** Style units per frame's shorter side (core text: 1/1080 of it). */
 const UNITS = 1080;
@@ -68,4 +68,19 @@ export function textMaskDraw(
       opacity: 1,
     },
   };
+}
+
+/**
+ * Every text `timeline` draws, for waiting on their fonts before a frame is read or written: text
+ * clips' words and text masks' words (time 0: the fonts matter, not the moment).
+ */
+export function timelineWords(timeline: Timeline, size: Size): { text: GraphText; time: number }[] {
+  return timeline.runs.flatMap((run) => {
+    const words: { text: GraphText; time: number }[] = [];
+    if (run.text) words.push({ text: run.text, time: 0 });
+    const mask = run.transform.mask;
+    const placed = mask && textMaskDraw(mask, run.transform, [1, 1], size);
+    if (placed) words.push({ text: placed.text, time: 0 });
+    return words;
+  });
 }

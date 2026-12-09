@@ -72,8 +72,23 @@ export class ProjectPictures {
       }
     if (forgot) this.changed();
     for (const file of named)
-      if (!this.loaded.has(file) && !this.loading.has(file) && !this.failed.has(file))
-        void this.load(file);
+      if (!this.loaded.has(file) && !this.loading.has(file) && !this.failed.has(file)) {
+        const done = this.load(file);
+        this.reads.add(done);
+        const forget = () => void this.reads.delete(done);
+        done.then(forget, forget);
+      }
+  }
+
+  private readonly reads = new Set<Promise<void>>();
+
+  /** Resolves once every picture the project names has been read (or failed) and handed on. */
+  async idle(): Promise<void> {
+    this.sync();
+    while (this.reads.size > 0) {
+      await Promise.all([...this.reads].map((read) => read.catch(() => undefined)));
+      this.sync();
+    }
   }
 
   private async load(file: string): Promise<void> {

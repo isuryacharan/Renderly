@@ -52,7 +52,8 @@ export const HEART_HALF = 0.25 + Math.SQRT2 / 4;
 /** The heart's middle height in its own units, so it sits centred in its box. */
 export const HEART_MIDDLE = (0.75 + Math.SQRT2 / 4) / 2;
 
-export const MATTE_GLSL = /* glsl */ `
+/** The key and the parts of the mask every clip's program has. */
+const MATTE_COMMON = /* glsl */ `
 uniform int uKeyOn;
 uniform vec3 uKeyColor;    // straight sRGB
 uniform vec4 uKeyParams;   // tolerance, softness, spill, smoothing
@@ -116,6 +117,43 @@ vec4 keyed(sampler2D image, vec2 uv, vec4 color) {
   return vec4(c * a, a);
 }
 
+`;
+
+/** The mask before version 18: the five first shapes, no stroke or shadow (see `matteGlsl`). */
+const PLAIN_MASK = /* glsl */ `
+/** The mask's coverage (0..1) at pos in the picture (0..1, y down) of picture pixels px. */
+float maskAt(vec2 pos, vec2 px) {
+  vec2 q = (pos - 0.5 - uMaskPos) * px;
+  float c = cos(uMaskRotation);
+  float s = sin(uMaskRotation);
+  q = vec2(c * q.x + s * q.y, -s * q.x + c * q.y);
+  float shorter = min(px.x, px.y);
+  vec2 half_ = max(uMaskSize * px * 0.5, vec2(0.001));
+  float d;
+  if (uMaskShape == 1) {
+    float r = uMaskParams.z * min(half_.x, half_.y);
+    vec2 e = abs(q) - (half_ - r);
+    d = length(max(e, 0.0)) + min(max(e.x, e.y), 0.0) - r;
+  } else if (uMaskShape == 2) {
+    float k0 = length(q / half_);
+    float k1 = length(q / (half_ * half_));
+    d = k1 > 0.0 ? k0 * (k0 - 1.0) / k1 : -min(half_.x, half_.y);
+  } else if (uMaskShape == 3) {
+    d = -q.y;
+  } else if (uMaskShape == 5) {
+    d = length(q) - max(uMaskSize.x * shorter * 0.5, 0.001);
+  } else {
+    d = abs(q.y) - half_.y;
+  }
+  d -= uMaskParams.y * shorter;
+  float width = max(uMaskParams.x * shorter, 1.0);
+  float m = smoothstep(0.0, 1.0, 0.5 - d / width);
+  return uMaskParams.w > 0.5 ? 1.0 - m : m;
+}
+`;
+
+/** Every shape, the text mask, the stroke and the shadow (version 18). */
+const FULL_MASK = /* glsl */ `
 /**
  * Signed distance (negative inside) to a star of n points in the unit box: outer corners at
  * radius 1 (one straight up), inner corners at radius k.
@@ -178,13 +216,13 @@ float maskDistance(vec2 pos, vec2 px) {
     d = -q.y;
   } else if (uMaskShape == 5) {
     d = length(q) - max(uMaskSize.x * shorter * 0.5, 0.001);
-  } else if (uMaskShape == 6) {
-    d = starDistance(q / half_, uMaskShape2.x, uMaskShape2.y) * min(half_.x, half_.y);
+  } else if (uMaskShape == 6 || uMaskShape == 8) {
+    // A polygon is the star whose inner corners sit on its edges.
+    float n = uMaskShape2.x;
+    float k = uMaskShape == 8 ? cos(3.14159265358979 / n) : uMaskShape2.y;
+    d = starDistance(q / half_, n, k) * min(half_.x, half_.y);
   } else if (uMaskShape == 7) {
     d = heartDistance(q / half_) * min(half_.x, half_.y);
-  } else if (uMaskShape == 8) {
-    float n = uMaskShape2.x;
-    d = starDistance(q / half_, n, cos(3.14159265358979 / n)) * min(half_.x, half_.y);
   } else {
     d = abs(q.y) - half_.y;
   }
@@ -200,46 +238,71 @@ float cropDistance(vec2 pos, vec2 px, vec4 crop) {
 }
 
 /**
- * The mask's coverage (0..1) at pos in the picture (0..1, y down) of picture pixels px; a text
- * mask reads its words at the frame point uv.
- */
-float maskAt(vec2 pos, vec2 px, vec2 uv) {
-  float m;
-  if (uMaskShape == 9) {
-    m = texture(tMaskText, uv).a;
-  } else {
-    float width = max(uMaskParams.x * min(px.x, px.y), 1.0);
-    m = smoothstep(0.0, 1.0, 0.5 - maskDistance(pos, px) / width);
-  }
-  return uMaskParams.w > 0.5 ? 1.0 - m : m;
-}
-
-/**
  * A premultiplied colour with the mask applied, its shadow under it and its stroke over it. pos
- * is the point in the picture, px the picture's pixels, crop its cropped edges (left, top, right,
- * bottom), uv the frame point.
+ * is the point in the picture (0..1, y down), px the picture's pixels, crop its cropped edges
+ * (left, top, right, bottom), uv the frame point (a text mask reads its words there).
+ *
+ * Written so the shapes' distance appears once in the program (a loop whose length comes from a
+ * uniform, so it is not unrolled, measures at pos and at the shadow's point) and the program
+ * calls this once: drivers inline every call, and each copy of the shapes adds to the time the
+ * shader takes to compile, which holds up the browser's graphics process for every page.
  */
 vec4 masked(vec4 color, vec2 pos, vec2 px, vec4 crop, vec2 uv) {
-  vec4 out_ = color * maskAt(pos, px, uv);
-  if (uMaskShape == 9) return out_;
   float shorter = min(px.x, px.y);
+  vec2 at = pos - uMaskShadowOffset * shorter / px;
+  float d = 0.0;
+  float ds = 0.0;
+  int count = uMaskShape == 9 ? 0 : uMaskShadow.a > 0.0 ? 2 : 1;
+  for (int i = 0; i < count; i++) {
+    float di = maskDistance(i == 0 ? pos : at, px);
+    if (i == 0) d = di;
+    else ds = di;
+  }
+  float m;
+  if (uMaskShape == 9) {
+    m = textureLod(tMaskText, uv, 0.0).a;
+  } else {
+    m = smoothstep(0.0, 1.0, 0.5 - d / max(uMaskParams.x * shorter, 1.0));
+  }
+  if (uMaskParams.w > 0.5) m = 1.0 - m;
+  vec4 out_ = color * m;
+  if (uMaskShape == 9) return out_;
   if (uMaskShadow.a > 0.0) {
-    vec2 at = pos - uMaskShadowOffset * shorter / px;
     float width = max(max(uMaskParams.x, uMaskShape2.w) * shorter, 1.0);
-    float m = smoothstep(0.0, 1.0, 0.5 - maskDistance(at, px) / width);
-    if (uMaskParams.w > 0.5) m = 1.0 - m;
-    m *= smoothstep(0.0, 1.0, 0.5 - cropDistance(at, px, crop) / width);
-    float a = m * uMaskShadow.a;
+    float n = smoothstep(0.0, 1.0, 0.5 - ds / width);
+    if (uMaskParams.w > 0.5) n = 1.0 - n;
+    n *= smoothstep(0.0, 1.0, 0.5 - cropDistance(at, px, crop) / width);
+    float a = n * uMaskShadow.a;
     out_ += vec4(uMaskShadow.rgb * a, a) * (1.0 - out_.a);
   }
   if (uMaskShape2.z > 0.0) {
-    float d = maskDistance(pos, px);
     float s = smoothstep(0.0, 1.0, 0.5 - (abs(d) - uMaskShape2.z * shorter * 0.5));
     s *= smoothstep(0.0, 1.0, 0.5 - cropDistance(pos, px, crop));
     out_ = vec4(uMaskStroke, 1.0) * s + out_ * (1.0 - s);
   }
   return out_;
 }`;
+
+/**
+ * The key and mask functions of a clip's program. `full` has what version 18 added (`masked`:
+ * the star, heart, polygon and text shapes, the stroke and the shadow); without it, the mask is
+ * the plain `maskAt` of the shapes before. The compositor draws with the plain program unless a
+ * clip's mask uses one of those (`needsFullMask`), so clips without them run the same program
+ * as before: the full one costs more on every pixel and to compile, and drawing every clip with
+ * it was seen to drop clips on Direct3D 11 (Edge): now and then one draw with it leaves nothing,
+ * with every uniform, binding and input picture right and no GL error, and the next draw is
+ * right. Clips with a version 18 mask can still meet that (MEMORY.md, 2026-12-10).
+ */
+export function matteGlsl(full: boolean): string {
+  return MATTE_COMMON + (full ? FULL_MASK : PLAIN_MASK);
+}
+
+/** Whether `mask` needs the full mask program (a version 18 shape, a stroke or a shadow). */
+export function needsFullMask(mask: MaskValues | null | undefined): boolean {
+  if (!mask) return false;
+  const plain = ["rectangle", "ellipse", "linear", "mirror", "circle"];
+  return !plain.includes(mask.shape) || mask.strokeWidth > 0 || mask.shadowOpacity > 0;
+}
 
 export function matteUniforms(): Record<string, THREE.IUniform> {
   return {

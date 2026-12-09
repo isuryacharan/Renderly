@@ -44,6 +44,7 @@ import type { StickerData } from "./sticker-runtime";
 import type { BackgroundImageData } from "./background-image";
 import type { TextFontData, TextItemData } from "./text-layouts";
 import { textStats } from "./text-runtime";
+import { timelineWords } from "./mask-text";
 import {
   runAnimates,
   runDraw,
@@ -1658,6 +1659,12 @@ export function serveRenderer(scope: RendererScope): void {
         playhead = message.time;
         // Scripted items start their sandbox asynchronously: an exact frame waits for them.
         await gpu?.compositor.effectsReady();
+        // So does everything else decoded or loaded on its own time, as export waits for it:
+        // stickers' pictures, the background picture, and the fonts of texts and text masks
+        // (version 18). Otherwise a frame read early lacks them and differs from the export's.
+        await gpu?.compositor.stickersReady();
+        await gpu?.compositor.backgroundReady();
+        await gpu?.compositor.textReady(timelineWords(timeline, sequence));
         await showExact(message.time);
         const pixels = gpu?.compositor.readPixels();
         if (!pixels) throw new Error("No composite to read");
