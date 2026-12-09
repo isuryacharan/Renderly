@@ -1159,3 +1159,25 @@ body {
 .viewer__message .r-button {
   margin-top: var(--space-8);
 }
+
+/* Opt-in diagnostics (diagnostics/Diagnostics.tsx): the banner that asks once, and the next report
+   shown as it would be sent. */
+.diagnostics-banner__text {
+  flex: 1;
+  min-width: 0;
+}
+.diagnostics__next summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.diagnostics__report {
+  max-height: 280px;
+  margin: var(--space-8) 0 0;
+  padding: var(--space-8) var(--space-12);
+  overflow: auto;
+  font-family: var(--font-mono);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  white-space: pre;
+}

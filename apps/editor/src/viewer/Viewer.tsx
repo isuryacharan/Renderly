@@ -23,6 +23,7 @@ import { EngineLink } from "./link";
 import { ViewerOverlay } from "./overlay";
 import type { TextEditor } from "./text-edit/editor";
 import { t } from "../i18n";
+import { diagnostics } from "../diagnostics";
 import { PerformanceHud, StatsFeed } from "./PerformanceHud";
 import { AutoQuality, savedQuality, saveQuality, type QualitySetting } from "./quality";
 import { GIVE_UP_MS, GpuHealth, NOTICE_MS, type GpuState } from "../gpu/health";
@@ -258,6 +259,7 @@ export function Viewer({
     link.preview.onContext((lost) => {
       if (!live) return;
       setGpu(lost ? health.lost() : health.restored());
+      if (lost) diagnostics.record({ kind: "gpu", state: "lost" });
       if (lost) later(GIVE_UP_MS + 50);
       later(NOTICE_MS + 50);
     });
@@ -355,9 +357,11 @@ export function Viewer({
       if (import.meta.env.DEV)
         window.renderlyViewerRestarts = (window.renderlyViewerRestarts ?? 0) + 1;
       if (failures.current.length >= MAX_RESTARTS) {
+        diagnostics.record({ kind: "preview", state: "stopped", message: reason });
         setStopped(reason);
         return;
       }
+      diagnostics.record({ kind: "preview", state: "restarted", message: reason });
       latestToast.current(t("app.recover.viewer", { reason }));
       setGeneration((g) => g + 1);
     };
@@ -401,7 +405,10 @@ export function Viewer({
       .catch((error: unknown) => {
         if (cancelled) return;
         // No GPU context for the renderer: the browser has turned graphics off for the page.
-        if (!webgl2Available()) setGpu("gone");
+        if (!webgl2Available()) {
+          setGpu("gone");
+          diagnostics.record({ kind: "gpu", state: "off" });
+        }
         // WebGL is there, so the graphics process was most likely restarting (decision 0021): try
         // again on a new canvas, a little later each time. These tries are not worker failures
         // (decision 0022) and do not count towards stopping the preview.

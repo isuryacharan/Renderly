@@ -121,4 +121,21 @@ export const app = {
   "app.gpu.home": "Back to the home screen",
   "app.gpu.homeBanner":
     "Graphics are turned off in this browser (WebGL 2 is not available), so projects cannot be edited until it is fixed. Restart the browser fully, or turn on graphics acceleration.",
+  // Opt-in diagnostics (docs/decisions/0024-diagnostics.md).
+  "app.diagnostics.kind": "Diagnostics",
+  "app.diagnostics.ask":
+    "Help improve Renderly? Send anonymous crash reports and counts of the tools you use. Never your media, file names or projects.",
+  "app.diagnostics.yes": "Send reports",
+  "app.diagnostics.no": "No thanks",
+  "app.diagnostics.what": "What is sent",
+  "app.diagnostics.title": "Diagnostics",
+  "app.diagnostics.switch": "Send anonymous crash reports and usage counts",
+  "app.diagnostics.sends":
+    "Sent: crashes and recoveries (with file names and paths taken out of the message), export results, how many times each tool was used, and the browser, system and class of computer.",
+  "app.diagnostics.never":
+    "Never sent: your media, projects, text, file names, or anything that links one visit to another. Reports go to the people who host this copy of Renderly.",
+  "app.diagnostics.next": "The next report, as it would be sent",
+  "app.diagnostics.empty": "Nothing new to send.",
+  "app.diagnostics.lastSent": "A report was sent from this tab {time}.",
+  "app.diagnostics.close": "Close",
 } as const;

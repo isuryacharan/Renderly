@@ -40,6 +40,8 @@ import { LAYOUT_PRESETS, LayoutStore, type LayoutPresetId } from "./layouts";
 import { MediaStatus } from "./media-status";
 import { t } from "../i18n";
 import { registerOpenProject } from "../recovery";
+import { diagnostics } from "../diagnostics";
+import { DiagnosticsBanner, DiagnosticsDialog } from "../diagnostics/Diagnostics";
 import { Tour, tourPending } from "./Tour";
 import { budgets } from "@renderly/media";
 import { isOutOfMemory, onStrayError } from "../problems";
@@ -280,6 +282,7 @@ function Frame({
   const layouts = useMemo(() => new LayoutStore(), []);
   // The first-run tour opens by itself once, and again from Help.
   const [tourOpen, setTourOpen] = useState(tourPending);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const actions = useMemo(() => {
     const created = new Actions({
       store: session.store,
@@ -297,7 +300,9 @@ function Frame({
       },
       navigateHome: () => navigate({ name: "home" }),
       openTour: () => setTourOpen(true),
+      openDiagnostics: () => setDiagnosticsOpen(true),
     });
+    created.onRun((id) => diagnostics.countAction(id));
     created.register(EDITOR_ACTIONS);
     created.register(APP_ACTIONS);
     created.register(STUDIO_ACTIONS);
@@ -527,6 +532,7 @@ function Frame({
           <ActionButton id="help.tour" />
           <ActionButton id="help.shortcuts" />
         </header>
+        <DiagnosticsBanner onWhat={() => setDiagnosticsOpen(true)} />
         {role === "follower" && (
           <div className="r-banner r-banner--warning" role="status">
             <span className="r-banner__kind">
@@ -583,6 +589,7 @@ function Frame({
           layouts={layouts}
         />
         <Tour open={tourOpen} onClose={() => setTourOpen(false)} />
+        <DiagnosticsDialog open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
         <StoreDialog
           open={storeOpen}
           pack={storePack}

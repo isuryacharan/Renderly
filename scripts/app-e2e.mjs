@@ -1121,6 +1121,87 @@ const scenarios = {
     return `HUD ${JSON.stringify(values)}; 1/2 and 1/4 rendered at ${seq.width / 2} and ${seq.width / 4} wide; PNG at 1/4 preview: ${size.join("×")}`;
   },
 
+  async "diagnostics: nothing is sent until turned on, then scrubbed reports"({ context }) {
+    // A diagnostics address of the test's own, caught here (docs/decisions/0024-diagnostics.md).
+    const sent = [];
+    await context.route("**/__diagnostics-test", async (route) => {
+      sent.push(JSON.parse(route.request().postData() ?? "null"));
+      await route.fulfill({ status: 204 });
+    });
+    const query = "?diagnostics=/__diagnostics-test&diagnostics-ask";
+    // Not watched: this page throws on purpose, and those errors are what is checked.
+    const page = await context.newPage();
+    await page.goto(`${BASE}/${query}`);
+    const banner = page.getByRole("region", { name: "Diagnostics" });
+    await banner.waitFor({ timeout: 10_000 });
+    // Not chosen yet: recorded in the tab, never sent.
+    await page.evaluate(() =>
+      setTimeout(() => {
+        throw new Error("Cannot read C:\\Users\\Pat\\beach.mp4");
+      }),
+    );
+    await until(page, () => window.renderlyDiagnostics.preview().events.length === 1);
+    check(!(await page.evaluate(() => window.renderlyDiagnostics.send())), "sent before asked");
+    // "No thanks" is kept: no banner after a reload, still nothing sent.
+    await banner.getByRole("button", { name: "No thanks" }).click();
+    await page.reload();
+    await until(page, () => window.appReadyAt !== undefined);
+    check((await banner.count()) === 0, "the banner came back after No thanks");
+    check(!(await page.evaluate(() => window.renderlyDiagnostics.send())), "sent after No thanks");
+    check(sent.length === 0, `${sent.length} reports reached the address while off`);
+
+    // Turned on from the editor's dialog, in a project.
+    const folder = await projectWith(context, "Pat holiday", [["a.webm", 1, "a", false]]);
+    await page.goto(`${BASE}/${query}#/project/browser/${folder}`);
+    await until(page, () => window.renderlyActions !== undefined && window.renderlyViewer, null, {
+      timeout: 20_000,
+    });
+    await page.evaluate(() => window.renderlyActions.run("help.diagnostics"));
+    const dialog = page.getByRole("dialog", { name: "Diagnostics" });
+    await dialog.getByRole("switch").check();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.evaluate(() => {
+      const a = window.renderlyActions;
+      a.run("timeline.zoomIn");
+      a.run("timeline.zoomIn");
+      setTimeout(() => {
+        throw new Error('No font named "Pat Handwriting" in /home/pat/fonts/pat.ttf');
+      });
+    });
+    await until(page, () => window.renderlyDiagnostics.preview().events.length > 0);
+    const shown = await page.evaluate(() => JSON.stringify(window.renderlyDiagnostics.preview()));
+    check(await page.evaluate(() => window.renderlyDiagnostics.send()), "nothing was sent when on");
+    const deadline = Date.now() + 5000;
+    while (sent.length < 1 && Date.now() < deadline) await page.waitForTimeout(50);
+    check(sent.length === 1, `${sent.length} reports after the first send`);
+    const [first] = sent;
+    check(JSON.stringify(first) === shown, "the report sent differs from the one shown");
+    check(first.seq === 1 && first.env?.browser, `first report: ${JSON.stringify(first)}`);
+    check(first.actions["timeline.zoomIn"] === 2, `actions: ${JSON.stringify(first.actions)}`);
+    const text = JSON.stringify(first);
+    check(!/\bpat\b|holiday|beach|Users|\.mp4|\.ttf/i.test(text), `not scrubbed: ${text}`);
+    check(
+      first.events.some((e) => e.message === "Error: No font named <text> in <path>"),
+      `events: ${JSON.stringify(first.events)}`,
+    );
+    // What is new goes out when the tab is hidden, without the machine again. (A beacon sent while
+    // the page closes never reaches Playwright's interception, so hiding stands in for closing:
+    // both call the same send.)
+    await page.evaluate(() => {
+      window.renderlyActions.run("timeline.zoomOut");
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const hidden = Date.now() + 5000;
+    while (sent.length < 2 && Date.now() < hidden) await page.waitForTimeout(50);
+    check(sent.length === 2, `${sent.length} reports after the tab was hidden`);
+    check(
+      sent[1].seq === 2 && !sent[1].env && sent[1].actions["timeline.zoomOut"] === 1,
+      `second report: ${JSON.stringify(sent[1])}`,
+    );
+    return `nothing sent while unasked or off; on: report 1 (${first.events.length} events, ${Object.keys(first.actions).length} actions) equals the one shown, scrubbed; report 2 when hidden`;
+  },
+
   async "error screen: save a copy and reload"({ context }) {
     const folder = await projectWith(context, "Crashy", [["a.webm", 1, "a", false]]);
     const page = await openEditor(context, folder);

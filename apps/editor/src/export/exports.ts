@@ -13,6 +13,7 @@ import {
 } from "@renderly/core";
 import { createExporter, type Exporter, type ExportSettings } from "@renderly/engine";
 import { t } from "../i18n";
+import { diagnostics } from "../diagnostics";
 import type { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
 import { transitionLibrary } from "../effects/transitions";
@@ -193,6 +194,16 @@ export class Exports {
     });
     if (snap) this.started.set(job.id, toSettings(choice, snap, range));
     this.again.set(job.id, () => this.start(choice, range, file, { project, snap }));
+    void job.done.then((result) => {
+      if (result.ok || result.reason === "failed")
+        diagnostics.record({
+          kind: "export",
+          job: kind,
+          result: result.ok ? "done" : "failed",
+          codecs: encoders,
+          message: result.ok ? "" : result.message,
+        });
+    });
     return job;
   }
 

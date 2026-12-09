@@ -4,6 +4,7 @@
 
 import { Button, Icon } from "@renderly/ui/react";
 import { Component, useState, type ErrorInfo, type ReactNode } from "react";
+import { diagnostics } from "./diagnostics";
 import { t } from "./i18n";
 import { hasOpenProject, markCrashed, saveRecoveryCopy } from "./recovery";
 
@@ -21,6 +22,9 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error("Renderly stopped:", error, info.componentStack);
+    diagnostics.record({ kind: "crash", where: "app", message: `${error.name}: ${error.message}` });
+    // The page is about to be left or reloaded: send now, while it can.
+    diagnostics.send();
   }
 
   override render(): ReactNode {
