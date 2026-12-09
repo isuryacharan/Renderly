@@ -1,6 +1,13 @@
-import type { KeyValues, MaskValues } from "@renderly/core";
+import { DEFAULT_MASK_VALUES, type KeyValues, type MaskValues } from "@renderly/core";
 import { describe, expect, it } from "vitest";
-import { keyMatteReference, maskReference } from "./reference";
+import {
+  heartDistance,
+  keyMatteReference,
+  maskDistance,
+  maskedReference,
+  maskReference,
+  starDistance,
+} from "./reference";
 
 const key = (fields: Partial<KeyValues> = {}): KeyValues => ({
   color: "#20c040",
@@ -48,16 +55,8 @@ describe("the chroma key (reference)", () => {
 });
 
 const mask = (shape: MaskValues["shape"], fields: Partial<MaskValues> = {}): MaskValues => ({
+  ...DEFAULT_MASK_VALUES,
   shape,
-  x: 0,
-  y: 0,
-  width: 0.5,
-  height: 0.5,
-  rotation: 0,
-  feather: 0,
-  expand: 0,
-  radius: 0,
-  invert: false,
   ...fields,
 });
 const px: [number, number] = [200, 100];
@@ -135,5 +134,90 @@ describe("masks (reference)", () => {
     expect(maskReference(band, [0.1, 0.55], px)).toBe(1);
     expect(maskReference(band, [0.1, 0.65], px)).toBe(0);
     expect(maskReference(band, [0.1, 0.35], px)).toBe(0);
+  });
+
+  it("measure a star and a polygon from their corners and edges (version 18)", () => {
+    // In the unit box: a corner straight up at radius 1, inner corners at radius k.
+    expect(starDistance(0, -1, 5, 0.5)).toBeCloseTo(0, 9);
+    expect(starDistance(0, 0, 5, 0.5)).toBeLessThan(0);
+    expect(starDistance(0, -1.2, 5, 0.5)).toBeCloseTo(0.2, 9);
+    // The inner corner between the top point and the next (36° clockwise) is at radius k.
+    const inner = (Math.PI * 36) / 180;
+    const at = (r: number): [number, number] => [r * Math.sin(inner), -r * Math.cos(inner)];
+    expect(starDistance(...at(0.5), 5, 0.5)).toBeCloseTo(0, 9);
+    expect(starDistance(...at(0.45), 5, 0.5)).toBeLessThan(0);
+    expect(starDistance(...at(0.55), 5, 0.5)).toBeGreaterThan(0);
+    // A polygon's edges are straight: a hexagon's edge middle is cos(30°) from the centre.
+    const k = Math.cos(Math.PI / 6);
+    expect(starDistance(0, -0.5, 6, k)).toBeLessThan(0);
+    const middle = (Math.PI * 30) / 180;
+    expect(starDistance(k * Math.sin(middle), -k * Math.cos(middle), 6, k)).toBeCloseTo(0, 9);
+    // Any turn by a whole point gives the same distance (the shape repeats).
+    for (const [x, y] of [
+      [0.3, 0.2],
+      [-0.7, 0.4],
+      [0.1, 0.95],
+    ] as const) {
+      const step = (2 * Math.PI) / 5;
+      const tx = Math.cos(step) * x - Math.sin(step) * y;
+      const ty = Math.sin(step) * x + Math.cos(step) * y;
+      expect(starDistance(tx, ty, 5, 0.4)).toBeCloseTo(starDistance(x, y, 5, 0.4), 9);
+    }
+  });
+
+  it("put the heart in its box, its point at the bottom", () => {
+    expect(heartDistance(0, 0)).toBeLessThan(0);
+    // The point touches the box's bottom edge, the lobes its sides.
+    expect(heartDistance(0, 1.05)).toBeGreaterThan(0);
+    expect(heartDistance(0, 0.9)).toBeLessThan(0);
+    expect(Math.abs(heartDistance(1, -0.3))).toBeLessThan(0.05);
+    expect(heartDistance(1.1, -0.3)).toBeGreaterThan(0);
+    // The dip between the lobes at the top.
+    expect(heartDistance(0, -0.95)).toBeGreaterThan(0);
+    expect(heartDistance(-0.5, -0.5)).toBeCloseTo(heartDistance(0.5, -0.5), 12);
+  });
+
+  it("scale the new shapes to their box and keep them hard across one pixel", () => {
+    const star = mask("star", { width: 0.5, height: 0.8 }); // 100 × 80 px box on 200 × 100
+    expect(maskReference(star, [0.5, 0.5], px)).toBe(1);
+    // The top point is 40 px above the centre.
+    expect(maskDistance(star, [0.5, 0.1], px)).toBeCloseTo(0, 6);
+    expect(maskReference(star, [0.5, 0.08], px)).toBe(0);
+    expect(maskReference(mask("heart"), [0.5, 0.5], px)).toBe(1);
+    expect(maskReference(mask("polygon", { points: 3 }), [0.5, 0.5], px)).toBe(1);
+    expect(maskReference(mask("polygon", { points: 3 }), [0.95, 0.95], px)).toBe(0);
+  });
+
+  it("draw a stroke along the edge and a shadow beside it", () => {
+    const white = [1, 1, 1, 1];
+    const crop = [0, 0, 0, 0] as const;
+    // A 100 px wide rectangle on 200 × 100: its right edge at x = 150 px.
+    const stroked = mask("rectangle", { strokeWidth: 0.1, strokeColor: "#ff0000" }); // 10 px
+    const onEdge = maskedReference(white, stroked, [150.5 / 200, 0.5], px, crop);
+    expect(onEdge).toEqual([1, 0, 0, 1]);
+    // 4 px outside the edge is still stroke; 8 px outside is not.
+    expect(maskedReference(white, stroked, [154 / 200, 0.5], px, crop)[1]).toBe(0);
+    expect(maskedReference(white, stroked, [158 / 200, 0.5], px, crop)[3]).toBe(0);
+    // Inside, away from the edge, the clip as it was.
+    expect(maskedReference(white, stroked, [0.5, 0.5], px, crop)).toEqual(white);
+    // The shadow: moved 10 px right (0.1 of the shorter side), black at 50%.
+    const shadowed = mask("rectangle", { shadowOpacity: 0.5, shadowX: 0.1 });
+    const beside = maskedReference(white, shadowed, [155 / 200, 0.5], px, crop);
+    expect(beside).toEqual([0, 0, 0, 0.5]);
+    expect(maskedReference(white, shadowed, [165 / 200, 0.5], px, crop)[3]).toBe(0);
+    // Under the clip, the clip shows.
+    expect(maskedReference(white, shadowed, [0.5, 0.5], px, crop)).toEqual(white);
+    // The shadow stops at the picture's cropped edge.
+    const cropped = maskedReference(white, shadowed, [155 / 200, 0.5], px, [0, 0, 0.3, 0]);
+    expect(cropped[3]).toBe(0);
+  });
+
+  it("read a text mask's coverage from its words, with no stroke or shadow", () => {
+    const words = mask("text", { strokeWidth: 0.2, shadowOpacity: 1 });
+    expect(maskReference(words, [0.5, 0.5], px, 0.75)).toBe(0.75);
+    expect(maskReference({ ...words, invert: true }, [0.5, 0.5], px, 0.75)).toBe(0.25);
+    expect(maskedReference([1, 1, 1, 1], words, [0.9, 0.9], px, [0, 0, 0, 0], 0)).toEqual([
+      0, 0, 0, 0,
+    ]);
   });
 });

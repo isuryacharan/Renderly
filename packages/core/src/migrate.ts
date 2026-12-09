@@ -266,6 +266,16 @@ export function upgrade16to17(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 17 → 18 (image backgrounds, mask shapes, strokes and shadows): nothing stored changes. A
+ * sequence's background may now be a picture in the project's images/ folder, and a mask gains
+ * star, heart, polygon and text shapes, a stroke and a shadow; older masks get them at their
+ * defaults (none), so they draw exactly as before.
+ */
+export function upgrade17to18(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -283,6 +293,7 @@ const UPGRADES: Record<number, Upgrade> = {
   14: upgrade14to15,
   15: upgrade15to16,
   16: upgrade16to17,
+  17: upgrade17to18,
 };
 
 export function migrate(raw: unknown): MigrateResult {

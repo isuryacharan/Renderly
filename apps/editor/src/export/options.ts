@@ -451,6 +451,8 @@ export interface SequenceBasis {
   fonts?: ExportSettings["fonts"];
   /** Text-related pack items the texts name (S4.5 text animations, S4.8 caption styles). */
   textItems?: ExportSettings["textItems"];
+  /** The picture of a picture background (version 18), by its file. */
+  backgroundImages?: ExportSettings["backgroundImages"];
 }
 
 /** The engine's settings for a video, sound or GIF export of `range` (null: everything). */
@@ -462,6 +464,9 @@ export function toSettings(
   const common = {
     ...(basis.background ? { background: basis.background } : {}),
     ...(basis.luts ? { luts: basis.luts } : {}),
+    ...(basis.backgroundImages && Object.keys(basis.backgroundImages).length > 0
+      ? { backgroundImages: basis.backgroundImages }
+      : {}),
     ...(basis.effects ? { effects: basis.effects } : {}),
     ...(basis.stickers ? { stickers: basis.stickers } : {}),
     ...(basis.fonts?.length ? { fonts: basis.fonts } : {}),

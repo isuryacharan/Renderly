@@ -77,6 +77,8 @@ export { parseCube, MAX_CUBE_SIZE, type CubeResult } from "./cube";
 export {
   blendReference,
   compare,
+  heartDistance,
+  starDistance,
   layerCoordinate,
   layerPosition,
   referenceComposite,
@@ -90,6 +92,15 @@ export {
   type ReferenceTransition,
 } from "./reference";
 export { blurPlan, hexColor } from "./blend";
+// Picture backgrounds and text masks (schema version 18).
+export {
+  backgroundImageMime,
+  BACKGROUND_IMAGE_TYPES,
+  coverScale,
+  decodeBackgroundImage,
+  type BackgroundImageData,
+} from "./background-image";
+export { textMaskDraw } from "./mask-text";
 // Text clips (S4.3, S4.5): fonts as data, layouts, scenes (shared by the GPU and the reference).
 export {
   TEXT_ITEM_TYPES,

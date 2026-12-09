@@ -22,6 +22,7 @@ import {
   type TextFontData,
   type TextItemData,
   type ExportSettings,
+  type BackgroundImageData,
 } from "@renderly/engine";
 import { toSettings, type ExportChoice, type ExportRange } from "./options";
 
@@ -43,6 +44,8 @@ export interface ExportSnapshot {
   fonts: TextFontData[];
   /** Text-related pack items texts name (S4.5 text animations, S4.8 caption styles), by key. */
   textItems: Record<string, TextItemData>;
+  /** The picture of a picture background (version 18), by its file. */
+  backgroundImages: Record<string, BackgroundImageData>;
   /** The sequence's length, pictures and sound. */
   duration: number;
   /** Clips left out because their file cannot be read now. */
@@ -64,6 +67,10 @@ export function withoutCaptions(cuts: readonly Cut[]): Cut[] {
   return cuts.filter((cut) => cut.text?.caption === undefined);
 }
 
+/** A cut that draws words: a text clip, or a clip with a text mask (version 18). */
+export const drawsWords = (cut: Cut): boolean =>
+  Boolean(cut.text) || cut.transform?.mask?.shape === "text";
+
 /**
  * Evaluates `sequenceId` of `project` for export. `fileOf` gives a media item's file when it can
  * be read now, else null; `luts` gives the parsed LUTs read so far.
@@ -78,6 +85,8 @@ export function snapshotForExport(
   fonts: readonly TextFontData[] = [],
   textItems: Readonly<Record<string, TextItemData>> = {},
   options: SnapshotOptions = {},
+  /** Background pictures read so far, by file (version 18). */
+  pictures: ReadonlyMap<string, BackgroundImageData> = new Map(),
 ): ExportSnapshot {
   const available = (media: string) => fileOf(media) !== null;
   const graph = evaluateSequence(project, sequenceId, { available });
@@ -122,9 +131,15 @@ export function snapshotForExport(
     effects,
     stickers: shown,
     // Only when some clip is a text: the files are copied by the worker message.
-    fonts: cuts.some((cut) => cut.text) ? [...fonts] : [],
+    fonts: cuts.some(drawsWords) ? [...fonts] : [],
     // Text-related pack items (small JSON): all of them when some clip is a text.
-    textItems: cuts.some((cut) => cut.text) ? { ...textItems } : {},
+    textItems: cuts.some(drawsWords) ? { ...textItems } : {},
+    backgroundImages: Object.fromEntries(
+      [graph.background.image?.file ?? ""].flatMap((file) => {
+        const data = pictures.get(file);
+        return data ? [[file, data]] : [];
+      }),
+    ),
     duration: Math.max(graph.duration, sound.duration),
     missing: graph.skipped.filter((s) => s.reason === "unavailable").length,
     captionsLeftOut: all.length - cuts.length,

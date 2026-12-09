@@ -48,6 +48,7 @@ import { TransitionSection } from "./TransitionSection";
 import { CaptionLookSection, TextSection } from "./TextSection";
 import { TextAnimationSection } from "./TextAnimationSection";
 import type { ProjectLuts } from "../colour/luts";
+import type { ProjectPictures } from "../colour/pictures";
 import { inspectorTabs, rememberTab, shownTab, storedTab, type InspectorTab } from "./tabs";
 
 export type Fields = Record<string, unknown> & { keys?: Record<string, Key[]> };
@@ -128,7 +129,13 @@ export function Inspector({
   const captions = captionClipsOf(sequence, selection);
   if (!sequence || (clips.length === 0 && sounding.length === 0 && captions.length === 0))
     return (
-      <ProjectProperties store={store} project={project} sequence={sequence} readOnly={readOnly} />
+      <ProjectProperties
+        store={store}
+        project={project}
+        sequence={sequence}
+        readOnly={readOnly}
+        pictures={luts.pictures}
+      />
     );
   const all = new Set([...clips, ...sounding, ...captions]);
   const first = [...all][0];
@@ -847,11 +854,13 @@ function ProjectProperties({
   project,
   sequence,
   readOnly,
+  pictures,
 }: {
   store: ProjectStore;
   project: Project;
   sequence: Sequence | undefined;
   readOnly: boolean;
+  pictures: ProjectPictures;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
@@ -880,7 +889,9 @@ function ProjectProperties({
           />
         </div>
       </div>
-      {sequence && <CanvasSection store={store} sequence={sequence} readOnly={readOnly} />}
+      {sequence && (
+        <CanvasSection store={store} sequence={sequence} readOnly={readOnly} pictures={pictures} />
+      )}
     </div>
   );
 }

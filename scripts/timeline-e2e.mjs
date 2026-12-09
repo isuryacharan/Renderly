@@ -4044,6 +4044,196 @@ const scenarios = {
     return `picked ${picked} at fit and ${zoomedPick} at 200% panned (clip ${hexOf(upperColour)}); keyed ${keyed}`;
   },
 
+  async "masks v18 and picture background: shapes, stroke and shadow, text mask, a picture behind the clips, preview equals export"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Shapes and pictures");
+    const dispatch = (command) =>
+      page.evaluate((c) => {
+        const result = window.renderlyTimeline["options"].store.dispatch(c);
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+      }, command);
+    const undoCount = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const upper = await page.evaluate(() => window.renderlyTimeline.sequence.tracks[1].clips[0].id);
+    const T = 2.5 * SECOND;
+    await page.evaluate(
+      ({ id, t }) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: t }),
+      { id: upper, t: T },
+    );
+    let frames = 0;
+    /** A composite at `t` (preview, or the export path's), kept in the page by name. */
+    const frame = (t, exported = false) =>
+      page.evaluate(
+        async ({ t, name, exported }) => {
+          await window.renderlyViewer.settled();
+          window.shapeFrames ??= {};
+          window.shapeFrames[name] = exported
+            ? await window.renderlyExports.exportPixels(t)
+            : await window.renderlyViewer.preview.readFrame(t);
+          return name;
+        },
+        { t, name: `frame ${frames++}`, exported },
+      );
+    const difference = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const x = window.shapeFrames[a];
+          const y = window.shapeFrames[b];
+          if (x.length !== y.length) return { mean: Infinity, max: Infinity };
+          let sum = 0;
+          let max = 0;
+          for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            sum += d;
+            max = Math.max(max, d);
+          }
+          return { mean: sum / x.length, max };
+        },
+        { a, b },
+      );
+    /** [r, g, b] at frame point (fx, fy) (fractions, y down) of a kept frame. */
+    const pixelOf = (name, fx, fy) =>
+      page.evaluate(
+        ({ name, fx, fy }) => {
+          const data = window.shapeFrames[name];
+          const seq = window.renderlyTimeline.sequence;
+          const height = Math.round(Math.sqrt(((data.length / 4) * seq.height) / seq.width));
+          const width = data.length / 4 / height;
+          const o = ((height - 1 - Math.floor(fy * height)) * width + Math.floor(fx * width)) * 4;
+          return [data[o], data[o + 1], data[o + 2]];
+        },
+        { name, fx, fy },
+      );
+
+    const plain = await frame(T);
+    // A star from the inspector's shape menu: one undo step, and it changes the picture.
+    await inspectorTab(page, "Video");
+    let steps = await undoCount();
+    await choose(page, "#inspector-mask-shape", "star");
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "mask" && c.shape === "star"),
+      upper,
+    );
+    check((await undoCount()) === steps + 1, "choosing the star is one undo step");
+    const star = await frame(T);
+    check((await difference(plain, star)).mean > 1, "the star mask changes the picture");
+    // Points, a stroke and a shadow through their rows: each changes the picture. A shadow with
+    // no offset and no blur lies wholly under the clip (nothing shows), so it is checked once
+    // moved by Shadow X.
+    for (const [label, value, changes] of [
+      ["Points", "7", true],
+      ["Stroke", "2", true],
+      ["Shadow", "80", false],
+      ["Shadow X", "8", true],
+    ]) {
+      const before = await frame(T);
+      steps = await undoCount();
+      const row = page.getByRole("textbox", { name: `${label} value`, exact: true });
+      await row.fill(value);
+      await row.press("Enter");
+      await until(
+        page,
+        (n) => window.renderlyTimeline["options"].store.undoLabels.length > n,
+        steps,
+      );
+      const after = await frame(T);
+      const changed = await difference(before, after);
+      const mask = await page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === id)
+            ?.components.find((c) => c.type === "mask"),
+        upper,
+      );
+      if (changes)
+        check(
+          changed.mean > 0.05,
+          `${label} changes the picture (mean ${changed.mean.toFixed(3)}; mask ${JSON.stringify(mask)})`,
+        );
+    }
+    // Preview equals export, with the stroke and shadow reaching outside the clip.
+    const previewed = await frame(T);
+    const exported = await frame(T, true);
+    const same = await difference(previewed, exported);
+    check(same.max === 0, `star with stroke and shadow: preview equals export (max ${same.max})`);
+    // Heart and polygon draw too.
+    for (const shape of ["heart", "polygon"]) {
+      await choose(page, "#inspector-mask-shape", shape);
+      const shaped = await frame(T);
+      check((await difference(star, shaped)).mean > 0.5, `the ${shape} differs from the star`);
+    }
+
+    // A text mask: its words cut out of the clip; changing the words changes the picture;
+    // preview equals export (the export waits for the words' font).
+    await choose(page, "#inspector-mask-shape", "text");
+    const words = await frame(T);
+    check((await difference(plain, words)).mean > 1, "the text mask changes the picture");
+    await page.fill("#inspector-mask-words", "Hi");
+    await page.press("#inspector-mask-words", "Enter");
+    const hi = await frame(T);
+    check((await difference(words, hi)).mean > 0.2, "other words, another picture");
+    const hiExported = await frame(T, true);
+    const textSame = await difference(hi, hiExported);
+    check(textSame.max === 0, `text mask: preview equals export (max ${textSame.max})`);
+
+    // A picture background: Picture in the canvas section asks for a file, copies it into
+    // images/ and names it in one undo step; the frame outside the clips shows the picture.
+    await page.evaluate(() => window.renderlyTimeline["options"].view.set({ selection: [] }));
+    const png = await page.evaluate(async () => {
+      const canvas = new OffscreenCanvas(64, 64);
+      const g = canvas.getContext("2d");
+      g.fillStyle = "#20c0a0";
+      g.fillRect(0, 0, 64, 64);
+      const blob = await canvas.convertToBlob({ type: "image/png" });
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    });
+    await dispatch({
+      type: "track.set",
+      payload: {
+        tracks: [await page.evaluate(() => window.renderlyTimeline.sequence.tracks[0].id)],
+        hidden: true,
+      },
+    });
+    steps = await undoCount();
+    await page.setInputFiles('input[aria-label="Choose a picture for the background"]', {
+      name: "teal.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(png),
+    });
+    await until(page, () => window.renderlyTimeline.sequence.background.kind === "image", null, {
+      timeout: 10_000,
+    });
+    check((await undoCount()) === steps + 1, "choosing a picture is one undo step");
+    const file = await page.evaluate(() => window.renderlyTimeline.sequence.background.image.file);
+    check(/^images\/[A-Za-z0-9]+\.png$/.test(file), `the picture is kept in the project: ${file}`);
+    const pictured = await frame(T);
+    const corner = await pixelOf(pictured, 0.03, 0.05);
+    check(
+      Math.abs(corner[0] - 0x20) <= 3 &&
+        Math.abs(corner[1] - 0xc0) <= 3 &&
+        Math.abs(corner[2] - 0xa0) <= 3,
+      `the picture fills the frame behind the clips: ${corner}`,
+    );
+    const pictureExported = await frame(T, true);
+    const pictureSame = await difference(pictured, pictureExported);
+    check(
+      pictureSame.max === 0,
+      `picture background: preview equals export (max ${pictureSame.max})`,
+    );
+    // Undo takes the picture away (the colour again); the file stays for redo.
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    await until(page, () => window.renderlyTimeline.sequence.background.kind !== "image");
+    await bothThemes(page, "r1-masks-and-picture");
+    return `star, heart, polygon and text masks; stroke and shadow; picture ${file}; preview equals export`;
+  },
+
   async "audio: preview and export mix the same samples; twelve clips play without a drop-out"({
     context,
   }) {

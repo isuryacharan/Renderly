@@ -22,6 +22,7 @@ import {
   upgrade14to15,
   upgrade15to16,
   upgrade16to17,
+  upgrade17to18,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
@@ -153,8 +154,31 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 16 projects to exactly the current fixture", () => {
-    for (const old of [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16]) {
+  const v17 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v17.project.json"),
+    "utf8",
+  );
+
+  it("upgrade version 1 to 17 projects to exactly the current fixture", () => {
+    for (const old of [
+      v1,
+      v2,
+      v3,
+      v4,
+      v5,
+      v6,
+      v7,
+      v8,
+      v9,
+      v10,
+      v11,
+      v12,
+      v13,
+      v14,
+      v15,
+      v16,
+      v17,
+    ]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
       expect(serialiseProject(result.project)).toBe(fixture);
@@ -166,6 +190,57 @@ describe("upgrades", () => {
     const before = JSON.stringify(document);
     expect(upgrade15to16(document)).toEqual(document);
     expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("17 → 18 changes nothing stored, without touching the input", () => {
+    const document = JSON.parse(v17) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade17to18(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("a version 17 mask upgrades with no stroke, no shadow and its shape unchanged", () => {
+    const document = JSON.parse(v17) as {
+      sequences: { tracks: { kind: string; clips: { components: unknown[] }[] }[] }[];
+    };
+    const clip = document.sequences[0]?.tracks.find((t) => t.kind === "video")?.clips[0];
+    if (!clip) throw new Error("fixture has no video clip");
+    clip.components.push({ type: "mask", shape: "ellipse", feather: 0.1 });
+    const result = migrate(document);
+    if (!result.ok) throw new Error(JSON.stringify(result));
+    const mask = result.project.sequences[0]?.tracks
+      .find((t) => t.kind === "video")
+      ?.clips[0]?.components.find((c) => (c as { type: string }).type === "mask");
+    expect(mask).toMatchObject({
+      shape: "ellipse",
+      feather: 0.1,
+      strokeWidth: 0,
+      shadowOpacity: 0,
+      points: 5,
+      text: "TEXT",
+    });
+  });
+
+  it("an image background keeps its picture's file, and other files are refused", () => {
+    const document = JSON.parse(fixture) as { sequences: { background: unknown }[] };
+    const sequence = document.sequences[0];
+    if (!sequence) throw new Error("fixture has no sequence");
+    sequence.background = {
+      kind: "image",
+      color: "#000000",
+      blur: 0.5,
+      image: { file: "images/abc.png", name: "Sky.png" },
+    };
+    const result = migrate(document);
+    if (!result.ok) throw new Error(JSON.stringify(result));
+    expect(result.project.sequences[0]?.background.image?.file).toBe("images/abc.png");
+    sequence.background = {
+      kind: "image",
+      color: "#000000",
+      blur: 0.5,
+      image: { file: "../secret.png", name: "x" },
+    };
+    expect(problems(migrate(document))[0]?.path).toContain("background.image.file");
   });
 
   it("16 → 17 changes nothing stored, without touching the input", () => {

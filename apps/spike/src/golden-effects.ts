@@ -9,6 +9,7 @@
 //   equals frame N after rendering frames 0 to N in turn, byte for byte.
 
 import {
+  DEFAULT_MASK_VALUES,
   effectItemKey,
   FLICKS_PER_SECOND,
   flicksPerFrame,
@@ -278,6 +279,7 @@ export function effectCases(
             blend: "multiply",
             grade: { ...NO_GRADE_VALUES, contrast: 0.4, saturation: 0.3 },
             mask: {
+              ...DEFAULT_MASK_VALUES,
               shape: "ellipse",
               x: 0,
               y: 0,

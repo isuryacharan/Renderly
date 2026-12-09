@@ -13,6 +13,8 @@
 
 import type { LutData } from "./grade-shader";
 import type { StickerData } from "./sticker-runtime";
+import type { BackgroundImageData } from "./background-image";
+import { textMaskDraw } from "./mask-text";
 import type { TextFontData, TextItemData } from "./text-layouts";
 import {
   cutEnd,
@@ -55,7 +57,7 @@ import {
   type OutputFormat,
   type VideoCodec,
 } from "mediabunny";
-import type { BackgroundSettings } from "@renderly/core";
+import type { BackgroundSettings, GraphText } from "@renderly/core";
 import * as THREE from "three";
 import { BLACK_BACKGROUND } from "./blend";
 import { Compositor, type PackItemData } from "./compositor";
@@ -78,6 +80,7 @@ import {
   type Timeline,
   runDraw,
   frameDraws,
+  toTransform,
 } from "./timeline";
 
 /** Where the export goes: a video container, a sound-only one, or an animated GIF. */
@@ -125,6 +128,8 @@ export interface ExportSettings {
   effects?: Record<string, PackItemData>;
   /** Sticker items the sticker clips name, by pack/item@version (S3.10). */
   stickers?: Record<string, StickerData>;
+  /** The picture of a picture background (version 18), by its file. */
+  backgroundImages?: Record<string, BackgroundImageData>;
   /** Fonts text clips use (S4.3), carried in the export's snapshot. */
   fonts?: TextFontData[];
   /** Text-related pack items texts name (S4.5 text animations, S4.8 caption styles), by key. */
@@ -303,6 +308,8 @@ export function serveExporter(endpoint: Endpoint): void {
     loseAt = -1;
     readonly streams = new Map<number, Stream>();
     readonly infos: (Extract<OpenResult, { ok: true }> | null)[] = [];
+    /** The words of the clips' text masks (version 18). */
+    readonly maskTexts: { text: GraphText; time: number }[];
     /** Per layer index: the run and frame interval in its target. */
     readonly shown: ({ run: number; time: number; duration: number } | null)[];
     /** Per layer index, under FPS lag: the run and hold start its picture is for. */
@@ -314,6 +321,13 @@ export function serveExporter(endpoint: Endpoint): void {
       readonly settings: ExportSettings,
     ) {
       this.timeline = toTimeline(cuts);
+      // Text masks (version 18) draw words too: their fonts are waited for with the texts'.
+      this.maskTexts = cuts.flatMap((cut) => {
+        const transform = toTransform(cut.transform);
+        const size = { width: settings.width, height: settings.height };
+        const placed = transform.mask && textMaskDraw(transform.mask, transform, [1, 1], size);
+        return placed ? [{ text: placed.text, time: 0 }] : [];
+      });
       this.shown = this.timeline.layers.map(() => null);
       this.held = this.timeline.layers.map(() => null);
       this.canvas = new OffscreenCanvas(settings.width, settings.height);
@@ -339,6 +353,8 @@ export function serveExporter(endpoint: Endpoint): void {
         this.compositor.setEffectItem(key, item);
       for (const [key, item] of Object.entries(settings.stickers ?? {}))
         this.compositor.setSticker(key, item);
+      for (const [file, image] of Object.entries(settings.backgroundImages ?? {}))
+        this.compositor.setBackgroundImage(file, image);
       this.compositor.setTextFonts(settings.fonts ?? []);
       for (const [key, item] of Object.entries(settings.textItems ?? {}))
         this.compositor.setTextItem(key, item);
@@ -350,12 +366,16 @@ export function serveExporter(endpoint: Endpoint): void {
       await this.compositor.effectsReady();
       // So are stickers' pictures (every frame of an animated one).
       await this.compositor.stickersReady();
+      // And the background picture.
+      await this.compositor.backgroundReady();
       // And texts' fonts and layouts, so no frame is written without its text: an export whose
       // texts' fonts were not given (the editor still loading them) fails instead.
       const missing = await this.compositor.textReady(
-        this.timeline.texts.flatMap(({ runs }) =>
-          runs.flatMap((run) => (run.text ? [{ text: run.text, time: 0 }] : [])),
-        ),
+        this.timeline.texts
+          .flatMap(({ runs }) =>
+            runs.flatMap((run) => (run.text ? [{ text: run.text, time: 0 }] : [])),
+          )
+          .concat(this.maskTexts),
       );
       if (missing.length > 0) throw new Error(fontsMissingMessage(missing));
       // The first decoder opens every source once to learn sizes and rotation.
