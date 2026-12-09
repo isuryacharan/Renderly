@@ -22,6 +22,7 @@ import {
   Icon,
   IconButton,
   MenuButton,
+  Select,
   Tooltip,
   useToast,
 } from "@renderly/ui/react";
@@ -43,6 +44,7 @@ import {
   type RootState,
 } from "../places";
 import { navigate } from "../route";
+import { applyScale, SCALES, scaleLabel, scaleSupported, useUiScale, type UiScale } from "../scale";
 import { applyTheme, savedTheme, type Theme } from "../theme";
 
 type Ask =
@@ -132,6 +134,7 @@ export function Home() {
             onClick={() => setDiagnosticsOpen(true)}
           />
         )}
+        <ScaleSelect />
         <ThemeSwitch />
       </header>
       <DiagnosticsBanner onWhat={() => setDiagnosticsOpen(true)} />
@@ -481,6 +484,21 @@ function Cover({ root, entry }: { root: FileSystemDirectoryHandle; entry: Projec
   }, [root, entry]);
   useEffect(() => (url ? () => URL.revokeObjectURL(url) : undefined), [url]);
   return url ? <img src={url} alt="" decoding="async" data-cover="" /> : null;
+}
+
+/** The interface size (decision 0025), beside the theme: both are this browser's settings. */
+function ScaleSelect() {
+  const scale = useUiScale();
+  if (!scaleSupported()) return null;
+  return (
+    <Select<UiScale>
+      size="sm"
+      aria-label={t("home.scale")}
+      value={scale}
+      options={SCALES.map((value) => ({ value, label: scaleLabel(value) }))}
+      onChange={(value) => applyScale(value)}
+    />
+  );
 }
 
 function ThemeSwitch() {

@@ -5,8 +5,9 @@
 
 import { bakeCurve, bakeGradient } from "@renderly/packs";
 import { colors, fonts, size, spacing } from "@renderly/ui/tokens";
-import { IconButton, PropertyChoice, PropertyRow } from "@renderly/ui/react";
+import { cssZoom, IconButton, localPoint, PropertyChoice, PropertyRow } from "@renderly/ui/react";
 import { useEffect, useRef, useState } from "react";
+import { useUiScale } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { t } from "../i18n";
 import { onCanvasRestored } from "../gpu/canvas-loss";
@@ -27,7 +28,9 @@ const POINT_GAP = 0.01;
 const round = (v: number, digits = 4) => Math.round(v * 10 ** digits) / 10 ** digits;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+/** The theme on screen; also renders again when the interface scale changes (canvases redraw). */
 function useTheme() {
+  useUiScale();
   const [theme, setTheme] = useState(resolvedTheme);
   useEffect(() => onThemeChange(() => setTheme(resolvedTheme())), []);
   return theme;
@@ -98,7 +101,8 @@ export function CurveEditor({
     if (!element) return;
     const draw = () => {
       const width = element.clientWidth;
-      const ratio = devicePixelRatio;
+      // Device pixels per CSS pixel, the interface scale's zoom included.
+      const ratio = devicePixelRatio * cssZoom(element);
       element.width = Math.round(width * ratio);
       element.height = Math.round(height * ratio);
       const g = element.getContext("2d");
@@ -156,8 +160,8 @@ export function CurveEditor({
   });
 
   const local = (event: { clientX: number; clientY: number }) => {
-    const rect = canvas.current?.getBoundingClientRect();
-    return { px: event.clientX - (rect?.left ?? 0), py: event.clientY - (rect?.top ?? 0) };
+    const at = canvas.current ? localPoint(canvas.current, event) : { x: 0, y: 0 };
+    return { px: at.x, py: at.y };
   };
   const hit = (px: number, py: number) => {
     const { toX, toY } = geometry(canvas.current?.clientWidth ?? 0);
@@ -374,7 +378,8 @@ export function GradientEditor({
     if (!element) return;
     const draw = () => {
       const width = element.clientWidth;
-      const ratio = devicePixelRatio;
+      // Device pixels per CSS pixel, the interface scale's zoom included.
+      const ratio = devicePixelRatio * cssZoom(element);
       element.width = Math.round(width * ratio);
       element.height = Math.round(height * ratio);
       const g = element.getContext("2d");
@@ -417,8 +422,8 @@ export function GradientEditor({
   });
 
   const width = () => canvas.current?.clientWidth ?? 1;
-  const local = (event: { clientX: number }) =>
-    event.clientX - (canvas.current?.getBoundingClientRect().left ?? 0);
+  const local = (event: { clientX: number; clientY: number }) =>
+    canvas.current ? localPoint(canvas.current, event).x : 0;
   const hit = (px: number) => {
     let best = -1;
     let distance = 8;

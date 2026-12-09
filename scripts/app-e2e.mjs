@@ -18,6 +18,9 @@
 //   saved into the project, size, a gradient, strokes, shadow, box, the size of a range selected
 //   in the viewer's text editor, keys through the property
 //   row, a preset and an in animation, each one undo step that undo takes back byte for byte;
+// - interface scale (decision 0025): at 90 % and 150 % clips are hit where drawn, drags and a
+//   viewer handle move by the pointer, canvases keep one backing pixel per device pixel, the
+//   setting survives a reload, and the accessibility check passes at 150 %;
 // - offline: a production build served by `vite preview`, loaded once, then with the network off
 //   it reloads (still cross-origin isolated), every built file comes from the service worker, and
 //   a project is created and edited and the edit survives another offline reload.
@@ -3141,6 +3144,201 @@ const scenarios = {
     } finally {
       await mirror.close();
     }
+  },
+
+  // Interface scale (decision 0025): root `zoom`. At 90 % and 150 % a clip is hit where it is
+  // drawn, a drag moves it by the pointer's distance in the timeline's own pixels, a viewer handle
+  // lands under the pointer, canvases keep one backing pixel per device pixel, the setting
+  // survives a reload, and the accessibility check passes at 150 %.
+  async "interface scale: pointers and canvases at 90% and 150%"({ context }) {
+    const folder = await projectWith(context, "Scaled", [
+      ["a.webm", 2, "a", false],
+      ["b.webm", 2, "b", false],
+    ]);
+    let page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+    // Two clips on a free track (the main track is magnetic), snapping off: a drag moves a clip
+    // by the pointer alone.
+    const ids = await page.evaluate((SECOND) => {
+      const t = window.renderlyTimeline;
+      const [a, b] = t["project"].media;
+      t.addMedia(a, 0, null);
+      const track = t.sequence.tracks[0].id;
+      t["options"].store.dispatch({
+        type: "track.set",
+        payload: { tracks: [track], magnetic: false },
+      });
+      t.addMedia(b, 4 * SECOND, track);
+      t.setSnapping(false);
+      return t.sequence.tracks[0].clips.map((c) => c.id);
+    }, SECOND);
+    check(ids.length === 2, `two clips on V1: ${ids.length}`);
+
+    const setScale = async (percent) => {
+      await page.evaluate((p) => window.renderlyActions.run(`interface.scale${p}`), percent);
+      await until(page, (z) => document.documentElement.currentCSSZoom === z, percent / 100);
+      // The canvases resize on the next display frame.
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+    };
+    const results = [];
+    for (const percent of [90, 150]) {
+      await setScale(percent);
+      const zoom = percent / 100;
+      const state = () =>
+        page.evaluate(() => {
+          const t = window.renderlyTimeline;
+          return {
+            clips: t.sequence.tracks[0].clips.map((c) => ({ id: c.id, start: c.start })),
+            selection: t["options"].view.get().selection,
+            flicksPerPixel: t["options"].view.get().zoom,
+            frame: (705_600_000 * t.sequence.fps[1]) / t.sequence.fps[0],
+          };
+        });
+
+      // Backing stores: the timeline, the overlay and a meter hold CSS size × dpr × scale.
+      const stores = await page.evaluate(() => {
+        const one = (canvas) => {
+          if (!canvas) return null;
+          const expected = Math.round(
+            canvas.clientWidth * devicePixelRatio * canvas.currentCSSZoom,
+          );
+          return { backing: canvas.width, expected, zoom: canvas.currentCSSZoom };
+        };
+        return {
+          timeline: one(window.renderlyTimeline["canvas"]),
+          overlay: one(window.renderlyOverlay["canvas"]),
+          meter: one(document.querySelector("canvas.viewer__meter")),
+        };
+      });
+      for (const [name, s] of Object.entries(stores)) {
+        check(s, `the ${name} canvas is on screen at ${percent}%`);
+        check(
+          Math.abs(s.zoom - zoom) < 1e-6 && Math.abs(s.backing - s.expected) <= 1,
+          `${name} at ${percent}%: backing ${s.backing} px, CSS size × dpr × scale ${s.expected}`,
+        );
+      }
+
+      // Each clip is drawn where clipBox says, independently of the zoom code: the backing store
+      // pixel under the box's centre (window position mapped through the canvas's own rectangle)
+      // differs from the empty track between the clips.
+      const boxes = await page.evaluate(
+        (ids) => ids.map((id) => window.renderlyTimeline.clipBox(id)),
+        ids,
+      );
+      const drawn = await page.evaluate(([a, b]) => {
+        const canvas = window.renderlyTimeline["canvas"];
+        const rect = canvas.getBoundingClientRect();
+        const g = canvas.getContext("2d");
+        const at = (x, y) => [
+          ...g.getImageData(
+            Math.round(((x - rect.left) * canvas.width) / rect.width),
+            Math.round(((y - rect.top) * canvas.height) / rect.height),
+            1,
+            1,
+          ).data,
+        ];
+        const mid = (box) => [box.x + box.width / 2, box.y + box.height / 2];
+        const gap = [(a.x + a.width + b.x) / 2, a.y + a.height / 2];
+        return { a: at(...mid(a)), b: at(...mid(b)), gap: at(...gap) };
+      }, boxes);
+      const differs = (p, q) => p.some((v, i) => Math.abs(v - q[i]) > 24);
+      check(
+        differs(drawn.a, drawn.gap) && differs(drawn.b, drawn.gap),
+        `at ${percent}% the clips are drawn where their boxes are: ${JSON.stringify(drawn)}`,
+      );
+
+      // A click on the second clip at its drawn centre selects it (not the first, not nothing).
+      const b = boxes[1];
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      await until(
+        page,
+        (id) => window.renderlyTimeline["options"].view.get().selection[0] === id,
+        ids[1],
+      );
+      check((await state()).selection.length === 1, `one clip selected at ${percent}%`);
+
+      // A drag of 90 window pixels moves it by 90 / scale of the timeline's own pixels.
+      const before = await state();
+      const dx = 90;
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await page.mouse.down();
+      for (let i = 1; i <= 15; i++) {
+        await page.mouse.move(b.x + b.width / 2 + (dx * i) / 15, b.y + b.height / 2);
+        await page.waitForTimeout(8);
+      }
+      await page.mouse.up();
+      const after = await state();
+      const moved = after.clips[1].start - before.clips[1].start;
+      const expected = (dx / zoom) * before.flicksPerPixel;
+      check(
+        Math.abs(moved - expected) <= before.frame,
+        `at ${percent}% a ${dx} px drag moved the clip ${moved} flicks, expected ${expected} (± a frame)`,
+      );
+      check(after.clips[0].start === before.clips[0].start, "the other clip stayed");
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+
+      // The viewer: the move handle dragged by (60, 30) window pixels ends under the pointer, and
+      // the position moves by the same distance in frame pixels.
+      await page.evaluate((id) => {
+        const t = window.renderlyTimeline;
+        t["options"].view.set({ selection: [id], playhead: 0 });
+      }, ids[0]);
+      await until(page, () => window.renderlyOverlay.handleAt("move") !== null);
+      const position = () =>
+        page.evaluate((id) => {
+          const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+          return clip.components.find((c) => c.type === "transform")?.position ?? [0, 0];
+        }, ids[0]);
+      const from = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+      const p0 = await position();
+      const picture = await page.evaluate(() => window.renderlyOverlay["picture"]());
+      const width = await page.evaluate(() => window.renderlyTimeline.sequence.width);
+      const [hx, hy] = [60, 30];
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      for (let i = 1; i <= 15; i++) {
+        await page.mouse.move(from.x + (hx * i) / 15, from.y + (hy * i) / 15);
+        await page.waitForTimeout(8);
+      }
+      await page.mouse.up();
+      const to = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+      const p1 = await position();
+      const framePerWindowPx = width / picture.width / zoom;
+      check(
+        Math.abs(to.x - (from.x + hx)) <= 1.5 && Math.abs(to.y - (from.y + hy)) <= 1.5,
+        `at ${percent}% the handle landed at ${to.x.toFixed(1)},${to.y.toFixed(1)}, the pointer at ${from.x + hx},${from.y + hy}`,
+      );
+      check(
+        Math.abs(p1[0] - p0[0] - hx * framePerWindowPx) <= framePerWindowPx * 1.5,
+        `at ${percent}% the position moved ${p1[0] - p0[0]} frame px, expected ${hx * framePerWindowPx}`,
+      );
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+      await page.screenshot({ path: out(`interface-scale-${percent}.png`) });
+      results.push(
+        `${percent}%: backing ${stores.timeline.backing}/${stores.overlay.backing}/${stores.meter.backing} px, drag ${moved} flicks, handle Δ ${(to.x - from.x).toFixed(1)} px`,
+      );
+    }
+
+    // The setting survives a reload (150 % chosen last).
+    await page.close();
+    page = await openEditor(context, folder);
+    const stored = await page.evaluate(() => localStorage.getItem("renderly:ui-scale:v1"));
+    const zoomNow = await page.evaluate(() => document.documentElement.currentCSSZoom);
+    check(
+      stored === JSON.stringify({ version: 1, scale: 1.5 }) && zoomNow === 1.5,
+      `after a reload: stored ${stored}, zoom ${zoomNow}`,
+    );
+
+    // Accessibility at 150 %: names, tab order, focus rings.
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t["options"].view.set({ selection: [t.sequence.tracks[0].clips[0].id] });
+    });
+    await until(page, () => document.querySelector('section[aria-label="Transform"]') !== null);
+    const a = await accessibility(page);
+    check(a.problems.length === 0, `editor at 150%:\n  ${a.problems.join("\n  ")}`);
+    await page.evaluate(() => window.renderlyActions.run("interface.scale100"));
+    return `${results.join("; ")}; reload kept 150%; accessibility at 150%: ${a.controls} controls, no problems`;
   },
 };
 

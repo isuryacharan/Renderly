@@ -330,7 +330,7 @@ body {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: var(--space-16) var(--space-24);
-  max-height: 60vh;
+  max-height: calc(60vh / var(--ui-scale, 1));
   overflow: auto;
   /* The list scrolls, so it takes focus: keep its focus ring off the text. */
   padding: var(--space-4) var(--space-8);
@@ -443,7 +443,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--space-16);
-  max-height: 52vh;
+  max-height: calc(52vh / var(--ui-scale, 1));
   overflow: auto;
   padding: var(--space-4) var(--space-8);
   border-radius: var(--radius-sm);
@@ -722,7 +722,7 @@ body {
   display: flex;
   flex-direction: column;
   width: 260px;
-  max-height: 60vh;
+  max-height: calc(60vh / var(--ui-scale, 1));
   padding: var(--space-8);
 }
 .history-panel__header {

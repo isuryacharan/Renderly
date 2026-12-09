@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { Icon } from "./icons";
+import { cssZoom } from "./zoom";
 
 /** Places a floating element below its anchor (or above, if there is no room), inside the window. */
 export function place(anchor: Element, floating: HTMLElement, gap = 4): void {
@@ -20,8 +21,11 @@ export function place(anchor: Element, floating: HTMLElement, gap = 4): void {
   const below = a.bottom + gap + f.height <= innerHeight;
   const top = below ? a.bottom + gap : Math.max(gap, a.top - gap - f.height);
   const left = Math.min(Math.max(gap, a.left), innerWidth - f.width - gap);
-  floating.style.top = `${top}px`;
-  floating.style.left = `${left}px`;
+  // Measured in window pixels; set in the floating element's own CSS pixels (they differ under
+  // the interface scale's zoom).
+  const zoom = cssZoom(floating);
+  floating.style.top = `${top / zoom}px`;
+  floating.style.left = `${left / zoom}px`;
 }
 
 // --- dialog ---

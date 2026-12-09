@@ -512,6 +512,8 @@ export function Viewer({
         onPointerDown={(event) => {
           if (zoom === null || !link || picking) return;
           const start = { x: event.clientX, y: event.clientY, pan: { ...pan.current } };
+          // Pan is in the picture's device pixels: window pixels times the ratio, at any
+          // interface scale (pointer positions are window pixels).
           const ratio = devicePixelRatio || 1;
           const target = event.currentTarget;
           target.setPointerCapture(event.pointerId);

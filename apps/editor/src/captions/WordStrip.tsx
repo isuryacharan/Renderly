@@ -11,10 +11,12 @@ import {
   type Gesture,
   type ProjectStore,
 } from "@renderly/core";
+import { cssZoom, localPoint } from "@renderly/ui/react";
 import { colors, fonts, spacing, textStyles } from "@renderly/ui/tokens";
 import { useEffect, useRef, useState } from "react";
 import { onCanvasRestored } from "../gpu/canvas-loss";
 import { t } from "../i18n";
+import { useUiScale } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 
 const HEIGHT = 56;
@@ -67,6 +69,8 @@ export function WordStrip({
   const [hoverEdge, setHoverEdge] = useState(false);
 
   useEffect(() => onThemeChange(() => setTheme(resolvedTheme())), []);
+  // The canvas redraws at a new interface scale.
+  useUiScale();
   // A graphics reset blanks the canvas: draw it again.
   const [, setResets] = useState(0);
   useEffect(() => {
@@ -90,7 +94,8 @@ export function WordStrip({
     const element = canvas.current;
     const ctx = element?.getContext("2d");
     if (!element || !ctx || width === 0) return;
-    const ratio = devicePixelRatio;
+    // Device pixels per CSS pixel, the interface scale's zoom included.
+    const ratio = devicePixelRatio * cssZoom(element);
     element.width = Math.round(width * ratio);
     element.height = Math.round(HEIGHT * ratio);
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -168,7 +173,7 @@ export function WordStrip({
   };
 
   const local = (event: React.PointerEvent) =>
-    event.clientX - (canvas.current?.getBoundingClientRect().left ?? 0);
+    canvas.current ? localPoint(canvas.current, event).x : 0;
 
   return (
     <canvas

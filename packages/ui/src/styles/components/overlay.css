@@ -5,8 +5,8 @@
 
 /* Dialog: a native <dialog> opened with showModal(), which traps focus and closes on Escape. */
 .r-dialog {
-  width: min(440px, calc(100vw - var(--space-32)));
-  max-height: calc(100vh - var(--space-32));
+  width: min(440px, calc(100vw / var(--ui-scale, 1) - var(--space-32)));
+  max-height: calc(100vh / var(--ui-scale, 1) - var(--space-32));
   padding: 0;
   border: 0;
   border-radius: var(--radius-lg);
@@ -16,7 +16,7 @@
 }
 /* A wide dialog, for lists people work through: the shortcuts list, the keymap. */
 .r-dialog--wide {
-  width: min(760px, calc(100vw - var(--space-32)));
+  width: min(760px, calc(100vw / var(--ui-scale, 1) - var(--space-32)));
 }
 .r-dialog::backdrop {
   background: var(--scrim);
@@ -47,14 +47,14 @@
 /* Command palette: a dialog near the top of the window with a search field over a list of
    actions. The list reuses .r-menu__item rows; the highlighted row follows the keyboard. */
 .r-palette {
-  width: min(560px, calc(100vw - var(--space-32)));
-  margin-top: 12vh;
+  width: min(560px, calc(100vw / var(--ui-scale, 1) - var(--space-32)));
+  margin-top: calc(12vh / var(--ui-scale, 1));
 }
 .r-palette__search {
   margin: var(--space-12) var(--space-12) var(--space-4);
 }
 .r-palette__list {
-  max-height: min(420px, 60vh);
+  max-height: min(420px, calc(60vh / var(--ui-scale, 1)));
   margin: 0;
   padding: var(--space-4);
   overflow: auto;

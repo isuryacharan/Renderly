@@ -158,11 +158,18 @@ export interface Preview {
   dispose(): void;
 }
 
+/** An element's effective CSS zoom, 1 where the browser does not report it. */
+function zoomOf(element: Element): number {
+  const zoom = (element as { currentCSSZoom?: unknown }).currentCSSZoom;
+  return typeof zoom === "number" && Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+}
+
 /** Canvas size in device pixels, exact where the browser reports it. */
 function devicePixelSize(entry: ResizeObserverEntry): Size {
   const box = entry.devicePixelContentBoxSize?.[0];
   if (box) return { width: box.inlineSize, height: box.blockSize };
-  const ratio = globalThis.devicePixelRatio || 1;
+  // CSS zoom (the editor's interface scale) multiplies what each CSS pixel covers.
+  const ratio = (globalThis.devicePixelRatio || 1) * zoomOf(entry.target);
   return {
     width: Math.round(entry.contentRect.width * ratio),
     height: Math.round(entry.contentRect.height * ratio),
@@ -290,7 +297,7 @@ export async function createPreview(
     }
   };
 
-  const ratio = globalThis.devicePixelRatio || 1;
+  const ratio = (globalThis.devicePixelRatio || 1) * zoomOf(canvas);
   const offscreen = canvas.transferControlToOffscreen();
   send(
     {
