@@ -21,8 +21,10 @@ import {
   type Encoders,
 } from "./memory";
 import {
+  ALL_PRESETS,
   applyPreset,
   aspectMismatch,
+  chooseCaptions,
   AUDIO_FORMATS,
   AUDIO_KBPS,
   CODEC_NAMES,
@@ -34,16 +36,17 @@ import {
   frameCount,
   GIF_FPS,
   GIF_WIDTHS,
-  PRESETS,
   QUALITY_NAMES,
   rateLabel,
   RATES,
   SIZES,
   toSettings,
   type AudioFormat,
+  type CaptionsMode,
   type ExportChoice,
   type ExportKind,
   type ExportRange,
+  type Sidecar,
   type SoundCodec,
   type VideoContainer,
 } from "./options";
@@ -63,8 +66,7 @@ export interface DialogSequence {
   captions?: boolean;
 }
 
-/** Subtitle files written next to an exported video (S4.8). */
-export type Sidecar = "none" | "srt" | "vtt" | "both";
+export type { Sidecar } from "./options";
 /** The subtitle files chosen, each with where it goes. */
 export type SidecarFiles = { format: "srt" | "vtt"; file: FileSystemFileHandle }[];
 
@@ -115,7 +117,6 @@ export function ExportDialog({
   const [rangeMode, setRangeMode] = useState<RangeMode>("all");
   const [custom, setCustom] = useState<ExportRange>({ from: 0, to: 0 });
   const [busy, setBusy] = useState(false);
-  const [sidecar, setSidecar] = useState<Sidecar>("none");
   const record = useMemo(() => (open ? encoderRecord() : {}), [open]);
 
   // On opening: the kind asked for, and the range offered first.
@@ -203,7 +204,9 @@ export function ExportDialog({
       preset: change.preset ?? (c.kind === "video" ? "custom" : c.preset),
     }));
   const kind = choice.kind;
-  const preset = PRESETS.find((p) => p.id === choice.preset);
+  const preset = ALL_PRESETS.find((p) => p.id === choice.preset);
+  const sidecar = choice.sidecar;
+  const setSidecar = (value: Sidecar) => setChoice((c) => ({ ...c, sidecar: value }));
   const videoCodecs = CONTAINER_CODECS[choice.container];
   const audioCodecs = CONTAINER_AUDIO[choice.container];
   const canVideo = encoders?.video.has(choice.videoCodec) ?? false;
@@ -435,7 +438,7 @@ export function ExportDialog({
               t("export.field.preset"),
               choice.preset,
               [
-                ...PRESETS.map((p) => ({ value: p.id, label: p.label })),
+                ...ALL_PRESETS.map((p) => ({ value: p.id, label: p.label })),
                 { value: "custom", label: t("export.preset.custom") },
               ],
               (value) => setChoice((c) => applyPreset(c, value)),
@@ -564,6 +567,17 @@ export function ExportDialog({
         )}
         {kind === "video" &&
           sequence.captions &&
+          select<CaptionsMode>(
+            t("captions.export"),
+            choice.captions,
+            [
+              { value: "burn", label: t("captions.export.burn") },
+              { value: "off", label: t("captions.export.off") },
+            ],
+            (captions) => setChoice((c) => chooseCaptions(c, captions)),
+          )}
+        {kind === "video" &&
+          sequence.captions &&
           select<Sidecar>(
             t("captions.sidecar"),
             sidecar,
@@ -605,8 +619,17 @@ export function ExportDialog({
           {t("export.note.aspect", { width: sequence.width, height: sequence.height })}
         </p>
       )}
-      {kind === "video" && sequence.captions && (
+      {kind === "video" && sequence.captions && choice.captions === "burn" && (
         <p className="r-dialog__text export__hint">{t("captions.burnIn")}</p>
+      )}
+      {kind === "video" && sequence.captions && choice.captions === "off" && sidecar !== "none" && (
+        <p className="r-dialog__text export__hint">{t("captions.export.offHint")}</p>
+      )}
+      {kind === "video" && sequence.captions && choice.captions === "off" && sidecar === "none" && (
+        <p className="r-field-message export__note" role="note">
+          <Icon name="warning" />
+          {t("captions.export.offNoFile")}
+        </p>
       )}
       {kind === "gif" && seconds > LONG_GIF_SECONDS && (
         <p className="r-field-message export__note" role="note">

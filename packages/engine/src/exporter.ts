@@ -110,6 +110,11 @@ export interface ExportSettings {
   quality?: ExportQuality;
   /** Timeline times [from, to) in flicks; left out, the whole sequence and its sound. */
   range?: { from: number; to: number };
+  /**
+   * The sequence's length when it runs past the cuts given (clips left out of the picture, such
+   * as captions exported only as a subtitle file): the export still runs to it.
+   */
+  duration?: number;
   /** What fills the frame behind the clips; black when left out. */
   background?: BackgroundSettings;
   /** Sound only: no video track (the pictures are not rendered). */
@@ -603,7 +608,7 @@ export function serveExporter(endpoint: Endpoint): void {
     // The whole export runs to the end of the pictures or of the sound, whichever is later; a
     // range picks part of it.
     const soundEnd = Math.max(0, ...given.lanes.flat().map(cutEnd));
-    const full = Math.max(job.timeline.duration, soundEnd);
+    const full = Math.max(job.timeline.duration, soundEnd, settings.duration ?? 0);
     const from = Math.max(0, Math.min(full, settings.range?.from ?? 0));
     const to = Math.max(from, Math.min(full, settings.range?.to ?? full));
     const plan = padTo(given, full);

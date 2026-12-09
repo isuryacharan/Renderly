@@ -1,6 +1,7 @@
 import { newProject, ProjectStore, ViewStore } from "@renderly/core";
 import { describe, expect, it } from "vitest";
 import { EDITOR_ACTIONS } from "./editor-actions";
+import { LAYOUT_ACTIONS } from "./layout-actions";
 import { Actions, eventKey, formatKey, type Action, type ActionContext } from "./registry";
 
 /** A keydown as the registry reads it (no DOM in unit tests). */
@@ -213,5 +214,35 @@ describe("select forward and backward", () => {
       "timeline.selectBackwardOnTracks",
     ])
       expect(a.isEnabled(id), id).toBe(false);
+  });
+});
+
+describe("the captions layout", () => {
+  it("applies the preset and shows the library's Captions tab, on Alt+4", () => {
+    const ctx = context();
+    const calls: string[] = [];
+    let current = "edit";
+    ctx.layout = {
+      apply: (which) => {
+        if ("preset" in which) current = which.preset;
+        calls.push(`apply:${"preset" in which ? which.preset : which.saved}`);
+      },
+      matching: () => current,
+      shown: () => true,
+      toggle: () => {},
+      saveAs: () => {},
+      remove: () => {},
+      saved: () => [],
+    };
+    ctx.libraryTab = (tab) => calls.push(`tab:${tab}`);
+    const a = new Actions(ctx);
+    a.register(LAYOUT_ACTIONS);
+    expect(a.handleKey(key("Digit4", "4", { alt: true }))).toBe(true);
+    expect(calls).toEqual(["apply:captions", "tab:captions"]);
+    expect(a.isPressed("layout.captions")).toBe(true);
+    // The other presets leave the library's tab alone.
+    calls.length = 0;
+    a.run("layout.colour");
+    expect(calls).toEqual(["apply:colour"]);
   });
 });

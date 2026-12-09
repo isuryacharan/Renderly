@@ -110,4 +110,15 @@ describe("LayoutStore", () => {
     const presets = Object.values(LAYOUT_PRESETS).map((p) => JSON.stringify(p));
     expect(new Set(presets).size).toBe(presets.length);
   });
+
+  it("has a captions preset: a wide library, no inspector, a medium timeline", () => {
+    const store = new LayoutStore(memoryStorage());
+    store.applyPreset("captions");
+    expect(store.matching()).toBe("captions");
+    expect(store.current.showLibrary).toBe(true);
+    expect(store.current.showInspector).toBe(false);
+    expect(store.current.library).toBeGreaterThan(LAYOUT_PRESETS.edit.library);
+    expect(store.current.timeline).toBeLessThan(LAYOUT_PRESETS.edit.timeline);
+    expect(store.current.timeline).toBeGreaterThan(LAYOUT_PRESETS.colour.timeline);
+  });
 });

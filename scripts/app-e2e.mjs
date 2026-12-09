@@ -2463,6 +2463,191 @@ const scenarios = {
     return `the Captions tab moved the caption from ${plain.row.toFixed(2)} to ${top.row.toFixed(2)} of the height and size 120 lit ${big.lit} pixels against ${top.lit}, one undo step each; preview equals export (max 0); undo and reset restore the frames byte for byte; a selected caption draws no viewer handles (a selected text does)`;
   },
 
+  async "captions: an export can leave them out of the picture, writing the subtitle file instead; the choice is remembered"({
+    context,
+  }) {
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(() => mediaLab.createProject("Captions out"));
+    await lab.close();
+    const page = await openWithFonts(context, folder, "mirror");
+    // The save picker writes into browser storage under the suggested names: "Captions out.mp4",
+    // then "Captions out.srt" next to it.
+    await page.evaluate(`(${stubSavePicker})()`);
+    const T = Math.round(1.2 * SECOND);
+    await page.evaluate(
+      ({ SECOND, T }) => {
+        const store = window.renderlyFonts["store"];
+        const t = window.renderlyTimeline;
+        const words = "Words that stay out of the picture".split(" ");
+        for (const command of [
+          {
+            type: "captions.addTrack",
+            payload: { sequence: t.sequence.id, id: "c100000000000000" },
+          },
+          {
+            type: "captions.add",
+            payload: {
+              track: "c100000000000000",
+              id: "c200000000000000",
+              start: 0,
+              duration: 3 * SECOND,
+              words: words.map((w, i) => ({
+                start: (i * SECOND) / 3,
+                end: ((i + 1) * SECOND) / 3,
+                text: w,
+              })),
+              paginate: true,
+            },
+          },
+        ]) {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(result.error.message);
+        }
+        t["options"].view.set({ selection: [], playhead: T });
+      },
+      { SECOND, T },
+    );
+    const shown = await settledTextFrame(page, T);
+    const revision = await page.evaluate(() => window.renderlyFonts["store"].project.revision);
+
+    // The export path: burned in, it equals the preview; left out, the frame has no caption
+    // pixels, and the project and the preview are unchanged.
+    const versus = await page.evaluate(async (T) => {
+      const lit = (bytes) => {
+        let n = 0;
+        for (let i = 0; i < bytes.length; i += 4) if (bytes[i] > 128) n++;
+        return n;
+      };
+      const burned = await window.renderlyExports.exportPixels(T);
+      const off = await window.renderlyExports.exportPixels(T, { captions: false });
+      const preview = window.textFrame;
+      let max = 0;
+      for (let i = 0; i < preview.length; i++)
+        max = Math.max(max, Math.abs(preview[i] - burned[i]));
+      return { max, burnedLit: lit(burned), offLit: lit(off), sizes: [burned.length, off.length] };
+    }, T);
+    check(versus.max === 0, `burned in, the export differs from the preview by ${versus.max}`);
+    check(versus.burnedLit > 500, `burned in lit ${versus.burnedLit} pixels`);
+    check(versus.offLit === 0, `left out, ${versus.offLit} caption pixels remain`);
+    check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+    check(
+      (await page.evaluate(() => window.renderlyFonts["store"].project.revision)) === revision,
+      "leaving captions out changed the project",
+    );
+    check(
+      (await settledTextFrame(page, T)).hash === shown.hash,
+      "leaving captions out of an export changed the preview",
+    );
+
+    // The dialog: "Not in the picture" turns the SRT file on and says where the words go.
+    const exportOnce = async (captions) => {
+      await page.keyboard.press("Control+E");
+      const dialog = page.getByRole("dialog", { name: "Export" });
+      await dialog.waitFor({ timeout: 5000 });
+      await choose(page, dialog.getByLabel("Resolution", { exact: true }), "640 × 360");
+      if (captions) await choose(page, dialog.getByLabel("Captions", { exact: true }), captions);
+      const jobs = await page.evaluate(() => window.renderlyExports.jobs.list().length);
+      await until(page, () => {
+        const b = [...document.querySelectorAll("dialog[open] button")].find((x) =>
+          x.textContent?.includes("Export…"),
+        );
+        return b && !b.disabled;
+      });
+      return { dialog, jobs };
+    };
+    let { dialog, jobs } = await exportOnce("Not in the picture");
+    check(
+      (await dialog.getByLabel("Subtitle file", { exact: true }).textContent())?.includes(
+        "SRT next to the video",
+      ),
+      "leaving captions out did not turn the SRT file on",
+    );
+    check(
+      await dialog.getByText("The picture has no captions.", { exact: false }).isVisible(),
+      "the dialog does not say the words go into the subtitle file",
+    );
+    await dialog.getByRole("button", { name: "Export…" }).click();
+    const finished = (n) =>
+      until(
+        page,
+        (n) =>
+          window.renderlyExports.jobs.list().length > n &&
+          ["done", "failed", "cancelled"].includes(window.renderlyExports.jobs.list()[0].state),
+        n,
+        { timeout: 90_000 },
+      );
+    await finished(jobs);
+    const out1 = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.renderlyExports.jobs.list()[0])),
+    );
+    check(out1.state === "done", `export ended ${out1.state}: ${JSON.stringify(out1.result)}`);
+    // The exported file's frame at T, decoded at its 640 × 360 and counted: pixels lit like text.
+    const litInFile = async () => {
+      const lab = await openLab(context);
+      try {
+        return await lab.evaluate(async (at) => {
+          const bytes = atob(await mediaLab.frameAt("Captions out.mp4", at, 640, 360));
+          let n = 0;
+          for (let i = 0; i < bytes.length; i += 4) if (bytes.charCodeAt(i) > 128) n++;
+          return n;
+        }, T / SECOND);
+      } finally {
+        await lab.close();
+      }
+    };
+    const outFile = await inspect(context, "Captions out.mp4");
+    const litOut = await litInFile();
+    // The subtitle file was asked for next to the video and holds the words (written a moment
+    // after the export starts: polled here, as an async check in waitForFunction passes at once).
+    let srt = "";
+    for (let i = 0; i < 100 && !srt.includes("picture"); i++) {
+      srt = await page.evaluate(async () => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("outside");
+        const file = await dir.getFileHandle("Captions out.srt").catch(() => null);
+        return file ? (await file.getFile()).text() : "";
+      });
+      if (!srt.includes("picture")) await page.waitForTimeout(100);
+    }
+    check(srt.includes("picture"), `the subtitle file holds ${JSON.stringify(srt.slice(0, 80))}`);
+
+    // Burned in for comparison: the same export with captions in the picture.
+    ({ dialog, jobs } = await exportOnce(null));
+    // Remembered: the dialog opens on "Not in the picture" with the SRT file.
+    check(
+      (await dialog.getByLabel("Captions", { exact: true }).textContent())?.includes(
+        "Not in the picture",
+      ),
+      "the dialog did not remember captions left out",
+    );
+    await choose(page, dialog.getByLabel("Captions", { exact: true }), "Drawn into the picture");
+    await choose(page, dialog.getByLabel("Subtitle file", { exact: true }), "None");
+    await dialog.getByRole("button", { name: "Export…" }).click();
+    await finished(jobs);
+    const out2 = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.renderlyExports.jobs.list()[0])),
+    );
+    check(out2.state === "done", `export ended ${out2.state}: ${JSON.stringify(out2.result)}`);
+    const inFile = await inspect(context, "Captions out.mp4");
+    const litIn = await litInFile();
+    check(
+      outFile.video.frames === inFile.video.frames && outFile.video.frames === 90,
+      `frames: ${outFile.video.frames} without captions, ${inFile.video.frames} with them (want 90)`,
+    );
+    check(
+      litOut === 0 && litIn > 200,
+      `lit pixels in the exported frame at 1.2 s: ${litOut} without captions, ${litIn} with them`,
+    );
+    const stored = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("renderly:export:v1")),
+    );
+    check(
+      stored.choice.captions === "burn" && stored.choice.sidecar === "none",
+      `remembered ${JSON.stringify(stored.choice)}`,
+    );
+    return `left out: 0 caption pixels on the export path (burned in: ${versus.burnedLit}, equal to the preview), project and preview unchanged; the dialog turned the SRT file on (${srt.split("\n").length} lines) and remembered the choice; exported files ${outFile.video.frames} frames each, the frame at 1.2 s lit on ${litOut} pixels without captions and ${litIn} with them`;
+  },
+
   async "text: an export started while a text's fonts load waits for them"({ context }) {
     // A text changed to a font that has not loaded, and exported in the same moment: the export
     // takes the project as it was then and waits for that font, so the frame it writes has the
