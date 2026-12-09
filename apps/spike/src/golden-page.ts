@@ -302,9 +302,16 @@ const maskCases: Record<string, Case> = {
   ),
   "mask: heart": maskCase(mask("heart", { width: 0.55, height: 0.7 })),
   "mask: heart, inverted and expanded": maskCase(
-    mask("heart", { width: 0.5, height: 0.6, expand: 0.03, invert: true, rotation: -15 }),
+    mask("heart", {
+      width: 0.5,
+      height: 0.6,
+      expand: 0.03,
+      invert: true,
+      rotation: -15,
+      feather: 0.01,
+    }),
   ),
-  "mask: hexagon": maskCase(mask("polygon", { points: 6, width: 0.6, height: 0.8 })),
+  "mask: hexagon": maskCase(mask("polygon", { points: 6, width: 0.6, height: 0.8, feather: 0.01 })),
   "mask: triangle, turned and feathered": maskCase(
     mask("polygon", { points: 3, width: 0.7, height: 0.7, rotation: 30, feather: 0.08 }),
   ),
@@ -358,6 +365,10 @@ const maskCases: Record<string, Case> = {
             shadowOpacity: 1,
             shadowX: 0.08,
             shadowY: 0.08,
+            // Soft over a few pixels, as on a software GPU a one-pixel edge along a turned line
+            // rounds differently from the reference.
+            shadowBlur: 0.03,
+            feather: 0.01,
           }),
         }),
       },
