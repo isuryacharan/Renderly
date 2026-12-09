@@ -4123,16 +4123,19 @@ const scenarios = {
     check((await undoCount()) === steps + 1, "choosing the star is one undo step");
     const star = await frame(T);
     check((await difference(plain, star)).mean > 1, "the star mask changes the picture");
-    // Points, a stroke and a shadow through their rows: each changes the picture.
-    for (const label of ["Points", "Stroke", "Shadow"]) {
+    // Points, a stroke and a shadow through their rows: each changes the picture. A shadow with
+    // no offset and no blur lies wholly under the clip (nothing shows), so it is checked once
+    // moved by Shadow X.
+    for (const [label, value, changes] of [
+      ["Points", "7", true],
+      ["Stroke", "2", true],
+      ["Shadow", "80", false],
+      ["Shadow X", "8", true],
+    ]) {
       const before = await frame(T);
       steps = await undoCount();
-      const row = page
-        .locator(".r-property-row", {
-          has: page.locator(".r-property-row__label", { hasText: new RegExp("^" + label + "$") }),
-        })
-        .locator("input");
-      await row.fill(label === "Points" ? "7" : "10");
+      const row = page.getByRole("textbox", { name: `${label} value`, exact: true });
+      await row.fill(value);
       await row.press("Enter");
       await until(
         page,
@@ -4140,7 +4143,20 @@ const scenarios = {
         steps,
       );
       const after = await frame(T);
-      check((await difference(before, after)).mean > 0.05, `${label} changes the picture`);
+      const changed = await difference(before, after);
+      const mask = await page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === id)
+            ?.components.find((c) => c.type === "mask"),
+        upper,
+      );
+      if (changes)
+        check(
+          changed.mean > 0.05,
+          `${label} changes the picture (mean ${changed.mean.toFixed(3)}; mask ${JSON.stringify(mask)})`,
+        );
     }
     // Preview equals export, with the stroke and shadow reaching outside the clip.
     const previewed = await frame(T);
