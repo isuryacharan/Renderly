@@ -143,10 +143,18 @@ export const ICONS = {
   "matte": [["path",{"d":"M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"}],["path",{"d":"M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12"}]],
   /** Pick a colour from the viewer, such as a chroma key's. Tabler: color-picker. */
   "eyedropper": [["path",{"d":"M11 7l6 6"}],["path",{"d":"M4 16l11.7 -11.7a1 1 0 0 1 1.4 0l2.6 2.6a1 1 0 0 1 0 1.4l-11.7 11.7h-4v-4"}]],
+  /** Show the viewer full screen. Tabler: maximize. */
+  "fullscreen": [["path",{"d":"M4 8v-2a2 2 0 0 1 2 -2h2"}],["path",{"d":"M4 16v2a2 2 0 0 0 2 2h2"}],["path",{"d":"M16 4h2a2 2 0 0 1 2 2v2"}],["path",{"d":"M16 20h2a2 2 0 0 0 2 -2v-2"}]],
+  /** Leave full screen (the viewer back in its panel). Tabler: minimize. */
+  "fullscreen-exit": [["path",{"d":"M15 19v-2a2 2 0 0 1 2 -2h2"}],["path",{"d":"M15 5v2a2 2 0 0 0 2 2h2"}],["path",{"d":"M5 15h2a2 2 0 0 1 2 2v2"}],["path",{"d":"M5 9h2a2 2 0 0 0 2 -2v-2"}]],
   /** Zoom the timeline in. Tabler: zoom-in. */
   "zoom-in": [["path",{"d":"M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"}],["path",{"d":"M7 10l6 0"}],["path",{"d":"M10 7l0 6"}],["path",{"d":"M21 21l-6 -6"}]],
   /** Zoom the timeline out. Tabler: zoom-out. */
   "zoom-out": [["path",{"d":"M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"}],["path",{"d":"M7 10l6 0"}],["path",{"d":"M21 21l-6 -6"}]],
+  /** Select every clip from the playhead to the end. Tabler: arrow-bar-to-right. */
+  "select-forward": [["path",{"d":"M14 12l-10 0"}],["path",{"d":"M14 12l-4 4"}],["path",{"d":"M14 12l-4 -4"}],["path",{"d":"M20 4l0 16"}]],
+  /** Select every clip from the start to the playhead. Tabler: arrow-bar-to-left. */
+  "select-backward": [["path",{"d":"M10 12l10 0"}],["path",{"d":"M10 12l4 4"}],["path",{"d":"M10 12l4 -4"}],["path",{"d":"M4 4l0 16"}]],
   /** Zoom the timeline to show the whole sequence. Tabler: arrow-autofit-width. */
   "zoom-fit": [["path",{"d":"M4 12v-6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v6"}],["path",{"d":"M10 18h-7"}],["path",{"d":"M21 18h-7"}],["path",{"d":"M6 15l-3 3l3 3"}],["path",{"d":"M18 15l3 3l-3 3"}]],
   /** The selection tool: select, move and trim clips. Tabler: pointer. */

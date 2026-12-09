@@ -423,6 +423,24 @@ body {
 .keymap__filter {
   flex: 1;
 }
+.keymap__wheel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4) var(--space-12);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.keymap__wheel > legend {
+  margin-bottom: var(--space-4);
+  padding: 0;
+}
+.keymap__wheel-hint {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-secondary);
+}
 .keymap__summary,
 .keymap__clash {
   display: flex;

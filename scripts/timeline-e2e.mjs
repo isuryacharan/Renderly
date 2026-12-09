@@ -7919,6 +7919,275 @@ const scenarios = {
     rmSync(flow.work, { recursive: true, force: true });
     return `checks: ${flow.report.packs[0].checks.length} for the test pack (frame time ${timed?.detail})`;
   },
+  // R.1 (spec §9.1): select forward and backward from the playhead, by key and from the palette.
+  async "select forward and backward: from the playhead on unlocked tracks, and on the selected clips' tracks"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Select forward");
+    // V1: a [0, 4) and b [4, 8); V2: c [2, 3). Lock a third track's clip to see it left out.
+    const ids = await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      const [v1, v2] = t.sequence.tracks;
+      t.addTrack("video");
+      const media = t["project"].media[0];
+      const v3 = t.sequence.tracks.find((tr) => tr.kind === "video" && tr.clips.length === 0);
+      t.addMedia(media, 5 * S, v3.id);
+      const locked = t.sequence.tracks.find((tr) => tr.id === v3.id);
+      t["options"].store.dispatch({
+        type: "track.set",
+        payload: { tracks: [v3.id], locked: true },
+      });
+      return {
+        a: v1.clips[0].id,
+        b: v1.clips[1].id,
+        c: v2.clips[0].id,
+        locked: locked.clips[0].id,
+      };
+    }, SECOND);
+    const selection = () =>
+      page.evaluate(() => [...window.renderlyTimeline["options"].view.get().selection].sort());
+    const sorted = (...list) => JSON.stringify([...list].sort());
+    const at = (t) =>
+      page
+        .evaluate((t) => window.renderlyTimeline.movePlayhead(t), t)
+        .then(() => page.waitForTimeout(50));
+    const revision = await page.evaluate(() => window.renderlyTimeline["options"].store.revision);
+
+    // Forward from 2 s by key: c (starts at 2 s) and b, not a (it started before), not the locked clip.
+    await at(2 * SECOND);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("Control+Shift+ArrowRight");
+    await until(page, () => window.renderlyTimeline["options"].view.get().selection.length > 0);
+    check(
+      JSON.stringify(await selection()) === sorted(ids.b, ids.c),
+      `forward from 2 s selects b and c: ${JSON.stringify(await selection())}`,
+    );
+
+    // Backward from 4 s: a (ends at 4 s) and c (ends at 3 s).
+    await at(4 * SECOND);
+    await page.keyboard.press("Control+Shift+ArrowLeft");
+    await until(
+      page,
+      (a) => window.renderlyTimeline["options"].view.get().selection.includes(a),
+      ids.a,
+    );
+    check(
+      JSON.stringify(await selection()) === sorted(ids.a, ids.c),
+      `backward from 4 s selects a and c: ${JSON.stringify(await selection())}`,
+    );
+
+    // On the selected clips' tracks only, from the palette: with a selected, forward from 0 s
+    // takes V1's clips and leaves V2's c alone.
+    await page.evaluate(
+      (a) => window.renderlyTimeline["options"].view.set({ selection: [a] }),
+      ids.a,
+    );
+    await at(0);
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type("playhead to the end on the selected");
+    await page.keyboard.press("Enter");
+    await until(
+      page,
+      (b) => window.renderlyTimeline["options"].view.get().selection.includes(b),
+      ids.b,
+    );
+    check(
+      JSON.stringify(await selection()) === sorted(ids.a, ids.b),
+      `forward on the selected clip's track selects a and b only: ${JSON.stringify(await selection())}`,
+    );
+    check(
+      (await page.evaluate(() => window.renderlyTimeline["options"].store.revision)) ===
+        revision + 0,
+      "selecting changes nothing in the project (no command, no undo step)",
+    );
+    await bothThemes(page, "r1-select-forward");
+    return "forward, backward and the per-track variant select the expected clips";
+  },
+
+  // R.1 (spec §9.2): the viewer full screen; the transport stays usable; leaving restores it.
+  async "viewer full screen: F enters, the transport works, Escape or the button leaves"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Full screen");
+    const panel = () =>
+      page.evaluate(() => {
+        const r = document.querySelector(".editor__viewer").getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      });
+    const before = await panel();
+    check(
+      await page.evaluate(() => window.renderlyActions.isEnabled("viewer.fullscreen")),
+      "full screen is offered",
+    );
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("f");
+    await until(
+      page,
+      () => document.fullscreenElement?.classList.contains("editor__viewer") ?? false,
+      null,
+      { timeout: 5000 },
+    );
+    const full = await panel();
+    const screen = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+    check(
+      full.width === screen.w && full.height === screen.h,
+      `the viewer fills the screen: ${JSON.stringify(full)} on ${JSON.stringify(screen)}`,
+    );
+    const canvas = await page.evaluate(() => {
+      const r = document.querySelector(".viewer__canvas").getBoundingClientRect();
+      return { width: r.width, height: r.height };
+    });
+    check(
+      canvas.width > before.width * 0.9 && canvas.height > 0,
+      `the picture grew with the viewer: ${JSON.stringify(canvas)}`,
+    );
+    check(
+      await page.evaluate(() => window.renderlyActions.isPressed("viewer.fullscreen")),
+      "the action shows as on",
+    );
+    // The transport stays usable: Play from its button, then pause.
+    await page
+      .getByRole("group", { name: "Transport" })
+      .getByRole("button", { name: /^Play/ })
+      .click();
+    await until(page, () => window.renderlyTimeline["options"].view.get().playing, null, {
+      timeout: 10_000,
+    });
+    await page
+      .getByRole("group", { name: "Transport" })
+      .getByRole("button", { name: /^Pause/ })
+      .click();
+    await until(page, () => !window.renderlyTimeline["options"].view.get().playing);
+    await bothThemes(page, "r1-viewer-fullscreen");
+
+    // Escape leaves (the browser keeps that key); a headless browser may not hand it over, so the
+    // button is checked as well.
+    await page.keyboard.press("Escape");
+    const escaped = await until(page, () => document.fullscreenElement === null, null, {
+      timeout: 3000,
+    })
+      .then(() => true)
+      .catch(() => false);
+    if (!escaped) {
+      log("  Escape did not leave full screen in this browser; leaving with the button");
+      await page.getByRole("button", { name: /^Leave full screen/ }).click();
+      await until(page, () => document.fullscreenElement === null);
+    }
+    await until(page, () => !window.renderlyActions.isPressed("viewer.fullscreen"), null, {
+      timeout: 5000,
+    });
+    const after = await panel();
+    check(
+      JSON.stringify(after) === JSON.stringify(before),
+      `leaving restores the layout: ${JSON.stringify(after)} against ${JSON.stringify(before)}`,
+    );
+    return escaped ? "entered with F, left with Escape" : "entered with F, left with the button";
+  },
+
+  // R.1 (spec §9.10): the wheel's modifiers are a setting in the keymap editor.
+  async "wheel modifiers: the keymap editor chooses which modifier zooms and which scrolls the tracks"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Wheel modifiers");
+    const noDialog = (p) => until(p, () => !document.querySelector("dialog[open]"));
+    // Enough tracks to scroll them.
+    await page.evaluate(() => {
+      for (let i = 0; i < 8; i++) window.renderlyTimeline.addTrack("video");
+    });
+    const state = () =>
+      page.evaluate(() => {
+        const t = window.renderlyTimeline;
+        const v = t["options"].view.get();
+        return { zoom: v.zoom, time: v.scroll.t, y: t["scrollY"] };
+      });
+    /** One wheel notch (a whole line) over the track area, with modifiers held. */
+    const wheel = (mods = {}) =>
+      page.evaluate((mods) => {
+        const canvas = window.renderlyTimeline.canvas;
+        const r = canvas.getBoundingClientRect();
+        canvas.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY: 3,
+            deltaMode: 1,
+            clientX: r.left + r.width / 2,
+            clientY: r.top + r.height / 2,
+            bubbles: true,
+            cancelable: true,
+            ...mods,
+          }),
+        );
+      }, mods);
+    const changed = (a, b) => ({
+      zoom: a.zoom !== b.zoom,
+      time: a.time !== b.time,
+      tracks: a.y !== b.y,
+    });
+
+    // The defaults: Ctrl zooms, Alt zooms, Shift scrolls the tracks.
+    let s0 = await state();
+    await wheel({ ctrlKey: true });
+    let d = changed(s0, await state());
+    check(d.zoom && !d.tracks, `Ctrl and the wheel zoom by default: ${JSON.stringify(d)}`);
+    s0 = await state();
+    await wheel({ shiftKey: true });
+    d = changed(s0, await state());
+    check(d.tracks && !d.zoom, `Shift and the wheel scroll the tracks: ${JSON.stringify(d)}`);
+
+    // Choose Shift to zoom: the tracks move to Alt by themselves.
+    await page.evaluate(() => window.renderlyActions.run("help.keymap"));
+    await until(page, () => document.querySelector("dialog[open] .keymap") !== null);
+    await choose(page, page.locator("dialog[open] #keymap-wheel-zoom"), "shift");
+    check(
+      (await page.locator("dialog[open] #keymap-wheel-tracks").textContent())?.includes("Alt"),
+      "choosing Shift for zoom moves the tracks to Alt",
+    );
+    await bothThemes(page, "r1-wheel-setting");
+    await page.locator("dialog[open]").getByRole("button", { name: "Save", exact: true }).click();
+    await noDialog(page);
+    check(
+      (await page.evaluate(() => localStorage.getItem("renderly:wheel:v1"))) ===
+        '{"version":1,"zoom":"shift","tracks":"alt"}',
+      "the setting is kept in this browser",
+    );
+
+    s0 = await state();
+    await wheel({ shiftKey: true });
+    d = changed(s0, await state());
+    check(d.zoom && !d.tracks, `now Shift zooms: ${JSON.stringify(d)}`);
+    s0 = await state();
+    await wheel({ altKey: true });
+    d = changed(s0, await state());
+    check(d.tracks && !d.zoom, `now Alt scrolls the tracks: ${JSON.stringify(d)}`);
+    s0 = await state();
+    await wheel({ ctrlKey: true });
+    d = changed(s0, await state());
+    check(d.time && !d.zoom, `a notched wheel with Ctrl now scrolls time: ${JSON.stringify(d)}`);
+    // A trackpad pinch (small pixel deltas with ctrlKey) still zooms.
+    s0 = await state();
+    await wheel({ ctrlKey: true, deltaY: -4, deltaMode: 0 });
+    d = changed(s0, await state());
+    check(d.zoom, `a pinch still zooms: ${JSON.stringify(d)}`);
+
+    // It survives a reload, and Reset all brings the defaults back.
+    await page.reload();
+    await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+      timeout: 20_000,
+    });
+    s0 = await state();
+    await wheel({ shiftKey: true });
+    check(changed(s0, await state()).zoom, "after a reload Shift still zooms");
+    await page.evaluate(() => window.renderlyActions.run("help.keymap"));
+    await until(page, () => document.querySelector("dialog[open] .keymap") !== null);
+    await page.locator("dialog[open]").getByRole("button", { name: "Reset all" }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Save", exact: true }).click();
+    await noDialog(page);
+    s0 = await state();
+    await wheel({ shiftKey: true });
+    d = changed(s0, await state());
+    check(d.tracks && !d.zoom, `Reset all: Shift scrolls the tracks again: ${JSON.stringify(d)}`);
+    return "defaults, Shift zoom with Alt tracks, pinch, reload and Reset all";
+  },
+
   async "text editing: type, move by grapheme, word and line, select, bold, paste, input methods; Escape cancels, a commit is one undo step"({
     context,
   }) {
