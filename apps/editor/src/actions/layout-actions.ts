@@ -39,6 +39,7 @@ export const LAYOUT_ACTIONS: Action[] = [
       ["edit", "Layout for editing", "Alt+1"],
       ["colour", "Layout for colour", "Alt+2"],
       ["vertical", "Layout for vertical video", "Alt+3"],
+      ["captions", "Layout for captions", "Alt+4"],
     ] as const
   ).map(([preset, label, key]): Action => ({
     id: `layout.${preset}`,
@@ -47,7 +48,11 @@ export const LAYOUT_ACTIONS: Action[] = [
     keys: [key],
     enabled: hasLayout,
     pressed: (ctx) => ctx.layout?.matching() === preset,
-    run: (ctx) => ctx.layout?.apply({ preset }),
+    run: (ctx) => {
+      ctx.layout?.apply({ preset });
+      // The panel layout keeps no library tab: the captions layout opens the caption editor.
+      if (preset === "captions") ctx.libraryTab?.("captions");
+    },
   })),
   {
     id: "layout.library",

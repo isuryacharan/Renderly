@@ -68,6 +68,21 @@ export async function readBackup(project: Dir, name: string): Promise<string> {
   return text;
 }
 
+/**
+ * Writes a backup of `text` now, whatever the interval, and deletes nothing: the version a
+ * restore replaces is kept this way, so the restore can be undone by restoring it in turn.
+ */
+export async function keepBackup(
+  project: Dir,
+  text: string,
+  revision: number,
+  now: number,
+): Promise<string> {
+  const name = backupName(now, revision);
+  await writeText(await subdir(project, "backups"), name, text);
+  return name;
+}
+
 /** Writes a backup of `text` when the newest is older than the interval, then applies retention. */
 export async function backUp(
   project: Dir,

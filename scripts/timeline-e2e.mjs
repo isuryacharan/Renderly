@@ -5289,6 +5289,19 @@ const scenarios = {
       `Colour: no library, a wide inspector, a short timeline: ${JSON.stringify(p)}`,
     );
     await page.screenshot({ path: "test-results/layout-colour-dark.png" });
+    // Captions (R.1): a wide library on its Captions tab, no inspector, a medium timeline.
+    await page.keyboard.press("Alt+4");
+    await until(page, () => window.renderlyActions.isPressed("layout.captions"));
+    p = await panels();
+    check(
+      p.library === 400 && p.inspector === 0 && p.timeline === 240,
+      `Captions: a wide library, no inspector, a medium timeline: ${JSON.stringify(p)}`,
+    );
+    await until(page, () =>
+      [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].some((tab) =>
+        tab.textContent?.includes("Captions"),
+      ),
+    );
     await page.keyboard.press("Alt+3");
     await until(page, () => window.renderlyActions.isPressed("layout.vertical"));
     // Save it under a name from the layout menu.

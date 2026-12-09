@@ -1,5 +1,5 @@
 // Panel layouts (S2.10): the sizes of the library, inspector and timeline and whether the library
-// and inspector are shown. Three presets (Edit, Colour, Vertical) and layouts the person saves by
+// and inspector are shown. Four presets (Edit, Colour, Vertical, Captions) and layouts the person saves by
 // name, kept in this browser's localStorage with the current layout. The viewer always fills what
 // is left, and the timeline is always shown (its actions work even while it is small).
 
@@ -34,6 +34,18 @@ export const LAYOUT_PRESETS = {
     showLibrary: true,
     showInspector: true,
   },
+  /**
+   * Caption work: a wide library for the caption editor (the layout action also shows its
+   * Captions tab), no inspector so the viewer is large, and a medium timeline to see the words
+   * against the clips.
+   */
+  captions: {
+    library: 400,
+    inspector: 320,
+    timeline: 240,
+    showLibrary: true,
+    showInspector: false,
+  },
 } as const satisfies Record<string, PanelLayout>;
 
 export type LayoutPresetId = keyof typeof LAYOUT_PRESETS;
@@ -41,6 +53,7 @@ export const PRESET_NAMES: Record<LayoutPresetId, string> = {
   edit: "Edit",
   colour: "Colour",
   vertical: "Vertical",
+  captions: "Captions",
 };
 
 export interface SavedLayout {

@@ -45,6 +45,21 @@ export interface ExportSnapshot {
   duration: number;
   /** Clips left out because their file cannot be read now. */
   missing: number;
+  /** Caption clips left out of the picture (the export chose captions not in the picture). */
+  captionsLeftOut: number;
+}
+
+export interface SnapshotOptions {
+  /**
+   * False leaves caption clips out of the picture (R.1: subtitle files only). Only the cuts of
+   * this export change: the project, the preview and the sound are untouched.
+   */
+  captions?: boolean;
+}
+
+/** The cuts without caption clips' (other texts stay). */
+export function withoutCaptions(cuts: readonly Cut[]): Cut[] {
+  return cuts.filter((cut) => cut.text?.caption === undefined);
 }
 
 /**
@@ -60,6 +75,7 @@ export function snapshotForExport(
   stickers: Readonly<Record<string, StickerData>> = {},
   fonts: readonly TextFontData[] = [],
   textItems: Readonly<Record<string, TextItemData>> = {},
+  options: SnapshotOptions = {},
 ): ExportSnapshot {
   const available = (media: string) => fileOf(media) !== null;
   const graph = evaluateSequence(project, sequenceId, { available });
@@ -77,7 +93,8 @@ export function snapshotForExport(
     }
     return i;
   };
-  const cuts = cutsFromGraph(graph, source);
+  const all = cutsFromGraph(graph, source);
+  const cuts = options.captions === false ? withoutCaptions(all) : all;
   const mix = planMix(sound, source, OUTPUT_SAMPLE_RATE);
   // Only the LUTs the clips can name, copied by the worker message.
   const named: Record<string, LutData> = {};
@@ -108,5 +125,6 @@ export function snapshotForExport(
     textItems: cuts.some((cut) => cut.text) ? { ...textItems } : {},
     duration: Math.max(graph.duration, sound.duration),
     missing: graph.skipped.filter((s) => s.reason === "unavailable").length,
+    captionsLeftOut: all.length - cuts.length,
   };
 }

@@ -1,8 +1,9 @@
-// What the home screen does to projects: rename, duplicate, delete to a recycle bin, restore and
-// delete for good. A rename goes through a session and a command, like every edit, so a project
-// open in another tab is never changed behind that tab's back.
+// What the home screen does to projects: rename, duplicate, delete to a recycle bin, restore,
+// delete for good, and restore from a backup. A rename and a backup restore go through a session,
+// like every edit, so a project open in another tab is never changed behind that tab's back.
 
-import { createId, parseProject, type Project } from "@renderly/core";
+import { createId, parseProject, serialiseProject, type Project } from "@renderly/core";
+import { keepBackup, readBackup } from "./backups";
 import {
   copyDir,
   freeName,
@@ -95,6 +96,42 @@ export async function restoreProject(root: Dir, folder: string): Promise<string>
 /** Deletes a recycled project and everything in its folder. Cannot be undone. */
 export async function purgeProject(root: Dir, folder: string): Promise<void> {
   await remove(await subdir(root, RECYCLE), folder);
+}
+
+export type BackupRestoreResult =
+  | { result: "restored"; kept: string }
+  /** Another tab is editing the project: restoring there would change it behind its back. */
+  | { result: "open-elsewhere" };
+
+/**
+ * Restores backup `name` (from `listBackups`) as the project's current version. It goes through
+ * a session, like a rename, so it is refused while another tab writes the project; the version it
+ * replaces is first kept as a backup of its own (`kept`), so the restore can be undone.
+ */
+export async function restoreFromBackup(
+  root: Dir,
+  folder: string,
+  name: string,
+  now = Date.now(),
+): Promise<BackupRestoreResult> {
+  const dir = await subdir(root, folder, false);
+  const session = await ProjectSession.open(dir, { autosave: { debounce: 0 } });
+  try {
+    if (session.role !== "writer") return { result: "open-elsewhere" };
+    // Read and check the backup before anything is written.
+    const chosen = parseProject(await readBackup(dir, name));
+    if (!chosen.ok) throw new Error(`The backup ${name} does not hold a valid project`);
+    const kept = await keepBackup(
+      dir,
+      serialiseProject(session.store.project),
+      session.store.revision,
+      now,
+    );
+    await session.restore(name);
+    return { result: "restored", kept };
+  } finally {
+    await session.close();
+  }
 }
 
 /** Every file name in a project folder, recursively (for tests and the "on disk" view). */

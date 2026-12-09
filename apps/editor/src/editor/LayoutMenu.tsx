@@ -20,6 +20,7 @@ export function LayoutMenu({ layouts }: { layouts: LayoutStore }) {
     toggle("layout.edit"),
     toggle("layout.colour"),
     toggle("layout.vertical"),
+    toggle("layout.captions"),
     ...(saved.length
       ? [
           "separator" as const,

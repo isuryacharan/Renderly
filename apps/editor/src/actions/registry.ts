@@ -75,7 +75,7 @@ export interface DialogsApi {
 
 /** What the panel layout offers to actions (S2.10). */
 export interface LayoutApi {
-  /** Applies a preset ("edit", "colour", "vertical") or a saved layout by name. */
+  /** Applies a preset ("edit", "colour", "vertical", "captions") or a saved layout by name. */
   apply(which: { preset: string } | { saved: string }): void;
   /** The preset the panels match now, if any. */
   matching(): string | null;

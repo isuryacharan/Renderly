@@ -47,6 +47,21 @@ body {
   color: var(--text-tertiary);
   font-size: 12px;
 }
+.home__search-row {
+  display: flex;
+  align-items: center;
+}
+.home__search {
+  width: 100%;
+  max-width: 360px;
+}
+.home__backups {
+  max-height: 360px;
+  overflow: auto;
+}
+.home__backup-revision {
+  color: var(--text-secondary);
+}
 .home__bin {
   display: flex;
   flex-direction: column;

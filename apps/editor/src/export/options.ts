@@ -11,6 +11,10 @@ export type VideoContainer = "mp4" | "mov" | "webm" | "mkv";
 export type SoundCodec = "aac" | "opus";
 /** Sound-only files: WAV (16-bit PCM), M4A (AAC in MP4) or Ogg (Opus). */
 export type AudioFormat = "wav" | "m4a" | "ogg";
+/** Captions in a video export: drawn into the picture, or left out of it (subtitle files only). */
+export type CaptionsMode = "burn" | "off";
+/** Subtitle files written next to an exported video (S4.8). */
+export type Sidecar = "none" | "srt" | "vtt" | "both";
 
 export interface ExportChoice {
   kind: ExportKind;
@@ -29,6 +33,10 @@ export interface ExportChoice {
   audioFormat: AudioFormat;
   gifWidth: number;
   gifFps: number;
+  /** Captions drawn into the picture (default) or left out of it. */
+  captions: CaptionsMode;
+  /** Subtitle files next to the video, when the sequence has captions. */
+  sidecar: Sidecar;
 }
 
 /** Timeline times [from, to) in flicks. */
@@ -113,8 +121,8 @@ export interface Preset {
   label: string;
   /** Shown under the list. */
   hint: string;
-  /** The sequence shape the preset is for; another shape gets a note. */
-  aspect?: [number, number];
+  /** The sequence shapes the preset is for; another shape gets a note. */
+  aspects?: [number, number][];
   choice: Partial<ExportChoice>;
 }
 
@@ -151,7 +159,7 @@ export const PRESETS: Preset[] = [
     id: "vertical",
     label: t("export.preset.vertical"),
     hint: t("export.preset.vertical.hint"),
-    aspect: [9, 16],
+    aspects: [[9, 16]],
     choice: {
       container: "mp4",
       videoCodec: "avc",
@@ -166,7 +174,7 @@ export const PRESETS: Preset[] = [
     id: "square",
     label: t("export.preset.square"),
     hint: t("export.preset.square.hint"),
-    aspect: [1, 1],
+    aspects: [[1, 1]],
     choice: {
       container: "mp4",
       videoCodec: "avc",
@@ -207,6 +215,74 @@ export const PRESETS: Preset[] = [
   },
 ];
 
+/**
+ * Video platforms' published upload recommendations (2026): H.264 with AAC in MP4, the frame
+ * rate the footage was made at (so the sequence's), the platform's size for the shape. Bitrates
+ * are left to the quality target. Platforms re-encode what is uploaded, so "high" quality and a
+ * generous AAC bitrate give them the most to work from.
+ */
+const platform = (size: number, audioKbps: number): Partial<ExportChoice> => ({
+  container: "mp4",
+  videoCodec: "avc",
+  size,
+  rate: "sequence",
+  quality: "high",
+  audioCodec: "aac",
+  audioKbps,
+});
+
+/** Presets named after the platforms a video goes to (listed in their own group). */
+export const PLATFORM_PRESETS: Preset[] = [
+  {
+    id: "youtube",
+    label: t("export.preset.youtube"),
+    hint: t("export.preset.youtube.hint"),
+    aspects: [[16, 9]],
+    choice: platform(1080, 320),
+  },
+  {
+    id: "youtube4k",
+    label: t("export.preset.youtube4k"),
+    hint: t("export.preset.youtube4k.hint"),
+    aspects: [[16, 9]],
+    choice: platform(2160, 320),
+  },
+  {
+    id: "shorts",
+    label: t("export.preset.shorts"),
+    hint: t("export.preset.shorts.hint"),
+    aspects: [[9, 16]],
+    choice: platform(1080, 320),
+  },
+  {
+    id: "tiktok",
+    label: t("export.preset.tiktok"),
+    hint: t("export.preset.tiktok.hint"),
+    aspects: [[9, 16]],
+    choice: platform(1080, 192),
+  },
+  {
+    id: "reels",
+    label: t("export.preset.reels"),
+    hint: t("export.preset.reels.hint"),
+    aspects: [[9, 16]],
+    choice: platform(1080, 192),
+  },
+  {
+    id: "instagram",
+    label: t("export.preset.instagram"),
+    hint: t("export.preset.instagram.hint"),
+    aspects: [
+      [4, 5],
+      [1, 1],
+    ],
+    choice: platform(1080, 192),
+  },
+];
+
+/** Every preset: the shape presets, then the platforms'. */
+export const ALL_PRESETS: Preset[] = [...PRESETS, ...PLATFORM_PRESETS];
+
 export const DEFAULT_CHOICE: ExportChoice = {
   kind: "video",
   preset: "hd",
@@ -221,15 +297,21 @@ export const DEFAULT_CHOICE: ExportChoice = {
   audioFormat: "wav",
   gifWidth: 480,
   gifFps: 15,
+  captions: "burn",
+  sidecar: "none",
 };
 
 /** The choice with a preset applied. */
 export function applyPreset(choice: ExportChoice, id: string): ExportChoice {
-  const preset = PRESETS.find((p) => p.id === id);
+  const preset = ALL_PRESETS.find((p) => p.id === id);
   return preset ? { ...choice, ...preset.choice, preset: id } : { ...choice, preset: "custom" };
 }
 
-/** A choice read back from storage: unknown or broken fields fall back to the defaults. */
+/**
+ * A choice read back from storage: unknown or broken fields fall back to the defaults. Fields added
+ * since a choice was stored (the captions and subtitle choice, R.1) take their defaults too, so
+ * `renderly:export:v1` keeps its key: an older choice reads as before, with captions burned in.
+ */
 export function validChoice(saved: unknown): ExportChoice {
   const out: ExportChoice = { ...DEFAULT_CHOICE };
   if (!saved || typeof saved !== "object") return out;
@@ -252,6 +334,8 @@ export function validChoice(saved: unknown): ExportChoice {
   pick("audioFormat", oneOf(Object.keys(AUDIO_FORMATS)));
   pick("gifWidth", oneOf(GIF_WIDTHS));
   pick("gifFps", oneOf(GIF_FPS));
+  pick("captions", oneOf(["burn", "off"]));
+  pick("sidecar", oneOf(["none", "srt", "vtt", "both"]));
   if (!CONTAINER_CODECS[out.container].includes(out.videoCodec))
     out.videoCodec = CONTAINER_CODECS[out.container][0] as VideoCodec;
   if (!CONTAINER_AUDIO[out.container].includes(out.audioCodec))
@@ -284,12 +368,27 @@ export function parseRate(value: string, sequence: Rate): Rate {
   return num && den ? [num, den] : sequence;
 }
 
-/** True when the sequence's shape is not the preset's (a vertical preset on a wide sequence). */
+/** True when the sequence's shape is none of the preset's (a vertical preset on a wide sequence). */
 export function aspectMismatch(preset: Preset | undefined, width: number, height: number): boolean {
-  if (!preset?.aspect) return false;
-  const [a, b] = preset.aspect;
-  return Math.abs(width / height - a / b) > 0.01;
+  if (!preset?.aspects) return false;
+  return preset.aspects.every(([a, b]) => Math.abs(width / height - a / b) > 0.01);
 }
+
+/**
+ * Chooses captions in or out of the picture. Leaving them out with no subtitle file chosen turns
+ * the SRT file on, so the words are not lost; burning them in keeps the subtitle choice.
+ */
+export function chooseCaptions(choice: ExportChoice, captions: CaptionsMode): ExportChoice {
+  return {
+    ...choice,
+    captions,
+    sidecar: captions === "off" && choice.sidecar === "none" ? "srt" : choice.sidecar,
+  };
+}
+
+/** Whether an export of `choice` draws captions into the picture (only a video leaves them out). */
+export const burnsCaptions = (choice: ExportChoice): boolean =>
+  choice.kind !== "video" || choice.captions === "burn";
 
 /** The file a choice writes: its extension, type and what the save picker shows. */
 export function fileType(choice: ExportChoice): {
