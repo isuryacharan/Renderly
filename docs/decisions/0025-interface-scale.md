@@ -89,5 +89,10 @@ overflow at any scale. Screenshots and an enlarged crop of the timeline at 150 %
 - `currentCSSZoom` reads 1 on an element that is not rendered, so measure a shown element.
 - `pnpm test:app --only "interface scale"` checks hit-testing, a drag, a viewer handle, three
   backing stores, the reload and the accessibility check at 90 % and 150 %.
+- Floating things at 150 % (Edge and Chrome, 1600 × 900, measured in the page): a toolbar
+  tooltip, the layout menu and the Blending select's list sit inside the window, under their
+  anchor and overlapping it horizontally, with a gap of 6 window px (the 4 px gap is in CSS
+  pixels, so it scales too; the select list is exactly its field's 330 px); the command palette
+  (380-1220 × 108-763) and the export dialog (470-1130 × 51-849) lie inside the window.
 - Not done: Safari (no standardised zoom) keeps 100 %; scaling the exported or previewed picture
   is not part of this (the picture's pixels follow the viewer's size, as before).

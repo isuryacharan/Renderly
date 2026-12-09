@@ -3176,7 +3176,11 @@ const scenarios = {
 
     const setScale = async (percent) => {
       await page.evaluate((p) => window.renderlyActions.run(`interface.scale${p}`), percent);
-      await until(page, (z) => document.documentElement.currentCSSZoom === z, percent / 100);
+      await until(
+        page,
+        (z) => Math.abs(document.documentElement.currentCSSZoom - z) < 1e-6,
+        percent / 100,
+      );
       // The canvases resize on the next display frame.
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
     };
@@ -3292,7 +3296,6 @@ const scenarios = {
       const from = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
       const p0 = await position();
       const picture = await page.evaluate(() => window.renderlyOverlay["picture"]());
-      const width = await page.evaluate(() => window.renderlyTimeline.sequence.width);
       const [hx, hy] = [60, 30];
       await page.mouse.move(from.x, from.y);
       await page.mouse.down();
@@ -3303,14 +3306,16 @@ const scenarios = {
       await page.mouse.up();
       const to = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
       const p1 = await position();
-      const framePerWindowPx = width / picture.width / zoom;
+      // Position is a fraction of the frame; the picture is picture.width of the overlay's own
+      // pixels wide, each `zoom` window pixels.
+      const perWindowPx = 1 / (picture.width * zoom);
       check(
         Math.abs(to.x - (from.x + hx)) <= 1.5 && Math.abs(to.y - (from.y + hy)) <= 1.5,
         `at ${percent}% the handle landed at ${to.x.toFixed(1)},${to.y.toFixed(1)}, the pointer at ${from.x + hx},${from.y + hy}`,
       );
       check(
-        Math.abs(p1[0] - p0[0] - hx * framePerWindowPx) <= framePerWindowPx * 1.5,
-        `at ${percent}% the position moved ${p1[0] - p0[0]} frame px, expected ${hx * framePerWindowPx}`,
+        Math.abs(p1[0] - p0[0] - hx * perWindowPx) <= perWindowPx * 1.5,
+        `at ${percent}% the position moved ${p1[0] - p0[0]} of the frame, expected ${hx * perWindowPx}`,
       );
       await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
       await page.screenshot({ path: out(`interface-scale-${percent}.png`) });
