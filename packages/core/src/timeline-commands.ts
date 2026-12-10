@@ -29,6 +29,7 @@ import {
 } from "./schema";
 import {
   behaviourOf,
+  cycles,
   placeBehaviour,
   shiftKeys as shiftKeyList,
   valueAt,
@@ -677,18 +678,23 @@ export const SplitClips = defineCommand({
 /**
  * Moves every key of a clip from its time under one timing to the time under another that shows
  * the same source moment, so animation stays on the picture it was set on. Handle lengths scale
- * with the local change of speed.
+ * with the local change of speed. Keys are clamped into the clip, except in a list that cycles
+ * before or after its keys: its keys may lie outside the clip (a trim keeps them), and they move
+ * like the rest, the end speeds holding beyond the clip's ends, so the cycle stays on the same
+ * source moments.
  */
 function retimeKeys(clip: DClip, from: ClipTiming, to: ClipTiming): void {
-  const move = (t: number) =>
-    Math.min(to.duration, Math.max(0, Math.round(clipOffset(to, sourceOffset(from, t)))));
+  const place = (t: number) => Math.round(clipOffset(to, sourceOffset(from, t)));
+  const move = (t: number, free: boolean) =>
+    free ? place(t) : Math.min(to.duration, Math.max(0, place(t)));
   for (const component of clip.components as Record<string, unknown>[]) {
     const keys = component["keys"] as Keyframes | undefined;
     if (!keys) continue;
     for (const list of Object.values(keys)) {
       const behaviour = behaviourOf(list);
+      const free = cycles(list);
       for (const key of list) {
-        const t = move(key.t);
+        const t = move(key.t, free);
         const before = speedAtTime(from, key.t);
         const after = speedAtTime(to, t);
         const ratio = after > 0 ? before / after : 1;

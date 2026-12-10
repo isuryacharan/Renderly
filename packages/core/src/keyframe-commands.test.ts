@@ -551,4 +551,41 @@ describe("keyframe.behaviour", () => {
     run({ type: "clip.join", payload: { clips: [id] } });
     expect(JSON.stringify(clip().components)).toBe(keysBefore);
   });
+
+  it("a speed change moves a looping list's keys outside the clip too, keeping its motion", () => {
+    const { id, run, clip } = looping();
+    const T = (seconds: number) => Math.round(seconds * SEC);
+    const keys = () =>
+      clip().components.find((x) => x.type === "transform")?.keys?.["rotation"] ?? [];
+    const at = (clipTime: number) => valueAt(keys(), clipTime) as number;
+    // Trimmed so both keys lie before the clip: the picture is all loop.
+    run({ type: "clip.trim", payload: { clips: [id], edge: "start", delta: T(1.7) } });
+    expect(keys().map((k) => k.t)).toEqual([-T(1.7), -T(0.7)]);
+    const before = Array.from({ length: 30 }, (_, i) => at(T(i * 0.1)));
+    // Twice as fast: the keys come half as far before the clip, the loop twice as quick.
+    run({ type: "clip.speed", payload: { clips: [id], speed: 2 } });
+    expect(keys().map((k) => k.t)).toEqual([-T(0.85), -T(0.35)]);
+    expect(keys()[1]?.after).toBe("loop");
+    Array.from({ length: 15 }, (_, i) => at(T(i * 0.1))).forEach((v, i) =>
+      expect(v).toBeCloseTo(before[2 * i] as number, 6),
+    );
+    // Back to normal speed: the keys and the motion are what they were.
+    run({ type: "clip.speed", payload: { clips: [id], speed: 1 } });
+    expect(keys().map((k) => k.t)).toEqual([-T(1.7), -T(0.7)]);
+    Array.from({ length: 30 }, (_, i) => at(T(i * 0.1))).forEach((v, i) =>
+      expect(v).toBeCloseTo(before[i] as number, 6),
+    );
+  });
+
+  it("a list that holds is still clamped into the clip by a speed change", () => {
+    const { id, run, clip } = looping();
+    run({
+      type: "keyframe.behaviour",
+      payload: { clips: [id], component: "transform", fields: ["rotation"], after: "hold" },
+    });
+    run({ type: "clip.trim", payload: { clips: [id], edge: "start", delta: SEC / 2 } });
+    run({ type: "clip.speed", payload: { clips: [id], speed: 2 } });
+    const keys = clip().components.find((x) => x.type === "transform")?.keys?.["rotation"] ?? [];
+    expect(keys.every((k) => k.t >= 0 && k.t <= clip().duration)).toBe(true);
+  });
 });

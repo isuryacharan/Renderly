@@ -363,6 +363,63 @@ describe("text.setStyle", () => {
 });
 
 describe("style keyframes", () => {
+  it("record mode keys every value a whole-text change sets, one undo step each", () => {
+    const { store, ok, fails, text } = setup();
+    ok(addText());
+    const before = saved(store.project);
+    // At 1.5 s on the timeline (0.5 s into the clip): size and colour, neither animated.
+    ok({
+      type: "text.setStyle",
+      payload: {
+        clips: [TX],
+        style: { size: 120, fill: { color: "#ff0000" }, align: "left" },
+        time: s(1.5),
+        record: true,
+      },
+    });
+    let keys = text(TX)?.keys as Record<string, Key[]>;
+    expect(keys["style.size"]).toEqual([{ t: s(0.5), v: 120, ease: "auto" }]);
+    expect(keys["style.fill.color"]?.[0]?.v).toEqual([1, 0, 0]);
+    // Alignment cannot animate: set plainly.
+    expect(keys["style.align"]).toBeUndefined();
+    expect(text(TX)?.style.align).toBe("left");
+    // A second change later adds a second key; the first keeps its value.
+    ok({
+      type: "text.setStyle",
+      payload: { clips: [TX], style: { size: 60 }, time: s(3.5), record: true },
+    });
+    keys = text(TX)?.keys as Record<string, Key[]>;
+    expect(keys["style.size"]?.map((k) => [k.t, k.v])).toEqual([
+      [s(0.5), 120],
+      [s(2.5), 60],
+    ]);
+    const size = (at: number) => resolveSpans(text(TX) as TextComponent, at)[0]?.style.size;
+    expect(size(s(0.5))).toBe(120);
+    expect(size(s(2.5))).toBe(60);
+    // Without record mode, a value that is not animated is set plainly.
+    ok({
+      type: "text.setStyle",
+      payload: { clips: [TX], style: { letterSpacing: 0.2 }, time: s(2) },
+    });
+    expect(text(TX)?.keys?.["style.letterSpacing"]).toBeUndefined();
+    store.undo();
+    store.undo();
+    store.undo();
+    expect(saved(store.project)).toBe(before);
+    // Off the clip, without a time, and on a range: refused.
+    expect(
+      fails({
+        type: "text.setStyle",
+        payload: { clips: [TX], style: { size: 50 }, time: s(5), record: true },
+      })?.message,
+    ).toContain("Recording keys");
+    fails({ type: "text.setStyle", payload: { clips: [TX], style: { size: 50 }, record: true } });
+    fails({
+      type: "text.setStyle",
+      payload: { clips: [TX], range: [0, 2], style: { size: 50 }, time: s(2), record: true },
+    });
+  });
+
   it("are added by path through the keyframe commands and win over runs", () => {
     const { ok, text } = setup();
     ok(addText({ runs: [{ start: 0, end: 5, style: { size: 40, fill: { color: "#00ff00" } } }] }));
