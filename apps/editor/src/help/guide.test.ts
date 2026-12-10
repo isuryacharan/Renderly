@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { helpActions } from "../actions/help-actions";
 import { Actions, type ActionContext } from "../actions/registry";
-import { GUIDE_PAGES, guidePageUrl } from "./guide";
+import { DEFAULT_GUIDE, GUIDE_PAGES, guideAddress, guidePageUrl } from "./guide";
 
 const root = join(import.meta.dirname, "..", "..", "..", "..");
 
@@ -43,6 +43,29 @@ describe("user guide pages", () => {
     expect(guidePageUrl("https://example.org/help/{page}.html", "index")).toBe(
       "https://example.org/help/README.html",
     );
+  });
+
+  it("a build that sets no address links to the guide on GitHub", () => {
+    expect(guideAddress(undefined)).toBe(DEFAULT_GUIDE);
+    expect(guidePageUrl(guideAddress(undefined), "text")).toBe(
+      "https://github.com/isuryacharan/Renderly/blob/main/docs/guide/text-and-captions.md",
+    );
+    expect(guidePageUrl(guideAddress(undefined), "index")).toBe(
+      "https://github.com/isuryacharan/Renderly/blob/main/docs/guide/README.md",
+    );
+  });
+
+  it("a build's own address overrides the default", () => {
+    const mirror = guideAddress("https://mirror.example.org/renderly/guide/");
+    expect(guidePageUrl(mirror, "export")).toBe(
+      "https://mirror.example.org/renderly/guide/export.md",
+    );
+  });
+
+  it("an empty address turns the links off", () => {
+    expect(guideAddress("")).toBeUndefined();
+    expect(guideAddress("  ")).toBeUndefined();
+    expect(guidePageUrl(guideAddress(""), "index")).toBeNull();
   });
 
   it("no address, or one that is not http(s), gives no page", () => {

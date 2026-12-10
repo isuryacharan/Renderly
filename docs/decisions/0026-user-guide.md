@@ -1,6 +1,6 @@
-# 0026. The user guide: Markdown in the repository, linked by an address set at build time
+# 0026. The user guide: Markdown in the repository, linked on GitHub by default
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-10)
 - Date: 2026-12-10
 - Slice: R.4
 
@@ -13,9 +13,8 @@ the app should link to it. Renderly runs offline once installed, sends nothing i
 
 ## Options
 
-1. **Markdown in `docs/guide/`, the app links to an address set at build time** (as the store is,
-   `VITE_RENDERLY_STORE_URL`). Read on the code host or any site that serves the folder; no
-   dependency. Costs: the links need network, and a build without an address has none.
+1. **Markdown in `docs/guide/`, the app links to it where it is published.** Read on the code
+   host or any site that serves the folder; no dependency. Costs: the links need network.
 2. **Ship the guide in the build**, rendered to HTML. Works offline. Costs: a Markdown renderer
    (a dependency) or a build step of our own, a larger service-worker cache, and a second copy of
    every page to keep in step.
@@ -25,18 +24,20 @@ the app should link to it. Renderly runs offline once installed, sends nothing i
 
 ## Decision
 
-Option 1.
+Option 1. The owner chose (2026-12-10) to link to the public repository on GitHub, which shows
+Markdown as pages, so every build has working help links with no setting.
 
 - The guide is Markdown under `docs/guide/` (one page per area, `README.md` the index); the pack
   author guide stays `docs/packs/authoring.md`, and contributor notes are `docs/architecture/`.
-- `VITE_RENDERLY_GUIDE_URL` is the guide's address: a folder whose `<page>.md` files are the
-  pages (a code host shows Markdown as pages), or an address with `{page}` where the page's name
-  goes (for a site serving HTML). No address by default: the help actions are then off and say
-  why, and nothing is asked of the network.
+- The default address is `https://github.com/isuryacharan/Renderly/blob/main/docs/guide/{page}.md`
+  (`DEFAULT_GUIDE` in `apps/editor/src/help/guide.ts`). `VITE_RENDERLY_GUIDE_URL` overrides it for
+  forks and mirrors: a folder whose `<page>.md` files are the pages, or an address with `{page}`
+  where the page's name goes (for a site serving HTML). Set to an empty string, it turns the help
+  links off; the actions then say why and the toolbar button is hidden.
 - The help actions are ordinary registry actions (`apps/editor/src/actions/help-actions.ts`):
   **User guide** and one per page, group Help, no default keys, opening the page in a new tab.
-  The toolbar shows **User guide** only when the build has an address; the palette always lists
-  them.
+  The toolbar shows **User guide** whenever the build has an address (by default, always); the
+  palette always lists them. Nothing is fetched until a person opens a link.
 - What can be generated is generated and tested: the shortcuts page (`pnpm docs:shortcuts`, from
   the actions registry and the keymap presets), the tutorials' files shown in the pack guide (equal
   to the tutorial packs, which must validate), and every repository path and relative link in the
@@ -44,8 +45,11 @@ Option 1.
 
 ## Consequences
 
-- The hosted deployment chooses where the guide is read, for example the repository's
-  `docs/guide/` folder on its code host, by setting the variable; Renderly's code does not change.
+- The links show the guide on `main`, which can describe features a released build does not have
+  yet (or no longer has). A deployment that pins a commit can point the variable at that commit's
+  `docs/guide/` instead.
+- The address names the repository: if it moves or is renamed, the default changes in code (and
+  GitHub's redirects cover a rename in the meantime).
 - The guide is English only. The app's own words go through the i18n catalogue; the guide would
   need translated copies of its pages.
 - Offline, the help links do not open. The keyboard shortcuts dialog and its printed sheet, the

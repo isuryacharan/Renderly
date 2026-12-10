@@ -21,5 +21,5 @@ To make your own effects, transitions and other items, see the
 **Finding things in the app.** Every action has a name in the command palette: press
 <kbd>Ctrl+K</kbd> (<kbd>Cmd+K</kbd> on a Mac) and type a few letters. Buttons say what they do in
 their tooltip, with their shortcut. **Show the tour** in the toolbar runs the first-run tour
-again, and **User guide** opens this guide when the copy of Renderly you use has been given its address (the
-command palette lists a link to each page).
+again, and **User guide** in the toolbar opens this guide, and the command palette has a link to each of its
+pages.

@@ -526,7 +526,7 @@ function Frame({
           <ActionButton id="help.palette" />
           <ActionButton id="help.tour" />
           <ActionButton id="help.shortcuts" />
-          {/* Only a build given a guide address shows the button; the palette always lists it. */}
+          {/* Hidden only in a build that turned the guide links off; the palette always lists it. */}
           {configuredGuide() && <ActionButton id="help.guide" />}
         </header>
         <DiagnosticsBanner onWhat={() => setDiagnosticsOpen(true)} />
