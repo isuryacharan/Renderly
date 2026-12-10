@@ -228,6 +228,39 @@ describe.skipIf(!haveFonts)("text scenes (Noto fonts)", () => {
     expect(alphaSum(scene)).toBeGreaterThan(100);
   });
 
+  test("a static text's scene is kept while its placement, size and atlas pages stay (S7.1)", async () => {
+    const still = text("Kept");
+    const layouts = new TextLayouts();
+    layouts.setFonts(FONTS);
+    await layouts.ready([{ text: still, time: 0 }], SIZE);
+    const atlases = new FieldAtlases();
+    const at = (time: number, transform: Transform = IDENTITY, size = SIZE) =>
+      layouts.scene(still, time, transform, size, atlases);
+    const first = at(0);
+    expect(typeof first).toBe("object");
+    // Another time, and the same placement as a new object: the same scene.
+    expect(at(SECOND / 3, { ...IDENTITY })).toBe(first);
+    // Moved, another frame size: built anew, and equal to a scene built from scratch.
+    const moved = { ...IDENTITY, x: 0.1 };
+    const fresh = at(0, moved);
+    expect(fresh).not.toBe(first);
+    const picture = (scene: unknown) =>
+      textPicture(scene as TextScene, SIZE.width, SIZE.height).data;
+    expect(picture(fresh)).toEqual(picture((await sceneOf(still, 0, moved)).scene));
+    expect(at(0, moved, { width: 640, height: 360 })).not.toBe(fresh);
+    // Its atlas pages reset (evicted): built anew.
+    const before = at(0);
+    for (const atlas of atlases.list) atlas.reset();
+    const after = at(0);
+    expect(after).not.toBe(before);
+    expect(picture(after)).toEqual(picture(before));
+    // Animated or keyed texts are built every time.
+    const keyed = text("Keyed", {}, { keys: { "style.size": [{ t: 0, v: 100, ease: "linear" }] } });
+    await layouts.ready([{ text: keyed, time: 0 }], SIZE);
+    const k = layouts.scene(keyed, 0, IDENTITY, SIZE, atlases);
+    expect(layouts.scene(keyed, 0, IDENTITY, SIZE, atlases)).not.toBe(k);
+  });
+
   test("animated text: pure in time, and it moves", async () => {
     const animated = text(
       "Move",
