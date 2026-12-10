@@ -10,13 +10,22 @@
 // carrying a stack of five effects over the whole run, played from the start again whenever it
 // ends.
 //
-// Sampled every 10 s: the page's main-thread JS heap (CDP Runtime.getHeapUsage, after a garbage
-// collection), the renderer's accounted GPU memory and decoded frames on loan, and the private
-// memory of the browser's renderer and GPU processes (Windows: Get-Process; Linux: /proc). The
-// first fifth of the run is warm-up (caches fill, decoders open); the check compares the mean of
-// the samples just after it with the mean of the last fifth. It fails on growth beyond 8 MB of
-// main heap, any growth of accounted GPU memory, 64 MB of renderer plus GPU process memory, on a
-// stall (the playhead not moving for 10 s), on errors, or on frames left on loan at the end.
+// Sampled every 10 s, after a garbage collection on the main thread and in every worker: the
+// page's main-thread JS heap, the renderer's accounted GPU memory and decoded frames on loan, the
+// browser's own memory-infra dump of the page's renderer and of the GPU process (what the GPU
+// process holds for textures and decoded frames, ArrayBuffer contents, objects alive in the
+// workers), on Windows the GPU process's dedicated video memory ("GPU Process Memory" counters,
+// which include the hardware decoders' surfaces), and the private memory of both processes
+// (Windows: Get-Process; Linux: /proc). The first fifth of the run is warm-up (caches fill,
+// decoders open); the check compares the mean of the samples just after it with the mean of the
+// last fifth against LIMITS, and fails on a stall (the playhead not moving for 10 s), on errors,
+// or on frames left on loan at the end.
+//
+// Private process memory is reported but not judged (decision 0028): it moves by 80-100 MB from
+// one sample to the next and also counts garbage the workers have not collected and the network
+// records DevTools keeps for the test, so it gave +16, +149 and +92 MB over three 30-minute runs
+// in which every measure above stayed flat. SOAK_DUMP_ALL=1 keeps every Blink allocator in the
+// samples (per worker and per object type).
 
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -39,11 +48,22 @@ const BASE = `http://localhost:${PORT}`;
 const SAMPLE_MS = 10_000;
 
 /**
- * Allowed growth from just after warm-up to the end of the run. Accounted GPU memory follows the
- * cut playing (the layers and frames in flight it needs: 554-649 MB within four minutes here), so
- * it is allowed less than two 4K half-float targets (66 MB each); a leak keeps building up.
+ * Allowed growth from just after warm-up to the end of the run; null is reported only. Accounted
+ * GPU memory follows the cut playing (the layers and frames in flight it needs: 554-649 MB within
+ * four minutes here), so it is allowed less than two 4K half-float targets (66 MB each); a leak
+ * keeps building up. Video memory moves by about 90 MB a sample and the browser's GPU allocators
+ * and ArrayBuffers by 50-70 MB as cuts change (means of 36 samples moved by at most 36 MB in three
+ * runs); one leaked 4K hardware decoder holds well over 128 MB of surfaces.
  */
-export const LIMITS = { heapMB: 8, gpuMB: 96, processMB: 64 };
+export const LIMITS = {
+  heapMB: 8,
+  gpuMB: 96,
+  videoMB: 128,
+  gpuAllocMB: 64,
+  arrayBufferMB: 64,
+  workerObjectsMB: 16,
+  processMB: null,
+};
 
 const log = (...parts) => console.log(new Date().toISOString().slice(11, 19), ...parts);
 
@@ -135,6 +155,118 @@ function processMemoryMB(ids) {
   }
 }
 
+/**
+ * One memory-infra dump of every browser process: per process id, the size in MB of each
+ * allocator at the first two levels of its path (gpu, gpu/shared_images, malloc, ...) and of each
+ * partition (partition_alloc/partitions/array_buffer holds ArrayBuffer contents), plus the
+ * process's private footprint as the browser counts it.
+ */
+async function memoryDump(browserCdp) {
+  const gc = await collectWorkerGarbage(browserCdp);
+  const events = [];
+  const onData = (e) => events.push(...e.value);
+  browserCdp.on("Tracing.dataCollected", onData);
+  const complete = new Promise((resolve) => browserCdp.once("Tracing.tracingComplete", resolve));
+  await browserCdp.send("Tracing.start", {
+    traceConfig: {
+      includedCategories: ["disabled-by-default-memory-infra"],
+      excludedCategories: ["*"],
+      memoryDumpConfig: { triggers: [] },
+    },
+    transferMode: "ReportEvents",
+  });
+  await browserCdp.send("Tracing.requestMemoryDump", { levelOfDetail: "detailed" });
+  await browserCdp.send("Tracing.end");
+  await complete;
+  browserCdp.off("Tracing.dataCollected", onData);
+  const result = {};
+  for (const e of events) {
+    const dumps = e.ph === "v" ? e.args?.dumps : null;
+    if (!dumps) continue;
+    const entry = (result[e.pid] ??= { footprintMB: null, allocators: {} });
+    const footprint = dumps.process_totals?.private_footprint_bytes;
+    if (footprint) entry.footprintMB = round(parseInt(footprint, 16) / 2 ** 20);
+    for (const [path, value] of Object.entries(dumps.allocators ?? {})) {
+      if (/^blink_gc\/workers\/[^/]+\/allocated_objects$/.test(path) && value.attrs?.size)
+        entry.workerObjectsMB = round(
+          (entry.workerObjectsMB ?? 0) + parseInt(value.attrs.size.value, 16) / 2 ** 20,
+        );
+      const depth = path.split("/").length;
+      const deep = process.env.SOAK_DUMP_ALL === "1" && path.startsWith("blink");
+      if (!deep && (depth > 3 || (depth === 3 && !path.startsWith("partition_alloc/partitions/"))))
+        continue;
+      const size = value.attrs?.size;
+      if (!size) continue;
+      const mb = parseInt(size.value, 16) / 2 ** 20;
+      if (mb >= 0.5 || (deep && mb >= 0.05)) entry.allocators[path] = round(mb);
+    }
+  }
+  result.workerGc = gc;
+  return result;
+}
+
+/**
+ * Runs a full garbage collection in every worker (the page's own collection only covers the main
+ * thread), so a dump counts what workers still hold rather than what they have not collected yet.
+ */
+async function collectWorkerGarbage(browserCdp) {
+  const { targetInfos } = await browserCdp.send("Target.getTargets");
+  let done = 0;
+  const targets = targetInfos.filter((t) => /worker/i.test(t.type));
+  for (const target of targets) {
+    try {
+      const { sessionId } = await browserCdp.send("Target.attachToTarget", {
+        targetId: target.targetId,
+        flatten: false,
+      });
+      const answered = new Promise((resolve) => {
+        const onMessage = (event) => {
+          if (event.sessionId !== sessionId || JSON.parse(event.message).id !== 1) return;
+          browserCdp.off("Target.receivedMessageFromTarget", onMessage);
+          resolve(true);
+        };
+        browserCdp.on("Target.receivedMessageFromTarget", onMessage);
+        setTimeout(() => resolve(false), 5000);
+      });
+      await browserCdp.send("Target.sendMessageToTarget", {
+        sessionId,
+        message: JSON.stringify({ id: 1, method: "HeapProfiler.collectGarbage" }),
+      });
+      if (await answered) done++;
+      await browserCdp.send("Target.detachFromTarget", { sessionId });
+    } catch {
+      // the worker ended
+    }
+  }
+  return { workers: targets.length, collected: done };
+}
+
+/** Windows only: the "GPU Process Memory" counters (MB) of a process, summed over adapters. */
+function gpuCountersMB(id) {
+  if (process.platform !== "win32") return null;
+  try {
+    const json = execFileSync(
+      "powershell",
+      [
+        "-NoProfile",
+        "-Command",
+        `(Get-Counter '\\GPU Process Memory(pid_${id}_*)\\Dedicated Usage','\\GPU Process Memory(pid_${id}_*)\\Shared Usage','\\GPU Process Memory(pid_${id}_*)\\Total Committed' -ErrorAction SilentlyContinue).CounterSamples | Select-Object Path,CookedValue | ConvertTo-Json`,
+      ],
+      { encoding: "utf8" },
+    );
+    const totals = { dedicatedMB: 0, sharedMB: 0, committedMB: 0 };
+    for (const c of [JSON.parse(json || "[]")].flat()) {
+      const mb = c.CookedValue / 2 ** 20;
+      if (/dedicated usage$/i.test(c.Path)) totals.dedicatedMB += mb;
+      else if (/shared usage$/i.test(c.Path)) totals.sharedMB += mb;
+      else if (/total committed$/i.test(c.Path)) totals.committedMB += mb;
+    }
+    return Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, round(v)]));
+  } catch {
+    return null;
+  }
+}
+
 const mean = (values) => values.reduce((sum, v) => sum + v, 0) / Math.max(1, values.length);
 const round = (v) => Math.round(v * 10) / 10;
 
@@ -150,7 +282,11 @@ export function flatness(samples, limits = LIMITS) {
   const rows = [
     ["heapMB", "main heap"],
     ["gpuMB", "accounted GPU memory"],
-    ["processMB", "renderer and GPU process memory"],
+    ["videoMB", "GPU process video memory"],
+    ["gpuAllocMB", "GPU process textures and frames"],
+    ["arrayBufferMB", "renderer ArrayBuffers"],
+    ["workerObjectsMB", "objects alive in workers"],
+    ["processMB", "renderer and GPU process private memory"],
   ].map(([key, name]) => {
     const a = early.map((s) => s[key]).filter((v) => typeof v === "number");
     const b = late.map((s) => s[key]).filter((v) => typeof v === "number");
@@ -164,8 +300,8 @@ export function flatness(samples, limits = LIMITS) {
       late: round(mean(b)),
       peak: round(Math.max(...samples.map((s) => s[key]).filter((v) => typeof v === "number"))),
       growth: round(growth),
-      limit: limits[key],
-      pass: growth <= limits[key],
+      limit: limits[key] ?? null,
+      pass: limits[key] == null || growth <= limits[key],
     };
   });
   return { ok: n >= 5 && rows.every((r) => r.pass), rows };
@@ -276,9 +412,37 @@ async function main() {
         processes: measured.map((p) => `${p.type} ${round(memory[p.id])}`).join(", "),
         loops,
       };
+      {
+        const dump = await memoryDump(browserCdp);
+        sample.workerGc = dump.workerGc;
+        sample.detail = watched.map((p) => ({
+          type: p.type,
+          id: p.id,
+          privateMB: memory[p.id] === undefined ? null : round(memory[p.id]),
+          ...(dump[p.id] ?? {}),
+          ...(p.type === "GPU" ? { video: gpuCountersMB(p.id) } : {}),
+        }));
+        const g = sample.detail.find((d) => d.type === "GPU");
+        const page = sample.detail
+          .filter((d) => d.type === "renderer")
+          .sort((a, b) => (b.footprintMB ?? 0) - (a.footprintMB ?? 0))[0];
+        const sizeOf = (d, keys) =>
+          d?.allocators ? round(keys.reduce((sum, k) => sum + (d.allocators[k] ?? 0), 0)) : null;
+        sample.videoMB = g?.video?.dedicatedMB ?? null;
+        sample.gpuAllocMB = sizeOf(g, ["gpu", "skia"]);
+        sample.arrayBufferMB = sizeOf(page, ["partition_alloc/partitions/array_buffer"]);
+        sample.workerObjectsMB = page?.workerObjectsMB ?? null;
+        if (g)
+          log(
+            `  GPU process: footprint ${g.footprintMB} MB, ${Object.entries(g.allocators ?? {})
+              .filter(([k]) => !k.includes("/"))
+              .map(([k, v]) => `${k} ${v}`)
+              .join(", ")}; video ${JSON.stringify(g.video)}`,
+          );
+      }
       samples.push(sample);
       log(
-        `${sample.at} s: heap ${sample.heapMB} MB, GPU ${sample.gpuMB} MB, process ${sample.processMB} MB (${sample.processes}), loops ${loops}`,
+        `${sample.at} s: heap ${sample.heapMB} MB, GPU ${sample.gpuMB} MB, video ${sample.videoMB} MB, GPU allocators ${sample.gpuAllocMB} MB, ArrayBuffers ${sample.arrayBufferMB} MB, worker objects ${sample.workerObjectsMB} MB, process ${sample.processMB} MB (${sample.processes}), loops ${loops}`,
       );
     }
     await page.evaluate(() => window.preview.pause());
@@ -320,9 +484,9 @@ async function main() {
     log("wrote", out);
     for (const r of flat.rows)
       log(
-        r.pass ? "  PASS" : "  FAIL",
+        r.measured && r.limit === null ? "  INFO" : r.pass ? "  PASS" : "  FAIL",
         r.measured
-          ? `${r.name}: ${r.early} → ${r.late} MB (growth ${r.growth}, allowed ${r.limit}; peak ${r.peak})`
+          ? `${r.name}: ${r.early} → ${r.late} MB (growth ${r.growth}, ${r.limit === null ? "reported only" : `allowed ${r.limit}`}; peak ${r.peak})`
           : `${r.name}: not measured here`,
       );
     log(onLoan === 0 ? "  PASS" : "  FAIL", `frames on loan after pausing: ${onLoan}`);
