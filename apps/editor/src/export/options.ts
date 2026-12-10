@@ -77,6 +77,21 @@ export const CONTAINER_AUDIO: Record<VideoContainer, SoundCodec[]> = {
   mkv: ["aac", "opus"],
 };
 
+/**
+ * The containers this browser can write a video with sound into (R.3): at least one of the
+ * container's video codecs and one of its sound codecs can be encoded here.
+ */
+export function workingContainers(encoders: {
+  video: ReadonlySet<string>;
+  audio: ReadonlySet<string>;
+}): VideoContainer[] {
+  return (Object.keys(CONTAINER_CODECS) as VideoContainer[]).filter(
+    (container) =>
+      CONTAINER_CODECS[container].some((codec) => encoders.video.has(codec)) &&
+      CONTAINER_AUDIO[container].some((codec) => encoders.audio.has(codec)),
+  );
+}
+
 export const AUDIO_FORMATS: Record<AudioFormat, { label: string; codec: SoundCodec | null }> = {
   wav: { label: t("export.audioFormat.wav"), codec: null },
   m4a: { label: t("export.audioFormat.m4a"), codec: "aac" },

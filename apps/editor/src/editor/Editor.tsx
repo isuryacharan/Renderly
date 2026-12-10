@@ -43,10 +43,18 @@ import { t } from "../i18n";
 import { registerOpenProject } from "../recovery";
 import { diagnostics } from "../diagnostics";
 import { DiagnosticsBanner, DiagnosticsDialog } from "../diagnostics/Diagnostics";
+import { BrowserFeaturesDialog } from "../capabilities/BrowserFeatures";
 import { Tour, tourPending } from "./Tour";
 import { budgets } from "@renderly/media";
 import { isOutOfMemory, onStrayError } from "../problems";
 import type { Dir } from "@renderly/storage";
+
+declare global {
+  interface Window {
+    /** Dev builds only: how this tab notices outside changes to the project (decision 0026). */
+    renderlyChangeDetection?: () => "live" | "on-return" | "none";
+  }
+}
 
 type State =
   | { status: "loading" }
@@ -251,6 +259,14 @@ function Frame({
     };
   }, [exports]);
   useEffect(() => {
+    // Dev builds only: how outside changes are noticed (decision 0026), for the checks.
+    if (!import.meta.env.DEV) return;
+    window.renderlyChangeDetection = () => session.changeDetection;
+    return () => {
+      delete window.renderlyChangeDetection;
+    };
+  }, [session]);
+  useEffect(() => {
     const keeper = new CoverKeeper(
       session.dir,
       folder,
@@ -284,6 +300,7 @@ function Frame({
   // The first-run tour opens by itself once, and again from Help.
   const [tourOpen, setTourOpen] = useState(tourPending);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [featuresOpen, setFeaturesOpen] = useState(false);
   const actions = useMemo(() => {
     const created = new Actions({
       store: session.store,
@@ -302,6 +319,7 @@ function Frame({
       navigateHome: () => navigate({ name: "home" }),
       openTour: () => setTourOpen(true),
       openDiagnostics: () => setDiagnosticsOpen(true),
+      openBrowserFeatures: () => setFeaturesOpen(true),
     });
     created.onRun((id) => diagnostics.countAction(id));
     created.register(EDITOR_ACTIONS);
@@ -592,6 +610,7 @@ function Frame({
         />
         <Tour open={tourOpen} onClose={() => setTourOpen(false)} />
         <DiagnosticsDialog open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
+        <BrowserFeaturesDialog open={featuresOpen} onClose={() => setFeaturesOpen(false)} />
         <StoreDialog
           open={storeOpen}
           pack={storePack}

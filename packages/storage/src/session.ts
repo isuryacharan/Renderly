@@ -15,8 +15,10 @@ import { readBackup } from "./backups";
 import type { Dir } from "./fs";
 import { loadFrom, PROJECT_FILE } from "./projects";
 
-// FileSystemObserver (Chromium 133+) reports outside changes as they happen. Elsewhere autosave
-// still checks before every write.
+// FileSystemObserver (Chromium 133+) reports outside changes as they happen. Elsewhere (or when it
+// refuses the folder) the writer checks when the person comes back to the tab: on window focus
+// and when the tab becomes visible (spec §2.5, decision record 0026). Autosave also checks before
+// every write.
 interface ChangeRecord {
   relativePathComponents?: string[];
 }
@@ -81,12 +83,18 @@ export class ProjectSession {
   private release: (() => void) | null = null;
   private waiting: AbortController | null = null;
   private observer: Observer | null = null;
+  /** Whether outside changes are checked on focus (no FileSystemObserver). */
+  private onReturnWatched = false;
   private readonly channel: BroadcastChannel;
   private readonly lockName: string;
   private readonly unsavedKey: string;
   private readonly listeners = new Set<(event: SessionEvent) => void>();
   private readonly onHide = () => {
     if (document.visibilityState === "hidden") this.onPageHide();
+  };
+  private readonly onReturn = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    void this.autosave?.checkOutside();
   };
   private readonly onPageHide = () => {
     this.keepUnsaved();
@@ -279,21 +287,43 @@ export class ProjectSession {
     storage()?.removeItem(this.unsavedKey);
   }
 
+  /** How outside changes to project.json are noticed while this tab is the writer. */
+  get changeDetection(): "live" | "on-return" | "none" {
+    return this.observer ? "live" : this.onReturnWatched ? "on-return" : "none";
+  }
+
   private watch(): void {
     const Observer = (globalThis as { FileSystemObserver?: ObserverClass }).FileSystemObserver;
-    if (!Observer || this.observer) return;
+    if (this.observer || this.onReturnWatched) return;
+    if (!Observer) {
+      this.watchOnReturn();
+      return;
+    }
     this.observer = new Observer((records) => {
       if (records.some((r) => r.relativePathComponents?.[0] === PROJECT_FILE))
         void this.autosave?.checkOutside();
     });
     this.observer.observe(this.dir).catch(() => {
       this.observer = null;
+      if (this.role === "writer") this.watchOnReturn();
     });
+  }
+
+  private watchOnReturn(): void {
+    if (this.onReturnWatched || typeof document === "undefined") return;
+    this.onReturnWatched = true;
+    addEventListener("focus", this.onReturn);
+    document.addEventListener("visibilitychange", this.onReturn);
   }
 
   private unwatch(): void {
     this.observer?.disconnect();
     this.observer = null;
+    if (this.onReturnWatched) {
+      this.onReturnWatched = false;
+      removeEventListener("focus", this.onReturn);
+      document.removeEventListener("visibilitychange", this.onReturn);
+    }
   }
 
   private lostLock(): void {

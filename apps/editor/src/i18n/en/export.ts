@@ -71,9 +71,10 @@ export const exports = {
   "export.problem.video": "This browser cannot encode {codec} video at {width} × {height}.",
   "export.problem.sound": "This browser cannot encode {codec} sound.",
   "export.problem.audioFormat": "This browser cannot encode {format}.",
-  "export.error.cannotSave":
-    "This browser cannot save files directly. Use a current desktop Chrome or Edge.",
-  "export.error.cannotSaveShort": "This browser cannot save files directly.",
+  "export.problem.container":
+    "This browser cannot encode a video with sound for {container}. These formats work here: {others}.",
+  "export.problem.noVideo":
+    "This browser cannot encode video with sound. GIF, image and WAV sound exports still work.",
   "export.error.saveThere": "Cannot save there: {reason}",
 
   // Codec options: a codec's name, and why it cannot be chosen.
