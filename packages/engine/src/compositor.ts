@@ -475,9 +475,7 @@ export class Compositor {
     this.effects = new EffectRuntime(renderer, budget, name, onEffectError, onEffectImages);
     this.stickers = new StickerRuntime(renderer, onEffectImages);
     this.texts = new TextRuntime(renderer, budget, name, onEffectImages, onEffectError);
-    this.backgroundImages = new BackgroundImages(budget, name, onEffectImages, (texture) =>
-      renderer.initTexture(texture),
-    );
+    this.backgroundImages = new BackgroundImages(budget, name, onEffectImages);
     this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
   }
 
