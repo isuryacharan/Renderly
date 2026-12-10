@@ -1,6 +1,6 @@
 # 0025. Interface scale: CSS zoom on the root, canvases sized and hit through their zoom
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-10)
 - Date: 2026-12-10
 - Slice: R.1 tier-1 sweep, gap G13 (spec §9.10 "Light and dark themes; interface scale")
 
