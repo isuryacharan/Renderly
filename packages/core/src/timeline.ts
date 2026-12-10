@@ -12,7 +12,7 @@
 
 import type { Clip, Project, Sequence, Track } from "./schema";
 import { flicksPerFrame } from "./time";
-import { sourceOffset, type ClipTiming, type CurvePoint } from "./timemap";
+import { clipOffset, sourceOffset, type ClipTiming, type CurvePoint } from "./timemap";
 
 export const clipEnd = (clip: Pick<Clip, "start" | "duration">) => clip.start + clip.duration;
 
@@ -134,10 +134,33 @@ export function snapTargets(
       if (exclude.has(clip.id)) continue;
       times.add(clip.start);
       times.add(clipEnd(clip));
+      for (const { time } of clipMarkerTimes(clip)) times.add(time);
     }
   }
   for (const marker of sequence.markers) times.add(marker.t);
   return [...times].sort((a, b) => a - b);
+}
+
+type ClipMarker = NonNullable<Clip["markers"]>[number];
+
+/**
+ * Where a clip's markers (version 19, S5.5; kept on its source time) fall on the timeline: the
+ * ones inside the source the clip plays, each with its timeline time, in order.
+ */
+export function clipMarkerTimes(
+  clip: Pick<Clip, "start" | "duration" | "in" | "speed" | "components" | "markers">,
+): { marker: ClipMarker; time: number }[] {
+  if (!clip.markers?.length) return [];
+  const timing = clipTiming(clip);
+  const out: { marker: ClipMarker; time: number }[] = [];
+  for (const marker of clip.markers) {
+    const s = marker.t - clip.in;
+    if (s < 0 || s > timing.span) continue;
+    // A freeze frame shows only its one moment, at its start.
+    const local = timing.span === 0 ? 0 : clipOffset(timing, s);
+    out.push({ marker, time: clip.start + Math.min(clip.duration, Math.round(local)) });
+  }
+  return out;
 }
 
 /** The target nearest to `t` within `tolerance`, or `t` itself. */

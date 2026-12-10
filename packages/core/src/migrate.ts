@@ -276,6 +276,20 @@ export function upgrade17to18(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 18 → 19 (layout tools, S5.5): every sequence gains an empty list of guides. Clips may now hold
+ * markers on their own source time; older clips have none (the field is left out).
+ */
+export function upgrade18to19(document: Record<string, unknown>): Record<string, unknown> {
+  const list = (value: unknown) => (Array.isArray(value) ? value : []);
+  return {
+    ...document,
+    sequences: list(document["sequences"]).map((sequence: unknown) =>
+      isObject(sequence) && !("guides" in sequence) ? { ...sequence, guides: [] } : sequence,
+    ),
+  };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -294,6 +308,7 @@ const UPGRADES: Record<number, Upgrade> = {
   15: upgrade15to16,
   16: upgrade16to17,
   17: upgrade17to18,
+  18: upgrade18to19,
 };
 
 export function migrate(raw: unknown): MigrateResult {

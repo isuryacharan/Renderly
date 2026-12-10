@@ -67,6 +67,7 @@ function sequence(tracks: Track[]): Sequence {
     background: { kind: "color", color: "#000000", blur: 0.5 },
     tracks,
     markers: [],
+    guides: [],
   };
 }
 

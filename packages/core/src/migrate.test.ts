@@ -23,6 +23,7 @@ import {
   upgrade15to16,
   upgrade16to17,
   upgrade17to18,
+  upgrade18to19,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
@@ -159,6 +160,11 @@ describe("upgrades", () => {
     "utf8",
   );
 
+  const v18 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v18.project.json"),
+    "utf8",
+  );
+
   it("upgrade version 1 to 17 projects to exactly the current fixture", () => {
     for (const old of [
       v1,
@@ -178,6 +184,7 @@ describe("upgrades", () => {
       v15,
       v16,
       v17,
+      v18,
     ]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
@@ -197,6 +204,17 @@ describe("upgrades", () => {
     const before = JSON.stringify(document);
     expect(upgrade17to18(document)).toEqual(document);
     expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("18 → 19 gives every sequence an empty list of guides, without touching the input", () => {
+    const document = JSON.parse(v18) as { sequences: Record<string, unknown>[] };
+    const before = JSON.stringify(document);
+    const upgraded = upgrade18to19(document) as { sequences: Record<string, unknown>[] };
+    expect(upgraded.sequences.map((s) => s["guides"])).toEqual(document.sequences.map(() => []));
+    expect(JSON.stringify(document)).toBe(before);
+    // Nothing else changes.
+    for (const s of upgraded.sequences) delete s["guides"];
+    expect(upgraded.sequences).toEqual(document.sequences);
   });
 
   it("a version 17 mask upgrades with no stroke, no shadow and its shape unchanged", () => {

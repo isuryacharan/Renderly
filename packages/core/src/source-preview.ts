@@ -58,6 +58,7 @@ export function sourcePreview(
       },
     ],
     markers: [],
+    guides: [],
   };
   return { project: { ...project, sequences: [...project.sequences, sequence] }, sequence: id };
 }

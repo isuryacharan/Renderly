@@ -1,0 +1,447 @@
+// Layout tools (S5.5): where a clip's picture sits in the frame, aligning and distributing clips
+// to the frame or to each other, guides over the picture, and clip markers.
+//
+// A clip's box is what it shows: its own picture inside its layer (a fitted video's picture
+// without its bars, a compound clip's frame, or a share the caller measured, such as a text's
+// laid-out block), less its crop, placed by its transform at a timeline time, as the axis-aligned
+// bounds in frame fractions from the top left. Positions are fractions of the frame from its
+// centre, so moving a box by d moves its position by d.
+//
+// Clip markers are stored on the clip's own source time, so they move with the clip and stay on
+// the same moment of footage through trims, splits and speed changes (decision record 0034).
+
+import type { Draft } from "immer";
+import { z } from "./zod";
+import { CommandError, defineCommand } from "./commands";
+import { SetComponentFieldMany } from "./basic-commands";
+import { componentDefaults } from "./components";
+import { valueAt, type Key } from "./keyframes";
+import { Flicks, Id, MARKER_COLORS, type Clip, type Project, type Sequence } from "./schema";
+import { flicksPerFrame } from "./time";
+import { sourceOffset } from "./timemap";
+import { clipEnd, clipTiming } from "./timeline";
+
+export { clipMarkerTimes } from "./timeline";
+
+/** A box in frame fractions from the frame's top left (0 to 1 across the frame). */
+export interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+type ComponentLike = { type: string; keys?: Record<string, Key[]> } & Record<string, unknown>;
+
+const componentOf = (clip: Pick<Clip, "components">, type: string) =>
+  (clip.components as ComponentLike[]).find((c) => c.type === type);
+
+/** A field of a component at clip time `local`: its key there when animated, else its value. */
+function fieldAt(clip: Pick<Clip, "components">, type: string, field: string, local: number) {
+  const component = componentOf(clip, type);
+  const keys = component?.keys?.[field];
+  if (keys && keys.length > 0) return valueAt(keys, local);
+  return component?.[field] ?? componentDefaults(type)[field];
+}
+
+const num = (value: unknown, fallback: number) => (typeof value === "number" ? value : fallback);
+const pair = (value: unknown, fallback: [number, number]): [number, number] =>
+  Array.isArray(value) && typeof value[0] === "number" && typeof value[1] === "number"
+    ? [value[0], value[1]]
+    : fallback;
+
+/**
+ * The share of the frame, per axis, a clip's own picture covers inside its layer (centred): a
+ * video fitted with bars covers less than all of it; filled and stretched pictures, stickers,
+ * adjustment layers and texts (unless measured) count as the whole layer.
+ */
+export function contentShare(
+  project: Project,
+  sequence: Pick<Sequence, "width" | "height">,
+  clip: Clip,
+): [number, number] {
+  const fit = componentOf(clip, "transform")?.["fit"] ?? "fit";
+  if (fit !== "fit") return [1, 1];
+  let size: { width: number; height: number } | undefined;
+  if (clip.media !== undefined) {
+    const video = project.media.find((m) => m.id === clip.media)?.video;
+    if (video)
+      size =
+        video.rotation % 180 === 0
+          ? { width: video.width, height: video.height }
+          : { width: video.height, height: video.width };
+  } else if (clip.sequence !== undefined) {
+    size = project.sequences.find((s) => s.id === clip.sequence);
+  }
+  if (!size) return [1, 1];
+  const content = size.width / size.height;
+  const target = sequence.width / sequence.height;
+  return content > target ? [1, target / content] : [content / target, 1];
+}
+
+/**
+ * The clip's box at timeline time `time` (clamped to the clip), with its picture covering
+ * `share` of the frame (default: `contentShare`).
+ */
+export function clipBox(
+  project: Project,
+  sequence: Pick<Sequence, "width" | "height">,
+  clip: Clip,
+  time: number,
+  share: readonly [number, number] = contentShare(project, sequence, clip),
+): Box {
+  const local = Math.min(clip.duration, Math.max(0, time - clip.start));
+  const field = (type: string, name: string) => fieldAt(clip, type, name, local);
+  const [px, py] = pair(field("transform", "position"), [0, 0]);
+  const [sx, sy] = pair(field("transform", "scale"), [1, 1]);
+  const [ax, ay] = pair(field("transform", "anchor"), [0, 0]);
+  const rotation = num(field("transform", "rotation"), 0);
+  const flipX = field("transform", "flipX") === true;
+  const flipY = field("transform", "flipY") === true;
+  const crop = (edge: string) => (componentOf(clip, "crop") ? num(field("crop", edge), 0) : 0);
+  const [bw, bh] = share;
+  // The picture less its crop, in layer fractions from the layer's centre; a mirrored picture
+  // loses its left crop on the right.
+  let x0 = -bw / 2 + crop("left") * bw;
+  let x1 = bw / 2 - crop("right") * bw;
+  let y0 = -bh / 2 + crop("top") * bh;
+  let y1 = bh / 2 - crop("bottom") * bh;
+  if (flipX) [x0, x1] = [-x1, -x0];
+  if (flipY) [y0, y1] = [-y1, -y0];
+  const { width: W, height: H } = sequence;
+  const a = (rotation * Math.PI) / 180;
+  const cos = Math.cos(a);
+  const sin = Math.sin(a);
+  const box: Box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+  for (const [lx, ly] of [
+    [x0, y0],
+    [x1, y0],
+    [x1, y1],
+    [x0, y1],
+  ] as const) {
+    // As the compositor maps it: scale about the anchor, turn in pixels, then place.
+    const qx = (lx - ax) * sx * W;
+    const qy = (ly - ay) * sy * H;
+    const x = 0.5 + px + (cos * qx - sin * qy) / W;
+    const y = 0.5 + py + (sin * qx + cos * qy) / H;
+    box.left = Math.min(box.left, x);
+    box.right = Math.max(box.right, x);
+    box.top = Math.min(box.top, y);
+    box.bottom = Math.max(box.bottom, y);
+  }
+  return box;
+}
+
+// --- align and distribute ---
+
+export const ALIGN_EDGES = ["left", "centerX", "right", "top", "centerY", "bottom"] as const;
+export type AlignEdge = (typeof ALIGN_EDGES)[number];
+
+type DProject = Draft<Project>;
+
+/** Measured shares of the frame for clips core cannot measure (a text's laid-out block). */
+const Shares = z.record(Id, z.tuple([z.number().positive(), z.number().positive()]));
+
+/** The listed clips of a sequence that have a place in the picture, refused otherwise. */
+function pictureClips(project: DProject, sequenceId: string, ids: readonly string[]) {
+  const sequence = project.sequences.find((s) => s.id === sequenceId);
+  if (!sequence) throw new CommandError("not-found", `No sequence ${sequenceId}`, "sequence");
+  return {
+    sequence: sequence as Sequence,
+    clips: ids.map((id) => {
+      for (const track of sequence.tracks) {
+        const clip = track.clips.find((c) => c.id === id);
+        if (!clip) continue;
+        if (track.kind === "audio" || track.kind === "effect" || track.captions)
+          throw new CommandError(
+            "rejected",
+            "Only pictures, texts and stickers have a place in the frame to line up",
+            "clips",
+          );
+        if (track.locked) throw new CommandError("rejected", "The track is locked", "clips");
+        return clip as Clip;
+      }
+      throw new CommandError("not-found", `No clip ${id} in this sequence`, "clips");
+    }),
+  };
+}
+
+/** Moves each clip by its (dx, dy) at `time`, through `component.setMany` (keys at `time`). */
+function moveBy(
+  project: DProject,
+  clips: readonly Clip[],
+  deltas: readonly [number, number][],
+  time: number,
+): void {
+  const values = clips.map((clip, i) => {
+    const local = Math.min(clip.duration, Math.max(0, time - clip.start));
+    const [x, y] = pair(fieldAt(clip, "transform", "position", local), [0, 0]);
+    const [dx, dy] = deltas[i] ?? [0, 0];
+    return [x + dx, y + dy];
+  });
+  SetComponentFieldMany.apply(project, {
+    clips: clips.map((c) => c.id),
+    component: "transform",
+    field: "position",
+    values,
+    time,
+  });
+}
+
+const edgeLabels: Record<AlignEdge, string> = {
+  left: "Align left edges",
+  centerX: "Align centres across",
+  right: "Align right edges",
+  top: "Align top edges",
+  centerY: "Align centres down",
+  bottom: "Align bottom edges",
+};
+
+/**
+ * Lines the clips' boxes up at `time`: their left edges, centres or right edges (or top,
+ * middle, bottom) to the frame's, or to the box around all of them ("selection", two or more
+ * clips). One undo step; an animated position is keyed at `time`.
+ */
+export const AlignClips = defineCommand({
+  type: "layout.align",
+  payload: z.strictObject({
+    sequence: Id,
+    clips: z.array(Id).min(1),
+    edge: z.enum(ALIGN_EDGES),
+    to: z.enum(["frame", "selection"]),
+    time: Flicks,
+    shares: Shares.optional(),
+  }),
+  label: ({ edge, to }) => `${edgeLabels[edge]}${to === "frame" ? " to the frame" : ""}`,
+  apply: (project, { sequence: id, clips: ids, edge, to, time, shares }) => {
+    const { sequence, clips } = pictureClips(project, id, ids);
+    if (to === "selection" && clips.length < 2)
+      throw new CommandError("rejected", "Select two or more clips to line them up", "clips");
+    const boxes = clips.map((clip) =>
+      clipBox(project as Project, sequence, clip, time, shares?.[clip.id]),
+    );
+    const vertical = edge === "top" || edge === "centerY" || edge === "bottom";
+    const start = (b: Box) => (vertical ? b.top : b.left);
+    const end = (b: Box) => (vertical ? b.bottom : b.right);
+    const at = (b: Box) =>
+      edge === "left" || edge === "top"
+        ? start(b)
+        : edge === "right" || edge === "bottom"
+          ? end(b)
+          : (start(b) + end(b)) / 2;
+    const around =
+      to === "frame"
+        ? { left: 0, top: 0, right: 1, bottom: 1 }
+        : boxes.reduce((u, b) => ({
+            left: Math.min(u.left, b.left),
+            top: Math.min(u.top, b.top),
+            right: Math.max(u.right, b.right),
+            bottom: Math.max(u.bottom, b.bottom),
+          }));
+    const target = at(around);
+    moveBy(
+      project,
+      clips,
+      boxes.map((b) => (vertical ? [0, target - at(b)] : [target - at(b), 0])),
+      time,
+    );
+  },
+});
+
+/**
+ * Spaces the clips' boxes evenly at `time` along an axis. To the selection (three or more
+ * clips): the first and last stay and the gaps between neighbours become equal. To the frame:
+ * equal gaps between neighbours and to the frame's edges. One undo step.
+ */
+export const DistributeClips = defineCommand({
+  type: "layout.distribute",
+  payload: z.strictObject({
+    sequence: Id,
+    clips: z.array(Id).min(1),
+    axis: z.enum(["x", "y"]),
+    to: z.enum(["frame", "selection"]),
+    time: Flicks,
+    shares: Shares.optional(),
+  }),
+  label: ({ axis, to }) =>
+    `${axis === "x" ? "Space evenly across" : "Space evenly down"}${to === "frame" ? " the frame" : ""}`,
+  apply: (project, { sequence: id, clips: ids, axis, to, time, shares }) => {
+    const { sequence, clips } = pictureClips(project, id, ids);
+    if (to === "selection" && clips.length < 3)
+      throw new CommandError("rejected", "Select three or more clips to space them", "clips");
+    const boxes = clips.map((clip) =>
+      clipBox(project as Project, sequence, clip, time, shares?.[clip.id]),
+    );
+    const start = (b: Box) => (axis === "x" ? b.left : b.top);
+    const size = (b: Box) => (axis === "x" ? b.right - b.left : b.bottom - b.top);
+    // Neighbours in order along the axis (by centre; equal centres keep the listed order).
+    const order = boxes
+      .map((b, i) => ({ i, centre: start(b) + size(b) / 2 }))
+      .sort((a, b) => a.centre - b.centre || a.i - b.i)
+      .map((o) => o.i);
+    const total = boxes.reduce((sum, b) => sum + size(b), 0);
+    const deltas: [number, number][] = boxes.map(() => [0, 0]);
+    let from: number;
+    let gap: number;
+    if (to === "frame") {
+      gap = (1 - total) / (boxes.length + 1);
+      from = gap;
+    } else {
+      const first = boxes[order[0] as number] as Box;
+      const last = boxes[order[order.length - 1] as number] as Box;
+      from = start(first);
+      gap = (start(last) + size(last) - from - total) / (boxes.length - 1);
+    }
+    let cursor = from;
+    for (const i of order) {
+      const b = boxes[i] as Box;
+      const d = cursor - start(b);
+      deltas[i] = axis === "x" ? [d, 0] : [0, d];
+      cursor += size(b) + gap;
+    }
+    moveBy(project, clips, deltas, time);
+  },
+});
+
+// --- guides ---
+
+function findSequence(project: DProject, id: string) {
+  const sequence = project.sequences.find((s) => s.id === id);
+  if (!sequence) throw new CommandError("not-found", `No sequence ${id}`, "sequence");
+  return sequence;
+}
+
+const At = z.number().min(0).max(1);
+
+/** Adds a guide over the picture (`at`: a fraction of the frame's width or height). */
+export const AddGuide = defineCommand({
+  type: "guide.add",
+  payload: z.strictObject({ sequence: Id, id: Id, axis: z.enum(["x", "y"]), at: At }),
+  label: () => "Add guide",
+  apply: (project, { sequence, id, axis, at }) => {
+    findSequence(project, sequence).guides.push({ id, axis, at });
+  },
+});
+
+export const MoveGuide = defineCommand({
+  type: "guide.move",
+  payload: z.strictObject({ sequence: Id, id: Id, at: At }),
+  label: () => "Move guide",
+  apply: (project, { sequence, id, at }) => {
+    const guide = findSequence(project, sequence).guides.find((g) => g.id === id);
+    if (!guide) throw new CommandError("not-found", `No guide ${id}`, "id");
+    guide.at = at;
+  },
+});
+
+/** Removes guides; every one of them clears the guides. */
+export const RemoveGuides = defineCommand({
+  type: "guide.remove",
+  payload: z.strictObject({ sequence: Id, ids: z.array(Id).min(1) }),
+  label: ({ ids }) => (ids.length > 1 ? `Remove ${ids.length} guides` : "Remove guide"),
+  apply: (project, { sequence: id, ids }) => {
+    const sequence = findSequence(project, id);
+    for (const guide of ids)
+      if (!sequence.guides.some((g) => g.id === guide))
+        throw new CommandError("not-found", `No guide ${guide}`, "ids");
+    sequence.guides = sequence.guides.filter((g) => !ids.includes(g.id));
+  },
+});
+
+// --- clip markers ---
+
+function locate(project: DProject, id: string) {
+  for (const sequence of project.sequences)
+    for (const track of sequence.tracks) {
+      const clip = track.clips.find((c) => c.id === id);
+      if (clip) return { sequence, clip };
+    }
+  throw new CommandError("not-found", `No clip ${id}`, "clip");
+}
+
+/**
+ * The source time a clip shows at timeline time `time`, on the sequence's frame grid and inside
+ * the clip; refused outside it.
+ */
+function sourceTimeAt(sequence: Pick<Sequence, "fps">, clip: Clip, time: number): number {
+  const frame = flicksPerFrame(sequence.fps);
+  const snapped = Math.round(time / frame) * frame;
+  if (snapped < clip.start || snapped >= clipEnd(clip))
+    throw new CommandError("rejected", "Put the playhead on the clip", "time");
+  return clip.in + Math.round(sourceOffset(clipTiming(clip), snapped - clip.start));
+}
+
+function insertSorted(markers: Clip["markers"] & object, marker: (Clip["markers"] & object)[0]) {
+  const at = markers.findIndex((m) => m.t > marker.t);
+  markers.splice(at < 0 ? markers.length : at, 0, marker);
+}
+
+/** Adds a marker to a clip at timeline time `time` (kept on the clip's source time there). */
+export const AddClipMarker = defineCommand({
+  type: "clipMarker.add",
+  payload: z.strictObject({
+    clip: Id,
+    id: Id,
+    time: Flicks,
+    name: z.string().default(""),
+    color: z.enum(MARKER_COLORS).default("accent"),
+    note: z.string().default(""),
+  }),
+  label: () => "Add clip marker",
+  apply: (project, { clip: clipId, id, time, name, color, note }) => {
+    const { sequence, clip } = locate(project, clipId);
+    const t = sourceTimeAt(sequence, clip as Clip, time);
+    const markers = (clip.markers ??= []);
+    if (markers.some((m) => m.id === id))
+      throw new CommandError("rejected", "The clip already has a marker with this id", "id");
+    insertSorted(markers, { id, t, name, color, note });
+  },
+});
+
+/**
+ * Changes a clip marker's name, colour or note, or moves it to timeline time `time` (inside the
+ * clip); fields left out keep their value.
+ */
+export const SetClipMarker = defineCommand({
+  type: "clipMarker.set",
+  payload: z
+    .strictObject({
+      clip: Id,
+      id: Id,
+      time: Flicks.optional(),
+      name: z.string().optional(),
+      color: z.enum(MARKER_COLORS).optional(),
+      note: z.string().optional(),
+    })
+    .refine((p) => Object.keys(p).length > 2, "sets nothing"),
+  label: ({ time }) => (time !== undefined ? "Move clip marker" : "Edit clip marker"),
+  apply: (project, { clip: clipId, id, time, name, color, note }) => {
+    const { sequence, clip } = locate(project, clipId);
+    const markers = clip.markers ?? [];
+    const marker = markers.find((m) => m.id === id);
+    if (!marker) throw new CommandError("not-found", `No marker ${id} on the clip`, "id");
+    if (name !== undefined) marker.name = name;
+    if (color !== undefined) marker.color = color;
+    if (note !== undefined) marker.note = note;
+    if (time !== undefined) {
+      marker.t = sourceTimeAt(sequence, clip as Clip, time);
+      markers.splice(markers.indexOf(marker), 1);
+      insertSorted(markers, marker);
+    }
+  },
+});
+
+export const RemoveClipMarkers = defineCommand({
+  type: "clipMarker.remove",
+  payload: z.strictObject({ clip: Id, ids: z.array(Id).min(1) }),
+  label: ({ ids }) => (ids.length > 1 ? `Remove ${ids.length} clip markers` : "Remove clip marker"),
+  apply: (project, { clip: clipId, ids }) => {
+    const { clip } = locate(project, clipId);
+    for (const id of ids)
+      if (!clip.markers?.some((m) => m.id === id))
+        throw new CommandError("not-found", `No marker ${id} on the clip`, "ids");
+    const left = (clip.markers ?? []).filter((m) => !ids.includes(m.id));
+    if (left.length > 0) clip.markers = left;
+    else delete clip.markers;
+  },
+});

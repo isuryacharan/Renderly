@@ -348,6 +348,17 @@ function join(
   const rightTransition = rightList.find((c) => c["type"] === "transitionOut");
   if (rightTransition)
     leftList.push(JSON.parse(JSON.stringify(rightTransition)) as Record<string, unknown>);
+  // Clip markers (S5.5): both halves of a split hold the same list; a marker changed or added on
+  // the right half since wins inside the right half's source.
+  if (right.markers?.length) {
+    const markers = (left.markers ??= []);
+    for (const marker of right.markers) {
+      const own = markers.findIndex((m) => m.id === marker.id);
+      if (own < 0) markers.push({ ...marker });
+      else if (marker.t >= right.in) markers[own] = { ...marker };
+    }
+    markers.sort((a, b) => a.t - b.t);
+  }
   left.duration += right.duration;
   track.clips.splice(track.clips.indexOf(right), 1);
 }

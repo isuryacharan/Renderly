@@ -1,6 +1,6 @@
 {
   "format": "renderly",
-  "version": 18,
+  "version": 19,
   "id": "0j8kd2m4n6p8r0t2",
   "name": "Holiday edit",
   "revision": 412,
@@ -228,7 +228,8 @@
           "color": "accent",
           "note": ""
         }
-      ]
+      ],
+      "guides": []
     },
     {
       "id": "s1h2j3k4m5n6p7q8",
@@ -269,7 +270,8 @@
           ]
         }
       ],
-      "markers": []
+      "markers": [],
+      "guides": []
     }
   ]
 }
