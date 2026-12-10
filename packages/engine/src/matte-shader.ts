@@ -289,9 +289,11 @@ vec4 masked(vec4 color, vec2 pos, vec2 px, vec4 crop, vec2 uv) {
  * the plain `maskAt` of the shapes before. The compositor draws with the plain program unless a
  * clip's mask uses one of those (`needsFullMask`), so clips without them run the same program
  * as before: the full one costs more on every pixel and to compile, and drawing every clip with
- * it was seen to drop clips on Direct3D 11 (Edge): now and then one draw with it leaves nothing,
- * with every uniform, binding and input picture right and no GL error, and the next draw is
- * right. Clips with a version 18 mask can still meet that (MEMORY.md, 2026-12-10).
+ * it was seen to drop clips on Direct3D 11 (Edge, NVIDIA). Drawn again and again with the same
+ * uniforms, a clip's program (this one mostly) now and then draws nothing for several composites
+ * in a row, with every uniform, binding and input picture right and no GL error;
+ * `Compositor.passesFor` gives each draw a uniform value never used before, which stops it
+ * (decision 0028).
  */
 export function matteGlsl(full: boolean): string {
   return MATTE_COMMON + (full ? FULL_MASK : PLAIN_MASK);
