@@ -1,6 +1,6 @@
 # 0030. Launch content: generated filters, the five last POC transitions, items added at 1.0.0
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-10)
 - Date: 2026-12-10
 - Slice: R.5 launch content (spec §9.6, §17 item 6)
 
