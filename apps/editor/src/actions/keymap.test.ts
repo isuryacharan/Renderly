@@ -1,5 +1,6 @@
 import { newProject, ProjectStore, ViewStore } from "@renderly/core";
 import { describe, expect, it } from "vitest";
+import { ALL_ACTION_LISTS } from "./all-actions";
 import { EDITOR_ACTIONS } from "./editor-actions";
 import { wordsScore } from "./fuzzy";
 import {
@@ -100,9 +101,12 @@ describe("presets", () => {
   });
 
   it("have no key that runs two actions in the same place", () => {
+    // Every list the editor registers, as it registers them: two lists may each be clash-free
+    // and still share a key (record mode and the rulers both took Shift+R).
+    const all = ALL_ACTION_LISTS.flat();
     for (const preset of KEYMAP_PRESETS) {
-      const bindings = resolveKeymap(EDITOR_ACTIONS, { ...DEFAULT_KEYMAP, preset: preset.id });
-      expect(findConflicts(EDITOR_ACTIONS, bindings), preset.id).toEqual([]);
+      const bindings = resolveKeymap(all, { ...DEFAULT_KEYMAP, preset: preset.id });
+      expect(findConflicts(all, bindings), preset.id).toEqual([]);
     }
   });
 

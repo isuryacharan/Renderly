@@ -150,7 +150,7 @@ export const LAYOUT_TOOL_ACTIONS: Action[] = [
     label: "Show rulers and guides",
     group: "Viewer",
     icon: "rulers",
-    keys: ["Shift+R"],
+    keys: ["Alt+Shift+R"],
     enabled: (ctx) => ctx.layoutTools != null,
     pressed: (ctx) => ctx.layoutTools?.rulers ?? false,
     run: (ctx) => ctx.layoutTools?.setRulers(!ctx.layoutTools.rulers),

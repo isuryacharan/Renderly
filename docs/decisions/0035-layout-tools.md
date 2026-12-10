@@ -56,7 +56,7 @@ inside the source span it plays.
   `guide.remove`. A guide is dragged out of a ruler as one store gesture, rounded to whole
   sequence pixels, and removed by dropping it back on a ruler or off the picture.
 - Rulers and guides show only together, a per-browser choice (`renderly:rulers:v1`, action
-  `viewer.rulers`, Shift+R); guides can be grabbed only while they show. Ruler steps are 1, 2 or
+  `viewer.rulers`, Alt+Shift+R; Shift+R went to record mode at integration); guides can be grabbed only while they show. Ruler steps are 1, 2 or
   5 times a power of ten of sequence pixels, labels at least 64 CSS px apart.
 - Snapping reaches 6 CSS px of the canvas (option b). A moved clip's edges and centre snap to
   guides, the frame's edges and centre, and other visible clips' edges and centres; Alt turns it

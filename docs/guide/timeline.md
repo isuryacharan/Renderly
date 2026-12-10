@@ -111,7 +111,7 @@ left edges, centres or right edges, and their top edges, centres or bottom edges
 with **Align to the frame** off and two or more selected, to each other. **Space evenly across**
 and **Space evenly down** make equal gaps between them. Each is one undo step.
 
-<kbd>Shift+R</kbd> shows rulers in sequence pixels along the viewer's top and left edges. Drag
+<kbd>Alt+Shift+R</kbd> shows rulers in sequence pixels along the viewer's top and left edges. Drag
 from a ruler into the picture to make a guide; drag a guide to move it, or back onto a ruler to
 remove it. Guides are saved with the sequence; **Remove all guides** clears them.
 

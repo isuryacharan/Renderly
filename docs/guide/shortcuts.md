@@ -79,7 +79,7 @@ you use now, and its **Print the shortcuts** button prints them. To change a key
 | Show a rule-of-thirds grid | <kbd>Shift+'</kbd> |
 | Show the selected clip's matte | <kbd>Alt+M</kbd> |
 | Full screen viewer | <kbd>F</kbd> |
-| Show rulers and guides | <kbd>Shift+R</kbd> |
+| Show rulers and guides | <kbd>Alt+Shift+R</kbd> |
 
 ## Edit
 
