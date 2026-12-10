@@ -247,6 +247,7 @@ export {
   type SequenceGraph,
   type TransformKeys,
 } from "./evaluate";
+export * from "./matrix";
 export {
   applyBezier,
   applyEase,
