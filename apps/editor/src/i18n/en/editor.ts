@@ -53,4 +53,6 @@ export const editor = {
   "editor.viewer.playhead": "Playhead",
   "editor.viewer.masterLevel": "Master level, left and right",
   "editor.viewer.duration": "Duration",
+  "editor.viewer.fullscreenUnavailable": "This browser does not allow this page to go full screen.",
+  "editor.viewer.fullscreenRefused": "The browser refused to show the viewer full screen.",
 } as const;

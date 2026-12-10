@@ -177,7 +177,11 @@ function PaletteBody({ onRun }: { onRun: (run: () => void) => void }) {
         {entries.length === 0
           ? "No action matches."
           : current && !current.enabled
-            ? `${current.action.label} cannot run now.`
+            ? `${current.action.label} cannot run now.${
+                actions.whyDisabled(current.action.id)
+                  ? ` ${actions.whyDisabled(current.action.id)}`
+                  : ""
+              }`
             : `${entries.length} actions · Enter runs the highlighted one · Esc closes`}
       </p>
     </>

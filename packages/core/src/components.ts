@@ -235,9 +235,41 @@ registerComponent("speed", {
     .optional(),
 });
 
-/** Shapes of a mask (version 7; `circle` version 11); "none" is no mask. */
-export const MASK_SHAPES = ["none", "rectangle", "ellipse", "linear", "mirror", "circle"] as const;
+/**
+ * Shapes of a mask (version 7; `circle` version 11; `star`, `heart`, `polygon` and `text` version
+ * 18); "none" is no mask. New shapes go at the end: the engine numbers them by their place.
+ */
+export const MASK_SHAPES = [
+  "none",
+  "rectangle",
+  "ellipse",
+  "linear",
+  "mirror",
+  "circle",
+  "star",
+  "heart",
+  "polygon",
+  "text",
+] as const;
 export type MaskShape = (typeof MASK_SHAPES)[number];
+
+/** Shapes drawn in the box `size` (a width and a height; box handles in the viewer). */
+export const MASK_BOX_SHAPES: readonly MaskShape[] = [
+  "rectangle",
+  "ellipse",
+  "star",
+  "heart",
+  "polygon",
+];
+
+/** The font a text mask starts with: the app's own Geist (built in, so no project font). */
+export const MASK_TEXT_FONT = { family: "Geist", weight: 700, italic: false } as const;
+
+const maskColour = (fallback: string) =>
+  z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/, "must be a colour like #1a2b3c")
+    .default(fallback);
 
 /**
  * A mask on a picture clip (version 7): cuts a shape out of the clip after its colour and before
@@ -255,6 +287,20 @@ export type MaskShape = (typeof MASK_SHAPES)[number];
  * - `expand`: grows (+) or shrinks (-) the shape by this share of the picture's shorter side.
  * - `radius`: a rectangle's corner radius, as a share of its shorter half side.
  * - `invert`: keeps the outside instead.
+ *
+ * Version 18:
+ * - `star`, `heart` and `polygon` fill the box `size`: a star's and a polygon's corners on the
+ *   ellipse touching the box's edges, one straight up; the heart touches all four edges, its point
+ *   at the bottom. `points`: a star's points or a polygon's corners (3 to 24); `inner`: a star's
+ *   inner corners as a share of its outer ones.
+ * - `text` keeps the shape of `text` written in `fontFamily`, `fontWeight`, `fontItalic` (one
+ *   line, centred on `position`), its letters `size[1]` of the picture's height tall; `feather`, `expand`, the stroke and the shadow
+ *   do not apply to it.
+ * - A stroke along the mask's edge: `strokeWidth` (a share of the picture's shorter side, 0 for
+ *   none) in `strokeColor`, centred on the edge, drawn over the clip.
+ * - A shadow of what the mask keeps, under the clip: `shadowOpacity` (0 for none) of
+ *   `shadowColor`, moved by `shadowOffset` (shares of the picture's shorter side, x right, y
+ *   down) and softened over `shadowBlur` of the shorter side.
  */
 registerComponent("mask", {
   shape: z.enum(MASK_SHAPES).default("none"),
@@ -265,6 +311,18 @@ registerComponent("mask", {
   expand: z.number().min(-1).max(1).default(0),
   radius: z.number().min(0).max(1).default(0),
   invert: z.boolean().default(false),
+  points: z.int().min(3).max(24).default(5),
+  inner: z.number().min(0.05).max(1).default(0.5),
+  text: z.string().max(200).default("TEXT"),
+  fontFamily: z.string().min(1).max(128).default(MASK_TEXT_FONT.family),
+  fontWeight: z.int().min(1).max(1000).default(MASK_TEXT_FONT.weight),
+  fontItalic: z.boolean().default(MASK_TEXT_FONT.italic),
+  strokeWidth: z.number().min(0).max(1).default(0),
+  strokeColor: maskColour("#ffffff"),
+  shadowOpacity: z.number().min(0).max(1).default(0),
+  shadowColor: maskColour("#000000"),
+  shadowOffset: z.tuple([z.number().min(-1).max(1), z.number().min(-1).max(1)]).default([0, 0]),
+  shadowBlur: z.number().min(0).max(1).default(0),
 });
 
 /** The mask's keyframable fields. */
@@ -275,6 +333,11 @@ export const MASK_ANIMATABLE = [
   "feather",
   "expand",
   "radius",
+  "inner",
+  "strokeWidth",
+  "shadowOpacity",
+  "shadowOffset",
+  "shadowBlur",
 ] as const;
 
 /**

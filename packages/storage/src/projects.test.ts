@@ -1,6 +1,7 @@
 import { newProject, ProjectStore } from "@renderly/core";
 import { describe, expect, it } from "vitest";
 import { Autosave } from "./autosave";
+import { backUp, keepBackup, listBackups, readBackup } from "./backups";
 import { readText, subdir, type Dir } from "./fs";
 import {
   COVER_FILE,
@@ -170,5 +171,25 @@ describe("covers", () => {
     const meta = await readMeta(dir);
     expect(meta?.name).toBe("Renamed");
     expect(meta?.cover).toBe(COVER_FILE);
+  });
+});
+
+describe("keeping a backup before a restore", () => {
+  it("writes one whatever the interval, deletes none, and lists it newest first", async () => {
+    const dir = await project();
+    const policy = { interval: 5 * 60_000, recent: 2, days: 0 };
+    const t0 = Date.UTC(2026, 11, 10, 9);
+    expect(await backUp(dir, "v1", 1, t0, policy)).not.toBeNull();
+    // Inside the interval: a save makes none, but a kept backup is written.
+    expect(await backUp(dir, "v2", 2, t0 + 1000, policy)).toBeNull();
+    await backUp(dir, "v3", 3, t0 + 10 * 60_000, policy);
+    const kept = await keepBackup(dir, "before restore", 3, t0 + 10 * 60_000 + 1000);
+    // Retention would keep 2: keeping a backup deletes nothing, so the restored one is still there.
+    const all = await listBackups(dir);
+    expect(all.map((b) => b.revision)).toEqual([3, 3, 1]);
+    expect(all[0]?.name).toBe(kept);
+    expect(await readBackup(dir, kept)).toBe("before restore");
+    expect(await readBackup(dir, all[2]!.name)).toBe("v1");
+    await expect(readBackup(dir, "nothing-r1.json")).rejects.toThrow();
   });
 });

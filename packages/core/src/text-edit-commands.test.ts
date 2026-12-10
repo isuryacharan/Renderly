@@ -20,7 +20,7 @@ const TX = id("tx");
 function setup() {
   const project = projectSchema().parse({
     format: "renderly",
-    version: 17,
+    version: 18,
     id: id("pj"),
     name: "Text",
     revision: 0,

@@ -4044,6 +4044,209 @@ const scenarios = {
     return `picked ${picked} at fit and ${zoomedPick} at 200% panned (clip ${hexOf(upperColour)}); keyed ${keyed}`;
   },
 
+  async "masks v18 and picture background: shapes, stroke and shadow, text mask, a picture behind the clips, preview equals export"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Shapes and pictures");
+    const dispatch = (command) =>
+      page.evaluate((c) => {
+        const result = window.renderlyTimeline["options"].store.dispatch(c);
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+      }, command);
+    const undoCount = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const upper = await page.evaluate(() => window.renderlyTimeline.sequence.tracks[1].clips[0].id);
+    const T = 2.5 * SECOND;
+    await page.evaluate(
+      ({ id, t }) => window.renderlyTimeline["options"].view.set({ selection: [id], playhead: t }),
+      { id: upper, t: T },
+    );
+    let frames = 0;
+    /** A composite at `t` (preview, or the export path's), kept in the page by name. */
+    const frame = (t, exported = false) =>
+      page.evaluate(
+        async ({ t, name, exported }) => {
+          await window.renderlyViewer.settled();
+          window.shapeFrames ??= {};
+          window.shapeFrames[name] = exported
+            ? await window.renderlyExports.exportPixels(t)
+            : await window.renderlyViewer.preview.readFrame(t);
+          return name;
+        },
+        { t, name: `frame ${frames++}`, exported },
+      );
+    const difference = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const x = window.shapeFrames[a];
+          const y = window.shapeFrames[b];
+          if (x.length !== y.length) return { mean: Infinity, max: Infinity };
+          let sum = 0;
+          let max = 0;
+          for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            sum += d;
+            max = Math.max(max, d);
+          }
+          return { mean: sum / x.length, max };
+        },
+        { a, b },
+      );
+    /** [r, g, b] at frame point (fx, fy) (fractions, y down) of a kept frame. */
+    const pixelOf = (name, fx, fy) =>
+      page.evaluate(
+        ({ name, fx, fy }) => {
+          const data = window.shapeFrames[name];
+          const seq = window.renderlyTimeline.sequence;
+          const height = Math.round(Math.sqrt(((data.length / 4) * seq.height) / seq.width));
+          const width = data.length / 4 / height;
+          const o = ((height - 1 - Math.floor(fy * height)) * width + Math.floor(fx * width)) * 4;
+          return [data[o], data[o + 1], data[o + 2]];
+        },
+        { name, fx, fy },
+      );
+
+    const plain = await frame(T);
+    // A star from the inspector's shape menu: one undo step, and it changes the picture.
+    await inspectorTab(page, "Video");
+    let steps = await undoCount();
+    await choose(page, "#inspector-mask-shape", "star");
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "mask" && c.shape === "star"),
+      upper,
+    );
+    check((await undoCount()) === steps + 1, "choosing the star is one undo step");
+    const star = await frame(T);
+    check((await difference(plain, star)).mean > 1, "the star mask changes the picture");
+    // Points, a stroke and a shadow through their rows: each changes the picture. A shadow with
+    // no offset and no blur lies wholly under the clip (nothing shows), so it is checked once
+    // moved by Shadow X.
+    for (const [label, value, changes] of [
+      ["Points", "7", true],
+      ["Stroke", "2", true],
+      ["Shadow", "80", false],
+      ["Shadow X", "8", true],
+    ]) {
+      const before = await frame(T);
+      steps = await undoCount();
+      const row = page.getByRole("textbox", { name: `${label} value`, exact: true });
+      await row.fill(value);
+      await row.press("Enter");
+      await until(
+        page,
+        (n) => window.renderlyTimeline["options"].store.undoLabels.length > n,
+        steps,
+      );
+      const after = await frame(T);
+      const changed = await difference(before, after);
+      const mask = await page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === id)
+            ?.components.find((c) => c.type === "mask"),
+        upper,
+      );
+      if (changes)
+        check(
+          changed.mean > 0.05,
+          `${label} changes the picture (mean ${changed.mean.toFixed(3)}; mask ${JSON.stringify(mask)})`,
+        );
+    }
+    // Preview equals export, with the stroke and shadow reaching outside the clip.
+    const previewed = await frame(T);
+    const exported = await frame(T, true);
+    const same = await difference(previewed, exported);
+    check(
+      same.max === 0,
+      `star with stroke and shadow: preview equals export (${JSON.stringify(same)})`,
+    );
+    // Heart and polygon draw too.
+    for (const shape of ["heart", "polygon"]) {
+      await choose(page, "#inspector-mask-shape", shape);
+      const shaped = await frame(T);
+      check((await difference(star, shaped)).mean > 0.5, `the ${shape} differs from the star`);
+    }
+
+    // A text mask: its words cut out of the clip; changing the words changes the picture;
+    // preview equals export (the export waits for the words' font).
+    await choose(page, "#inspector-mask-shape", "text");
+    const words = await frame(T);
+    check((await difference(plain, words)).mean > 1, "the text mask changes the picture");
+    await page.fill("#inspector-mask-words", "Hi");
+    await page.press("#inspector-mask-words", "Enter");
+    const hi = await frame(T);
+    check((await difference(words, hi)).mean > 0.2, "other words, another picture");
+    const hiExported = await frame(T, true);
+    const textSame = await difference(hi, hiExported);
+    const lit = (name) =>
+      page.evaluate((name) => {
+        const d = window.shapeFrames[name];
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 24) n++;
+        return n;
+      }, name);
+    check(
+      textSame.max === 0,
+      `text mask: preview equals export (${JSON.stringify(textSame)}; lit ${await lit(words)} words, ${await lit(hi)} preview, ${await lit(hiExported)} export, ${await lit(plain)} plain)`,
+    );
+
+    // A picture background: Picture in the canvas section asks for a file, copies it into
+    // images/ and names it in one undo step; the frame outside the clips shows the picture.
+    await page.evaluate(() => window.renderlyTimeline["options"].view.set({ selection: [] }));
+    const png = await page.evaluate(async () => {
+      const canvas = new OffscreenCanvas(64, 64);
+      const g = canvas.getContext("2d");
+      g.fillStyle = "#20c0a0";
+      g.fillRect(0, 0, 64, 64);
+      const blob = await canvas.convertToBlob({ type: "image/png" });
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    });
+    await dispatch({
+      type: "track.set",
+      payload: {
+        tracks: [await page.evaluate(() => window.renderlyTimeline.sequence.tracks[0].id)],
+        hidden: true,
+      },
+    });
+    steps = await undoCount();
+    await page.setInputFiles('input[aria-label="Choose a picture for the background"]', {
+      name: "teal.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(png),
+    });
+    await until(page, () => window.renderlyTimeline.sequence.background.kind === "image", null, {
+      timeout: 10_000,
+    });
+    check((await undoCount()) === steps + 1, "choosing a picture is one undo step");
+    const file = await page.evaluate(() => window.renderlyTimeline.sequence.background.image.file);
+    check(/^images\/[A-Za-z0-9]+\.png$/.test(file), `the picture is kept in the project: ${file}`);
+    const pictured = await frame(T);
+    const corner = await pixelOf(pictured, 0.03, 0.05);
+    check(
+      Math.abs(corner[0] - 0x20) <= 3 &&
+        Math.abs(corner[1] - 0xc0) <= 3 &&
+        Math.abs(corner[2] - 0xa0) <= 3,
+      `the picture fills the frame behind the clips: ${corner}`,
+    );
+    const pictureExported = await frame(T, true);
+    const pictureSame = await difference(pictured, pictureExported);
+    check(
+      pictureSame.max === 0,
+      `picture background: preview equals export (${JSON.stringify(pictureSame)}; corner preview ${await pixelOf(pictured, 0.03, 0.05)} export ${await pixelOf(pictureExported, 0.03, 0.05)}; centre preview ${await pixelOf(pictured, 0.5, 0.5)} export ${await pixelOf(pictureExported, 0.5, 0.5)})`,
+    );
+    // Undo takes the picture away (the colour again); the file stays for redo.
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    await until(page, () => window.renderlyTimeline.sequence.background.kind !== "image");
+    await bothThemes(page, "r1-masks-and-picture");
+    return `star, heart, polygon and text masks; stroke and shadow; picture ${file}; preview equals export`;
+  },
+
   async "audio: preview and export mix the same samples; twelve clips play without a drop-out"({
     context,
   }) {
@@ -4212,6 +4415,8 @@ const scenarios = {
     const picture = (t) =>
       page.evaluate(async (t) => {
         const link = window.renderlyViewer;
+        // The engine has the newest edit first (a freeze just made is not read as before it).
+        await link.settled();
         const sequence = window.renderlyTimeline.sequence;
         const pixels = await link.preview.readFrame(t);
         const n = pixels.length / 4;
@@ -5289,6 +5494,19 @@ const scenarios = {
       `Colour: no library, a wide inspector, a short timeline: ${JSON.stringify(p)}`,
     );
     await page.screenshot({ path: "test-results/layout-colour-dark.png" });
+    // Captions (R.1): a wide library on its Captions tab, no inspector, a medium timeline.
+    await page.keyboard.press("Alt+4");
+    await until(page, () => window.renderlyActions.isPressed("layout.captions"));
+    p = await panels();
+    check(
+      p.library === 400 && p.inspector === 0 && p.timeline === 240,
+      `Captions: a wide library, no inspector, a medium timeline: ${JSON.stringify(p)}`,
+    );
+    await until(page, () =>
+      [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].some((tab) =>
+        tab.textContent?.includes("Captions"),
+      ),
+    );
     await page.keyboard.press("Alt+3");
     await until(page, () => window.renderlyActions.isPressed("layout.vertical"));
     // Save it under a name from the layout menu.
@@ -5330,7 +5548,7 @@ const scenarios = {
       layoutStored.version === 2 && layoutStored.saved[0]?.name === "Tall picture",
       `layouts are stored: ${JSON.stringify(layoutStored)}`,
     );
-    return `S→G survived a reload, a clash kept Save off, palette ran an action and refused a disabled one; presets and a saved layout applied`;
+    return `S→G survived a reload, a clash kept Save off, palette ran an action and refused a disabled one; presets (Captions on Alt+4: library 400 px on its Captions tab, no inspector, timeline 240 px) and a saved layout applied`;
   },
 
   async "drag from the bin, then move, trim, split and delete with the mouse and keys"({
@@ -7919,6 +8137,277 @@ const scenarios = {
     rmSync(flow.work, { recursive: true, force: true });
     return `checks: ${flow.report.packs[0].checks.length} for the test pack (frame time ${timed?.detail})`;
   },
+  // R.1 (spec §9.1): select forward and backward from the playhead, by key and from the palette.
+  async "select forward and backward: from the playhead on unlocked tracks, and on the selected clips' tracks"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Select forward");
+    // V1: a [0, 4) and b [4, 8); V2: c [2, 3). Lock a third track's clip to see it left out.
+    const ids = await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      const [v1, v2] = t.sequence.tracks;
+      t.addTrack("video");
+      const media = t["project"].media[0];
+      const v3 = t.sequence.tracks.find((tr) => tr.kind === "video" && tr.clips.length === 0);
+      t.addMedia(media, 5 * S, v3.id);
+      const locked = t.sequence.tracks.find((tr) => tr.id === v3.id);
+      t["options"].store.dispatch({
+        type: "track.set",
+        payload: { tracks: [v3.id], locked: true },
+      });
+      return {
+        a: v1.clips[0].id,
+        b: v1.clips[1].id,
+        c: v2.clips[0].id,
+        locked: locked.clips[0].id,
+      };
+    }, SECOND);
+    const selection = () =>
+      page.evaluate(() => [...window.renderlyTimeline["options"].view.get().selection].sort());
+    const sorted = (...list) => JSON.stringify([...list].sort());
+    const at = (t) =>
+      page
+        .evaluate((t) => window.renderlyTimeline.movePlayhead(t), t)
+        .then(() =>
+          until(page, (t) => window.renderlyTimeline["options"].view.get().playhead === t, t),
+        );
+    const revision = await page.evaluate(() => window.renderlyTimeline["options"].store.revision);
+
+    // Forward from 2 s by key: c (starts at 2 s) and b, not a (it started before), not the locked clip.
+    await at(2 * SECOND);
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("Control+Shift+ArrowRight");
+    await until(page, () => window.renderlyTimeline["options"].view.get().selection.length > 0);
+    check(
+      JSON.stringify(await selection()) === sorted(ids.b, ids.c),
+      `forward from 2 s selects b and c: ${JSON.stringify(await selection())}`,
+    );
+
+    // Backward from 4 s: a (ends at 4 s) and c (ends at 3 s).
+    await at(4 * SECOND);
+    await page.keyboard.press("Control+Shift+ArrowLeft");
+    await until(
+      page,
+      (a) => window.renderlyTimeline["options"].view.get().selection.includes(a),
+      ids.a,
+    );
+    check(
+      JSON.stringify(await selection()) === sorted(ids.a, ids.c),
+      `backward from 4 s selects a and c: ${JSON.stringify(await selection())}`,
+    );
+
+    // On the selected clips' tracks only, from the palette: with a selected, forward from 0 s
+    // takes V1's clips and leaves V2's c alone.
+    await page.evaluate(
+      (a) => window.renderlyTimeline["options"].view.set({ selection: [a] }),
+      ids.a,
+    );
+    await at(0);
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type("playhead to the end on the selected");
+    await page.keyboard.press("Enter");
+    await until(
+      page,
+      (b) => window.renderlyTimeline["options"].view.get().selection.includes(b),
+      ids.b,
+    );
+    check(
+      JSON.stringify(await selection()) === sorted(ids.a, ids.b),
+      `forward on the selected clip's track selects a and b only: ${JSON.stringify(await selection())}`,
+    );
+    check(
+      (await page.evaluate(() => window.renderlyTimeline["options"].store.revision)) ===
+        revision + 0,
+      "selecting changes nothing in the project (no command, no undo step)",
+    );
+    await bothThemes(page, "r1-select-forward");
+    return "forward, backward and the per-track variant select the expected clips";
+  },
+
+  // R.1 (spec §9.2): the viewer full screen; the transport stays usable; leaving restores it.
+  async "viewer full screen: F enters, the transport works, Escape or the button leaves"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Full screen");
+    const panel = () =>
+      page.evaluate(() => {
+        const r = document.querySelector(".editor__viewer").getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      });
+    const before = await panel();
+    check(
+      await page.evaluate(() => window.renderlyActions.isEnabled("viewer.fullscreen")),
+      "full screen is offered",
+    );
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("f");
+    await until(
+      page,
+      () => document.fullscreenElement?.classList.contains("editor__viewer") ?? false,
+      null,
+      { timeout: 5000 },
+    );
+    const full = await panel();
+    const screen = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+    check(
+      full.width === screen.w && full.height === screen.h,
+      `the viewer fills the screen: ${JSON.stringify(full)} on ${JSON.stringify(screen)}`,
+    );
+    const canvas = await page.evaluate(() => {
+      const r = document.querySelector(".viewer__canvas").getBoundingClientRect();
+      return { width: r.width, height: r.height };
+    });
+    check(
+      canvas.width > before.width * 0.9 && canvas.height > 0,
+      `the picture grew with the viewer: ${JSON.stringify(canvas)}`,
+    );
+    check(
+      await page.evaluate(() => window.renderlyActions.isPressed("viewer.fullscreen")),
+      "the action shows as on",
+    );
+    // The transport stays usable: Play from its button, then pause.
+    await page
+      .getByRole("group", { name: "Transport" })
+      .getByRole("button", { name: /^Play/ })
+      .click();
+    await until(page, () => window.renderlyTimeline["options"].view.get().playing, null, {
+      timeout: 10_000,
+    });
+    await page
+      .getByRole("group", { name: "Transport" })
+      .getByRole("button", { name: /^Pause/ })
+      .click();
+    await until(page, () => !window.renderlyTimeline["options"].view.get().playing);
+    await bothThemes(page, "r1-viewer-fullscreen");
+
+    // Escape leaves (the browser keeps that key); a headless browser may not hand it over, so the
+    // button is checked as well.
+    await page.keyboard.press("Escape");
+    const escaped = await until(page, () => document.fullscreenElement === null, null, {
+      timeout: 3000,
+    })
+      .then(() => true)
+      .catch(() => false);
+    if (!escaped) {
+      log("  Escape did not leave full screen in this browser; leaving with the button");
+      await page.getByRole("button", { name: /^Leave full screen/ }).click();
+      await until(page, () => document.fullscreenElement === null);
+    }
+    await until(page, () => !window.renderlyActions.isPressed("viewer.fullscreen"), null, {
+      timeout: 5000,
+    });
+    const after = await panel();
+    check(
+      JSON.stringify(after) === JSON.stringify(before),
+      `leaving restores the layout: ${JSON.stringify(after)} against ${JSON.stringify(before)}`,
+    );
+    return escaped ? "entered with F, left with Escape" : "entered with F, left with the button";
+  },
+
+  // R.1 (spec §9.10): the wheel's modifiers are a setting in the keymap editor.
+  async "wheel modifiers: the keymap editor chooses which modifier zooms and which scrolls the tracks"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Wheel modifiers");
+    const noDialog = (p) => until(p, () => !document.querySelector("dialog[open]"));
+    // Enough tracks to scroll them.
+    await page.evaluate(() => {
+      for (let i = 0; i < 8; i++) window.renderlyTimeline.addTrack("video");
+    });
+    const state = () =>
+      page.evaluate(() => {
+        const t = window.renderlyTimeline;
+        const v = t["options"].view.get();
+        return { zoom: v.zoom, time: v.scroll.t, y: t["scrollY"] };
+      });
+    /** One wheel notch (a whole line) over the track area, with modifiers held. */
+    const wheel = (mods = {}) =>
+      page.evaluate((mods) => {
+        const canvas = window.renderlyTimeline.canvas;
+        const r = canvas.getBoundingClientRect();
+        canvas.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaY: 3,
+            deltaMode: 1,
+            clientX: r.left + r.width / 2,
+            clientY: r.top + r.height / 2,
+            bubbles: true,
+            cancelable: true,
+            ...mods,
+          }),
+        );
+      }, mods);
+    const changed = (a, b) => ({
+      zoom: a.zoom !== b.zoom,
+      time: a.time !== b.time,
+      tracks: a.y !== b.y,
+    });
+
+    // The defaults: Ctrl zooms, Alt zooms, Shift scrolls the tracks.
+    let s0 = await state();
+    await wheel({ ctrlKey: true });
+    let d = changed(s0, await state());
+    check(d.zoom && !d.tracks, `Ctrl and the wheel zoom by default: ${JSON.stringify(d)}`);
+    s0 = await state();
+    await wheel({ shiftKey: true });
+    d = changed(s0, await state());
+    check(d.tracks && !d.zoom, `Shift and the wheel scroll the tracks: ${JSON.stringify(d)}`);
+
+    // Choose Shift to zoom: the tracks move to Alt by themselves.
+    await page.evaluate(() => window.renderlyActions.run("help.keymap"));
+    await until(page, () => document.querySelector("dialog[open] .keymap") !== null);
+    await choose(page, page.locator("dialog[open] #keymap-wheel-zoom"), "shift");
+    check(
+      (await page.locator("dialog[open] #keymap-wheel-tracks").textContent())?.includes("Alt"),
+      "choosing Shift for zoom moves the tracks to Alt",
+    );
+    await bothThemes(page, "r1-wheel-setting");
+    await page.locator("dialog[open]").getByRole("button", { name: "Save", exact: true }).click();
+    await noDialog(page);
+    check(
+      (await page.evaluate(() => localStorage.getItem("renderly:wheel:v1"))) ===
+        '{"version":1,"zoom":"shift","tracks":"alt"}',
+      "the setting is kept in this browser",
+    );
+
+    s0 = await state();
+    await wheel({ shiftKey: true });
+    d = changed(s0, await state());
+    check(d.zoom && !d.tracks, `now Shift zooms: ${JSON.stringify(d)}`);
+    s0 = await state();
+    await wheel({ altKey: true });
+    d = changed(s0, await state());
+    check(d.tracks && !d.zoom, `now Alt scrolls the tracks: ${JSON.stringify(d)}`);
+    s0 = await state();
+    await wheel({ ctrlKey: true });
+    d = changed(s0, await state());
+    check(d.time && !d.zoom, `a notched wheel with Ctrl now scrolls time: ${JSON.stringify(d)}`);
+    // A trackpad pinch (small pixel deltas with ctrlKey) still zooms.
+    s0 = await state();
+    await wheel({ ctrlKey: true, deltaY: -4, deltaMode: 0 });
+    d = changed(s0, await state());
+    check(d.zoom, `a pinch still zooms: ${JSON.stringify(d)}`);
+
+    // It survives a reload, and Reset all brings the defaults back.
+    await page.reload();
+    await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
+      timeout: 20_000,
+    });
+    s0 = await state();
+    await wheel({ shiftKey: true });
+    check(changed(s0, await state()).zoom, "after a reload Shift still zooms");
+    await page.evaluate(() => window.renderlyActions.run("help.keymap"));
+    await until(page, () => document.querySelector("dialog[open] .keymap") !== null);
+    await page.locator("dialog[open]").getByRole("button", { name: "Reset all" }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Save", exact: true }).click();
+    await noDialog(page);
+    s0 = await state();
+    await wheel({ shiftKey: true });
+    d = changed(s0, await state());
+    check(d.tracks && !d.zoom, `Reset all: Shift scrolls the tracks again: ${JSON.stringify(d)}`);
+    return "defaults, Shift zoom with Alt tracks, pinch, reload and Reset all";
+  },
+
   async "text editing: type, move by grapheme, word and line, select, bold, paste, input methods; Escape cancels, a commit is one undo step"({
     context,
   }) {

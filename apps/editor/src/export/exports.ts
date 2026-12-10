@@ -21,8 +21,14 @@ import { itemLibrary } from "../items/library";
 import { textFontFeed } from "../fonts/text-fonts";
 import type { MediaStatus } from "../editor/media-status";
 import { blamedEncoders, rememberEncoders } from "./memory";
-import { toSettings, type ExportChoice, type ExportRange } from "./options";
-import { snapshotForExport, type ExportSnapshot } from "./snapshot";
+import { burnsCaptions, type ExportChoice, type ExportRange } from "./options";
+import {
+  drawsWords,
+  exportSettings,
+  snapshotForExport,
+  type ExportSnapshot,
+  type SnapshotOptions,
+} from "./snapshot";
 
 export interface ExportOutcome {
   file: string;
@@ -65,8 +71,8 @@ export class Exports {
     return (project.sequences.find((s) => s.id === id) ?? project.sequences[0])?.id ?? null;
   }
 
-  /** The project as it is now, evaluated for export. */
-  snapshot(): ExportSnapshot | null {
+  /** The project as it is now, evaluated for export (captions in the picture unless told not). */
+  snapshot(options: SnapshotOptions = {}): ExportSnapshot | null {
     const id = this.sequenceId();
     if (!id) return null;
     const fileOf = (media: string) => {
@@ -85,6 +91,8 @@ export class Exports {
       Object.fromEntries(itemLibrary.stickers().map((s) => [s.key, s.data])),
       textFontFeed?.current() ?? [],
       itemLibrary.textItems(),
+      options,
+      this.luts.pictures.all(),
     );
   }
 
@@ -94,7 +102,7 @@ export class Exports {
    * a text's fonts load never writes frames without its words.
    */
   private withFonts(snap: ExportSnapshot, project: Project): Promise<ExportSnapshot> {
-    if (snap.fonts.length === 0 && !snap.cuts.some((cut) => cut.text)) return Promise.resolve(snap);
+    if (snap.fonts.length === 0 && !snap.cuts.some(drawsWords)) return Promise.resolve(snap);
     if (!textFontFeed) return Promise.resolve(snap);
     return textFontFeed.fontsFor(project).then((fonts) => ({ ...snap, fonts }));
   }
@@ -109,7 +117,7 @@ export class Exports {
   ): { id: number; done: Promise<JobResult<ExportOutcome>> } {
     // Evaluated here, once: later edits make new projects and never reach this snapshot.
     const project = taken?.project ?? this.store.project;
-    const snap = taken ? taken.snap : this.snapshot();
+    const snap = taken ? taken.snap : this.snapshot({ captions: burnsCaptions(choice) });
     const ready = snap ? this.withFonts(snap, project) : null;
     const kind =
       choice.kind === "gif" ? "export-gif" : choice.kind === "audio" ? "export-audio" : "export";
@@ -129,7 +137,7 @@ export class Exports {
       const done = (async (): Promise<JobResult<ExportOutcome>> => {
         const withFonts = await ready;
         if (cancelled) return { ok: false, reason: "cancelled" };
-        const settings = toSettings(choice, withFonts, range);
+        const settings = exportSettings(choice, withFonts, range);
         this.started.set(job.id, settings);
         const exporter = createExporter();
         this.running.set(job.id, exporter);
@@ -192,7 +200,7 @@ export class Exports {
         },
       };
     });
-    if (snap) this.started.set(job.id, toSettings(choice, snap, range));
+    if (snap) this.started.set(job.id, exportSettings(choice, snap, range));
     this.again.set(job.id, () => this.start(choice, range, file, { project, snap }));
     void job.done.then((result) => {
       if (result.ok || result.reason === "failed")
@@ -242,9 +250,9 @@ export class Exports {
    * Test hook: the frame at `time` composited by the export path, as 8-bit RGBA (rows bottom
    * first), to compare with the preview's. Development builds only.
    */
-  async exportPixels(time: number): Promise<Uint8Array> {
+  async exportPixels(time: number, options: SnapshotOptions = {}): Promise<Uint8Array> {
     if (!import.meta.env.DEV) throw new Error("exportPixels is a development hook");
-    const taken = this.snapshot();
+    const taken = this.snapshot(options);
     if (!taken) throw new Error("There is no sequence to export");
     const snap = await this.withFonts(taken, this.store.project);
     const exporter = createExporter();
@@ -328,6 +336,7 @@ export function frameSettings(
     stickers: snap.stickers,
     fonts: snap.fonts,
     textItems: snap.textItems,
+    backgroundImages: snap.backgroundImages,
   };
 }
 

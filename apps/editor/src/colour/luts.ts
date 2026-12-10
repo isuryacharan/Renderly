@@ -5,6 +5,7 @@
 import { createId, type ProjectLut, type ProjectStore } from "@renderly/core";
 import { parseCube, type LutData } from "@renderly/engine";
 import { readLut, saveLut, type Dir } from "@renderly/storage";
+import { ProjectPictures } from "./pictures";
 
 export class ProjectLuts {
   private readonly loaded = new Map<string, LutData>();
@@ -12,11 +13,17 @@ export class ProjectLuts {
   private readonly failed = new Map<string, string>();
   private readonly listeners = new Set<() => void>();
   private readonly stop: () => void;
+  /**
+   * The pictures of the project's picture backgrounds (version 18): files in the project folder
+   * the renderer needs, like LUTs, so they travel with them.
+   */
+  readonly pictures: ProjectPictures;
 
   constructor(
     private readonly dir: Dir,
     private readonly store: ProjectStore,
   ) {
+    this.pictures = new ProjectPictures(dir, store);
     this.stop = store.subscribe(() => this.sync());
     this.sync();
   }
@@ -114,6 +121,7 @@ export class ProjectLuts {
   }
 
   dispose(): void {
+    this.pictures.dispose();
     this.stop();
     this.listeners.clear();
   }

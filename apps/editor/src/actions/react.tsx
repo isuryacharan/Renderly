@@ -53,10 +53,11 @@ export function ActionButton({
   const action = actions.get(id);
   const pressed = actions.isPressed(id);
   const shortcut = actions.shortcut(id);
+  const why = actions.whyDisabled(id);
   return (
     <IconButton
       icon={action.icon ?? "more"}
-      label={action.label}
+      label={why ? `${action.label}. ${why}` : action.label}
       {...(shortcut ? { shortcut } : {})}
       size={size}
       disabled={!actions.isEnabled(id)}

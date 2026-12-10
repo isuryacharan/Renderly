@@ -397,6 +397,118 @@ const scenarios = {
     return `cover 320×180 with ${first.bright} bright pixels; the duplicate's is identical; deleting the text cleared the copy's`;
   },
 
+  async "home: find a project by name; restore one from a backup, undo it, refused while open elsewhere"({
+    context,
+  }) {
+    const page = await openApp(context);
+    for (const name of ["Holiday edit", "Wedding final", "Holiday B-roll"]) {
+      await page.getByRole("button", { name: "New project" }).click();
+      await typeName(page, name);
+      await page.keyboard.press("Enter");
+      await until(page, () => location.hash.startsWith("#/project/"));
+      await page.getByRole("button", { name: "Home" }).click();
+      await until(page, () => location.hash === "#/" || location.hash === "");
+    }
+    await cardsAre(page, ["Holiday edit", "Wedding final", "Holiday B-roll"]);
+
+    // Search by keyboard: Tab reaches the field, typing filters at once, a miss says so.
+    await tabTo(page, "Find a project");
+    await page.keyboard.type("holiday");
+    await cardsAre(page, ["Holiday edit", "Holiday B-roll"]);
+    await page.keyboard.type(" roll");
+    await cardsAre(page, ["Holiday B-roll"]);
+    await page.keyboard.press("Control+A");
+    await page.keyboard.type("nothing like it");
+    await cardsAre(page, []);
+    await until(page, () =>
+      document.body.textContent.includes("No project is called anything like"),
+    );
+    await page.keyboard.press("Control+A");
+    await page.keyboard.press("Backspace");
+    await cardsAre(page, ["Holiday edit", "Wedding final", "Holiday B-roll"]);
+
+    // A backup of "Wedding final" under another name, as autosave writes them.
+    const folder = await page.evaluate(async () => {
+      const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("projects");
+      for await (const handle of root.values()) {
+        if (handle.kind !== "directory" || !handle.name.startsWith("wedding-final")) continue;
+        const text = await (await (await handle.getFileHandle("project.json")).getFile()).text();
+        const project = JSON.parse(text);
+        const backups = await handle.getDirectoryHandle("backups", { create: true });
+        const file = await backups.getFileHandle("2026-01-02T03-04-05-006Z-r1.json", {
+          create: true,
+        });
+        const writable = await file.createWritable();
+        await writable.write(JSON.stringify({ ...project, name: "Wedding draft", revision: 1 }));
+        await writable.close();
+        return handle.name;
+      }
+      return null;
+    });
+    check(folder !== null, "no folder for Wedding final");
+    const backupNames = () =>
+      page.evaluate(async (folder) => {
+        const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("projects");
+        const backups = await (await root.getDirectoryHandle(folder)).getDirectoryHandle("backups");
+        const names = [];
+        for await (const handle of backups.values()) names.push(handle.name);
+        return names.sort();
+      }, folder);
+    const before = await backupNames();
+
+    // Restore it from the card's menu, by keyboard: the card takes the backup's name.
+    await activate(page, "More actions for Wedding final");
+    await page.keyboard.press("End"); // Delete
+    await page.keyboard.press("ArrowUp"); // Restore from a backup…
+    check((await focusedName(page)) === "Restore from a backup…", "the menu has the restore item");
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Restore Wedding final from a backup" });
+    await dialog.waitFor({ timeout: 5000 });
+    await until(page, () => document.querySelectorAll("dialog[open] [data-backup]").length > 0);
+    await tabTo(page, "Restore the backup from");
+    await page.keyboard.press("Enter");
+    await cardsAre(page, ["Holiday edit", "Wedding draft", "Holiday B-roll"]);
+    // The version it replaced is kept as a new backup, so the restore can be undone.
+    const after = await backupNames();
+    const added = after.filter((name) => !before.includes(name));
+    check(added.length === 1, `backups added by the restore: ${JSON.stringify(added)}`);
+    const kept = await page.evaluate(
+      async ({ folder, name }) => {
+        const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("projects");
+        const backups = await (await root.getDirectoryHandle(folder)).getDirectoryHandle("backups");
+        return JSON.parse(await (await (await backups.getFileHandle(name)).getFile()).text()).name;
+      },
+      { folder, name: added[0] },
+    );
+    check(kept === "Wedding final", `the kept backup is "${kept}"`);
+    await page.getByRole("button", { name: "More actions for Wedding draft" }).click();
+    await page.getByRole("menuitem", { name: "Restore from a backup…" }).click();
+    await until(page, () => document.querySelectorAll("dialog[open] [data-backup]").length >= 2);
+    // Newest first: the kept version is at the top.
+    await page.locator("dialog[open] [data-backup]").first().getByRole("button").click();
+    await cardsAre(page, ["Holiday edit", "Wedding final", "Holiday B-roll"]);
+
+    // Open in another tab: refused, nothing changed.
+    const other = await context.newPage();
+    await other.goto(`${BASE}/#/project/browser/${folder}`);
+    await other.waitForFunction(() => document.title.startsWith("Wedding final"), null, {
+      timeout: 20_000,
+    });
+    const settled = await backupNames();
+    await page.getByRole("button", { name: "More actions for Wedding final" }).click();
+    await page.getByRole("menuitem", { name: "Restore from a backup…" }).click();
+    await until(page, () => document.querySelectorAll("dialog[open] [data-backup]").length >= 2);
+    await page.locator("dialog[open] [data-backup]").last().getByRole("button").click();
+    await until(page, () => document.body.textContent.includes("open in another tab"));
+    await cardsAre(page, ["Holiday edit", "Wedding final", "Holiday B-roll"]);
+    check(
+      JSON.stringify(await backupNames()) === JSON.stringify(settled),
+      "a refused restore wrote a backup",
+    );
+    await other.close();
+    return `search filtered 3 projects to 2, 1 and 0 (with its message) by keyboard; a backup restored by keyboard, its replaced version kept (${added[0]}) and restored back; refused while another tab had the project open`;
+  },
+
   async "editor: panel sizes survive a reload"({ context }) {
     const page = await openApp(context);
     await activate(page, "New project");

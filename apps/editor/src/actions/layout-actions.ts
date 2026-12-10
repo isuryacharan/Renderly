@@ -1,6 +1,7 @@
-// Actions for fitting the editor to the person (S2.10): the command palette, the keymap editor
-// and the panel layouts.
+// Actions for fitting the editor to the person (S2.10): the command palette, the keymap editor,
+// the panel layouts and the interface scale (decision 0025).
 
+import { applyScale, SCALES, scaleLabel, scaleSupported, uiScale } from "../scale";
 import type { Action, ActionContext } from "./registry";
 
 const hasLayout = (ctx: ActionContext) => (ctx.layout ?? null) !== null;
@@ -39,6 +40,7 @@ export const LAYOUT_ACTIONS: Action[] = [
       ["edit", "Layout for editing", "Alt+1"],
       ["colour", "Layout for colour", "Alt+2"],
       ["vertical", "Layout for vertical video", "Alt+3"],
+      ["captions", "Layout for captions", "Alt+4"],
     ] as const
   ).map(([preset, label, key]): Action => ({
     id: `layout.${preset}`,
@@ -47,7 +49,11 @@ export const LAYOUT_ACTIONS: Action[] = [
     keys: [key],
     enabled: hasLayout,
     pressed: (ctx) => ctx.layout?.matching() === preset,
-    run: (ctx) => ctx.layout?.apply({ preset }),
+    run: (ctx) => {
+      ctx.layout?.apply({ preset });
+      // The panel layout keeps no library tab: the captions layout opens the caption editor.
+      if (preset === "captions") ctx.libraryTab?.("captions");
+    },
   })),
   {
     id: "layout.library",
@@ -96,4 +102,14 @@ export const LAYOUT_ACTIONS: Action[] = [
       if (typeof name === "string") ctx.layout?.remove(name);
     },
   },
+  // Interface size: one action per step, so the palette finds "interface 125". No default keys
+  // (Ctrl and = or - is the browser's own page zoom).
+  ...SCALES.map((scale): Action => ({
+    id: `interface.scale${Math.round(scale * 100)}`,
+    label: `Interface size ${scaleLabel(scale)}`,
+    group: "Layout",
+    enabled: scaleSupported,
+    pressed: () => uiScale() === scale,
+    run: () => applyScale(scale),
+  })),
 ];

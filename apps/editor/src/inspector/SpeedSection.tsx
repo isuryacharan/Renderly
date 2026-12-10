@@ -23,11 +23,20 @@ import {
   type Gesture,
   type ProjectStore,
 } from "@renderly/core";
-import { PropertyChoice, PropertyRow, PropertySection, Select, useToast } from "@renderly/ui/react";
+import {
+  cssZoom,
+  localPoint,
+  PropertyChoice,
+  PropertyRow,
+  PropertySection,
+  Select,
+  useToast,
+} from "@renderly/ui/react";
 import { colors, fonts, size } from "@renderly/ui/tokens";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useActions } from "../actions/react";
 import { t } from "../i18n";
+import { useUiScale } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { itemLibrary } from "../items/library";
 import { SaveAsPackItem } from "./AnimationSection";
@@ -387,6 +396,8 @@ function SpeedCurve({
   const [shown, setShown] = useState(points);
   const [theme, setTheme] = useState(resolvedTheme);
   useEffect(() => onThemeChange(() => setTheme(resolvedTheme())), []);
+  // The canvas redraws at a new interface scale.
+  useUiScale();
   useEffect(() => {
     if (!drag.current) setShown(points);
   }, [points]);
@@ -409,7 +420,8 @@ function SpeedCurve({
     if (!element) return;
     const draw = () => {
       const width = element.clientWidth;
-      const ratio = devicePixelRatio;
+      // Device pixels per CSS pixel, the interface scale's zoom included.
+      const ratio = devicePixelRatio * cssZoom(element);
       element.width = Math.round(width * ratio);
       element.height = Math.round(height * ratio);
       const g = element.getContext("2d");
@@ -484,8 +496,8 @@ function SpeedCurve({
     return best;
   };
   const local = (event: { clientX: number; clientY: number }) => {
-    const rect = canvas.current?.getBoundingClientRect();
-    return { px: event.clientX - (rect?.left ?? 0), py: event.clientY - (rect?.top ?? 0) };
+    const at = canvas.current ? localPoint(canvas.current, event) : { x: 0, y: 0 };
+    return { px: at.x, py: at.y };
   };
 
   return (

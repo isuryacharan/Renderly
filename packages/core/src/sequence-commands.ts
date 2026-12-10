@@ -47,7 +47,12 @@ export const SetSequence = defineCommand({
     if (!sequence) throw new CommandError("not-found", `No sequence ${id}`, "sequence");
     if (width !== undefined) sequence.width = width;
     if (height !== undefined) sequence.height = height;
-    if (background) Object.assign(sequence.background, background);
+    if (background) {
+      Object.assign(sequence.background, background);
+      // A picture background needs its picture (written into images/ before this command).
+      if (sequence.background.kind === "image" && !sequence.background.image)
+        throw new CommandError("rejected", "Choose a picture for the background first", "image");
+    }
     if (fps && (fps[0] !== sequence.fps[0] || fps[1] !== sequence.fps[1])) {
       regrid(project, sequence, fps);
       sequence.fps = fps;

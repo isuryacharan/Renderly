@@ -38,6 +38,8 @@ import type { CutPair, Transform } from "./timeline";
 import { LUMA, grainNoise, isNoGrade, planGrade, toEncoded, toLinear, type Grade } from "./grade";
 import type { LutData } from "./grade-shader";
 import { gaussianWeights, invert, quadAt, type TextScene } from "./text-scene";
+import { coverScale } from "./background-image";
+import { HEART_HALF, HEART_MIDDLE } from "./matte-shader";
 
 export interface Image {
   width: number;
@@ -205,6 +207,11 @@ export interface ReferenceLayer {
    * same fonts), on the CPU (`textPicture`). `image` is not used.
    */
   text?: { text: GraphText; time: number; scene: TextScene | null };
+  /**
+   * A text mask (version 18): the scene of its words placed in the frame (mask-text.ts
+   * `textMaskDraw`, built by the caller with the same fonts), whose alpha is the mask.
+   */
+  maskScene?: TextScene | null;
   /**
    * A transition from this layer's clip into `to` at timeline time `t` of its window (S3.3).
    * `to`'s own `transition` is ignored.
@@ -498,11 +505,53 @@ function keyedSample(
 }
 
 /**
- * The mask's coverage (0..1) at `pos` in the fitted picture (0..1, y down) of a picture `px`
- * pixels in size: a signed distance to the shape, moved out by `expand`, across a smooth edge
- * `feather` wide (at least one pixel).
+ * Signed distance (negative inside) to a star of `n` points in the unit box (y down): outer
+ * corners at radius 1, one straight up, inner corners at radius `k`. A polygon is the star whose
+ * inner corners sit on its edges (k = cos(π / n)).
  */
-export function maskReference(mask: MaskValues, pos: [number, number], px: [number, number]) {
+export function starDistance(x: number, y: number, n: number, k: number): number {
+  const an = Math.PI / n;
+  const len = Math.hypot(x, y);
+  let qx = 0;
+  let qy = 0;
+  if (len > 0) {
+    const t = Math.atan2(x, -y);
+    const m = 2 * an;
+    const bn = t - m * Math.floor(t / m) - an;
+    qx = len * Math.cos(bn);
+    qy = len * Math.abs(Math.sin(bn));
+  }
+  const ex = Math.cos(an) - k;
+  const ey = Math.sin(an);
+  const wx = qx - k;
+  const wy = qy;
+  const h = Math.min(1, Math.max(0, (wx * ex + wy * ey) / (ex * ex + ey * ey)));
+  const d = Math.hypot(wx - ex * h, wy - ey * h);
+  return ex * wy - ey * wx > 0 ? -d : d;
+}
+
+/** Signed distance to the heart filling the unit box (y down), in unit-box units. */
+export function heartDistance(x: number, y: number): number {
+  const hx = Math.abs(x) * HEART_HALF;
+  const hy = HEART_MIDDLE - y * HEART_HALF;
+  let d: number;
+  if (hy + hx > 1) {
+    d = Math.hypot(hx - 0.25, hy - 0.75) - Math.SQRT2 / 4;
+  } else {
+    const a = hx * hx + (hy - 1) * (hy - 1);
+    const t = 0.5 * Math.max(hx + hy, 0);
+    const b = (hx - t) * (hx - t) + (hy - t) * (hy - t);
+    d = Math.sqrt(Math.min(a, b)) * Math.sign(hx - hy);
+  }
+  return d / HEART_HALF;
+}
+
+/**
+ * The signed distance (picture pixels, negative inside) at `pos` in the fitted picture (0..1, y
+ * down) of a picture `px` pixels in size to the mask's shape, moved out by `expand`. Not for text
+ * masks (their coverage is a picture of their words).
+ */
+export function maskDistance(mask: MaskValues, pos: [number, number], px: [number, number]) {
   const x = (pos[0] - 0.5 - mask.x) * px[0];
   const y = (pos[1] - 0.5 - mask.y) * px[1];
   // Undo a clockwise turn (y down).
@@ -512,10 +561,11 @@ export function maskReference(mask: MaskValues, pos: [number, number], px: [numb
   const shorter = Math.min(px[0], px[1]);
   const hx = Math.max(0.001, (mask.width * px[0]) / 2);
   const hy = Math.max(0.001, (mask.height * px[1]) / 2);
+  const half = Math.min(hx, hy);
   let d: number;
   switch (mask.shape) {
     case "rectangle": {
-      const r = mask.radius * Math.min(hx, hy);
+      const r = mask.radius * half;
       const ex = Math.abs(qx) - (hx - r);
       const ey = Math.abs(qy) - (hy - r);
       d = Math.hypot(Math.max(ex, 0), Math.max(ey, 0)) + Math.min(Math.max(ex, ey), 0) - r;
@@ -524,24 +574,104 @@ export function maskReference(mask: MaskValues, pos: [number, number], px: [numb
     case "ellipse": {
       const k0 = Math.hypot(qx / hx, qy / hy);
       const k1 = Math.hypot(qx / (hx * hx), qy / (hy * hy));
-      d = k1 > 0 ? (k0 * (k0 - 1)) / k1 : -Math.min(hx, hy);
+      d = k1 > 0 ? (k0 * (k0 - 1)) / k1 : -half;
       break;
     }
     case "linear":
       d = -qy;
       break;
-    case "mirror":
-      d = Math.abs(qy) - hy;
-      break;
     case "circle":
       // Round in pixels: the diameter is `width` of the shorter side.
       d = Math.hypot(qx, qy) - Math.max(0.001, (mask.width * shorter) / 2);
       break;
+    case "star":
+      d = starDistance(qx / hx, qy / hy, mask.points, mask.inner) * half;
+      break;
+    case "heart":
+      d = heartDistance(qx / hx, qy / hy) * half;
+      break;
+    case "polygon":
+      d = starDistance(qx / hx, qy / hy, mask.points, Math.cos(Math.PI / mask.points)) * half;
+      break;
+    default:
+      // A band along the line (mirror); text masks have no distance.
+      d = Math.abs(qy) - hy;
   }
-  d -= mask.expand * shorter;
-  const width = Math.max(mask.feather * shorter, 1);
-  const m = smoothstep(0, 1, 0.5 - d / width);
+  return d - mask.expand * shorter;
+}
+
+/**
+ * The mask's coverage (0..1) at `pos` in the fitted picture (0..1, y down) of a picture `px`
+ * pixels in size: a signed distance to the shape, moved out by `expand`, across a smooth edge
+ * `feather` wide (at least one pixel). A text mask's coverage is `text`, the alpha of its words'
+ * picture at this point.
+ */
+export function maskReference(
+  mask: MaskValues,
+  pos: [number, number],
+  px: [number, number],
+  text = 0,
+) {
+  let m: number;
+  if (mask.shape === "text") m = text;
+  else {
+    const width = Math.max(mask.feather * Math.min(px[0], px[1]), 1);
+    m = smoothstep(0, 1, 0.5 - maskDistance(mask, pos, px) / width);
+  }
   return mask.invert ? 1 - m : m;
+}
+
+/** How far `pos` is outside the picture's cropped rectangle, in picture pixels (negative in). */
+function cropDistance(
+  pos: [number, number],
+  px: [number, number],
+  crop: readonly [number, number, number, number],
+): number {
+  const [left, top, right, bottom] = crop;
+  const ex = Math.abs((pos[0] - (left + 1 - right) / 2) * px[0]) - ((1 - right - left) / 2) * px[0];
+  const ey = Math.abs((pos[1] - (top + 1 - bottom) / 2) * px[1]) - ((1 - bottom - top) / 2) * px[1];
+  return Math.hypot(Math.max(ex, 0), Math.max(ey, 0)) + Math.min(Math.max(ex, ey), 0);
+}
+
+/**
+ * A premultiplied colour with the mask applied, the mask's shadow under it and its stroke over it
+ * (matte-shader.ts `masked`): `crop` is the picture's (left, top, right, bottom), `text` a text
+ * mask's coverage at this point.
+ */
+export function maskedReference(
+  color: readonly number[],
+  mask: MaskValues,
+  pos: [number, number],
+  px: [number, number],
+  crop: readonly [number, number, number, number],
+  text = 0,
+): number[] {
+  const m = maskReference(mask, pos, px, text);
+  let out = [0, 1, 2, 3].map((c) => (color[c] ?? 0) * m);
+  if (mask.shape === "text") return out;
+  const shorter = Math.min(px[0], px[1]);
+  if (mask.shadowOpacity > 0) {
+    const at: [number, number] = [
+      pos[0] - (mask.shadowX * shorter) / px[0],
+      pos[1] - (mask.shadowY * shorter) / px[1],
+    ];
+    const width = Math.max(Math.max(mask.feather, mask.shadowBlur) * shorter, 1);
+    let s = smoothstep(0, 1, 0.5 - maskDistance(mask, at, px) / width);
+    if (mask.invert) s = 1 - s;
+    s *= smoothstep(0, 1, 0.5 - cropDistance(at, px, crop) / width);
+    const a = s * mask.shadowOpacity;
+    const [r, g, b] = hexColor(mask.shadowColor);
+    const under = 1 - (out[3] ?? 0);
+    out = [r * a, g * a, b * a, a].map((v, c) => (out[c] ?? 0) + v * under);
+  }
+  if (mask.strokeWidth > 0) {
+    const d = maskDistance(mask, pos, px);
+    let s = smoothstep(0, 1, 0.5 - (Math.abs(d) - mask.strokeWidth * shorter * 0.5));
+    s *= smoothstep(0, 1, 0.5 - cropDistance(pos, px, crop));
+    const [r, g, b] = hexColor(mask.strokeColor);
+    out = [r, g, b, 1].map((v, c) => v * s + (out[c] ?? 0) * (1 - s));
+  }
+  return out;
 }
 
 const graded = (layer: ReferenceLayer) =>
@@ -608,6 +738,27 @@ function blurredFill(width: number, height: number, layer: ReferenceLayer, amoun
   return { width, height, data };
 }
 
+/** A picture magnified to cover the frame, over `color` by its alpha (straight RGBA in). */
+function pictureFill(width: number, height: number, picture: Image, color: string): Float32Array {
+  const [sx, sy] = coverScale({ width, height }, picture);
+  const [r, g, b] = hexColor(color);
+  const data = new Float32Array(width * height * 4);
+  for (let py = 0; py < height; py++)
+    for (let px = 0; px < width; px++) {
+      const c = sampleBilinear(
+        picture,
+        0.5 + ((px + 0.5) / width - 0.5) * sx,
+        0.5 + ((py + 0.5) / height - 0.5) * sy,
+      );
+      const a = c[3];
+      data.set(
+        [c[0] * a + r * (1 - a), c[1] * a + g * (1 - a), c[2] * a + b * (1 - a), 1],
+        (py * width + px) * 4,
+      );
+    }
+  return data;
+}
+
 /** Runs a layer's pack effects over `picture` with `effect`; the picture itself without any. */
 function withEffects(
   layer: ReferenceLayer,
@@ -630,11 +781,15 @@ export function referenceComposite(
   effect?: ReferenceEffect,
   /** CPU versions of the transitions the layers use. */
   transition: ReferenceTransition = transitionReference,
+  /** A picture background's picture: straight RGBA, rows top first (version 18). */
+  backgroundImage?: Image,
 ): Image {
   const bottom = layers[0];
   let data: Float32Array;
   if (background.kind === "blur" && bottom) {
     data = blurredFill(width, height, bottom, background.blur).data;
+  } else if (background.kind === "image" && backgroundImage) {
+    data = pictureFill(width, height, backgroundImage, background.color);
   } else {
     data = new Float32Array(width * height * 4);
     const [r, g, b] = hexColor(background.color);
@@ -701,51 +856,61 @@ function drawLayer(
   layer: ReferenceLayer,
   effect: ReferenceEffect | undefined,
 ): void {
-  {
-    const { image, transform, box } = layer;
-    if (transform.opacity <= 0) return;
-    const grading = graded(layer);
-    const share = box ?? [1, 1];
-    // A clip with effects: placed in the frame (keyed and graded), then through its effects. A
-    // text clip: its text drawn placed in the frame, then through its effects.
-    if (layer.text && !layer.text.scene) return;
-    const processed = layer.text?.scene
-      ? withEffects(layer, textPicture(layer.text.scene, width, height), effect)
-      : effect !== undefined && transform.effects.length > 0
-        ? withEffects(layer, placedPicture(width, height, layer), effect)
-        : null;
-    for (let py = 0; py < height; py++)
-      for (let px = 0; px < width; px++) {
-        if (processed) {
-          const at = layerPosition(transform, width, height, px, py);
-          const pos: [number, number] = [
-            (at[0] - (0.5 - 0.5 * share[0])) / share[0],
-            (at[1] - (0.5 - 0.5 * share[1])) / share[1],
-          ];
-          const o = (py * width + px) * 4;
-          let sampled = Array.from(processed.data.subarray(o, o + 4));
-          if (transform.mask) {
-            const m = maskReference(transform.mask, pos, [share[0] * width, share[1] * height]);
-            sampled = sampled.map((c) => c * m);
-          }
-          combine(
-            data,
-            o,
-            sampled.map((v) => v * transform.opacity),
-            transform.blend,
-          );
-          continue;
-        }
-        const uv = layerCoordinate(transform, width, height, px, py, box);
-        if (!uv) continue;
-        let sampled = grading
+  const { image, transform, box } = layer;
+  if (transform.opacity <= 0) return;
+  const grading = graded(layer);
+  const share = box ?? [1, 1];
+  const size: [number, number] = [share[0] * width, share[1] * height];
+  const crop = [
+    transform.cropLeft,
+    transform.cropTop,
+    transform.cropRight,
+    transform.cropBottom,
+  ] as const;
+  // A text mask's words, drawn placed in the frame (version 18).
+  const words =
+    transform.mask?.shape === "text" && layer.maskScene
+      ? textPicture(layer.maskScene, width, height)
+      : null;
+  const mask = (sampled: number[], pos: [number, number], o: number) =>
+    transform.mask
+      ? maskedReference(sampled, transform.mask, pos, size, crop, words?.data[o + 3] ?? 0)
+      : sampled;
+  // A clip with effects: placed in the frame (keyed and graded), then through its effects. A
+  // text clip: its text drawn placed in the frame, then through its effects.
+  if (layer.text && !layer.text.scene) return;
+  const processed = layer.text?.scene
+    ? withEffects(layer, textPicture(layer.text.scene, width, height), effect)
+    : effect !== undefined && transform.effects.length > 0
+      ? withEffects(layer, placedPicture(width, height, layer), effect)
+      : null;
+  for (let py = 0; py < height; py++)
+    for (let px = 0; px < width; px++) {
+      const o = (py * width + px) * 4;
+      const at = layerPosition(transform, width, height, px, py);
+      const pos: [number, number] = [
+        (at[0] - (0.5 - 0.5 * share[0])) / share[0],
+        (at[1] - (0.5 - 0.5 * share[1])) / share[1],
+      ];
+      if (processed) {
+        const sampled = mask(Array.from(processed.data.subarray(o, o + 4)), pos, o);
+        combine(
+          data,
+          o,
+          sampled.map((v) => v * transform.opacity),
+          transform.blend,
+        );
+        continue;
+      }
+      const uv = layerCoordinate(transform, width, height, px, py, box);
+      // Outside the picture only a mask's stroke and shadow can draw.
+      if (!uv && !transform.mask) continue;
+      let sampled: number[] = [0, 0, 0, 0];
+      if (uv) {
+        sampled = grading
           ? sharpenedSample(image, uv[0], uv[1], transform.grade.sharpen)
           : sampleBilinear(image, uv[0], uv[1]);
         if (transform.key) sampled = keyedSample(image, uv[0], uv[1], sampled, transform.key);
-        const pos: [number, number] = [
-          (uv[0] - (0.5 - 0.5 * share[0])) / share[0],
-          (uv[1] - (0.5 - 0.5 * share[1])) / share[1],
-        ];
         if (grading)
           sampled = gradePremultiplied(
             sampled,
@@ -755,18 +920,16 @@ function drawLayer(
             // The output pixel, rows from the bottom as gl_FragCoord counts them.
             [px, height - 1 - py],
           );
-        if (transform.mask) {
-          const m = maskReference(transform.mask, pos, [share[0] * width, share[1] * height]);
-          sampled = sampled.map((c) => c * m);
-        }
-        combine(
-          data,
-          (py * width + px) * 4,
-          sampled.map((v) => v * transform.opacity),
-          transform.blend,
-        );
       }
-  }
+      sampled = mask(sampled, pos, o);
+      if (!uv && (sampled[3] ?? 0) <= 0) continue;
+      combine(
+        data,
+        o,
+        sampled.map((v) => v * transform.opacity),
+        transform.blend,
+      );
+    }
 }
 
 /** Puts premultiplied `s` over the composite at offset `o` with `mode`. */

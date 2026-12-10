@@ -11,6 +11,7 @@ import {
   FieldAtlases,
   TextLayouts,
   textItemsOf,
+  textMaskDraw,
   toTransform,
   type Image,
   type ReferenceLayer,
@@ -19,8 +20,10 @@ import {
   type TransformInput,
 } from "@renderly/engine";
 import {
+  DEFAULT_MASK_VALUES,
   TextStyle,
   type GraphText,
+  type MaskValues,
   type TextAnimationSlots,
   type TextAnimationUseValue,
 } from "@renderly/core";
@@ -213,6 +216,22 @@ export async function textGolden(
   const over = async (t: GraphText, time = 0, input: TransformInput = {}) => ({
     layers: [clip, await layer(t, time, input)],
   });
+  // A text mask (version 18): the clip shows through its words, drawn by the text engine.
+  const textMasked = async (fields: Partial<MaskValues>, input: TransformInput = {}) => {
+    const mask: MaskValues = {
+      ...DEFAULT_MASK_VALUES,
+      shape: "text",
+      font: { family: "Noto Sans", weight: 400, italic: false },
+      ...fields,
+    };
+    const transform = toTransform({ ...input, mask });
+    const placed = textMaskDraw(mask, transform, [1, 1], size);
+    if (!placed) throw new Error("no text mask");
+    await layouts.ready([{ text: placed.text, time: 0 }], size);
+    const scene = layouts.scene(placed.text, 0, placed.transform, size, new FieldAtlases());
+    if (typeof scene === "string") throw new Error(`text mask is ${scene}`);
+    return { layers: [{ image: base, transform, maskScene: scene }] };
+  };
 
   const gradient = (kind: "linear" | "radial", angle = 0) => ({
     fill: {
@@ -310,6 +329,15 @@ export async function textGolden(
     }),
     "text: animated at 0.3 s": await over(animated, 0.3 * S),
     "text: animated at 0.7 s": await over(animated, 0.7 * S),
+    "mask: text": await textMasked({ text: "MASK", height: 0.5 }),
+    "mask: text, moved and turned on a turned clip": await textMasked(
+      { text: "Words", x: 0.1, y: -0.1, height: 0.35, rotation: 15 },
+      { x: -0.05, scale: 0.9, rotation: -10 },
+    ),
+    "mask: text inverted on a mirrored clip": await textMasked(
+      { text: "Hole", height: 0.45, invert: true },
+      { flipX: true, scale: 0.8 },
+    ),
   };
 
   const frame = (n: number) => Math.round((n * S) / 30);

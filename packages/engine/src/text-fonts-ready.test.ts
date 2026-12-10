@@ -9,6 +9,7 @@ import { describe, expect, test } from "vitest";
 import { FLICKS_PER_SECOND, TextStyle, type GraphText } from "@renderly/core";
 import { fontsMissingMessage } from "./exporter";
 import { TextLayouts, type TextFontData } from "./text-layouts";
+import { frameTextFor, textInput } from "./text-scene";
 
 const REPO = join(import.meta.dirname, "..", "..", "..");
 const FONT_DIR = join(REPO, ".cache", "fonts");
@@ -86,5 +87,23 @@ describe("texts whose fonts are not there yet", () => {
         SIZE,
       ),
     ).toEqual([]);
+  });
+
+  test.skipIf(!haveFonts)("the same fonts given again keep what is laid out", async () => {
+    const layouts = new TextLayouts();
+    const bytes = new Uint8Array(readFileSync(join(FONT_DIR, "NotoSans.ttf")));
+    const key = { family: "Noto Sans", weight: 400, italic: false };
+    const input = textInput(frameTextFor(text("Hello", key), 0, SIZE));
+    if (!input) throw new Error("no input");
+    layouts.setFonts([{ key, files: [{ subset: "", bytes }] }]);
+    expect(await layouts.ready([{ text: text("Hello", key), time: 0 }], SIZE)).toEqual([]);
+    // A worker receives a copy of the list each time the editor sends it (the bytes are cloned).
+    layouts.setFonts([{ key, files: [{ subset: "", bytes: bytes.slice() }] }]);
+    expect(layouts.layout(input)).not.toBe("waiting");
+    // Other bytes for the face are a change: it is laid out again once they load.
+    const other = bytes.slice();
+    other[other.length - 1] = (other[other.length - 1] ?? 0) ^ 1;
+    layouts.setFonts([{ key, files: [{ subset: "", bytes: other }] }]);
+    expect(layouts.layout(input)).toBe("waiting");
   });
 });

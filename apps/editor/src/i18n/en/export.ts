@@ -25,6 +25,25 @@ export const exports = {
   "export.preset.web.hint": "A small file for a web page.",
   "export.preset.master": "Master (sequence size, very high quality)",
   "export.preset.master.hint": "A large file to keep or to work on elsewhere.",
+  // Platform presets (R.1): named after the platforms, from their published upload advice.
+  "export.preset.youtube": "YouTube 1080p",
+  "export.preset.youtube.hint":
+    "16:9 at 1920 × 1080, H.264 and AAC in MP4, at the sequence's frame rate.",
+  "export.preset.youtube4k": "YouTube 4K",
+  "export.preset.youtube4k.hint":
+    "16:9 at 3840 × 2160, H.264 and AAC in MP4, at the sequence's frame rate. Takes longer to upload.",
+  "export.preset.shorts": "YouTube Shorts",
+  "export.preset.shorts.hint":
+    "Vertical 9:16 at 1080 × 1920, H.264 and AAC. Set the canvas to 9:16.",
+  "export.preset.tiktok": "TikTok",
+  "export.preset.tiktok.hint":
+    "Vertical 9:16 at 1080 × 1920, H.264 and AAC. Set the canvas to 9:16.",
+  "export.preset.reels": "Instagram Reels",
+  "export.preset.reels.hint":
+    "Vertical 9:16 at 1080 × 1920, H.264 and AAC. Set the canvas to 9:16.",
+  "export.preset.instagram": "Instagram feed",
+  "export.preset.instagram.hint":
+    "Portrait 4:5 at 1080 × 1350, or square at 1080 × 1080, H.264 and AAC. Set the canvas to 4:5 or 1:1.",
 
   // File types as the save picker shows them. {format} is a container's name, such as "MP4".
   "export.fileType.png": "PNG image",

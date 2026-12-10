@@ -337,22 +337,94 @@ export function isMouseWheel(e: WheelLike): boolean {
 }
 
 /**
- * What a wheel event means on the timeline.
- * - Pinch on a trackpad (reported with ctrlKey) or Ctrl, Cmd or Alt with any wheel: zoom.
- * - Trackpad: two-finger swipe scrolls both ways.
- * - Mouse wheel: scrolls time; with Shift, scrolls the tracks.
+ * Which modifier held with the mouse wheel zooms the timeline and which scrolls its tracks (spec
+ * §9.10, a setting kept in this browser: see wheel-settings.ts). "mod" is Ctrl, or Cmd on a Mac;
+ * "mod-alt" is either of those or Alt (the default for zooming).
  */
-export function wheelIntent(e: WheelLike): WheelIntent {
+export type WheelModifier = "mod-alt" | "mod" | "alt" | "shift";
+
+export interface WheelModifiers {
+  zoom: WheelModifier;
+  tracks: Exclude<WheelModifier, "mod-alt">;
+}
+
+export const DEFAULT_WHEEL_MODIFIERS: WheelModifiers = { zoom: "mod-alt", tracks: "shift" };
+
+/** The single modifiers a choice covers. */
+export function modifierKeys(modifier: WheelModifier): readonly ("mod" | "alt" | "shift")[] {
+  return modifier === "mod-alt" ? ["mod", "alt"] : [modifier];
+}
+
+/** True when the two choices share a modifier (one of them could never be used). */
+export function modifiersOverlap(a: WheelModifier, b: WheelModifier): boolean {
+  const keys = modifierKeys(b);
+  return modifierKeys(a).some((key) => keys.includes(key));
+}
+
+function held(e: WheelLike, modifier: WheelModifier): boolean {
+  return modifierKeys(modifier).some((key) =>
+    key === "mod" ? e.ctrlKey || e.metaKey : key === "alt" ? e.altKey : e.shiftKey,
+  );
+}
+
+/**
+ * The event with its axes swapped back when the browser turned a Shift+wheel notch into sideways
+ * movement (Chromium on Windows does), so Shift can be a modifier like the others.
+ */
+function unswapped<T extends WheelLike>(e: T): T {
+  if (!e.shiftKey || e.deltaY !== 0 || e.deltaX === 0) return e;
+  const swapped = {
+    ...e,
+    deltaX: 0,
+    deltaY: e.deltaX,
+    ...(e.wheelDeltaX === undefined ? {} : { wheelDeltaX: 0, wheelDeltaY: e.wheelDeltaX }),
+  };
+  return isMouseWheel(swapped) ? swapped : e;
+}
+
+/**
+ * What a wheel event means on the timeline.
+ * - Pinch on a trackpad (reported with ctrlKey) always zooms; so does the zoom modifier (by
+ *   default Ctrl, Cmd or Alt) with any wheel.
+ * - Trackpad: two-finger swipe scrolls both ways.
+ * - Mouse wheel: scrolls time; with the tracks modifier (by default Shift), scrolls the tracks.
+ */
+export function wheelIntent(
+  event: WheelLike,
+  modifiers: WheelModifiers = DEFAULT_WHEEL_MODIFIERS,
+): WheelIntent {
+  const e = unswapped(event);
   const lines = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
   const dx = e.deltaX * lines;
   const dy = e.deltaY * lines;
   const mouse = isMouseWheel(e);
-  if (e.ctrlKey || e.metaKey || e.altKey) {
+  const pinch = !mouse && e.ctrlKey;
+  if (pinch || held(e, modifiers.zoom)) {
     const rate = mouse ? 0.0018 : 0.01;
-    return { kind: "zoom", factor: Math.exp(dy * rate) };
+    return { kind: "zoom", factor: Math.exp((dy || dx) * rate) };
   }
   if (!mouse) return { kind: "scroll", dx, dy };
-  return e.shiftKey ? { kind: "scroll", dx: 0, dy } : { kind: "scroll", dx: dy || dx, dy: 0 };
+  return held(e, modifiers.tracks)
+    ? { kind: "scroll", dx: 0, dy: dy || dx }
+    : { kind: "scroll", dx: dy || dx, dy: 0 };
+}
+
+/**
+ * Clips that start at or after `t` (forward) or end at or before it (backward), on unlocked
+ * tracks; with `onTracks`, only on those tracks. Ids in track order, then time.
+ */
+export function clipsFromTime(
+  tracks: readonly Track[],
+  t: number,
+  direction: "forward" | "backward",
+  onTracks?: ReadonlySet<string>,
+): string[] {
+  return tracks
+    .filter((track) => !track.locked && (onTracks === undefined || onTracks.has(track.id)))
+    .flatMap((track) =>
+      track.clips.filter((c) => (direction === "forward" ? c.start >= t : clipEnd(c) <= t)),
+    )
+    .map((c) => c.id);
 }
 
 /** Speed (pixels per frame) to auto-scroll when the pointer is near an edge of [lo, hi]. */

@@ -1,6 +1,8 @@
 // The sequence's canvas: aspect ratio and size, frame rate, and what fills the frame behind the
 // clips. Every change is one `sequence.set` command; the blur amount's drag is one gesture.
 // Clips are placed as fractions of the frame from its centre, so a new size keeps them centred.
+// A picture background (version 18) is a file copied into the project's images/ folder first,
+// then named by one `sequence.set`.
 
 import {
   SUPPORTED_RATES,
@@ -10,6 +12,8 @@ import {
   type Sequence,
 } from "@renderly/core";
 import {
+  Button,
+  Icon,
   Select,
   NumericField,
   PropertyChoice,
@@ -19,6 +23,7 @@ import {
 } from "@renderly/ui/react";
 import { useRef } from "react";
 import { t } from "../i18n";
+import type { ProjectPictures } from "../colour/pictures";
 
 /** Aspect ratio presets, as width : height. */
 const RATIOS: { label: string; ratio: [number, number] }[] = [
@@ -58,13 +63,26 @@ export function CanvasSection({
   store,
   sequence,
   readOnly,
+  pictures,
 }: {
   store: ProjectStore;
   sequence: Sequence;
   readOnly: boolean;
+  /** The project's background pictures (version 18); without it, no picture background. */
+  pictures?: ProjectPictures;
 }) {
   const toast = useToast();
   const gesture = useRef<Gesture | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const choosePicture = async (file: File) => {
+    if (!pictures) return;
+    const added = await pictures.add(file);
+    if (!added.ok) {
+      toast(added.reason, { kind: "danger" });
+      return;
+    }
+    setBackground({ kind: "image", image: added.image });
+  };
   const set = (fields: Record<string, unknown>) => {
     const result = store.dispatch({
       type: "sequence.set",
@@ -146,6 +164,7 @@ export function CanvasSection({
             [
               ["color", t("inspector.canvas.background.color")],
               ["blur", t("inspector.canvas.background.blur")],
+              ...(pictures ? ([["image", t("inspector.canvas.background.image")]] as const) : []),
             ] as const
           ).map(([kind, label]) => (
             <button
@@ -153,7 +172,12 @@ export function CanvasSection({
               type="button"
               aria-pressed={background.kind === kind}
               disabled={readOnly}
-              onClick={() => setBackground({ kind })}
+              onClick={() =>
+                // A picture is chosen first when there is none yet.
+                kind === "image" && !background.image
+                  ? picker.current?.click()
+                  : setBackground({ kind })
+              }
             >
               {label}
             </button>
@@ -172,6 +196,37 @@ export function CanvasSection({
           <span className="r-tabular">{background.color}</span>
         </div>
       </PropertyChoice>
+      {pictures && (
+        <input
+          ref={picker}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif"
+          hidden
+          aria-label={t("inspector.canvas.picture.choose")}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void choosePicture(file);
+          }}
+        />
+      )}
+      {background.kind === "image" && pictures && (
+        <PropertyChoice label={t("inspector.canvas.picture")}>
+          <div className="inspector__toggles">
+            <span className="text-small inspector__picture-name" title={background.image?.name}>
+              {background.image?.name ?? t("inspector.none")}
+            </span>
+            <Button size="sm" disabled={readOnly} onClick={() => picker.current?.click()}>
+              {t("inspector.canvas.picture.change")}
+            </Button>
+          </div>
+          {background.image && pictures.problem(background.image.file) && (
+            <p className="inspector__note text-small" role="status">
+              <Icon name="warning" /> {pictures.problem(background.image.file)}
+            </p>
+          )}
+        </PropertyChoice>
+      )}
       {background.kind === "blur" && (
         <PropertyRow
           label={t("inspector.canvas.blur")}

@@ -40,13 +40,15 @@ export const KEYMAP_PRESETS: readonly KeymapPreset[] = [
     id: "left-hand",
     name: "Left hand",
     description:
-      "Transport and cutting under the left hand, so the right stays on the mouse: A, S and D play backwards, pause and play; C splits; F selects under the playhead; Z and X step frames.",
+      "Transport and cutting under the left hand, so the right stays on the mouse: A, S and D play backwards, pause and play; C splits; F selects under the playhead (G shows the viewer full screen); Z and X step frames.",
     keys: {
       "playback.back": ["A"],
       "playback.pause": ["S"],
       "playback.play": ["D"],
       "timeline.split": ["C"],
       "timeline.selectAtPlayhead": ["F"],
+      // F selects here, so the full screen viewer moves to G.
+      "viewer.fullscreen": ["G"],
       "playback.frameBack": ["Z", "ArrowLeft"],
       "playback.frameForward": ["X", "ArrowRight"],
       "playback.previousCut": ["Alt+Z", "ArrowUp"],

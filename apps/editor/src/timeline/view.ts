@@ -39,9 +39,11 @@ import {
 } from "@renderly/core";
 import { budgets } from "@renderly/media";
 import { ICONS } from "@renderly/ui";
+import { cssZoom, localPoint, windowPoint } from "@renderly/ui/react";
 import { colors, fonts, radius, spacing, textStyles, type ThemeId } from "@renderly/ui/tokens";
 import type { MediaStatus } from "../editor/media-status";
 import { t } from "../i18n";
+import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { draggedEffect, draggedMedia } from "./drag";
 import { clipEffects, clipKeyTimes, moveKeysPayload, type EffectState } from "./marks";
@@ -65,6 +67,7 @@ import {
   snapSpan,
   timeToX,
   wheelIntent,
+  clipsFromTime,
   xToTime,
   zoomAround,
   zoomLimits,
@@ -75,6 +78,7 @@ import {
 import { onCanvasRestored } from "../gpu/canvas-loss";
 import { thumbKey, Thumbnails, type ThumbRequest } from "./thumbnails";
 import type { Peaks, Waveforms } from "./waveforms";
+import { wheelStore } from "./wheel-settings";
 
 /** Waveform pictures kept, and the widest clip (CSS pixels) drawn through one. */
 /** Waveform pictures kept (the device profile, decision 0022: 400 on a "high" device). */
@@ -301,6 +305,8 @@ export class TimelineView {
     const resize = new ResizeObserver(() => this.resize());
     resize.observe(host);
     this.cleanup.push(() => resize.disconnect());
+    // The interface scale changes the canvas's size on screen but not its CSS size.
+    this.cleanup.push(onScaleChange(() => this.resize()));
     this.resize();
 
     this.cleanup.push(options.store.subscribe(() => this.invalidate()));
@@ -409,16 +415,20 @@ export class TimelineView {
 
   /** Where a clip is drawn, in page pixels (for tests and tooltips); null if it is not found. */
   clipBox(id: string): { x: number; y: number; width: number; height: number } | null {
-    const rect = this.canvas.getBoundingClientRect();
+    const zoom = cssZoom(this.canvas);
     for (const row of this.rows) {
       const clip = row.track.clips.find((c) => c.id === id);
       if (!clip) continue;
-      const x = timeToX(this.viewport, clip.start);
+      const at = windowPoint(
+        this.canvas,
+        timeToX(this.viewport, clip.start),
+        RULER_HEIGHT + row.y - this.scrollY + CLIP_INSET,
+      );
       return {
-        x: rect.left + x,
-        y: rect.top + RULER_HEIGHT + row.y - this.scrollY + CLIP_INSET,
-        width: clip.duration / this.viewport.zoom,
-        height: row.height - CLIP_INSET * 2,
+        x: at.x,
+        y: at.y,
+        width: (clip.duration / this.viewport.zoom) * zoom,
+        height: (row.height - CLIP_INSET * 2) * zoom,
       };
     }
     return null;
@@ -426,7 +436,7 @@ export class TimelineView {
 
   /** The page x of time `t`. */
   pageX(t: number): number {
-    return this.canvas.getBoundingClientRect().left + timeToX(this.viewport, t);
+    return windowPoint(this.canvas, timeToX(this.viewport, t), 0).x;
   }
 
   // --------------------------------------------------------------- state
@@ -538,7 +548,9 @@ export class TimelineView {
   }
 
   private resize(): void {
-    this.dpr = devicePixelRatio || 1;
+    // Device pixels per CSS pixel of the canvas: the interface scale's zoom included, so the
+    // backing store matches the pixels on screen at any scale.
+    this.dpr = (devicePixelRatio || 1) * cssZoom(this.canvas);
     this.width = this.host.clientWidth;
     this.height = this.host.clientHeight;
     this.canvas.width = Math.max(1, Math.round(this.width * this.dpr));
@@ -581,8 +593,7 @@ export class TimelineView {
   }
 
   private local(e: { clientX: number; clientY: number }) {
-    const rect = this.canvas.getBoundingClientRect();
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    return localPoint(this.canvas, e);
   }
 
   /** Content y (track rows, scroll included) for a canvas y. */
@@ -1106,7 +1117,10 @@ export class TimelineView {
 
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
-    const intent = wheelIntent(e as WheelEvent & { wheelDeltaY?: number; wheelDeltaX?: number });
+    const intent = wheelIntent(
+      e as WheelEvent & { wheelDeltaY?: number; wheelDeltaX?: number },
+      wheelStore().get(),
+    );
     if (intent.kind === "zoom") {
       this.zoomBy(intent.factor, this.local(e).x);
       return;
@@ -1195,6 +1209,26 @@ export class TimelineView {
         .filter((c) => c.start <= t && t < clipEnd(c))
         .map((c) => c.id) ?? [];
     this.select(ids);
+  }
+
+  /**
+   * Selects every clip starting at or after the playhead (forward) or ending at or before it
+   * (backward) on unlocked tracks; with `selectedTracks`, only on the tracks that hold a selected
+   * clip (all unlocked tracks when nothing is selected).
+   */
+  selectFromPlayhead(direction: "forward" | "backward", selectedTracks = false): void {
+    const sequence = this.sequence;
+    if (!sequence) return;
+    const chosen = new Set(this.selection);
+    const tracks = selectedTracks
+      ? new Set(
+          sequence.tracks
+            .filter((track) => track.clips.some((c) => chosen.has(c.id)))
+            .map((track) => track.id),
+        )
+      : undefined;
+    const on = tracks && tracks.size > 0 ? tracks : undefined;
+    this.select(clipsFromTime(sequence.tracks, this.options.view.get().playhead, direction, on));
   }
 
   /** Puts a media item on the timeline at the playhead, on the first track that takes it. */
@@ -2386,14 +2420,14 @@ export class TimelineView {
   } | null {
     const clip = this.rows.flatMap((r) => r.track.clips).find((c) => c.id === id);
     if (!clip) return null;
-    const rect = this.canvas.getBoundingClientRect();
     const mark = this.effectMarks.get(id);
+    const zoom = cssZoom(this.canvas);
+    const at = mark && windowPoint(this.canvas, mark.x, mark.y);
     return {
       keys: [...clipKeyTimes(clip).keys()].map((t) => clip.start + t),
       effects: clipEffects(clip),
-      effectMark: mark
-        ? { x: rect.left + mark.x, y: rect.top + mark.y, width: mark.size, height: mark.size }
-        : null,
+      effectMark:
+        mark && at ? { x: at.x, y: at.y, width: mark.size * zoom, height: mark.size * zoom } : null,
     };
   }
 

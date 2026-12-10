@@ -6,6 +6,7 @@
 
 import type { ThemeId } from "@renderly/ui/tokens";
 import { colors } from "@renderly/ui/tokens";
+import { cssZoom } from "@renderly/ui/react";
 import { onCanvasRestored } from "../gpu/canvas-loss";
 
 /** The meters' scale: from silence at FLOOR_DB to CEILING_DB. */
@@ -125,7 +126,9 @@ export function attachMeter(
   const loop = () => {
     frame = requestAnimationFrame(loop);
     const meters = state();
-    const dpr = devicePixelRatio || 1;
+    // Device pixels per CSS pixel, the interface scale's zoom included (checked every frame,
+    // so a scale change redraws at the new size).
+    const dpr = (devicePixelRatio || 1) * cssZoom(canvas);
     const width = Math.round(canvas.clientWidth * dpr);
     const height = Math.round(canvas.clientHeight * dpr);
     const key = `${meters?.version ?? -1}:${theme()}:${width}x${height}`;

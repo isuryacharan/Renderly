@@ -41,8 +41,10 @@ import type { FromRenderer, LayerStats, LoadResult, RenderStats, ToRenderer } fr
 import { RefreshMeter } from "./refresh-meter";
 import { LatestWins, SETTLE_MS } from "./scrub";
 import type { StickerData } from "./sticker-runtime";
+import type { BackgroundImageData } from "./background-image";
 import type { TextFontData, TextItemData } from "./text-layouts";
 import { textStats } from "./text-runtime";
+import { timelineWords } from "./mask-text";
 import {
   runAnimates,
   runDraw,
@@ -277,6 +279,8 @@ export function serveRenderer(scope: RendererScope): void {
   const effectItems = new Map<string, PackItemData>();
   /** Sticker items clips name (S3.10), kept to give a new compositor after a context loss. */
   const stickerItems = new Map<string, StickerData>();
+  /** Background pictures by file (version 18), kept likewise. */
+  const backgroundImages = new Map<string, BackgroundImageData>();
   let textFonts: TextFontData[] = [];
   /** Text-related pack items (S4.5 text animations, S4.8 caption styles), kept likewise. */
   const textItems = new Map<string, TextItemData>();
@@ -406,6 +410,10 @@ export function serveRenderer(scope: RendererScope): void {
     for (const [key, item] of stickerItems) {
       gpu.compositor.setSticker(key, item);
       gpu.scrubCompositor.setSticker(key, item);
+    }
+    for (const [file, image] of backgroundImages) {
+      gpu.compositor.setBackgroundImage(file, image);
+      gpu.scrubCompositor.setBackgroundImage(file, image);
     }
     gpu.compositor.setTextFonts(textFonts);
     gpu.scrubCompositor.setTextFonts(textFonts);
@@ -1573,6 +1581,14 @@ export function serveRenderer(scope: RendererScope): void {
         gpu?.cache.clear();
         if (!playing) compositeDue = true;
         return;
+      case "background-image":
+        if (message.image) backgroundImages.set(message.file, message.image);
+        else backgroundImages.delete(message.file);
+        gpu?.compositor.setBackgroundImage(message.file, message.image);
+        gpu?.scrubCompositor.setBackgroundImage(message.file, message.image);
+        gpu?.cache.clear();
+        if (!playing) compositeDue = true;
+        return;
       case "preview-effect":
         override = message.override;
         // Composites cached for scrubbing do not have it (or still have it).
@@ -1643,6 +1659,12 @@ export function serveRenderer(scope: RendererScope): void {
         playhead = message.time;
         // Scripted items start their sandbox asynchronously: an exact frame waits for them.
         await gpu?.compositor.effectsReady();
+        // So does everything else decoded or loaded on its own time, as export waits for it:
+        // stickers' pictures, the background picture, and the fonts of texts and text masks
+        // (version 18). Otherwise a frame read early lacks them and differs from the export's.
+        await gpu?.compositor.stickersReady();
+        await gpu?.compositor.backgroundReady();
+        await gpu?.compositor.textReady(timelineWords(timeline, sequence));
         await showExact(message.time);
         const pixels = gpu?.compositor.readPixels();
         if (!pixels) throw new Error("No composite to read");

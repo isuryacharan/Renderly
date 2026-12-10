@@ -25,6 +25,7 @@ import { CAPTION_ACTIONS } from "./caption-actions";
 import { TEXT_ACTIONS } from "./text-actions";
 import { TEXT_EDIT_ACTIONS } from "./text-edit-actions";
 import type { Action, ActionContext } from "./registry";
+import { t } from "../i18n";
 
 const writable = (ctx: ActionContext) => !ctx.readOnly;
 const sequenceOf = (ctx: ActionContext) => {
@@ -433,6 +434,27 @@ export const EDITOR_ACTIONS: Action[] = [
     run: (ctx) => ctx.viewer?.setMatte(!ctx.viewer.matte),
   },
   {
+    id: "viewer.fullscreen",
+    label: "Full screen viewer",
+    group: "Viewer",
+    icon: "fullscreen",
+    // Escape leaves too: the browser keeps that key while a page is full screen.
+    keys: ["F"],
+    enabled: (ctx) => ctx.viewer !== null && ctx.viewer.fullscreenUnavailable === null,
+    reason: (ctx) =>
+      ctx.viewer?.fullscreenUnavailable ?? (ctx.viewer ? null : t("editor.viewer.notReady")),
+    pressed: (ctx) => ctx.viewer?.fullscreen ?? false,
+    run: (ctx) => ctx.viewer?.setFullscreen(!ctx.viewer.fullscreen),
+  },
+  {
+    id: "viewer.exitFullscreen",
+    label: "Leave full screen",
+    group: "Viewer",
+    icon: "fullscreen-exit",
+    enabled: (ctx) => ctx.viewer?.fullscreen ?? false,
+    run: (ctx) => ctx.viewer?.setFullscreen(false),
+  },
+  {
     id: "viewer.pickKeyColour",
     label: "Pick the key colour from the viewer",
     group: "Viewer",
@@ -663,6 +685,43 @@ export const EDITOR_ACTIONS: Action[] = [
     keys: ["D"],
     enabled: hasClips,
     run: (ctx) => ctx.timeline?.selectAtPlayhead(),
+  },
+  // Select forward and backward (spec §9.1): every clip from the playhead to the end, or from
+  // the start to the playhead, on unlocked tracks; the variants keep to the tracks that hold a
+  // selected clip. Selection is view state: no command, no undo step.
+  {
+    id: "timeline.selectForward",
+    label: "Select the clips from the playhead to the end",
+    group: "Timeline",
+    icon: "select-forward",
+    keys: ["Mod+Shift+ArrowRight"],
+    enabled: hasClips,
+    run: (ctx) => ctx.timeline?.selectFromPlayhead("forward"),
+  },
+  {
+    id: "timeline.selectBackward",
+    label: "Select the clips from the start to the playhead",
+    group: "Timeline",
+    icon: "select-backward",
+    keys: ["Mod+Shift+ArrowLeft"],
+    enabled: hasClips,
+    run: (ctx) => ctx.timeline?.selectFromPlayhead("backward"),
+  },
+  {
+    id: "timeline.selectForwardOnTracks",
+    label: "Select the clips from the playhead to the end on the selected clips' tracks",
+    group: "Timeline",
+    icon: "select-forward",
+    enabled: (ctx) => hasClips(ctx) && (ctx.timeline?.hasSelection ?? false),
+    run: (ctx) => ctx.timeline?.selectFromPlayhead("forward", true),
+  },
+  {
+    id: "timeline.selectBackwardOnTracks",
+    label: "Select the clips from the start to the playhead on the selected clips' tracks",
+    group: "Timeline",
+    icon: "select-backward",
+    enabled: (ctx) => hasClips(ctx) && (ctx.timeline?.hasSelection ?? false),
+    run: (ctx) => ctx.timeline?.selectFromPlayhead("backward", true),
   },
   {
     id: "timeline.deselect",

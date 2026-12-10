@@ -22,6 +22,31 @@ export const home = {
   "home.reconnect": "Reconnect",
   "home.empty": "No projects here yet. Create one to start.",
 
+  // Finding a project by its name (R.1).
+  "home.search": "Find a project",
+  "home.search.placeholder": "Find a project by name",
+  "home.search.none": "No project is called anything like “{query}”.",
+  "home.search.count": {
+    one: "{count} project found",
+    other: "{count} projects found",
+  },
+
+  // Restoring a project from one of its backups (R.1).
+  "home.card.backups": "Restore from a backup…",
+  "home.backups.title": "Restore {name} from a backup",
+  "home.backups.text":
+    "Backups are saved every five minutes while a project is edited. Restoring one makes it the current version; the current version is kept as a backup first, so you can go back to it.",
+  "home.backups.list": "Backups",
+  "home.backups.loading": "Reading the backups…",
+  "home.backups.empty": "This project has no backups yet.",
+  "home.backups.revision": "Revision {revision}",
+  "home.backups.restore": "Restore",
+  "home.backups.restoreLabel": "Restore the backup from {time}",
+  "home.toast.backupRestored":
+    "Restored {name} from the backup of {time}. The version before is kept as a backup.",
+  "home.toast.backupOpenElsewhere":
+    "This project is open in another tab. Close it there, then restore the backup.",
+
   // A project card and its menu.
   "home.card.edited": "Edited {date}",
   "home.card.moreFor": "More actions for {name}",
@@ -63,6 +88,7 @@ export const home = {
   "home.rename.confirm": "Rename",
   "home.name": "Name",
 
+  "home.scale": "Interface size",
   "home.theme": "Theme",
   "home.theme.dark": "Dark theme",
   "home.theme.light": "Light theme",

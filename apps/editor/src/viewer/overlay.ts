@@ -13,6 +13,7 @@ import {
   evaluateSequence,
   frameAt,
   isCaptionTrack,
+  MASK_BOX_SHAPES,
   type FrameLayer,
   type Gesture,
   type LayerTransform,
@@ -22,8 +23,10 @@ import {
   type ViewStore,
 } from "@renderly/core";
 import { colors } from "@renderly/ui/tokens";
-import { fitUvScale, pictureBox, viewRect, type ViewerView } from "@renderly/engine";
+import { cssZoom, localPoint, windowPoint } from "@renderly/ui/react";
+import { fitUvScale, heartDistance, pictureBox, viewRect, type ViewerView } from "@renderly/engine";
 import type { FontProvider } from "@renderly/text";
+import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { TextEditor } from "./text-edit/editor";
 import { onCanvasRestored } from "../gpu/canvas-loss";
@@ -128,6 +131,8 @@ export class ViewerOverlay {
     const resize = new ResizeObserver(() => this.resize());
     resize.observe(host);
     this.cleanup.push(() => resize.disconnect());
+    // The interface scale changes the canvas's size on screen but not its CSS size.
+    this.cleanup.push(onScaleChange(() => this.resize()));
     this.cleanup.push(options.store.subscribe(() => this.invalidate()));
     this.cleanup.push(options.view.subscribe(() => this.invalidate()));
     this.cleanup.push(onThemeChange(() => this.invalidate()));
@@ -209,7 +214,9 @@ export class ViewerOverlay {
   // --- geometry ---
 
   private resize(): void {
-    this.dpr = devicePixelRatio || 1;
+    // Device pixels per CSS pixel of the canvas, the interface scale's zoom included: the same
+    // ratio the picture's canvas has (its size comes from its device-pixel box).
+    this.dpr = (devicePixelRatio || 1) * cssZoom(this.canvas);
     this.width = this.host.clientWidth;
     this.height = this.host.clientHeight;
     this.canvas.width = Math.max(1, Math.round(this.width * this.dpr));
@@ -364,8 +371,7 @@ export class ViewerOverlay {
   }
 
   private local(e: { clientX: number; clientY: number }): Point {
-    const r = this.canvas.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    return localPoint(this.canvas, e);
   }
 
   // --- pointer ---
@@ -796,10 +802,11 @@ export class ViewerOverlay {
     const { mask, size } = frame;
     const hx = (mask.width * size[0]) / 2;
     const hy = (mask.height * size[1]) / 2;
-    const box = mask.shape === "rectangle" || mask.shape === "ellipse";
+    const box = MASK_BOX_SHAPES.includes(mask.shape);
     const list: [MaskHandle, number, number][] = [["mask-move", 0, 0]];
     if (box) list.push(["mask-width", hx, 0], ["mask-size", hx, hy]);
-    if (box || mask.shape === "mirror") list.push(["mask-height", 0, hy]);
+    // A text mask's height handle sets its letter size.
+    if (box || mask.shape === "mirror" || mask.shape === "text") list.push(["mask-height", 0, hy]);
     if (mask.shape === "circle") {
       // Both handles set the radius, so the circle stays round; turning it changes nothing.
       const r = circleRadius(mask, size);
@@ -954,6 +961,42 @@ export class ViewerOverlay {
           return [rx * Math.cos(angle), ry * Math.sin(angle)] as [number, number];
         }),
       );
+    } else if (mask.shape === "star" || mask.shape === "polygon") {
+      // Corners one straight up on the box's ellipse, inner corners between them.
+      const n = mask.points;
+      const inner = mask.shape === "star" ? mask.inner : Math.cos(Math.PI / n);
+      const path: [number, number][] = [];
+      for (let i = 0; i < 2 * n; i++) {
+        const angle = (i * Math.PI) / n;
+        const r = i % 2 === 0 ? 1 : inner;
+        path.push([r * Math.sin(angle) * hx, -r * Math.cos(angle) * hy]);
+      }
+      paths.push(path);
+    } else if (mask.shape === "heart") {
+      // The edge found along rays from the centre (the heart's distance is zero there).
+      paths.push(
+        Array.from({ length: 97 }, (_, i) => {
+          const angle = (i / 96) * Math.PI * 2;
+          const [dx, dy] = [Math.sin(angle), -Math.cos(angle)];
+          let lo = 0;
+          let hi = 2;
+          for (let k = 0; k < 24; k++) {
+            const mid = (lo + hi) / 2;
+            if (heartDistance(dx * mid, dy * mid) < 0) lo = mid;
+            else hi = mid;
+          }
+          return [dx * lo * hx, dy * lo * hy] as [number, number];
+        }),
+      );
+    } else if (mask.shape === "text") {
+      // The words' line, about as wide as they are: an em tall, 0.65 em a character.
+      const w = Math.max(1, mask.text.length) * 0.65 * hy;
+      paths.push([
+        [-w, -hy],
+        [w, -hy],
+        [w, hy],
+        [-w, hy],
+      ]);
     } else if (mask.shape === "linear") {
       paths.push([
         [-long, 0],
@@ -1019,16 +1062,14 @@ export class ViewerOverlay {
     const frame = layer && this.maskFrame(layer);
     const found = frame && this.maskHandles(frame).find((h) => h.handle === handle);
     if (!found) return null;
-    const r = this.canvas.getBoundingClientRect();
-    return { x: r.left + found.at.x, y: r.top + found.at.y };
+    return windowPoint(this.canvas, found.at.x, found.at.y);
   }
 
   /** Test hook: where the frame point (fractions from the top left) is, in page pixels. */
   framePointAt(x: number, y: number): Point | null {
     const p = this.picture();
     if (!p) return null;
-    const r = this.canvas.getBoundingClientRect();
-    return { x: r.left + p.x + x * p.width, y: r.top + p.y + y * p.height };
+    return windowPoint(this.canvas, p.x + x * p.width, p.y + y * p.height);
   }
 
   /** Test hook: where a handle of the one selected clip is, in page pixels. */
@@ -1040,7 +1081,6 @@ export class ViewerOverlay {
         ? { at: this.toScreen(layer.transform, 0, 0) }
         : this.handles(layer.transform).find((h) => h.handle === handle);
     if (!found?.at) return null;
-    const r = this.canvas.getBoundingClientRect();
-    return { x: r.left + found.at.x, y: r.top + found.at.y };
+    return windowPoint(this.canvas, found.at.x, found.at.y);
   }
 }

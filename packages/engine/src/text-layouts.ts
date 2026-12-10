@@ -65,6 +65,14 @@ export const TEXT_ITEM_TYPES: readonly string[] = ["textAnimation", "captionStyl
  * The text-related items of a pack the validator accepted, by key (`pack/item@version`), as the
  * renderer is given them. `hash` is the pack's content hash (`packContentHash`).
  */
+/** Whether two font files hold the same bytes (the same array, or equal contents). */
+function sameBytes(a: Uint8Array, b: Uint8Array | undefined): boolean {
+  if (a === b) return true;
+  if (!b || a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 export function textItemsOf(
   pack: {
     manifest: { id: string; version: string };
@@ -148,7 +156,12 @@ export class TextLayouts {
     this.reset();
   }
 
-  /** Gives every font at once (what is not listed is taken away). */
+  /**
+   * Gives every font at once (what is not listed is taken away). The same fonts given again (the
+   * editor sends the whole list whenever it changes, and each message to a worker copies the
+   * bytes) change nothing: dropping every layout then left a frame drawn meanwhile without its
+   * texts, so a frame read just after differed from the export's.
+   */
   setFonts(list: readonly TextFontData[]): void {
     const next = new Map(list.map((d) => [faceId(d.key), d]));
     const same =
@@ -158,7 +171,9 @@ export class TextLayouts {
         return (
           old !== undefined &&
           old.files.length === d.files.length &&
-          old.files.every((f, i) => f.bytes === d.files[i]?.bytes)
+          old.files.every(
+            (f, i) => f.subset === d.files[i]?.subset && sameBytes(f.bytes, d.files[i]?.bytes),
+          )
         );
       });
     if (same) return;

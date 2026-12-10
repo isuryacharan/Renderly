@@ -61,6 +61,14 @@ export const captions = {
   "captions.look.toAll": "Apply to all captions",
   "captions.look.reset": "Reset to the style",
   "captions.burnIn": "Captions are drawn into the picture in their style.",
+  // Captions in a video export (R.1): in the picture, or only in a subtitle file.
+  "captions.export": "Captions",
+  "captions.export.burn": "Drawn into the picture",
+  "captions.export.off": "Not in the picture",
+  "captions.export.offHint":
+    "The picture has no captions. Their words go only into the subtitle file, for players and video sites to show.",
+  "captions.export.offNoFile":
+    "The picture has no captions and no subtitle file is chosen, so the words are not exported.",
   "captions.sidecar": "Subtitle file",
   "captions.sidecar.none": "None",
   "captions.sidecar.srt": "SRT next to the video",

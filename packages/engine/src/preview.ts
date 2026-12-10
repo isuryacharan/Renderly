@@ -6,6 +6,7 @@
 import type { LutData } from "./grade-shader";
 import type { PackItemData } from "./compositor";
 import type { StickerData } from "./sticker-runtime";
+import type { BackgroundImageData } from "./background-image";
 import type { TextFontData, TextItemData } from "./text-layouts";
 import type { BackgroundSettings } from "@renderly/core";
 import {
@@ -98,6 +99,8 @@ export interface Preview {
   setEffectItem(key: string, item: PackItemData | null): void;
   /** A sticker item sticker clips name by `key`, or null to forget it (S3.10). */
   setSticker(key: string, item: StickerData | null): void;
+  /** A background picture the background names by its file (version 18), or null to forget it. */
+  setBackgroundImage(file: string, image: BackgroundImageData | null): void;
   /**
    * Every font text clips may use (S4.3), replacing the ones given before: the files of each font
    * key the project's texts name (or of its stand-in; none: missing). A text whose fonts were never
@@ -158,11 +161,18 @@ export interface Preview {
   dispose(): void;
 }
 
+/** An element's effective CSS zoom, 1 where the browser does not report it. */
+function zoomOf(element: Element): number {
+  const zoom = (element as { currentCSSZoom?: unknown }).currentCSSZoom;
+  return typeof zoom === "number" && Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+}
+
 /** Canvas size in device pixels, exact where the browser reports it. */
 function devicePixelSize(entry: ResizeObserverEntry): Size {
   const box = entry.devicePixelContentBoxSize?.[0];
   if (box) return { width: box.inlineSize, height: box.blockSize };
-  const ratio = globalThis.devicePixelRatio || 1;
+  // CSS zoom (the editor's interface scale) multiplies what each CSS pixel covers.
+  const ratio = (globalThis.devicePixelRatio || 1) * zoomOf(entry.target);
   return {
     width: Math.round(entry.contentRect.width * ratio),
     height: Math.round(entry.contentRect.height * ratio),
@@ -290,7 +300,7 @@ export async function createPreview(
     }
   };
 
-  const ratio = globalThis.devicePixelRatio || 1;
+  const ratio = (globalThis.devicePixelRatio || 1) * zoomOf(canvas);
   const offscreen = canvas.transferControlToOffscreen();
   send(
     {
@@ -429,6 +439,7 @@ export async function createPreview(
     setMatte: (layer) => send({ type: "matte", layer }),
     setEffectItem: (key, item) => send({ type: "effect-item", key, item }),
     setSticker: (key, item) => send({ type: "sticker-item", key, item }),
+    setBackgroundImage: (file, image) => send({ type: "background-image", file, image }),
     setTextFonts: (fonts) => send({ type: "text-fonts", fonts }),
     setTextItem: (key, item) => send({ type: "text-item", key, item }),
     setPreviewEffect: (override) => send({ type: "preview-effect", override }),

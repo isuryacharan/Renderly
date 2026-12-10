@@ -1,9 +1,11 @@
 // The toolbar's layout menu and the dialog that saves a layout by name (S2.10). Every item runs an
-// action: the presets, the saved layouts (by name), showing the side panels, saving.
+// action: the presets, the saved layouts (by name), showing the side panels, saving, and the
+// interface size.
 
 import { Button, Dialog, IconButton, Icon, MenuButton, type MenuEntry } from "@renderly/ui/react";
 import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { actionItem, useActions } from "../actions/react";
+import { SCALES } from "../scale";
 import type { LayoutStore } from "./layouts";
 
 export function LayoutMenu({ layouts }: { layouts: LayoutStore }) {
@@ -20,6 +22,7 @@ export function LayoutMenu({ layouts }: { layouts: LayoutStore }) {
     toggle("layout.edit"),
     toggle("layout.colour"),
     toggle("layout.vertical"),
+    toggle("layout.captions"),
     ...(saved.length
       ? [
           "separator" as const,
@@ -34,6 +37,9 @@ export function LayoutMenu({ layouts }: { layouts: LayoutStore }) {
     toggle("layout.inspector"),
     "separator",
     actionItem(actions, "layout.save"),
+    // The interface size, with the panels it scales (decision 0025).
+    "separator",
+    ...SCALES.map((scale) => toggle(`interface.scale${Math.round(scale * 100)}`)),
   ];
   return (
     <MenuButton

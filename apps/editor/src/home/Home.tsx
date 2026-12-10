@@ -1,10 +1,12 @@
 // Home: the projects in one place (browser storage or a disk folder), and what can be done to
-// them: create, open, rename, duplicate, delete to the recycle bin, restore.
+// them: find by name, create, open, rename, duplicate, delete to the recycle bin, restore, and
+// restore from a backup.
 
 import { newProject } from "@renderly/core";
 import {
   createProject,
   duplicateProject,
+  listBackups,
   listProjects,
   listRecycled,
   purgeProject,
@@ -12,8 +14,10 @@ import {
   readQuota,
   recycleProject,
   renameProject,
+  restoreFromBackup,
   restoreProject,
   subdir,
+  type Backup,
   type ProjectEntry,
 } from "@renderly/storage";
 import {
@@ -22,6 +26,7 @@ import {
   Icon,
   IconButton,
   MenuButton,
+  Select,
   Tooltip,
   useToast,
 } from "@renderly/ui/react";
@@ -43,6 +48,8 @@ import {
   type RootState,
 } from "../places";
 import { navigate } from "../route";
+import { applyScale, SCALES, scaleLabel, scaleSupported, useUiScale, type UiScale } from "../scale";
+import { matchProjects } from "./search";
 import { applyTheme, savedTheme, type Theme } from "../theme";
 
 type Ask =
@@ -50,6 +57,8 @@ type Ask =
   | { kind: "rename"; entry: ProjectEntry }
   | { kind: "bin" }
   | { kind: "purge"; entry: ProjectEntry }
+  /** Its backups, newest first, once read (null while reading). */
+  | { kind: "backups"; entry: ProjectEntry; backups: Backup[] | null }
   | null;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -65,7 +74,9 @@ export function Home() {
   const [recycled, setRecycled] = useState<ProjectEntry[]>([]);
   const [usage, setUsage] = useState<string>("");
   const [ask, setAsk] = useState<Ask>(null);
+  const [query, setQuery] = useState("");
   const last = lastProject();
+  const shown = matchProjects(projects, query, (entry) => entry.meta.name);
 
   const refresh = useCallback(async () => {
     const state = await openRoot(place);
@@ -110,6 +121,35 @@ export function Home() {
 
   const open = (folder: string) => navigate({ name: "editor", place, folder });
 
+  /** Opens the backups dialog for `entry` and reads its backups. */
+  const showBackups = (entry: ProjectEntry) => {
+    if (root?.status !== "ready") return;
+    setAsk({ kind: "backups", entry, backups: null });
+    void (async () => {
+      const backups = await listBackups(await subdir(root.root, entry.folder, false));
+      setAsk((now) =>
+        now?.kind === "backups" && now.entry.folder === entry.folder ? { ...now, backups } : now,
+      );
+    })().catch((error: unknown) => {
+      setAsk(null);
+      toast(message(error), { kind: "danger" });
+    });
+  };
+
+  /** Restores `backup` of `entry`; the version it replaces is kept as a backup first. */
+  const restoreBackup = (entry: ProjectEntry, backup: Backup) =>
+    void act(async (r) => {
+      const done = await restoreFromBackup(r, entry.folder, backup.name);
+      if (done.result === "open-elsewhere") {
+        toast(t("home.toast.backupOpenElsewhere"), { kind: "danger" });
+        return;
+      }
+      setAsk(null);
+      toast(
+        t("home.toast.backupRestored", { name: entry.meta.name, time: formatDate(backup.time) }),
+      );
+    });
+
   const changePlace = (next: Place) => {
     savePlace(next);
     setPlace(next);
@@ -132,6 +172,7 @@ export function Home() {
             onClick={() => setDiagnosticsOpen(true)}
           />
         )}
+        <ScaleSelect />
         <ThemeSwitch />
       </header>
       <DiagnosticsBanner onWhat={() => setDiagnosticsOpen(true)} />
@@ -221,8 +262,29 @@ export function Home() {
             <p className="home__note">{t("home.empty")}</p>
           )}
 
+          {projects.length > 0 && (
+            <div className="home__search-row">
+              <label className="r-field home__search">
+                <Icon name="search" />
+                <input
+                  type="search"
+                  aria-label={t("home.search")}
+                  placeholder={t("home.search.placeholder")}
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </label>
+              <span className="r-visually-hidden" role="status">
+                {query.trim() ? t("home.search.count", { count: shown.length }) : ""}
+              </span>
+            </div>
+          )}
+          {projects.length > 0 && shown.length === 0 && (
+            <p className="home__note">{t("home.search.none", { query: query.trim() })}</p>
+          )}
+
           <ul className="r-card-grid" aria-label={t("home.projects")}>
-            {projects.map((entry) => (
+            {shown.map((entry) => (
               <li key={entry.folder} className="r-card">
                 <div className="r-card__cover">
                   {root?.status === "ready" && <Cover root={root.root} entry={entry} />}
@@ -258,6 +320,10 @@ export function Home() {
                             );
                             toast(t("home.toast.duplicated"));
                           }),
+                      },
+                      {
+                        label: t("home.card.backups"),
+                        onSelect: () => showBackups(entry),
                       },
                       "separator",
                       {
@@ -359,6 +425,46 @@ export function Home() {
                 <Button size="sm" variant="danger" onClick={() => setAsk({ kind: "purge", entry })}>
                   <Icon name="delete" />
                   {t("home.recycleBin.purge")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Dialog>
+      <Dialog
+        open={ask?.kind === "backups"}
+        onClose={() => setAsk(null)}
+        title={t("home.backups.title", {
+          name: ask?.kind === "backups" ? ask.entry.meta.name : t("home.purge.theProject"),
+        })}
+        actions={
+          <Button variant="primary" onClick={() => setAsk(null)}>
+            {t("home.done")}
+          </Button>
+        }
+      >
+        <p className="r-dialog__text">{t("home.backups.text")}</p>
+        {ask?.kind === "backups" && ask.backups === null && (
+          <p className="r-dialog__text">{t("home.backups.loading")}</p>
+        )}
+        {ask?.kind === "backups" && ask.backups?.length === 0 && (
+          <p className="r-dialog__text">{t("home.backups.empty")}</p>
+        )}
+        {ask?.kind === "backups" && ask.backups && ask.backups.length > 0 && (
+          <ul className="home__bin home__backups" aria-label={t("home.backups.list")}>
+            {ask.backups.map((backup) => (
+              <li key={backup.name} className="home__bin-row" data-backup={backup.name}>
+                <span className="home__bin-name r-tabular">{formatDate(backup.time)}</span>
+                <span className="home__backup-revision r-tabular">
+                  {t("home.backups.revision", { revision: backup.revision })}
+                </span>
+                <Button
+                  size="sm"
+                  aria-label={t("home.backups.restoreLabel", { time: formatDate(backup.time) })}
+                  onClick={() => restoreBackup(ask.entry, backup)}
+                >
+                  <Icon name="restore" />
+                  {t("home.backups.restore")}
                 </Button>
               </li>
             ))}
@@ -481,6 +587,21 @@ function Cover({ root, entry }: { root: FileSystemDirectoryHandle; entry: Projec
   }, [root, entry]);
   useEffect(() => (url ? () => URL.revokeObjectURL(url) : undefined), [url]);
   return url ? <img src={url} alt="" decoding="async" data-cover="" /> : null;
+}
+
+/** The interface size (decision 0025), beside the theme: both are this browser's settings. */
+function ScaleSelect() {
+  const scale = useUiScale();
+  if (!scaleSupported()) return null;
+  return (
+    <Select<UiScale>
+      size="sm"
+      aria-label={t("home.scale")}
+      value={scale}
+      options={SCALES.map((value) => ({ value, label: scaleLabel(value) }))}
+      onChange={(value) => applyScale(value)}
+    />
+  );
 }
 
 function ThemeSwitch() {

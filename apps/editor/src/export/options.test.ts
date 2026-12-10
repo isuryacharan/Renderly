@@ -1,9 +1,13 @@
 import { FLICKS_PER_SECOND } from "@renderly/core";
 import { describe, expect, it } from "vitest";
 import {
+  ALL_PRESETS,
+  burnsCaptions,
+  chooseCaptions,
   CONTAINER_AUDIO,
   CONTAINER_CODECS,
   DEFAULT_CHOICE,
+  PLATFORM_PRESETS,
   PRESETS,
   RATES,
   applyPreset,
@@ -108,7 +112,7 @@ describe("export options", () => {
   });
 
   it("has presets whose codecs fit their containers", () => {
-    for (const preset of PRESETS) {
+    for (const preset of ALL_PRESETS) {
       const choice = applyPreset(DEFAULT_CHOICE, preset.id);
       expect(choice.preset).toBe(preset.id);
       expect(CONTAINER_CODECS[choice.container]).toContain(choice.videoCodec);
@@ -118,6 +122,63 @@ describe("export options", () => {
     const vertical = PRESETS.find((p) => p.id === "vertical");
     expect(aspectMismatch(vertical, 1920, 1080)).toBe(true);
     expect(aspectMismatch(vertical, 1080, 1920)).toBe(false);
+  });
+
+  it("has platform presets: H.264 and AAC in MP4 at the sequence's rate, sized for the shape", () => {
+    expect(PLATFORM_PRESETS.map((p) => p.id)).toEqual([
+      "youtube",
+      "youtube4k",
+      "shorts",
+      "tiktok",
+      "reels",
+      "instagram",
+    ]);
+    // The shape presets are still there, and every id is unique.
+    for (const id of ["hd", "uhd", "vertical", "square", "web", "master"])
+      expect(ALL_PRESETS.some((p) => p.id === id)).toBe(true);
+    expect(new Set(ALL_PRESETS.map((p) => p.id)).size).toBe(ALL_PRESETS.length);
+    const sized = (id: string, width: number, height: number) => {
+      const choice = applyPreset(DEFAULT_CHOICE, id);
+      expect(choice).toMatchObject({
+        container: "mp4",
+        videoCodec: "avc",
+        audioCodec: "aac",
+        rate: "sequence",
+        quality: "high",
+      });
+      return toSettings(choice, { ...basis, width, height, fps: [25, 1] }, null);
+    };
+    expect(sized("youtube", 1920, 1080)).toMatchObject({ width: 1920, height: 1080 });
+    expect(sized("youtube4k", 1920, 1080)).toMatchObject({ width: 3840, height: 2160 });
+    for (const id of ["shorts", "tiktok", "reels"])
+      expect(sized(id, 720, 1280)).toMatchObject({ width: 1080, height: 1920, frameRate: [25, 1] });
+    expect(sized("instagram", 1600, 2000)).toMatchObject({ width: 1080, height: 1350 });
+    expect(sized("instagram", 2000, 2000)).toMatchObject({ width: 1080, height: 1080 });
+    // The shape note: a wide sequence for a vertical platform; Instagram feed takes 4:5 and 1:1.
+    const preset = (id: string) => ALL_PRESETS.find((p) => p.id === id);
+    expect(aspectMismatch(preset("tiktok"), 1920, 1080)).toBe(true);
+    expect(aspectMismatch(preset("youtube"), 1920, 1080)).toBe(false);
+    expect(aspectMismatch(preset("youtube"), 1080, 1920)).toBe(true);
+    expect(aspectMismatch(preset("instagram"), 1080, 1350)).toBe(false);
+    expect(aspectMismatch(preset("instagram"), 1080, 1080)).toBe(false);
+    expect(aspectMismatch(preset("instagram"), 1920, 1080)).toBe(true);
+    expect(aspectMismatch(preset("master"), 1080, 1920)).toBe(false);
+  });
+
+  it("leaves captions out of the picture only for a video, turning on a subtitle file", () => {
+    expect(DEFAULT_CHOICE).toMatchObject({ captions: "burn", sidecar: "none" });
+    expect(burnsCaptions(DEFAULT_CHOICE)).toBe(true);
+    const off = chooseCaptions(DEFAULT_CHOICE, "off");
+    expect(off).toMatchObject({ captions: "off", sidecar: "srt" });
+    expect(burnsCaptions(off)).toBe(false);
+    // A file already chosen is kept; burning in again keeps the file.
+    expect(chooseCaptions({ ...DEFAULT_CHOICE, sidecar: "both" }, "off").sidecar).toBe("both");
+    expect(chooseCaptions(off, "burn")).toMatchObject({ captions: "burn", sidecar: "srt" });
+    // A GIF or a frame always shows what the preview shows.
+    expect(burnsCaptions({ ...off, kind: "gif" })).toBe(true);
+    expect(burnsCaptions({ ...off, kind: "frame" })).toBe(true);
+    // A preset leaves the captions choice alone.
+    expect(applyPreset(off, "tiktok")).toMatchObject({ captions: "off", sidecar: "srt" });
   });
 
   it("names files safely with the right extension", () => {
@@ -135,6 +196,17 @@ describe("export options", () => {
     expect(validChoice({ size: 777, quality: "best", rate: "7/1", kind: "gif" })).toEqual({
       ...DEFAULT_CHOICE,
       kind: "gif",
+    });
+    // A choice stored before the captions choice existed reads with captions burned in.
+    expect(validChoice({ size: 720, kind: "video" })).toMatchObject({
+      size: 720,
+      captions: "burn",
+      sidecar: "none",
+    });
+    expect(validChoice({ captions: "maybe", sidecar: "docx" })).toEqual(DEFAULT_CHOICE);
+    expect(validChoice({ captions: "off", sidecar: "vtt" })).toMatchObject({
+      captions: "off",
+      sidecar: "vtt",
     });
     // A codec that does not fit the container falls back to one that does.
     expect(validChoice({ container: "webm", videoCodec: "avc", audioCodec: "aac" })).toMatchObject({
@@ -168,6 +240,9 @@ describe("export memory", () => {
     });
     // Both survive each other's writes.
     expect(lastChoice(store).size).toBe(720);
+    rememberChoice(chooseCaptions(DEFAULT_CHOICE, "off"), store);
+    expect(lastChoice(store)).toMatchObject({ captions: "off", sidecar: "srt" });
+    expect(encoderRecord(store)["video:avc"]).toBe("worked");
   });
 
   it("picks a bitrate the encoder takes, and blames only a named encoder", () => {

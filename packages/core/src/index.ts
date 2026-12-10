@@ -12,6 +12,8 @@ export {
   KEY_ANIMATABLE,
   MASK_ANIMATABLE,
   MASK_SHAPES,
+  MASK_BOX_SHAPES,
+  MASK_TEXT_FONT,
   TRANSITION_EASINGS,
   TransitionEasing,
   componentDefaults,
@@ -32,6 +34,7 @@ export {
 } from "./components";
 export {
   Background,
+  ProjectImage,
   CURRENT_VERSION,
   formatPath,
   LABEL_COLORS,
@@ -225,6 +228,7 @@ export {
   graphHash,
   IDENTITY_TRANSFORM,
   NO_GRADE_VALUES,
+  DEFAULT_MASK_VALUES,
   stableHash,
   transformAt,
   type EffectUse,

@@ -18,6 +18,9 @@
 //   saved into the project, size, a gradient, strokes, shadow, box, the size of a range selected
 //   in the viewer's text editor, keys through the property
 //   row, a preset and an in animation, each one undo step that undo takes back byte for byte;
+// - interface scale (decision 0025): at 90 % and 150 % clips are hit where drawn, drags and a
+//   viewer handle move by the pointer, canvases keep one backing pixel per device pixel, the
+//   setting survives a reload, and the accessibility check passes at 150 %;
 // - offline: a production build served by `vite preview`, loaded once, then with the network off
 //   it reloads (still cross-origin isolated), every built file comes from the service worker, and
 //   a project is created and edited and the edit survives another offline reload.
@@ -2463,6 +2466,191 @@ const scenarios = {
     return `the Captions tab moved the caption from ${plain.row.toFixed(2)} to ${top.row.toFixed(2)} of the height and size 120 lit ${big.lit} pixels against ${top.lit}, one undo step each; preview equals export (max 0); undo and reset restore the frames byte for byte; a selected caption draws no viewer handles (a selected text does)`;
   },
 
+  async "captions: an export can leave them out of the picture, writing the subtitle file instead; the choice is remembered"({
+    context,
+  }) {
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(() => mediaLab.createProject("Captions out"));
+    await lab.close();
+    const page = await openWithFonts(context, folder, "mirror");
+    // The save picker writes into browser storage under the suggested names: "Captions out.mp4",
+    // then "Captions out.srt" next to it.
+    await page.evaluate(`(${stubSavePicker})()`);
+    const T = Math.round(1.2 * SECOND);
+    await page.evaluate(
+      ({ SECOND, T }) => {
+        const store = window.renderlyFonts["store"];
+        const t = window.renderlyTimeline;
+        const words = "Words that stay out of the picture".split(" ");
+        for (const command of [
+          {
+            type: "captions.addTrack",
+            payload: { sequence: t.sequence.id, id: "c100000000000000" },
+          },
+          {
+            type: "captions.add",
+            payload: {
+              track: "c100000000000000",
+              id: "c200000000000000",
+              start: 0,
+              duration: 3 * SECOND,
+              words: words.map((w, i) => ({
+                start: (i * SECOND) / 3,
+                end: ((i + 1) * SECOND) / 3,
+                text: w,
+              })),
+              paginate: true,
+            },
+          },
+        ]) {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(result.error.message);
+        }
+        t["options"].view.set({ selection: [], playhead: T });
+      },
+      { SECOND, T },
+    );
+    const shown = await settledTextFrame(page, T);
+    const revision = await page.evaluate(() => window.renderlyFonts["store"].project.revision);
+
+    // The export path: burned in, it equals the preview; left out, the frame has no caption
+    // pixels, and the project and the preview are unchanged.
+    const versus = await page.evaluate(async (T) => {
+      const lit = (bytes) => {
+        let n = 0;
+        for (let i = 0; i < bytes.length; i += 4) if (bytes[i] > 128) n++;
+        return n;
+      };
+      const burned = await window.renderlyExports.exportPixels(T);
+      const off = await window.renderlyExports.exportPixels(T, { captions: false });
+      const preview = window.textFrame;
+      let max = 0;
+      for (let i = 0; i < preview.length; i++)
+        max = Math.max(max, Math.abs(preview[i] - burned[i]));
+      return { max, burnedLit: lit(burned), offLit: lit(off), sizes: [burned.length, off.length] };
+    }, T);
+    check(versus.max === 0, `burned in, the export differs from the preview by ${versus.max}`);
+    check(versus.burnedLit > 500, `burned in lit ${versus.burnedLit} pixels`);
+    check(versus.offLit === 0, `left out, ${versus.offLit} caption pixels remain`);
+    check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+    check(
+      (await page.evaluate(() => window.renderlyFonts["store"].project.revision)) === revision,
+      "leaving captions out changed the project",
+    );
+    check(
+      (await settledTextFrame(page, T)).hash === shown.hash,
+      "leaving captions out of an export changed the preview",
+    );
+
+    // The dialog: "Not in the picture" turns the SRT file on and says where the words go.
+    const exportOnce = async (captions) => {
+      await page.keyboard.press("Control+E");
+      const dialog = page.getByRole("dialog", { name: "Export" });
+      await dialog.waitFor({ timeout: 5000 });
+      await choose(page, dialog.getByLabel("Resolution", { exact: true }), "640 × 360");
+      if (captions) await choose(page, dialog.getByLabel("Captions", { exact: true }), captions);
+      const jobs = await page.evaluate(() => window.renderlyExports.jobs.list().length);
+      await until(page, () => {
+        const b = [...document.querySelectorAll("dialog[open] button")].find((x) =>
+          x.textContent?.includes("Export…"),
+        );
+        return b && !b.disabled;
+      });
+      return { dialog, jobs };
+    };
+    let { dialog, jobs } = await exportOnce("Not in the picture");
+    check(
+      (await dialog.getByLabel("Subtitle file", { exact: true }).textContent())?.includes(
+        "SRT next to the video",
+      ),
+      "leaving captions out did not turn the SRT file on",
+    );
+    check(
+      await dialog.getByText("The picture has no captions.", { exact: false }).isVisible(),
+      "the dialog does not say the words go into the subtitle file",
+    );
+    await dialog.getByRole("button", { name: "Export…" }).click();
+    const finished = (n) =>
+      until(
+        page,
+        (n) =>
+          window.renderlyExports.jobs.list().length > n &&
+          ["done", "failed", "cancelled"].includes(window.renderlyExports.jobs.list()[0].state),
+        n,
+        { timeout: 90_000 },
+      );
+    await finished(jobs);
+    const out1 = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.renderlyExports.jobs.list()[0])),
+    );
+    check(out1.state === "done", `export ended ${out1.state}: ${JSON.stringify(out1.result)}`);
+    // The exported file's frame at T, decoded at its 640 × 360 and counted: pixels lit like text.
+    const litInFile = async () => {
+      const lab = await openLab(context);
+      try {
+        return await lab.evaluate(async (at) => {
+          const bytes = atob(await mediaLab.frameAt("Captions out.mp4", at, 640, 360));
+          let n = 0;
+          for (let i = 0; i < bytes.length; i += 4) if (bytes.charCodeAt(i) > 128) n++;
+          return n;
+        }, T / SECOND);
+      } finally {
+        await lab.close();
+      }
+    };
+    const outFile = await inspect(context, "Captions out.mp4");
+    const litOut = await litInFile();
+    // The subtitle file was asked for next to the video and holds the words (written a moment
+    // after the export starts: polled here, as an async check in waitForFunction passes at once).
+    let srt = "";
+    for (let i = 0; i < 100 && !srt.includes("picture"); i++) {
+      srt = await page.evaluate(async () => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("outside");
+        const file = await dir.getFileHandle("Captions out.srt").catch(() => null);
+        return file ? (await file.getFile()).text() : "";
+      });
+      if (!srt.includes("picture")) await page.waitForTimeout(100);
+    }
+    check(srt.includes("picture"), `the subtitle file holds ${JSON.stringify(srt.slice(0, 80))}`);
+
+    // Burned in for comparison: the same export with captions in the picture.
+    ({ dialog, jobs } = await exportOnce(null));
+    // Remembered: the dialog opens on "Not in the picture" with the SRT file.
+    check(
+      (await dialog.getByLabel("Captions", { exact: true }).textContent())?.includes(
+        "Not in the picture",
+      ),
+      "the dialog did not remember captions left out",
+    );
+    await choose(page, dialog.getByLabel("Captions", { exact: true }), "Drawn into the picture");
+    await choose(page, dialog.getByLabel("Subtitle file", { exact: true }), "None");
+    await dialog.getByRole("button", { name: "Export…" }).click();
+    await finished(jobs);
+    const out2 = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.renderlyExports.jobs.list()[0])),
+    );
+    check(out2.state === "done", `export ended ${out2.state}: ${JSON.stringify(out2.result)}`);
+    const inFile = await inspect(context, "Captions out.mp4");
+    const litIn = await litInFile();
+    check(
+      outFile.video.frames === inFile.video.frames && outFile.video.frames === 90,
+      `frames: ${outFile.video.frames} without captions, ${inFile.video.frames} with them (want 90)`,
+    );
+    check(
+      litOut === 0 && litIn > 200,
+      `lit pixels in the exported frame at 1.2 s: ${litOut} without captions, ${litIn} with them`,
+    );
+    const stored = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("renderly:export:v1")),
+    );
+    check(
+      stored.choice.captions === "burn" && stored.choice.sidecar === "none",
+      `remembered ${JSON.stringify(stored.choice)}`,
+    );
+    return `left out: 0 caption pixels on the export path (burned in: ${versus.burnedLit}, equal to the preview), project and preview unchanged; the dialog turned the SRT file on (${srt.split("\n").length} lines) and remembered the choice; exported files ${outFile.video.frames} frames each, the frame at 1.2 s lit on ${litOut} pixels without captions and ${litIn} with them`;
+  },
+
   async "text: an export started while a text's fonts load waits for them"({ context }) {
     // A text changed to a font that has not loaded, and exported in the same moment: the export
     // takes the project as it was then and waits for that font, so the frame it writes has the
@@ -3141,6 +3329,206 @@ const scenarios = {
     } finally {
       await mirror.close();
     }
+  },
+
+  // Interface scale (decision 0025): root `zoom`. At 90 % and 150 % a clip is hit where it is
+  // drawn, a drag moves it by the pointer's distance in the timeline's own pixels, a viewer handle
+  // lands under the pointer, canvases keep one backing pixel per device pixel, the setting
+  // survives a reload, and the accessibility check passes at 150 %.
+  async "interface scale: pointers and canvases at 90% and 150%"({ context }) {
+    const folder = await projectWith(context, "Scaled", [
+      ["a.webm", 2, "a", false],
+      ["b.webm", 2, "b", false],
+    ]);
+    let page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+    // Two clips on a free track (the main track is magnetic), snapping off: a drag moves a clip
+    // by the pointer alone.
+    const ids = await page.evaluate((SECOND) => {
+      const t = window.renderlyTimeline;
+      const [a, b] = t["project"].media;
+      t.addMedia(a, 0, null);
+      const track = t.sequence.tracks[0].id;
+      t["options"].store.dispatch({
+        type: "track.set",
+        payload: { tracks: [track], magnetic: false },
+      });
+      t.addMedia(b, 4 * SECOND, track);
+      t.setSnapping(false);
+      return t.sequence.tracks[0].clips.map((c) => c.id);
+    }, SECOND);
+    check(ids.length === 2, `two clips on V1: ${ids.length}`);
+
+    const setScale = async (percent) => {
+      await page.evaluate((p) => window.renderlyActions.run(`interface.scale${p}`), percent);
+      await until(
+        page,
+        (z) => Math.abs(document.documentElement.currentCSSZoom - z) < 1e-6,
+        percent / 100,
+      );
+      // The canvases resize on the next display frame.
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+    };
+    const results = [];
+    for (const percent of [90, 150]) {
+      await setScale(percent);
+      const zoom = percent / 100;
+      const state = () =>
+        page.evaluate(() => {
+          const t = window.renderlyTimeline;
+          return {
+            clips: t.sequence.tracks[0].clips.map((c) => ({ id: c.id, start: c.start })),
+            selection: t["options"].view.get().selection,
+            flicksPerPixel: t["options"].view.get().zoom,
+            frame: (705_600_000 * t.sequence.fps[1]) / t.sequence.fps[0],
+          };
+        });
+
+      // Backing stores: the timeline, the overlay and a meter hold CSS size × dpr × scale.
+      const stores = await page.evaluate(() => {
+        const one = (canvas) => {
+          if (!canvas) return null;
+          const expected = Math.round(
+            canvas.clientWidth * devicePixelRatio * canvas.currentCSSZoom,
+          );
+          return { backing: canvas.width, expected, zoom: canvas.currentCSSZoom };
+        };
+        return {
+          timeline: one(window.renderlyTimeline["canvas"]),
+          overlay: one(window.renderlyOverlay["canvas"]),
+          meter: one(document.querySelector("canvas.viewer__meter")),
+        };
+      });
+      for (const [name, s] of Object.entries(stores)) {
+        check(s, `the ${name} canvas is on screen at ${percent}%`);
+        check(
+          Math.abs(s.zoom - zoom) < 1e-6 && Math.abs(s.backing - s.expected) <= 1,
+          `${name} at ${percent}%: backing ${s.backing} px, CSS size × dpr × scale ${s.expected}`,
+        );
+      }
+
+      // Each clip is drawn where clipBox says, independently of the zoom code: the backing store
+      // pixel under the box's centre (window position mapped through the canvas's own rectangle)
+      // differs from the empty track between the clips.
+      const boxes = await page.evaluate(
+        (ids) => ids.map((id) => window.renderlyTimeline.clipBox(id)),
+        ids,
+      );
+      const drawn = await page.evaluate(([a, b]) => {
+        const canvas = window.renderlyTimeline["canvas"];
+        const rect = canvas.getBoundingClientRect();
+        const g = canvas.getContext("2d");
+        const at = (x, y) => [
+          ...g.getImageData(
+            Math.round(((x - rect.left) * canvas.width) / rect.width),
+            Math.round(((y - rect.top) * canvas.height) / rect.height),
+            1,
+            1,
+          ).data,
+        ];
+        const mid = (box) => [box.x + box.width / 2, box.y + box.height / 2];
+        const gap = [(a.x + a.width + b.x) / 2, a.y + a.height / 2];
+        return { a: at(...mid(a)), b: at(...mid(b)), gap: at(...gap) };
+      }, boxes);
+      const differs = (p, q) => p.some((v, i) => Math.abs(v - q[i]) > 24);
+      check(
+        differs(drawn.a, drawn.gap) && differs(drawn.b, drawn.gap),
+        `at ${percent}% the clips are drawn where their boxes are: ${JSON.stringify(drawn)}`,
+      );
+
+      // A click on the second clip at its drawn centre selects it (not the first, not nothing).
+      const b = boxes[1];
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      await until(
+        page,
+        (id) => window.renderlyTimeline["options"].view.get().selection[0] === id,
+        ids[1],
+      );
+      check((await state()).selection.length === 1, `one clip selected at ${percent}%`);
+
+      // A drag of 90 window pixels moves it by 90 / scale of the timeline's own pixels.
+      const before = await state();
+      const dx = 90;
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await page.mouse.down();
+      for (let i = 1; i <= 15; i++) {
+        await page.mouse.move(b.x + b.width / 2 + (dx * i) / 15, b.y + b.height / 2);
+        await page.waitForTimeout(8);
+      }
+      await page.mouse.up();
+      const after = await state();
+      const moved = after.clips[1].start - before.clips[1].start;
+      const expected = (dx / zoom) * before.flicksPerPixel;
+      check(
+        Math.abs(moved - expected) <= before.frame,
+        `at ${percent}% a ${dx} px drag moved the clip ${moved} flicks, expected ${expected} (± a frame)`,
+      );
+      check(after.clips[0].start === before.clips[0].start, "the other clip stayed");
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+
+      // The viewer: the move handle dragged by (60, 30) window pixels ends under the pointer, and
+      // the position moves by the same distance in frame pixels.
+      await page.evaluate((id) => {
+        const t = window.renderlyTimeline;
+        t["options"].view.set({ selection: [id], playhead: 0 });
+      }, ids[0]);
+      await until(page, () => window.renderlyOverlay.handleAt("move") !== null);
+      const position = () =>
+        page.evaluate((id) => {
+          const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+          return clip.components.find((c) => c.type === "transform")?.position ?? [0, 0];
+        }, ids[0]);
+      const from = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+      const p0 = await position();
+      const picture = await page.evaluate(() => window.renderlyOverlay["picture"]());
+      const [hx, hy] = [60, 30];
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      for (let i = 1; i <= 15; i++) {
+        await page.mouse.move(from.x + (hx * i) / 15, from.y + (hy * i) / 15);
+        await page.waitForTimeout(8);
+      }
+      await page.mouse.up();
+      const to = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+      const p1 = await position();
+      // Position is a fraction of the frame; the picture is picture.width of the overlay's own
+      // pixels wide, each `zoom` window pixels.
+      const perWindowPx = 1 / (picture.width * zoom);
+      check(
+        Math.abs(to.x - (from.x + hx)) <= 1.5 && Math.abs(to.y - (from.y + hy)) <= 1.5,
+        `at ${percent}% the handle landed at ${to.x.toFixed(1)},${to.y.toFixed(1)}, the pointer at ${from.x + hx},${from.y + hy}`,
+      );
+      check(
+        Math.abs(p1[0] - p0[0] - hx * perWindowPx) <= perWindowPx * 1.5,
+        `at ${percent}% the position moved ${p1[0] - p0[0]} of the frame, expected ${hx * perWindowPx}`,
+      );
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+      await page.screenshot({ path: out(`interface-scale-${percent}.png`) });
+      results.push(
+        `${percent}%: backing ${stores.timeline.backing}/${stores.overlay.backing}/${stores.meter.backing} px, drag ${moved} flicks, handle Δ ${(to.x - from.x).toFixed(1)} px`,
+      );
+    }
+
+    // The setting survives a reload (150 % chosen last).
+    await page.close();
+    page = await openEditor(context, folder);
+    const stored = await page.evaluate(() => localStorage.getItem("renderly:ui-scale:v1"));
+    const zoomNow = await page.evaluate(() => document.documentElement.currentCSSZoom);
+    check(
+      stored === JSON.stringify({ version: 1, scale: 1.5 }) && zoomNow === 1.5,
+      `after a reload: stored ${stored}, zoom ${zoomNow}`,
+    );
+
+    // Accessibility at 150 %: names, tab order, focus rings.
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t["options"].view.set({ selection: [t.sequence.tracks[0].clips[0].id] });
+    });
+    await until(page, () => document.querySelector('section[aria-label="Transform"]') !== null);
+    const a = await accessibility(page);
+    check(a.problems.length === 0, `editor at 150%:\n  ${a.problems.join("\n  ")}`);
+    await page.evaluate(() => window.renderlyActions.run("interface.scale100"));
+    return `${results.join("; ")}; reload kept 150%; accessibility at 150%: ${a.controls} controls, no problems`;
   },
 };
 

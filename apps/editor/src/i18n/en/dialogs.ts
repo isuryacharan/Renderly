@@ -32,4 +32,18 @@ export const dialogs = {
   "dialogs.history.opened": "Opened",
   "dialogs.history.label": "Undo history",
   "dialogs.history.title": "History",
+
+  // Mouse wheel modifiers, in the keyboard shortcuts editor (spec §9.10). {mod} is Ctrl (Cmd on a
+  // Mac), {alt} is Alt (Option on a Mac).
+  "dialogs.wheel.title": "Mouse wheel on the timeline",
+  "dialogs.wheel.zoom": "Zoom with",
+  "dialogs.wheel.tracks": "Scroll the tracks with",
+  "dialogs.wheel.hint":
+    "The wheel alone scrolls time. A trackpad pinch always zooms, and a two-finger swipe scrolls both ways.",
+  "dialogs.wheel.either": "{mod} or {alt}",
+  "dialogs.wheel.key.mod": "Ctrl",
+  "dialogs.wheel.key.modMac": "Cmd",
+  "dialogs.wheel.key.alt": "Alt",
+  "dialogs.wheel.key.altMac": "Option",
+  "dialogs.wheel.key.shift": "Shift",
 } as const;

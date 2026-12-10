@@ -534,6 +534,81 @@ const scenarios = {
     return `B (edited while paused and running) vs A: ${ab.toFixed(3)} steps; C (after the edit) vs A: ${ac.toFixed(1)} steps`;
   },
 
+  async "platform presets: TikTok on a vertical sequence writes 1080 × 1920 H.264 and AAC at its rate; a wide one gets the shape note"({
+    context,
+  }) {
+    const page = await exportProject(context, "Platform presets");
+    const dialog = page.getByRole("dialog", { name: "Export" });
+    const preset = async (label) => {
+      const field = dialog.getByLabel("Preset", { exact: true });
+      await field.click();
+      await page
+        .locator(`[id="${await field.getAttribute("aria-controls")}"]`)
+        .getByRole("option", { name: label, exact: true })
+        .click();
+    };
+    const note = () => dialog.getByRole("note").filter({ hasText: "keeps its shape" });
+    await page.keyboard.press("Control+E");
+    await dialog.waitFor({ timeout: 5000 });
+    // Every platform is offered, after the shape presets.
+    for (const label of [
+      "YouTube 1080p",
+      "YouTube 4K",
+      "YouTube Shorts",
+      "TikTok",
+      "Instagram Reels",
+      "Instagram feed",
+    ]) {
+      await preset(label);
+      const shape = await note().count();
+      const vertical = !label.startsWith("YouTube ") || label === "YouTube Shorts";
+      check(
+        shape === (vertical ? 1 : 0),
+        `${label} on a 16:9 sequence: ${shape ? "a" : "no"} shape note`,
+      );
+    }
+    await preset("YouTube 4K");
+    check(
+      (await dialog.getByLabel("Resolution", { exact: true }).textContent())?.includes(
+        "3840 × 2160",
+      ),
+      "YouTube 4K is not 3840 × 2160",
+    );
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    // A vertical canvas: TikTok exports 1080 × 1920 at the sequence's 30 fps.
+    const set = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const result = t["options"].store.dispatch({
+        type: "sequence.set",
+        payload: { sequence: t.sequence.id, width: 1080, height: 1920 },
+      });
+      return result.ok || result.error.message;
+    });
+    check(set === true, `the canvas did not become 9:16: ${set}`);
+    const id = await exportFromDialog(page, "tiktok.mp4", { fields: { Preset: "TikTok" } });
+    const job = await finished(page, id);
+    check(job.state === "done", `export ended ${job.state}: ${JSON.stringify(job.result)}`);
+    const settings = await page.evaluate((id) => window.renderlyExports.started.get(id), id);
+    check(
+      settings.width === 1080 &&
+        settings.height === 1920 &&
+        settings.frameRate[0] / settings.frameRate[1] === 30 &&
+        settings.videoCodec === "avc" &&
+        settings.quality === "high",
+      `TikTok settings ${JSON.stringify(settings)}`,
+    );
+    const r = await inspect(context, "tiktok.mp4");
+    check(
+      r.video.width === 1080 && r.video.height === 1920 && r.video.codec === "avc",
+      `decoded ${r.video.codec} ${r.video.width}×${r.video.height}`,
+    );
+    check(r.video.frames === 90, `frames ${r.video.frames} (want 90)`);
+    // AAC where the browser has an encoder for it; the dialog falls back to Opus where it has not.
+    check(["aac", "opus"].includes(r.audio?.codec), `sound ${r.audio?.codec}`);
+    return `six platform presets offered with the shape note where the shape differs; TikTok on 1080 × 1920 wrote ${r.video.frames} ${r.video.codec} frames at ${r.video.width} × ${r.video.height} with ${r.audio.codec} sound`;
+  },
+
   async "sound only, a GIF of a range, and the current frame"({ context }) {
     const page = await exportProject(context, "Export kinds");
     await loadSource(context);

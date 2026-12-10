@@ -10,6 +10,8 @@ import { MemoryBudget } from "./memory";
 import { Presenter } from "./present";
 import type { Image, ReferenceLayer } from "./reference";
 import type { StickerData } from "./sticker-runtime";
+import type { BackgroundImageData } from "./background-image";
+import { textMaskDraw } from "./mask-text";
 import type { TextFontData, TextItemData } from "./text-layouts";
 
 const COPY = /* glsl */ `
@@ -31,6 +33,8 @@ export interface GoldenOptions {
   fonts?: readonly TextFontData[];
   /** Text-related pack items texts name (S4.5, S4.8), by pack/item@version. */
   textItems?: Readonly<Record<string, TextItemData>>;
+  /** Pictures of picture backgrounds (version 18); `renderGoldenReady` waits for them. */
+  backgroundImages?: readonly BackgroundImageData[];
 }
 
 /** Renders `layers` (bottom first) over `background` at `width` × `height` with the compositor. */
@@ -100,17 +104,30 @@ export class StillRenderer {
     if (options.fonts) this.compositor.setTextFonts(options.fonts);
     for (const [key, item] of Object.entries(options.textItems ?? {}))
       this.compositor.setTextItem(key, item);
+    for (const image of options.backgroundImages ?? [])
+      this.compositor.setBackgroundImage(image.file, image);
+    this.size = { width, height };
   }
+
+  private readonly size: { width: number; height: number };
 
   /** Resolves once every sticker and effect image given so far is decoded. */
   async ready(frames: readonly (readonly ReferenceLayer[])[] = []): Promise<void> {
     const texts = frames.flatMap((layers) =>
-      layers.flatMap((l) => (l.text ? [{ text: l.text.text, time: l.text.time }] : [])),
+      layers.flatMap((l) => {
+        const own = l.text ? [{ text: l.text.text, time: l.text.time }] : [];
+        // A text mask's words (version 18).
+        const words =
+          l.transform.mask &&
+          textMaskDraw(l.transform.mask, l.transform, l.box ?? [1, 1], this.size);
+        return words ? [...own, { text: words.text, time: 0 }] : own;
+      }),
     );
     await Promise.all([
       this.compositor.stickersReady(),
       this.compositor.effectsReady(),
       this.compositor.textReady(texts),
+      this.compositor.backgroundReady(),
     ]);
   }
 

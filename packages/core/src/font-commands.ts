@@ -6,6 +6,7 @@ import { z } from "zod";
 import { CommandError, defineCommand } from "./commands";
 import { FontFile, Id, ProjectFontFace, type Project } from "./schema";
 import { DEFAULT_CAPTION_TEXT_STYLE } from "./caption-style";
+import { MASK_TEXT_FONT } from "./components";
 
 const sameStyle = (
   a: { family: string; weight: number; italic: boolean },
@@ -43,6 +44,22 @@ export function textFontsInUse(project: Project): UsedFont[] {
   };
   for (const sequence of project.sequences)
     for (const track of sequence.tracks) {
+      // A text mask (version 18) on a clip of any track writes its words in its own font.
+      for (const clip of track.clips)
+        for (const component of clip.components as {
+          type?: unknown;
+          shape?: unknown;
+          fontFamily?: string;
+          fontWeight?: number;
+          fontItalic?: boolean;
+        }[]) {
+          if (component.type !== "mask" || component.shape !== "text") continue;
+          add({
+            family: component.fontFamily ?? MASK_TEXT_FONT.family,
+            weight: component.fontWeight ?? MASK_TEXT_FONT.weight,
+            italic: component.fontItalic ?? MASK_TEXT_FONT.italic,
+          });
+        }
       if (track.kind !== "text") continue;
       for (const clip of track.clips)
         for (const component of clip.components as TextLike[]) {

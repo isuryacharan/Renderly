@@ -8,6 +8,7 @@ import { diagnostics } from "./diagnostics";
 import { watchStrayErrors } from "./problems";
 import { probe } from "./probe";
 import { registerServiceWorker } from "./pwa";
+import { applyScale, followOtherTabs, savedScale } from "./scale";
 import { applyTheme, savedTheme } from "./theme";
 
 declare global {
@@ -20,6 +21,9 @@ declare global {
 watchStrayErrors();
 diagnostics.start();
 applyTheme(savedTheme());
+// Before anything renders, so the first frame is already at the chosen size.
+applyScale(savedScale(), { save: false });
+followOtherTabs();
 const missing = probe();
 const root = createRoot(document.getElementById("root") as HTMLElement);
 

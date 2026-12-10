@@ -63,6 +63,15 @@ const ZOOMS: { label: string; zoom: number | null; action: string }[] = [
 
 const hex = (color: string) => Number.parseInt(color.replace("#", ""), 16);
 
+/** Why this page cannot show the viewer full screen, or null when it can (spec §9.2). */
+function fullscreenUnavailable(): string | null {
+  if (typeof document === "undefined") return t("editor.viewer.fullscreenUnavailable");
+  const supported =
+    typeof document.documentElement.requestFullscreen === "function" &&
+    document.fullscreenEnabled !== false;
+  return supported ? null : t("editor.viewer.fullscreenUnavailable");
+}
+
 /**
  * The eyedropper's pick: the one selected picture clip's own colour under `point` of the frame
  * becomes its key colour, and its key is turned on, as one undo step. Returns why it could not.
@@ -152,6 +161,10 @@ export function Viewer({
   const [overlays, setOverlays] = useState({ safeArea: false, thirds: false });
   const [matte, setMatte] = useState(false);
   const [picking, setPicking] = useState(false);
+  // Full screen (spec §9.2): the whole panel, so the transport stays usable; Escape leaves.
+  const panel = useRef<HTMLElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenWhyNot] = useState(fullscreenUnavailable);
   const toast = useToast();
   const latestToast = useRef(toast);
   latestToast.current = toast;
@@ -199,6 +212,17 @@ export function Viewer({
         setMatte,
         picking,
         setPicking,
+        fullscreen,
+        setFullscreen: (on) => {
+          if (on && !document.fullscreenElement) {
+            panel.current?.requestFullscreen().catch(() => {
+              latestToast.current(t("editor.viewer.fullscreenRefused"), { kind: "danger" });
+            });
+          } else if (!on && document.fullscreenElement) {
+            void document.exitFullscreen().catch(() => {});
+          }
+        },
+        fullscreenUnavailable: fullscreenWhyNot,
       },
     });
     if (overlay.current) {
@@ -207,7 +231,19 @@ export function Viewer({
       overlay.current.picking = picking;
       overlay.current.invalidate();
     }
-  }, [actions, zoom, overlays, matte, picking]);
+  }, [actions, zoom, overlays, matte, picking, fullscreen, fullscreenWhyNot]);
+
+  // The browser decides when full screen starts and ends (Escape leaves it): follow it.
+  useEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    const sync = () => setFullscreen(document.fullscreenElement === element);
+    document.addEventListener("fullscreenchange", sync);
+    return () => {
+      document.removeEventListener("fullscreenchange", sync);
+      if (document.fullscreenElement === element) void document.exitFullscreen().catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     actions.attach({
@@ -464,6 +500,7 @@ export function Viewer({
 
   return (
     <section
+      ref={panel}
       className="r-panel r-panel--viewer editor__viewer"
       aria-label={t("editor.panel.viewer")}
     >
@@ -505,6 +542,7 @@ export function Viewer({
           className="r-button r-button--ghost r-button--sm"
           items={ZOOMS.map((option) => actionItem(actions, option.action))}
         />
+        <ActionButton id={fullscreen ? "viewer.exitFullscreen" : "viewer.fullscreen"} />
       </div>
       <div
         ref={stage}
@@ -512,6 +550,8 @@ export function Viewer({
         onPointerDown={(event) => {
           if (zoom === null || !link || picking) return;
           const start = { x: event.clientX, y: event.clientY, pan: { ...pan.current } };
+          // Pan is in the picture's device pixels: window pixels times the ratio, at any
+          // interface scale (pointer positions are window pixels).
           const ratio = devicePixelRatio || 1;
           const target = event.currentTarget;
           target.setPointerCapture(event.pointerId);
