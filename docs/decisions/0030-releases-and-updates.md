@@ -1,6 +1,6 @@
 # 0030. Releases and updates: SemVer tags, a release workflow with rollback, updates that wait
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-10)
 - Date: 2026-12-10
 - Slice: R.6
 

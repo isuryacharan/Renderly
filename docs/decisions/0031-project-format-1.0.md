@@ -1,6 +1,6 @@
 # 0031. Project format 1.0 is schema version 18
 
-- Status: Proposed (the owner decides the numbering)
+- Status: Accepted (owner, 2026-12-10)
 - Date: 2026-12-10
 - Slice: R.6
 
@@ -19,11 +19,11 @@ plan's "v1" names the first stable format, not the number in the file.
    from a 1.0 one. Refused by the slice's rules and by AGENTS.md rule 9.
 2. **A second field, `formatVersion: "1.0"`, in the file.** Clear in the file, but it is a stored
    change (schema version 19) for a label alone, and the two numbers could disagree.
-3. **Keep the number; name schema version 18 "format 1.0" in the documentation** (proposed).
+3. **Keep the number; name schema version 18 "format 1.0" in the documentation** (chosen).
 
 ## Decision
 
-Proposed: format 1.0 is schema version 18. `docs/schema/README.md` documents it;
+Format 1.0 is schema version 18 (accepted by the owner, 2026-12-10). `docs/schema/README.md` documents it;
 `docs/schema/format-1.0.json` records the version and the SHA-256 of `project.v18.schema.json`.
 `packages/core/src/format.test.ts` fails when that file changes (a change must be a new schema
 version), finds a fixture for every version from 1 to 17 and checks each upgrades to exactly the
