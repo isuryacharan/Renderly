@@ -119,6 +119,7 @@ you use now, and its **Print the shortcuts** button prints them. To change a key
 | Layout for colour | <kbd>Alt+2</kbd> |
 | Layout for vertical video | <kbd>Alt+3</kbd> |
 | Layout for captions | <kbd>Alt+4</kbd> |
+| Graph editor | <kbd>Shift+G</kbd> |
 
 ## Project
 

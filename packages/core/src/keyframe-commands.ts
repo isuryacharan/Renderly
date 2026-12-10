@@ -16,6 +16,15 @@ import {
   type Key,
   type KeyValue,
 } from "./keyframes";
+import {
+  axisField,
+  axisOf,
+  isSeparable,
+  isSeparated,
+  joinKeys,
+  keyFields,
+  separateKeys,
+} from "./pairs";
 import { getPath, hasPath, setPath } from "./paths";
 import { Flicks, Id, type Clip, type Project } from "./schema";
 
@@ -95,16 +104,47 @@ function fieldTarget(
     ? componentOn(clip, type)
     : (clip.components as Component[]).find((c) => c["type"] === type);
   if (!component) return null;
+  // One axis of a separated pair ("position.x", S5.3) reads and writes the pair's element.
+  const axis = (field: string) => {
+    const found = axisOf(field);
+    if (!found || !isSeparable(type, found.pair)) return null;
+    if (!isSeparated(component, found.pair))
+      throw new CommandError(
+        "rejected",
+        `${found.pair} is keyed as a pair: separate it to key ${field}`,
+        "fields",
+      );
+    return { pair: component[found.pair] as number[], index: found.index };
+  };
   // A field may be a path into the component ("style.size" of a text, paths.ts).
   return {
     component,
-    has: (field) => field !== "keys" && field !== "type" && hasPath(component, field),
-    get: (field) => getPath(component, field),
+    has: (field) => {
+      const a = axis(field);
+      if (a) return Array.isArray(a.pair);
+      return field !== "keys" && field !== "type" && hasPath(component, field);
+    },
+    get: (field) => {
+      const a = axis(field);
+      return a ? a.pair[a.index] : getPath(component, field);
+    },
     set: (field, value) => {
-      setPath(component, field, value);
+      const a = axis(field);
+      if (a) a.pair[a.index] = value as number;
+      else setPath(component, field, value);
     },
   };
 }
+
+/** The key lists a command names: a separated pair named whole stands for both axes. */
+const expand = (
+  target: FieldTarget | null | undefined,
+  effect: string | undefined,
+  fields: readonly string[],
+) =>
+  !target || effect !== undefined
+    ? [...fields]
+    : [...new Set(fields.flatMap((field) => keyFields(target.component, field)))];
 
 /** Only numbers and lists of numbers can be animated, and colours (as their components). */
 function animatable(component: Component, field: string, read?: unknown): KeyValue {
@@ -162,7 +202,7 @@ export const AddKeyframes = defineCommand({
       const clip = findClip(project, id);
       const target = fieldTarget(clip, component, effect, true) as FieldTarget;
       const t = clipTime(clip, time);
-      for (const field of fields) {
+      for (const field of expand(target, effect, fields)) {
         if (!target.has(field))
           throw new CommandError(
             "rejected",
@@ -206,9 +246,10 @@ export const RemoveKeyframes = defineCommand({
     fields.length === 1 ? `Remove ${fields[0]} keyframe` : "Remove keyframes",
   apply: (project, { clips, component, effect, fields, time }) => {
     let removed = 0;
-    for (const id of clips)
-      for (const field of fields) {
-        const clip = findClip(project, id);
+    for (const id of clips) {
+      const owner = findClip(project, id);
+      for (const field of expand(fieldTarget(owner, component, effect, false), effect, fields)) {
+        const clip = owner;
         const access = fieldTarget(clip, component, effect, false);
         const target = access?.component;
         const list = target?.keys?.[field];
@@ -229,6 +270,7 @@ export const RemoveKeyframes = defineCommand({
           if (target.keys && Object.keys(target.keys).length === 0) delete target.keys;
         }
       }
+    }
     if (removed === 0) throw new CommandError("not-found", "No keyframe at that time", "time");
   },
 });
@@ -259,8 +301,14 @@ export const MoveKeyframe = defineCommand({
   }),
   label: () => "Move keyframe",
   apply: (project, { clip: clipId, component, effect, fields, also, from, to }) => {
-    for (const group of [{ component, effect, fields }, ...(also ?? [])])
-      for (const field of group.fields) {
+    for (const group of [{ component, effect, fields }, ...(also ?? [])]) {
+      const owner = findClip(project, clipId);
+      const names = expand(
+        fieldTarget(owner, group.component, group.effect, false),
+        group.effect,
+        group.fields,
+      );
+      for (const field of names) {
         const { clip, list } = keysOf(project, clipId, group.component, field, group.effect);
         const source = from - clip.start;
         const target = clipTime(clip, to);
@@ -271,6 +319,7 @@ export const MoveKeyframe = defineCommand({
         key.t = target;
         list.sort((a, b) => a.t - b.t);
       }
+    }
   },
 });
 
@@ -301,9 +350,10 @@ export const EaseKeyframe = defineCommand({
   label: ({ clips }) => `Change ${plural(clips.length, "keyframe")}' easing`,
   apply: (project, { clips, component, effect, fields, time, preset, bezier }) => {
     let changed = 0;
-    for (const id of clips)
-      for (const field of fields) {
-        const clip = findClip(project, id);
+    for (const id of clips) {
+      const owner = findClip(project, id);
+      for (const field of expand(fieldTarget(owner, component, effect, false), effect, fields)) {
+        const clip = owner;
         const target = fieldTarget(clip, component, effect, false)?.component;
         const list = target?.keys?.[field];
         if (!target?.keys || !list) continue;
@@ -316,6 +366,123 @@ export const EaseKeyframe = defineCommand({
           : applyEase(list, at, preset ?? "auto");
         changed++;
       }
+    }
     if (changed === 0) throw new CommandError("not-found", "No keyframe at that time", "time");
+  },
+});
+
+/**
+ * Keys a pair per axis, or as one list again (S5.3). Separating keeps the motion exactly;
+ * rejoining keeps it too, and is refused where the axes move with different timing (pairs.ts).
+ */
+export const SeparateKeyframes = defineCommand({
+  type: "keyframe.separate",
+  payload: z.strictObject({
+    clips: z.array(Id).min(1),
+    component: z.string().min(1),
+    /** The pair: "position", "scale" or "anchor". */
+    field: z.string().min(1),
+    /** True to key per axis, false to key the pair as one list. */
+    separated: z.boolean(),
+  }),
+  label: ({ field, separated }) => `${separated ? "Separate" : "Join"} ${field}`,
+  apply: (project, { clips, component, field, separated }) => {
+    if (!isSeparable(component, field))
+      throw new CommandError("rejected", `${field} cannot be separated`, "field");
+    for (const id of clips) {
+      const clip = findClip(project, id);
+      const target = componentOn(clip, component) as Component & { separated?: string[] };
+      if (isSeparated(target, field) === separated) continue;
+      const x = axisField(field, 0);
+      const y = axisField(field, 1);
+      if (separated) {
+        const list = target.keys?.[field];
+        if (list && list.length > 0 && target.keys) {
+          const [xs, ys] = separateKeys(list);
+          Reflect.deleteProperty(target.keys, field);
+          target.keys[x] = xs;
+          target.keys[y] = ys;
+        }
+        target.separated = [...(target.separated ?? []), field];
+        continue;
+      }
+      const pair = target[field] as number[];
+      const joined = joinKeys(target.keys?.[x], target.keys?.[y], [pair[0] ?? 0, pair[1] ?? 0]);
+      if (!joined.ok)
+        throw new CommandError(
+          "rejected",
+          `${field}'s axes move with different timing from ${Math.round((joined.at / 705_600_000) * 100) / 100} s into the clip: give them the same keys and easing to join them`,
+          "field",
+        );
+      if (target.keys) {
+        Reflect.deleteProperty(target.keys, x);
+        Reflect.deleteProperty(target.keys, y);
+        if (joined.keys) target.keys[field] = joined.keys;
+        if (Object.keys(target.keys).length === 0) delete target.keys;
+      }
+      target.separated = (target.separated ?? []).filter((f) => f !== field);
+      if (target.separated.length === 0) delete target.separated;
+    }
+  },
+});
+
+/** A handle: [time offset in whole flicks, progress offset]. */
+const Handle = z.tuple([z.int(), z.number().min(-16).max(16)]);
+
+/**
+ * Edits one key of one key list (the graph editor, S5.3): its time, its value, its handles. A
+ * drag in the graph is one gesture over this command, so one undo step. `field` is the key list's
+ * name ("opacity", "position", "position.x"). Handles keep their direction: `out` leaves the key
+ * forwards, `in` arrives from before it; null removes a written handle (the ease derives it again).
+ */
+export const SetKeyframe = defineCommand({
+  type: "keyframe.set",
+  payload: z.strictObject({
+    clip: Id,
+    component: z.string().min(1),
+    effect: Id.optional(),
+    field: z.string().min(1),
+    /** Timeline time of the key. */
+    time: Flicks,
+    /** A new timeline time for it. */
+    to: Flicks.optional(),
+    value: z.union([z.number(), z.array(z.number()).min(1).max(4)]).optional(),
+    in: Handle.nullable().optional(),
+    out: Handle.nullable().optional(),
+    ease: z.enum(["linear", "auto", "bezier", "hold"]).optional(),
+  }),
+  label: () => "Change keyframe",
+  apply: (project, payload) => {
+    const { clip: clipId, component, effect, field, time, to } = payload;
+    const { clip, list } = keysOf(project, clipId, component, field, effect);
+    const key = list.find((k) => k.t === time - clip.start);
+    if (!key) throw new CommandError("not-found", "No keyframe at that time", "time");
+    if (payload.value !== undefined) {
+      const same = Array.isArray(key.v)
+        ? Array.isArray(payload.value) && payload.value.length === key.v.length
+        : typeof payload.value === "number";
+      if (!same) throw new CommandError("rejected", "The value is not like the key's", "value");
+      key.v = Array.isArray(payload.value) ? [...payload.value] : payload.value;
+    }
+    if (payload.out === null) delete key.out;
+    else if (payload.out) {
+      if (payload.out[0] < 0)
+        throw new CommandError("rejected", "An out handle leaves its key forwards", "out");
+      key.out = [payload.out[0], payload.out[1]];
+    }
+    if (payload.in === null) delete key.in;
+    else if (payload.in) {
+      if (payload.in[0] > 0)
+        throw new CommandError("rejected", "An in handle arrives from before its key", "in");
+      key.in = [payload.in[0], payload.in[1]];
+    }
+    if (payload.ease) key.ease = payload.ease;
+    if (to !== undefined && to !== time) {
+      const target = clipTime(clip, to);
+      if (list.some((k) => k !== key && k.t === target))
+        throw new CommandError("rejected", "There is already a keyframe there", "to");
+      key.t = target;
+      list.sort((a, b) => a.t - b.t);
+    }
   },
 });

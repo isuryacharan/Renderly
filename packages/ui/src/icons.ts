@@ -245,6 +245,16 @@ export const ICONS = {
   "report-problem": [["path",{"d":"M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12"}],["path",{"d":"M12 8v3"}],["path",{"d":"M12 14v.01"}]],
   /** A new version of the app: restart to use it. Tabler: rotate-clockwise. */
   "update": [["path",{"d":"M4.05 11a8 8 0 1 1 .5 4m-.5 5v-5h5"}]],
+  /** Show or hide the graph editor (S5.3). Tabler: vector-spline. */
+  "graph-editor": [["path",{"d":"M17 4a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2"}],["path",{"d":"M3 18a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2"}],["path",{"d":"M17 5c-6.627 0 -12 5.373 -12 12"}]],
+  /** The graph editor's value graph. Tabler: chart-line. */
+  "value-graph": [["path",{"d":"M4 19l16 0"}],["path",{"d":"M4 15l4 -6l4 2l4 -5l4 4"}]],
+  /** The graph editor's speed graph. Tabler: gauge. */
+  "speed-graph": [["path",{"d":"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"}],["path",{"d":"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M13.41 10.59l2.59 -2.59"}],["path",{"d":"M7 12a5 5 0 0 1 5 -5"}]],
+  /** Show a property's curve on timeline clips. Tabler: wave-sine. */
+  "curve-lane": [["path",{"d":"M21 12h-2c-.894 0 -1.662 -.857 -1.761 -2c-.296 -3.45 -.749 -6 -2.749 -6s-2.5 3.582 -2.5 8s-.5 8 -2.5 8s-2.452 -2.547 -2.749 -6c-.1 -1.147 -.867 -2 -1.763 -2h-2"}]],
+  /** Key a pair's X and Y separately. Tabler: arrows-split-2. */
+  "separate": [["path",{"d":"M21 17h-5.397a5 5 0 0 1 -4.096 -2.133l-.514 -.734a5 5 0 0 0 -4.096 -2.133h-3.897"}],["path",{"d":"M21 7h-5.395a5 5 0 0 0 -4.098 2.135l-.51 .73a5 5 0 0 1 -4.097 2.135h-3.9"}],["path",{"d":"M18 10l3 -3l-3 -3"}],["path",{"d":"M18 20l3 -3l-3 -3"}]],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

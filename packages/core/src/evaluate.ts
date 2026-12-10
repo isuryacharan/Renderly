@@ -222,7 +222,13 @@ export type TransformKeys = Partial<
     | AdjustField
     | "lutIntensity"
     | "position"
+    | "positionX"
+    | "positionY"
     | "scale"
+    | "scaleX"
+    | "scaleY"
+    | "anchorX"
+    | "anchorY"
     | "rotation"
     | "anchor"
     | "opacity"
@@ -310,9 +316,23 @@ export function transformAt(
   };
   const pair = (value: number | number[] | undefined, fallback: [number, number]) =>
     Array.isArray(value) ? [value[0] ?? fallback[0], value[1] ?? fallback[1]] : fallback;
-  const position = pair(at("position"), [transform.x, transform.y]);
-  const scale = pair(at("scale"), [transform.scaleX, transform.scaleY]);
-  const anchor = pair(at("anchor"), [transform.anchorX, transform.anchorY]);
+  // A separated pair (S5.3) has a key list per axis; an axis without one keeps its value.
+  const axis = (field: keyof TransformKeys, value: number) => {
+    const v = at(field);
+    return typeof v === "number" ? v : value;
+  };
+  const position = pair(at("position"), [
+    axis("positionX", transform.x),
+    axis("positionY", transform.y),
+  ]);
+  const scale = pair(at("scale"), [
+    axis("scaleX", transform.scaleX),
+    axis("scaleY", transform.scaleY),
+  ]);
+  const anchor = pair(at("anchor"), [
+    axis("anchorX", transform.anchorX),
+    axis("anchorY", transform.anchorY),
+  ]);
   const rotation = at("rotation");
   const opacity = at("opacity");
   let grade = transform.grade;
@@ -544,6 +564,7 @@ interface TransformComponent {
   flipY?: boolean;
   opacity?: number;
   fit?: Fit;
+  separated?: ("position" | "scale" | "anchor")[];
 }
 
 interface CropComponent {
@@ -845,10 +866,21 @@ const MASK_KEYS = [
 function keysOf(clip: Clip): TransformKeys | undefined {
   const keys: TransformKeys = {};
   const transform = componentOf<TransformComponent>(clip, "transform")?.keys;
+  const separated = componentOf<TransformComponent>(clip, "transform")?.separated ?? [];
   for (const field of ANIMATABLE) {
+    if ((separated as readonly string[]).includes(field)) continue;
     const list = transform?.[field];
     if (list && list.length > 0) keys[field] = list;
   }
+  // Separated pairs (S5.3): one key list per axis.
+  for (const pair of separated)
+    for (const [axis, suffix] of [
+      ["x", "X"],
+      ["y", "Y"],
+    ] as const) {
+      const list = transform?.[`${pair}.${axis}`];
+      if (list && list.length > 0) keys[`${pair}${suffix}` as keyof TransformKeys] = list;
+    }
   const crop = componentOf<CropComponent>(clip, "crop")?.keys;
   for (const [field, name] of CROP_EDGES) {
     const list = crop?.[field];

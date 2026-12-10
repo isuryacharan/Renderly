@@ -81,6 +81,8 @@ export function componentSchema(): z.ZodType {
  * - `fit` (version 3): how a picture of another shape fills the frame at scale 1: `fit` shows
  *   all of it (letterboxed), `fill` covers the frame (cutting off the overflow), `stretch` covers
  *   it exactly (distorting).
+ * - `separated` (version 19, S5.3): the pairs keyed per axis ("position.x", "position.y") rather
+ *   than as one list (pairs.ts). Absent: every pair is keyed whole.
  */
 registerComponent("transform", {
   position: z.tuple([z.number(), z.number()]).default([0, 0]),
@@ -92,6 +94,10 @@ registerComponent("transform", {
   flipY: z.boolean().default(false),
   opacity: z.number().min(0).max(1).default(1),
   fit: z.enum(["fit", "fill", "stretch"]).default("fit"),
+  separated: z
+    .array(z.enum(["position", "scale", "anchor"]))
+    .max(3)
+    .optional(),
 });
 
 /**

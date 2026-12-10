@@ -10,6 +10,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ProjectLuts } from "../colour/luts";
 import { Inspector } from "../inspector/Inspector";
 import { Timeline } from "../timeline/Timeline";
+import { GraphEditor } from "../graph/GraphEditor";
+import { graphState } from "../graph/state";
 import { Viewer } from "../viewer/Viewer";
 import { LIMITS, type LayoutStore } from "./layouts";
 import { MediaBin } from "./MediaBin";
@@ -48,6 +50,10 @@ export function Layout({
   const sizes = useSyncExternalStore(
     (listener) => layouts.subscribe(listener),
     () => layouts.current,
+  );
+  const graph = useSyncExternalStore(
+    (listener) => graphState.subscribe(listener),
+    () => graphState.get().open,
   );
   const set = (key: "library" | "inspector" | "timeline") => (value: number) =>
     layouts.set({ [key]: value });
@@ -234,15 +240,23 @@ export function Layout({
         onChange={set("timeline")}
       />
       <div className="editor__timeline" style={{ height: sizes.timeline }}>
-        <PanelBoundary name="timeline">
-          <Timeline
-            session={session}
-            project={project}
-            readOnly={readOnly}
-            view={view}
-            status={status}
-          />
-        </PanelBoundary>
+        {/* The graph editor shows in the timeline's place; the timeline stays mounted. */}
+        <div className="editor__timeline-body" hidden={graph}>
+          <PanelBoundary name="timeline">
+            <Timeline
+              session={session}
+              project={project}
+              readOnly={readOnly}
+              view={view}
+              status={status}
+            />
+          </PanelBoundary>
+        </div>
+        {graph && (
+          <PanelBoundary name="graph">
+            <GraphEditor store={session.store} project={project} view={view} readOnly={readOnly} />
+          </PanelBoundary>
+        )}
       </div>
     </div>
   );

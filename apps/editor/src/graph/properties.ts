@@ -1,0 +1,115 @@
+// The properties the graph editor and the curve lane show for a clip (S5.3): every key list on
+// its components, with how its values read (pixels, percent, degrees). Pure.
+
+import { axisOf, type Clip, type Key } from "@renderly/core";
+import { t } from "../i18n";
+
+export interface GraphProperty {
+  /** `component|effect|field`: stable while the clip keeps the key list. */
+  id: string;
+  component: string;
+  effect?: string;
+  /** The key list's name: "opacity", "position", "position.x". */
+  field: string;
+  label: string;
+  keys: Key[];
+  /** Values per key: 1, or 2 for a pair keyed as one list. */
+  dims: number;
+  /** Display units per stored unit, per element (pixels per share of the frame, percent). */
+  scale: number[];
+  unit: string;
+}
+
+type Component = { type: string; id?: unknown; keys?: Record<string, Key[]> };
+
+/** How a transform field reads: its label, units per element and unit. */
+function transformField(
+  field: string,
+  size: { width: number; height: number },
+): { label: string; scale: number[]; unit: string } | null {
+  const axis = axisOf(field);
+  const pair = axis?.pair ?? field;
+  const pick = (both: number[]) => (axis ? [both[axis.index] as number] : both);
+  switch (pair) {
+    case "position":
+      return {
+        label: axis
+          ? axis.index === 0
+            ? t("inspector.positionX")
+            : t("inspector.positionY")
+          : t("graph.position"),
+        scale: pick([size.width, size.height]),
+        unit: "px",
+      };
+    case "scale":
+      return {
+        label: axis
+          ? axis.index === 0
+            ? t("inspector.scaleX")
+            : t("inspector.scaleY")
+          : t("inspector.scale"),
+        scale: pick([100, 100]),
+        unit: "%",
+      };
+    case "anchor":
+      return {
+        label: axis
+          ? axis.index === 0
+            ? t("inspector.anchorX")
+            : t("inspector.anchorY")
+          : t("graph.anchor"),
+        scale: pick([100, 100]),
+        unit: "%",
+      };
+    case "rotation":
+      return { label: t("inspector.rotation"), scale: [1], unit: "°" };
+    case "opacity":
+      return { label: t("inspector.opacity"), scale: [100], unit: "%" };
+    default:
+      return null;
+  }
+}
+
+/** A property's id. */
+export const propertyId = (component: string, effect: string | undefined, field: string) =>
+  `${component}|${effect ?? ""}|${field}`;
+
+/** Every key list of a clip, transform first, in the order its components hold them. */
+export function graphProperties(
+  clip: Clip,
+  size: { width: number; height: number },
+): GraphProperty[] {
+  const out: GraphProperty[] = [];
+  const components = [...(clip.components as readonly Component[])].sort(
+    (a, b) => Number(b.type === "transform") - Number(a.type === "transform"),
+  );
+  for (const c of components) {
+    if (!c.keys) continue;
+    const effect = c.type === "effect" && typeof c.id === "string" ? c.id : undefined;
+    for (const [field, keys] of Object.entries(c.keys)) {
+      if (keys.length === 0) continue;
+      const dims = Array.isArray(keys[0]?.v) ? (keys[0]?.v as number[]).length : 1;
+      const known = c.type === "transform" ? transformField(field, size) : null;
+      out.push({
+        id: propertyId(c.type, effect, field),
+        component: c.type,
+        ...(effect === undefined ? {} : { effect }),
+        field,
+        label: known?.label ?? `${c.type} · ${field}`,
+        keys,
+        dims,
+        scale: known?.scale ?? Array.from({ length: dims }, () => 1),
+        unit: known?.unit ?? "",
+      });
+    }
+  }
+  return out;
+}
+
+/** The property `id` among a clip's, else its first (null when it has none). */
+export function chosenProperty(
+  properties: readonly GraphProperty[],
+  id: string | null,
+): GraphProperty | null {
+  return properties.find((p) => p.id === id) ?? properties[0] ?? null;
+}

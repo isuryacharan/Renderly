@@ -276,6 +276,14 @@ export function upgrade17to18(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 18 → 19 (separated pairs, S5.3): nothing stored changes. A transform may now name pairs keyed
+ * per axis in `separated`; older transforms have none, so every pair stays keyed whole.
+ */
+export function upgrade18to19(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -294,6 +302,7 @@ const UPGRADES: Record<number, Upgrade> = {
   15: upgrade15to16,
   16: upgrade16to17,
   17: upgrade17to18,
+  18: upgrade18to19,
 };
 
 export function migrate(raw: unknown): MigrateResult {

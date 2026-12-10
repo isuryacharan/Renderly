@@ -205,7 +205,9 @@ export function Timeline({
         <ActionButton id="timeline.clearRange" />
         <ActionButton id="timeline.snapping" />
         <ActionButton id="timeline.insertMode" />
+        <ActionButton id="graph.lane" />
         <span className="r-toolbar__spacer" />
+        <ActionButton id="graph.toggle" />
         <ActionButton id="timeline.zoomOut" />
         <ActionButton id="timeline.zoomIn" />
         <ActionButton id="timeline.fit" />

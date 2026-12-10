@@ -180,7 +180,26 @@ export {
 } from "./evaluate-audio";
 export { SetSequence } from "./sequence-commands";
 export { newProject, type NewProjectOptions } from "./new-project";
-export { AddKeyframes, EaseKeyframe, MoveKeyframe, RemoveKeyframes } from "./keyframe-commands";
+export {
+  AddKeyframes,
+  EaseKeyframe,
+  MoveKeyframe,
+  RemoveKeyframes,
+  SeparateKeyframes,
+  SetKeyframe,
+} from "./keyframe-commands";
+export {
+  AXES,
+  axisField,
+  axisOf,
+  isSeparable,
+  isSeparated,
+  joinKeys,
+  keyFields,
+  pairAt,
+  SEPARABLE,
+  separateKeys,
+} from "./pairs";
 export {
   AddSticker,
   AnimationPreset,
@@ -250,7 +269,11 @@ export {
 export {
   applyBezier,
   applyEase,
+  curveProgress,
   NAMED_EASINGS,
+  solveTime,
+  spanCurve,
+  type Curve,
   type BezierCurve,
   colourToKey,
   insertKey,

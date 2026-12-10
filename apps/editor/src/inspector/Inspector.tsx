@@ -7,6 +7,9 @@
 import {
   BLEND_MODES,
   componentDefaults,
+  isSeparated,
+  keyFields,
+  pairAt,
   valueAt,
   type BlendMode,
   isAdjustment,
@@ -34,7 +37,7 @@ import {
   type KeyframeState,
 } from "@renderly/ui/react";
 import { useRef, useState, useSyncExternalStore } from "react";
-import { useActions } from "../actions/react";
+import { ActionTextButton, useActions } from "../actions/react";
 import { t } from "../i18n";
 import { AudioSection } from "./AudioSection";
 import { CanvasSection } from "./CanvasSection";
@@ -93,6 +96,8 @@ function atTime<T extends Fields>(component: T, fields: readonly string[], t: nu
   for (const field of fields) {
     const keys = component.keys[field];
     if (keys && keys.length > 0) shown[field] = valueAt(keys, t) as KeyValue;
+    // A pair keyed per axis (S5.3) reads each axis from its own keys.
+    else if (isSeparated(component, field)) shown[field] = pairAt(component, field, t);
   }
   return shown as T;
 }
@@ -444,12 +449,15 @@ export function useComponentEditor<T extends Fields>(
   /** The keyframe control of one or more animatable fields (a pair is one field). */
   const keyframe = (fields: readonly string[]): KeyframeState => {
     const local = (clip: Clip) => playhead - clip.start;
+    // A pair keyed per axis (S5.3) is its two axes' key lists.
+    const listsOf = (i: number) =>
+      fields.flatMap((field) => (stored[i] ? keyFields(stored[i], field) : [field]));
     const keyTimes = clips.flatMap((clip, i) =>
-      fields.flatMap((field) => (stored[i]?.keys?.[field] ?? []).map((k) => clip.start + k.t)),
+      listsOf(i).flatMap((field) => (stored[i]?.keys?.[field] ?? []).map((k) => clip.start + k.t)),
     );
     const animated = keyTimes.length > 0;
     const on = clips.some((clip, i) =>
-      fields.some((field) => stored[i]?.keys?.[field]?.some((k) => k.t === local(clip))),
+      listsOf(i).some((field) => stored[i]?.keys?.[field]?.some((k) => k.t === local(clip))),
     );
     const inside = clips.filter((clip) => local(clip) >= 0 && local(clip) <= clip.duration);
     const earlier = keyTimes.filter((t) => t < playhead);
@@ -544,6 +552,22 @@ function TransformSection({
   const flipX = pick((t) => t.flipX);
   const flipY = pick((t) => t.flipY);
   const fit = pick((t) => t.fit);
+  // A pair every selected clip keys per axis gets a key control per axis (S5.3).
+  const separated = (pair: string) =>
+    clips.length > 0 &&
+    clips.every((clip) => isSeparated(componentOf<Transform & Fields>(clip, "transform"), pair));
+  const axisKeys = (pair: string, index: 0 | 1) =>
+    keyframe([separated(pair) ? `${pair}.${index === 0 ? "x" : "y"}` : pair]);
+  const SEPARATE = {
+    position: "keyframes.separatePosition",
+    scale: "keyframes.separateScale",
+    anchor: "keyframes.separateAnchor",
+  } as const;
+  const separation = (pair: "position" | "scale" | "anchor") => (
+    <ActionTextButton id={SEPARATE[pair]}>
+      {separated(pair) ? t(`inspector.join.${pair}`) : t(`inspector.separate.${pair}`)}
+    </ActionTextButton>
+  );
 
   return (
     <PropertySection
@@ -554,7 +578,7 @@ function TransformSection({
     >
       <PropertyRow
         label={t("inspector.positionX")}
-        keyframe={keyframe(["position"])}
+        keyframe={axisKeys("position", 0)}
         value={pick((t) => t.position[0])}
         min={-2}
         max={2}
@@ -566,7 +590,7 @@ function TransformSection({
       />
       <PropertyRow
         label={t("inspector.positionY")}
-        keyframe={keyframe(["position"])}
+        keyframe={axisKeys("position", 1)}
         value={pick((t) => t.position[1])}
         min={-2}
         max={2}
@@ -594,7 +618,7 @@ function TransformSection({
         <>
           <PropertyRow
             label={t("inspector.scaleX")}
-            keyframe={keyframe(["scale"])}
+            keyframe={axisKeys("scale", 0)}
             value={scaleX}
             min={0.01}
             max={4}
@@ -607,7 +631,7 @@ function TransformSection({
           />
           <PropertyRow
             label={t("inspector.scaleY")}
-            keyframe={keyframe(["scale"])}
+            keyframe={axisKeys("scale", 1)}
             value={scaleY}
             min={0.01}
             max={4}
@@ -634,7 +658,7 @@ function TransformSection({
       />
       <PropertyRow
         label={t("inspector.anchorX")}
-        keyframe={keyframe(["anchor"])}
+        keyframe={axisKeys("anchor", 0)}
         value={pick((t) => t.anchor[0])}
         min={-1}
         max={1}
@@ -647,7 +671,7 @@ function TransformSection({
       />
       <PropertyRow
         label={t("inspector.anchorY")}
-        keyframe={keyframe(["anchor"])}
+        keyframe={axisKeys("anchor", 1)}
         value={pick((t) => t.anchor[1])}
         min={-1}
         max={1}
@@ -658,6 +682,13 @@ function TransformSection({
         defaultValue={0}
         {...handlers("anchor", 1)}
       />
+      {!readOnly && (
+        <div className="inspector__toggles" role="group" aria-label={t("inspector.separateGroup")}>
+          {separation("position")}
+          {separation("scale")}
+          {separation("anchor")}
+        </div>
+      )}
       <PropertyRow
         label={t("inspector.opacity")}
         keyframe={keyframe(["opacity"])}

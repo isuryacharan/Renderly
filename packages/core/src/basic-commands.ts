@@ -7,6 +7,7 @@ import { CommandError, defineCommand } from "./commands";
 import { getPath, hasPath, pathParts, setPath } from "./paths";
 import { componentDefaults, componentTypes, REPEATABLE_COMPONENTS } from "./components";
 import { keyAt } from "./keyframe-commands";
+import { axisField, isSeparable, isSeparated } from "./pairs";
 import type { Key } from "./keyframes";
 import { Flicks, Id, MARKER_COLORS, type Project } from "./schema";
 
@@ -183,6 +184,28 @@ export const SetComponentFieldMany = defineCommand({
           `The ${component} component has no field ${field}`,
           "field",
         );
+      // A separated pair (S5.3): each axis is its own field, animated or not.
+      if (isSeparable(component, field) && isSeparated(target, field)) {
+        const pair = target[field] as number[];
+        const axes = index === undefined ? [0, 1] : [index];
+        for (const i of axes) {
+          const v = index === undefined ? (Array.isArray(next) ? next[i] : undefined) : next;
+          if (typeof v !== "number" || i > 1)
+            throw new CommandError("rejected", `${field} has no element ${i}`, "index");
+          const axis = axisField(field, i);
+          if (time !== undefined && (target.keys?.[axis]?.length ?? 0) > 0) {
+            const local = time - clip.start;
+            if (local < 0 || local > clip.duration)
+              throw new CommandError(
+                "rejected",
+                `${axis} is animated: put the playhead on the clip`,
+                "time",
+              );
+            keyAt(target, axis, local, pair[i]).v = v;
+          } else pair[i] = v;
+        }
+        return;
+      }
       // An animated field: edit the key at the time (a plain value would be ignored).
       let holder: Record<string, unknown> = target;
       let slot = field;

@@ -47,6 +47,9 @@ import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { draggedEffect, draggedMedia } from "./drag";
 import { clipEffects, clipKeyTimes, moveKeysPayload, type EffectState } from "./marks";
+import { drawLane } from "../graph/draw";
+import { chosenProperty, graphProperties } from "../graph/properties";
+import { graphState } from "../graph/state";
 import {
   CLIP_INSET,
   clampTrackHeight,
@@ -310,6 +313,7 @@ export class TimelineView {
     this.resize();
 
     this.cleanup.push(options.store.subscribe(() => this.invalidate()));
+    this.cleanup.push(graphState.subscribe(() => this.invalidate()));
     this.cleanup.push(options.status.subscribe(() => this.invalidate()));
     this.cleanup.push(
       options.view.subscribe(() => {
@@ -2347,6 +2351,30 @@ export class TimelineView {
       drawIcon(ctx, "effect", fx + 2, fy + 2, FX_SIZE - 4, c.selectionEdge);
       ctx.restore();
       this.effectMarks.set(clip.id, { x: fx, y: fy, size: FX_SIZE });
+    }
+
+    // The curve lane (S5.3): the graph editor's property drawn over a selected clip's body, by
+    // the same code as the graph's lane.
+    const sequence = this.sequence;
+    if (selected && sequence && graphState.get().lane && h - NAME_ROW >= 16) {
+      const property = chosenProperty(graphProperties(clip, sequence), graphState.get().property);
+      if (property && property.keys.length > 0)
+        drawLane(
+          ctx,
+          property.keys,
+          property.dims,
+          clip.start,
+          (t) => timeToX(view, t),
+          {
+            x: Math.max(x0, 0),
+            y: y + NAME_ROW + 2,
+            width: Math.min(x1, width) - Math.max(x0, 0),
+            height: h - NAME_ROW - 4,
+          },
+          c,
+          graphState.get().mode === "speed",
+          property.scale,
+        );
     }
 
     // Keyframes: diamonds over the filmstrip, one per keyed time (every keyed property).

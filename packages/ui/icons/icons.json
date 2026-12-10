@@ -265,6 +265,11 @@
       "name": "update",
       "tabler": "rotate-clockwise",
       "usage": "A new version of the app: restart to use it"
-    }
+    },
+    { "name": "graph-editor", "tabler": "vector-spline", "usage": "Show or hide the graph editor (S5.3)" },
+    { "name": "value-graph", "tabler": "chart-line", "usage": "The graph editor's value graph" },
+    { "name": "speed-graph", "tabler": "gauge", "usage": "The graph editor's speed graph" },
+    { "name": "curve-lane", "tabler": "wave-sine", "usage": "Show a property's curve on timeline clips" },
+    { "name": "separate", "tabler": "arrows-split-2", "usage": "Key a pair's X and Y separately" }
   ]
 }

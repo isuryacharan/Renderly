@@ -12,6 +12,7 @@ import { componentDefaults } from "./components";
 import { pinPack } from "./effect-commands";
 import { componentOn } from "./keyframe-commands";
 import { applyBezier, NAMED_EASINGS, valueAt, type BezierCurve, type Key } from "./keyframes";
+import { isSeparated } from "./pairs";
 import { Flicks, Id, type Clip, type Project } from "./schema";
 import { AddClips } from "./timeline-commands";
 import { flicksPerFrame } from "./time";
@@ -175,6 +176,12 @@ export const ApplyAnimation = defineCommand({
       for (const property of ["opacity", "scale", "position", "rotation"] as const) {
         const keys = preset.keys[property];
         if (!keys) continue;
+        if (isSeparated(transform, property))
+          throw new CommandError(
+            "rejected",
+            `${property} is keyed per axis: join it to apply an animation`,
+            "preset.keys",
+          );
         const base = baseValue(transform, property, anchor);
         // Preset keys on whole frames of the sequence, in order; a later key at the same frame wins.
         const made = new Map<number, { v: Value; ease: z.infer<typeof Ease> }>();
