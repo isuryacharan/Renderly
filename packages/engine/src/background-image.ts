@@ -100,6 +100,8 @@ export class BackgroundImages {
     private readonly name: string,
     /** Called when a picture has been decoded: the frame may change. */
     private readonly onReady?: () => void,
+    /** Uploads a new picture's texture to the GPU at once, outside any frame's drawing. */
+    private readonly upload?: (texture: THREE.Texture) => void,
   ) {}
 
   /** Gives a picture by its file, or takes it away (null). The same bytes again change nothing. */
@@ -131,6 +133,7 @@ export class BackgroundImages {
         texture.needsUpdate = true;
         entry.texture = texture;
         entry.size = { width: picture.width, height: picture.height };
+        this.upload?.(texture);
         this.onReady?.();
       },
       () => {
