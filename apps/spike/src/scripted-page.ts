@@ -39,7 +39,9 @@ import {
 } from "@renderly/packs/scripted";
 import { BufferTarget, CanvasSource, Output, QUALITY_HIGH, WebMOutputFormat } from "mediabunny";
 import * as THREE from "three";
+import { feathersEffect } from "./poc-reference/feathers";
 import { particlesEffect } from "./poc-reference/particles";
+import { pixelSortEffect } from "./poc-reference/pixelsort";
 import { shatterEffect } from "./poc-reference/shatter";
 import { smokeEffect } from "./poc-reference/smoke";
 import type { EffectDef } from "./poc-reference/types";
@@ -60,6 +62,8 @@ const POC: Record<string, EffectDef> = {
   "glass-shatter": shatterEffect,
   "particle-disintegrate": particlesEffect,
   smoke: smokeEffect,
+  feathers: feathersEffect,
+  "pixel-sort": pixelSortEffect,
 };
 
 function loadItems(): ScriptedItemData[] {

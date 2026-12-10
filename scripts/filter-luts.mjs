@@ -90,7 +90,8 @@ export const LOOKS = [
   {
     id: "golden-hour",
     name: "Golden Hour",
-    description: "Warm, low sun: amber light, gentle contrast and highlights that glow rather than clip.",
+    description:
+      "Warm, low sun: amber light, gentle contrast and highlights that glow rather than clip.",
     category: "warm",
     intensity: 0.85,
     look: {
@@ -118,7 +119,8 @@ export const LOOKS = [
   {
     id: "slide-film",
     name: "Slide Film",
-    description: "Rich colour and deep blacks, like reversal film: strong contrast, saturated skies and leaves.",
+    description:
+      "Rich colour and deep blacks, like reversal film: strong contrast, saturated skies and leaves.",
     category: "film",
     intensity: 0.8,
     look: {
@@ -144,7 +146,8 @@ export const LOOKS = [
   {
     id: "dusk",
     name: "Dusk",
-    description: "Blue-violet shadows under amber highlights, the colours of the hour after sunset.",
+    description:
+      "Blue-violet shadows under amber highlights, the colours of the hour after sunset.",
     category: "creative",
     intensity: 0.8,
     look: {
@@ -158,7 +161,8 @@ export const LOOKS = [
   {
     id: "black-and-white",
     name: "Black and White",
-    description: "Black and white with a red filter's response: darker skies, bright skin, firm contrast.",
+    description:
+      "Black and white with a red filter's response: darker skies, bright skin, firm contrast.",
     category: "black-and-white",
     intensity: 1,
     look: {
@@ -169,7 +173,8 @@ export const LOOKS = [
   {
     id: "pastel",
     name: "Pastel",
-    description: "Soft and airy: low contrast, raised blacks, light colour with a faint rose and mint tint.",
+    description:
+      "Soft and airy: low contrast, raised blacks, light colour with a faint rose and mint tint.",
     category: "creative",
     intensity: 0.85,
     look: {
@@ -183,7 +188,8 @@ export const LOOKS = [
   {
     id: "moonlight",
     name: "Moonlight",
-    description: "Day for night: darker, cooler and quieter, with blue shadows and soft highlights.",
+    description:
+      "Day for night: darker, cooler and quieter, with blue shadows and soft highlights.",
     category: "cool",
     intensity: 0.9,
     look: {

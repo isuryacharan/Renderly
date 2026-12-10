@@ -1,0 +1,11 @@
+{
+  "id": "pixel-sort",
+  "name": "Pixel Sort",
+  "description": "The outgoing clip melts into streaks of light as its columns are sorted by brightness, then the incoming clip un-sorts out of them.",
+  "category": "glitch",
+  "tags": ["glitch", "sort", "streaks"],
+  "script": "pixel-sort.js",
+  "defaultDuration": 1.5,
+  "overlap": true,
+  "easing": "linear"
+}

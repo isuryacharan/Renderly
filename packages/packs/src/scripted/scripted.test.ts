@@ -46,11 +46,13 @@ function setupOf(data: ScriptedItemData, sandbox: QuickJsSandbox): SetupSpec {
 }
 
 describe("the scripted pack", () => {
-  it("loads its three transitions with their scripts and shaders", () => {
+  it("loads its five transitions with their scripts and shaders", () => {
     expect(items.map((i) => i.item.id)).toEqual([
       "glass-shatter",
       "particle-disintegrate",
       "smoke",
+      "feathers",
+      "pixel-sort",
     ]);
     expect(Object.keys(item("particle-disintegrate").shaders).sort()).toEqual([
       "background.frag",
@@ -105,6 +107,21 @@ describe("the scripted pack", () => {
     );
     // One point per 5 × 5 pixel cell at 1080p.
     expect(particles.geometries.get("particles")?.vertices).toBe(384 * 216);
+    // Feathers: one bent quad (13 rows of 2 vertices) instanced per tile, 48 tiles across.
+    const feathers = setupOf(item("feathers"), sandboxOf(item("feathers")));
+    expect(feathers.geometries.get("feather")?.vertices).toBe(26);
+    expect(feathers.geometries.get("feather")?.instances).toBe(48 * 27);
+    // Pixel sort at 1080p sorts 512 rows: init, 9 scan steps and 45 bitonic steps per sorted
+    // clip, both clips mid-way, and the picture.
+    const sort = sandboxOf(item("pixel-sort"));
+    const sortSetup = setupOf(item("pixel-sort"), sort);
+    const passesAt = (progress: number) =>
+      checkCall(
+        decodeResult(sort.call("frame", { ctx: CTX, a: { progress, time: 0, frame: 0 }, seed: 1 })),
+        sortSetup,
+        "frame()",
+      ).passes.length;
+    expect([passesAt(0.2), passesAt(0.5), passesAt(0.8)]).toEqual([56, 111, 56]);
     const smoke = sandboxOf(item("smoke"));
     const smokeSetup = setupOf(item("smoke"), smoke);
     expect([...smokeSetup.targets].filter(([, t]) => t.state).map(([n]) => n)).toEqual([

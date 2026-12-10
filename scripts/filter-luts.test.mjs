@@ -6,7 +6,15 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadPackFromFiles } from "../packages/packs/src/load";
-import { applyLook, LOOKS, luma, packFiles, toDisplay, toLinear, toneCurve } from "./filter-luts.mjs";
+import {
+  applyLook,
+  LOOKS,
+  luma,
+  packFiles,
+  toDisplay,
+  toLinear,
+  toneCurve,
+} from "./filter-luts.mjs";
 
 const ROOT = join(import.meta.dirname, "..", "packs/builtin/filters");
 
@@ -50,12 +58,18 @@ describe("colour math", () => {
       const c = { contrast, black: 0.05, white: 0.95 };
       expect(toneCurve(0, c)).toBeCloseTo(0.05, 9);
       expect(toneCurve(1, c)).toBeCloseTo(0.95, 9);
-      for (let i = 1; i <= 200; i++) expect(toneCurve(i / 200, c)).toBeGreaterThan(toneCurve((i - 1) / 200, c));
+      for (let i = 1; i <= 200; i++)
+        expect(toneCurve(i / 200, c)).toBeGreaterThan(toneCurve((i - 1) / 200, c));
     }
   });
 
   it("an empty look changes nothing", () => {
-    for (const c of [[0, 0, 0], [1, 1, 1], [0.2, 0.5, 0.9], [0.8, 0.1, 0.3]])
+    for (const c of [
+      [0, 0, 0],
+      [1, 1, 1],
+      [0.2, 0.5, 0.9],
+      [0.8, 0.1, 0.3],
+    ])
       applyLook({}, c).forEach((v, i) => expect(v).toBeCloseTo(c[i], 6));
   });
 });
@@ -76,7 +90,11 @@ describe("each look", () => {
 
     it(`${id}: changes the picture`, () => {
       let most = 0;
-      for (const c of [[0.7, 0.45, 0.3], [0.15, 0.2, 0.25], [0.85, 0.8, 0.7]])
+      for (const c of [
+        [0.7, 0.45, 0.3],
+        [0.15, 0.2, 0.25],
+        [0.85, 0.8, 0.7],
+      ])
         most = Math.max(most, ...applyLook(look, c).map((v, i) => Math.abs(v - c[i])));
       expect(most).toBeGreaterThan(0.03);
     });
@@ -84,12 +102,18 @@ describe("each look", () => {
 
   it("black and white has no colour", () => {
     const mono = LOOKS.find((l) => l.id === "black-and-white").look;
-    for (const c of [[0.9, 0.2, 0.1], [0.1, 0.6, 0.9], [0.4, 0.4, 0.2]]) {
+    for (const c of [
+      [0.9, 0.2, 0.1],
+      [0.1, 0.6, 0.9],
+      [0.4, 0.4, 0.2],
+    ]) {
       const [r, g, b] = applyLook(mono, c);
       expect(Math.abs(r - g) + Math.abs(g - b)).toBeLessThan(1e-9);
     }
     // A red filter's response: red lighter than blue of the same display brightness.
-    expect(applyLook(mono, [0.8, 0.2, 0.2])[0]).toBeGreaterThan(applyLook(mono, [0.2, 0.2, 0.8])[0]);
+    expect(applyLook(mono, [0.8, 0.2, 0.2])[0]).toBeGreaterThan(
+      applyLook(mono, [0.2, 0.2, 0.8])[0],
+    );
   });
 
   it("golden hour is warm, overcast and moonlight are cool", () => {
