@@ -7,7 +7,9 @@
 // `previews.ts`.
 //
 // - Effects: 2.5 s of a clip with the item at its defaults, timed by the clip (they animate).
-// - Transitions: 0.5 s of one clip, the item over 1.5 s into a second clip, 0.5 s of it.
+// - Transitions: 0.5 s of one clip, the item over 1.5 s into a second clip, 0.5 s of it. The
+//   app's scripted transitions (packs/scripted, R.5) too, run in QuickJS as the editor runs them;
+//   they are not in the catalogue until scripted packs are offered (M7).
 // - Filters (LUT packs, .cube only): 2.5 s of a clip through the LUT at its starting intensity.
 // - Caption styles (S4.8): 2.5 s of a clip with a caption of eight timed words (one emphasised)
 //   in the style, drawn in Noto Sans from .cache/fonts (the golden page's font; the style's own
@@ -41,6 +43,7 @@ import {
   type ReferenceLayer,
 } from "@renderly/engine";
 import { loadPackFromFiles, type TransitionItem } from "@renderly/packs";
+import { loadScriptedPack } from "@renderly/packs/scripted";
 import { captionText, pageCaptionStyle, timedWords } from "./golden-captions";
 import {
   ALL_FORMATS,
@@ -79,6 +82,11 @@ const BUILTIN = import.meta.glob("../../../packs/builtin/*/**/*", {
 }) as Record<string, string>;
 const EXAMPLES = import.meta.glob("../../../docs/packs/examples/*/**/*", {
   query: "?url",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
+const SCRIPTED = import.meta.glob("../../../packs/scripted/**/*", {
+  query: "?raw",
   import: "default",
   eager: true,
 }) as Record<string, string>;
@@ -271,6 +279,20 @@ async function loadItems(): Promise<void> {
     })),
   ];
   for (const { files, builtin } of sources) await addPack(files, builtin);
+  const scripted = loadScriptedPack(
+    Object.fromEntries(
+      Object.entries(SCRIPTED).map(([path, text]) => [
+        path.replace("../../../packs/scripted/", ""),
+        text,
+      ]),
+    ),
+  );
+  if (!scripted.ok) throw new Error(`builtin.scripted: ${scripted.problems.join("; ")}`);
+  scripted.items.forEach((item, index) => {
+    // The engine takes a scripted item where it takes an effect item (PackItemData).
+    const data = item as unknown as EffectItemData;
+    items.set(effectDataKey(data), { data, index });
+  });
 }
 
 /** The footage clips, in name order, each decoded once into pictures at the preview size. */

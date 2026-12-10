@@ -42,3 +42,4 @@ record.
 | [0029](0029-hosting-headers.md) | Hosting headers: a strict content security policy written by the build | Accepted |
 | [0030](0030-releases-and-updates.md) | Releases and updates: SemVer tags, a release workflow with rollback, updates that wait | Accepted |
 | [0031](0031-project-format-1.0.md) | Project format 1.0 is schema version 18 | Accepted |
+| [0032](0032-launch-content.md) | Launch content: generated filters, the remaining POC transitions, built-in items never changed in place | Accepted |

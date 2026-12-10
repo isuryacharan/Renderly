@@ -47,11 +47,13 @@ Usage:
       Validates, then writes <id>@<version>.zip and <id>@<version>.json. Default --out: dist
   renderly-pack check <registry> [--base <git ref>] [--published <dir|url|none>] [--out <dir>]
       [--frame-time auto|skip|only] [--no-browser] [--preview-base <url>] [--preview-artifact <name>]
-      [--browser ...] [--port <n>]
+      [--browser ...] [--port <n>] [--builtin]
       The registry's pull-request checks on the packs changed since --base (all without it).
       Writes report.json, comment.md and previews/ into --out (default registry-check).
       In GitHub Actions the comment points to the run's --preview-artifact (default pack-checks);
       --preview-base links each preview on a host serving the previews folder instead.
+      --builtin accepts the app's reserved builtin. ids, to check the app's own packs laid out as
+      a registry; never use it for a registry's pull requests.
   renderly-pack publish <registry> --cdn <dir> [--builtin-packs <dir,...>] [--previews-from <dir,...>]
       [--no-previews] [--date YYYY-MM-DD] [--browser ...] [--port <n>]
       Publishes every new version into the CDN folder (archives, previews, index, search index,
@@ -215,6 +217,7 @@ export async function run(args: readonly string[], io: Io = defaultIo()): Promis
         out,
         frameTime: frameTime as "auto" | "skip" | "only",
         browser: !flags.has("no-browser"),
+        builtin: flags.has("builtin"),
         ...(base !== undefined ? { base } : {}),
         ...(published !== undefined
           ? { published: /^https?:|^none$/.test(published) ? published : at(published) }

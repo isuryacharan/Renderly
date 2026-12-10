@@ -4,7 +4,7 @@
   "id": "builtin.transitions",
   "version": "1.0.0",
   "name": "Transitions",
-  "description": "The transitions that ship with Renderly: crossfade, dip, wipe, slide and eight cinematic ones.",
+  "description": "The transitions that ship with Renderly: crossfade, dip, wipe, slide, eight cinematic ones and three classic 3D ones (cube, page curl, mosaic flip).",
   "author": { "name": "Renderly contributors" },
   "license": "Apache-2.0",
   "items": [
@@ -19,6 +19,9 @@
     { "type": "transition", "path": "transitions/black-hole/transition.json" },
     { "type": "transition", "path": "transitions/hyperspace/transition.json" },
     { "type": "transition", "path": "transitions/ascii-decode/transition.json" },
-    { "type": "transition", "path": "transitions/fire-burn/transition.json" }
+    { "type": "transition", "path": "transitions/fire-burn/transition.json" },
+    { "type": "transition", "path": "transitions/cube/transition.json" },
+    { "type": "transition", "path": "transitions/page-curl/transition.json" },
+    { "type": "transition", "path": "transitions/mosaic-flip/transition.json" }
   ]
 }

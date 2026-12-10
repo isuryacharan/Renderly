@@ -98,6 +98,9 @@ export const RULES = [
   [/^scripts\/verify(-select)?(\.test)?\.mjs$/, []],
   // Suites verify does not run, benchmarks and asset makers: nothing here to check.
   [/^scripts\/(lowspec-e2e|scripted-e2e|bench|bench-speech|make-[\w-]+|fetch-ai-models)\.mjs$/, []],
+  // The filters' colour math (its unit test runs with the unit tests; what it writes is under
+  // packs/, which has a rule of its own) and the launch-content review, a tool run by hand.
+  [/^scripts\/(filter-luts(\.test)?|review-builtin-items)\.mjs$/, []],
   // The unit tests' own configuration: the unit tests always run.
   [/^vitest\.config\.ts$/, []],
   [/^\.github\//, []],
