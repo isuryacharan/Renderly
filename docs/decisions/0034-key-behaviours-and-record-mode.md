@@ -62,6 +62,10 @@ after the cut changes.
   `record: true`; `component.setMany` and `effect.set` then give a field that can animate
   (numbers, lists of numbers, colours) a key list if it has none. Fields that cannot animate
   (choices, switches) are set as before. A drag stays one store gesture, so one undo step.
+- `text.setStyle` takes `record` too, for whole texts only (refused with a range): every value of
+  the patch that can animate is keyed at the playhead. While recording, the Text tab styles the
+  whole text even with a range selected in the viewer, since keys apply to the whole text; a
+  value inside the strokes list goes through `component.setMany` with `record`.
 - `keyframe.easeAt` eases every key at a timeline time on the given clips, on every property of
   every component and effect, in one step; `keyframe.behaviour` sets before and/or after for
   fields of clips.
@@ -73,4 +77,4 @@ after the cut changes.
   breaks it, so a mistake fails loudly instead of drawing wrongly.
 - Keys before a clip's start are invisible on the timeline and in the inspector's key navigation.
 - Auto handles of the end keys stay flat; a loop is not smoothed across its boundary.
-- Text style records (`text.setStyle`) do not take part in record mode yet.
+- Caption looks (`captions.setLook`) are never keyed, so record mode leaves them as they are.

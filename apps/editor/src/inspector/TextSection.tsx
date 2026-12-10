@@ -8,6 +8,8 @@
 // whole text of every selected text clip (`text.setStyle`, which stops runs overriding what it
 // sets). A keyed value is set in its key at the playhead: `text.setStyle` with `time`, or
 // `component.setMany` for a value inside the strokes list, which `text.setStyle` replaces whole.
+// In record mode (S5.2) both pass `record`, so a value that is not animated yet is keyed too, and
+// a selected range is ignored (keys apply to the whole text).
 // Alignment and line spacing shape whole lines, so they always go to the whole text.
 // A drag is one store gesture (one undo step, Escape cancels); the font, chosen in the font
 // picker, is saved into the project with the text taking it, in one undo step.
@@ -158,12 +160,14 @@ function useTextEditor(
   const keyed = (path: string) => texts.some((text) => keyedIn(text, path));
 
   const command = (path: string, value: unknown): Command => {
+    // Record mode keys the whole text at the playhead, so it never styles a range.
+    const record = view.get().record;
     if (caption)
       return {
         type: "captions.setLook",
         payload: { clips: ids, style: patchFor(path, value, base) },
       };
-    if (range && !LINE_PATHS.has(path) && !keyed(path))
+    if (range && !record && !LINE_PATHS.has(path) && !keyed(path))
       return {
         type: "text.setStyle",
         payload: {
@@ -172,7 +176,7 @@ function useTextEditor(
           style: patchFor(path, value, base),
         },
       };
-    if (path.startsWith("strokes.") && keyed(path))
+    if (path.startsWith("strokes.") && (keyed(path) || record))
       return {
         type: "component.setMany",
         payload: {
@@ -181,11 +185,17 @@ function useTextEditor(
           field: `style.${path}`,
           value: isHexColour(value) ? colourToKey(value) : value,
           time: playhead,
+          ...(record ? { record: true } : {}),
         },
       };
     return {
       type: "text.setStyle",
-      payload: { clips: ids, style: patchFor(path, value, base), time: playhead },
+      payload: {
+        clips: ids,
+        style: patchFor(path, value, base),
+        time: playhead,
+        ...(record ? { record: true } : {}),
+      },
     };
   };
   const report = (result: Result) => {

@@ -4835,6 +4835,44 @@ const scenarios = {
     t = await transform();
     check(!t?.keys, `undo removed every key: ${JSON.stringify(t?.keys)}`);
 
+    // A text's size typed in the Text tab while recording keys it at the playhead, one step each.
+    await view({ playhead: SECOND });
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("t");
+    await until(page, () =>
+      window.renderlyTimeline.sequence.tracks.some((track) => track.kind === "text"),
+    );
+    await chooseTab(page, "Inspector sections", "Text");
+    const textKeys = () =>
+      page.evaluate(() => {
+        const clip = window.renderlyTimeline.sequence.tracks.find((tr) => tr.kind === "text")
+          .clips[0];
+        const text = clip.components.find((c) => c.type === "text");
+        return { start: clip.start, size: text.keys?.["style.size"] ?? [] };
+      });
+    const size = page.locator('.inspector input[aria-label="Size value"]');
+    for (const [at, value] of [
+      [SECOND, "120"],
+      [2 * SECOND, "60"],
+    ]) {
+      await view({ playhead: at });
+      steps = (await undo()).length;
+      await size.fill(value);
+      await size.press("Enter");
+      await until(
+        page,
+        (n) => window.renderlyTimeline["options"].store.undoLabels.length > n,
+        steps,
+      );
+      check((await undo()).length === steps + 1, `typing size ${value} is one step`);
+    }
+    const sized = await textKeys();
+    check(
+      sized.size.map((k) => `${k.t + sized.start}:${k.v}`).join(",") ===
+        `${SECOND}:120,${2 * SECOND}:60`,
+      `the text's size keyed at 1 s and 2 s: ${JSON.stringify(sized)}`,
+    );
+
     // Shift+R turns it off; reopening the project starts with it off.
     // Out of any field first: shortcuts never fire while typing.
     await page.evaluate(() => document.activeElement?.blur());
@@ -4845,7 +4883,7 @@ const scenarios = {
     await page.reload();
     await until(page, () => window.renderlyTimeline?.sequence !== undefined);
     check((await recording()) === false, "record mode is off again after reopening");
-    return "Shift+R on with a badge, a handle drag and a slider drag keyed in one step each, loop exact, eased in one step, off after reopening";
+    return "Shift+R on with a badge, a handle drag and a slider drag keyed in one step each, loop exact, eased in one step, a text size keyed twice, off after reopening";
   },
 
   async "inspector and handles: one undo step per drag, all selected clips in one step"({

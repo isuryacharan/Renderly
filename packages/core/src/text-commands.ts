@@ -1,7 +1,8 @@
 // Text commands (S4.3, S4.5), one undo step each:
 // - `text.add` puts a text clip on a text track (overwrite or insert, snapped like any clip add);
 // - `text.setContent` changes a text's content, keeping the style of the text that stays;
-// - `text.setStyle` styles a range of one text, or the whole of one or more texts (a preset);
+// - `text.setStyle` styles a range of one text, or the whole of one or more texts (a preset); in
+//   record mode (`record`) a whole-text change keys every value it sets that can animate;
 // - `text.setAnimation` sets or clears an in, out or loop animation, pinning a pack item's pack.
 // The box mode and width are plain fields: `component.setMany` with `component: "text"`. Style
 // values are keyed through the keyframe commands by path ("style.size").
@@ -194,6 +195,16 @@ export const SetTextStyle = defineCommand({
       /** Style paths ("fill.color", "strokes") to stop overriding. */
       clear: z.array(z.string().min(1)).default([]),
       time: Flicks.optional(),
+      /** Record mode: key every value of the patch that can animate at `time`, keyed or not. */
+      record: z.boolean().optional(),
+    })
+    .refine((p) => p.record !== true || p.time !== undefined, {
+      message: "record mode needs a `time`",
+      path: ["time"],
+    })
+    .refine((p) => p.record !== true || p.range === undefined, {
+      message: "record mode keys the whole text, not a range",
+      path: ["range"],
     })
     .refine((p) => p.range === undefined || p.clips.length === 1, {
       message: "a range styles one clip",
@@ -204,7 +215,7 @@ export const SetTextStyle = defineCommand({
       path: ["range"],
     }),
   label: ({ clips, range }) => (range ? "Style text" : `Style ${plural(clips.length, "text")}`),
-  apply: (project, { clips, range, style, clear, time }) => {
+  apply: (project, { clips, range, style, clear, time, record }) => {
     if (patchPaths(style).length === 0 && clear.length === 0)
       throw new CommandError("rejected", "The style changes nothing", "style");
     for (const id of clips) {
@@ -223,7 +234,7 @@ export const SetTextStyle = defineCommand({
         if (splitsPair(text.content, end)) end++;
         text.runs = styleRange(text.content, text.runs, start, end, RunStyle.parse(style), clear);
       } else {
-        setKeyed(clip, text, style, time);
+        setKeyed(clip, text, style, time, record === true);
         const next = styleWhole(text, style, clear);
         text.style = TextStyle.parse(next.style);
         text.runs = next.runs;
@@ -233,23 +244,35 @@ export const SetTextStyle = defineCommand({
   },
 });
 
-/** Writes a whole-text patch's values into the keys of keyed paths, at `time`. */
-function setKeyed(clip: DClip, text: TextComponent, style: StylePatchValue, time?: number): void {
-  if (!text.keys) return;
+/**
+ * Writes a whole-text patch's values into the keys of keyed paths, at `time`. In record mode every
+ * value of the patch that can animate is keyed, starting a key list where there was none.
+ */
+function setKeyed(
+  clip: DClip,
+  text: TextComponent,
+  style: StylePatchValue,
+  time: number | undefined,
+  record: boolean,
+): void {
+  if (!text.keys && !record) return;
   for (const path of patchPaths(style)) {
     const keyed = `style.${path}`;
-    if (!text.keys[keyed]?.length) continue;
+    const value = getPath(style, path);
+    const animated = (text.keys?.[keyed]?.length ?? 0) > 0;
+    if (!animated && !(record && isAnimatable(value) && hasPath(text, keyed))) continue;
     if (time === undefined)
       throw new CommandError("rejected", `${path} is animated: give the time to set it at`, "time");
     const local = time - clip.start;
     if (local < 0 || local > clip.duration)
       throw new CommandError(
         "rejected",
-        `${path} is animated: put the playhead on the clip`,
+        animated
+          ? `${path} is animated: put the playhead on the clip`
+          : "Recording keys: put the playhead on the clip",
         "time",
       );
-    const key = keyAt(text as unknown as Component, keyed, local);
-    const value = getPath(style, path);
+    const key = keyAt(text as unknown as Component, keyed, local, getPath(text, keyed));
     key.v = isHexColour(value) ? colourToKey(value) : clone(value as number | number[]);
   }
 }
