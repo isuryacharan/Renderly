@@ -699,11 +699,12 @@ export function serveRenderer(scope: RendererScope): void {
     const draws = timeline.layers.flatMap(({ layer }, i) => {
       const state = layers[i];
       if (!state || state.currentRun < 0 || !state.shown) return [];
-      return [runDraw(layer, runOf(state.currentRun), at)];
+      return [runDraw(layer, runOf(state.currentRun), at, scale)];
     });
     // One place builds a frame (adjustment layers, transitions); a hovered item from the
-    // library rides on it (S3.4), never reaching export or the project.
-    gpu.compositor.composite(withOverride(frameDraws(timeline, draws, at), override, at));
+    // library rides on it (S3.4), never reaching export or the project. Below full preview
+    // quality motion blur takes fewer samples (`previewSamples`, decision 0034).
+    gpu.compositor.composite(withOverride(frameDraws(timeline, draws, at, scale), override, at));
     composedAt = at;
     display = null;
     dirty = true;
@@ -863,12 +864,12 @@ export function serveRenderer(scope: RendererScope): void {
       );
       const draws = timeline.layers.flatMap(({ layer: l }, i) => {
         const current = runIdAt(timeline, i, scrubTarget);
-        return current < 0 ? [] : [runDraw(l, runOf(current), scrubTarget)];
+        return current < 0 ? [] : [runDraw(l, runOf(current), scrubTarget, scale)];
       });
       // One place builds a frame (adjustment layers, transitions); a hovered item from the
       // library rides on it (S3.4), never reaching export or the project.
       gpu.scrubCompositor.composite(
-        withOverride(frameDraws(timeline, draws, scrubTarget), override, scrubTarget),
+        withOverride(frameDraws(timeline, draws, scrubTarget, scale), override, scrubTarget),
       );
       display = gpu.scrubCompositor.texture;
       dirty = true;

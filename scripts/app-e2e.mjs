@@ -1061,6 +1061,164 @@ const scenarios = {
     return `played the ${seconds.toFixed(2)} s text alone and stopped at its end`;
   },
 
+  async "motion blur: the switch and the canvas settings are one undo step each; preview at full samples equals export; fewer at 1/2, said"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Motion blur", [["spin.webm", 3, "spin", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    const T = Math.round(1.2 * SECOND);
+    // A clip turning a full turn over two seconds (keys through the commands, as the inspector
+    // makes them); the edits under test below go through the interface.
+    const clip = await page.evaluate(
+      ({ SECOND, T }) => {
+        const t = window.renderlyTimeline;
+        t.addMedia(t["project"].media[0], 0, null);
+        const id = t.sequence.tracks[0].clips[0].id;
+        const store = t["options"].store;
+        for (const command of [
+          {
+            type: "keyframe.add",
+            payload: { clips: [id], component: "transform", fields: ["rotation"], time: 0 },
+          },
+          {
+            type: "keyframe.add",
+            payload: {
+              clips: [id],
+              component: "transform",
+              fields: ["rotation"],
+              time: 2 * SECOND,
+            },
+          },
+          {
+            type: "component.setMany",
+            payload: {
+              clips: [id],
+              component: "transform",
+              field: "rotation",
+              value: 360,
+              time: 2 * SECOND,
+            },
+          },
+        ]) {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(JSON.stringify(result.error));
+        }
+        t["options"].view.set({ selection: [id], playhead: T });
+        return id;
+      },
+      { SECOND, T },
+    );
+    // The preview's frame at T once two reads in a row agree.
+    const frame = () =>
+      page.evaluate(async (T) => {
+        let last = null;
+        const started = performance.now();
+        while (performance.now() - started < 30_000) {
+          await window.renderlyViewer.settled();
+          const bytes = await window.renderlyViewer.preview.readFrame(T);
+          if (last && last.length === bytes.length && last.every((b, i) => b === bytes[i])) {
+            window.blurFrame = bytes;
+            return bytes.length;
+          }
+          last = bytes;
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        throw new Error("the preview never settled");
+      }, T);
+    const keep = (name) => page.evaluate((name) => (window[name] = window.blurFrame), name);
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const oneMore = (n) =>
+      until(page, (n) => window.renderlyTimeline["options"].store.undoLabels.length === n + 1, n);
+    const differs = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          let max = 0;
+          for (let i = 0; i < window[a].length; i++)
+            max = Math.max(max, Math.abs(window[a][i] - window[b][i]));
+          return max;
+        },
+        { a, b },
+      );
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await frame();
+    await keep("sharp");
+
+    // The switch: one undo step, and the picture changes.
+    await inspectorTab(page, "Video");
+    let before = await steps();
+    await page
+      .getByRole("group", { name: "Motion blur" })
+      .getByRole("button", { name: "On" })
+      .click();
+    await oneMore(before);
+    await frame();
+    await keep("blurred");
+    const blurDiff = await differs("sharp", "blurred");
+    check(blurDiff > 20, `motion blur changed the frame by only ${blurDiff} steps`);
+
+    // The canvas settings, with nothing selected: shutter typed, samples chosen; one step each.
+    await page.evaluate(() => window.renderlyTimeline["options"].view.set({ selection: [] }));
+    before = await steps();
+    const shutter = page.getByRole("textbox", { name: "Shutter value" });
+    await shutter.fill("270");
+    await shutter.press("Enter");
+    await oneMore(before);
+    before = await steps();
+    await page.getByRole("combobox", { name: "Samples" }).click();
+    await page.getByRole("option", { name: "16 per frame" }).click();
+    await oneMore(before);
+    const settings = await page.evaluate(() => window.renderlyTimeline.sequence.motionBlur);
+    check(
+      settings.shutter === 270 && settings.samples === 16,
+      `settings ${JSON.stringify(settings)}`,
+    );
+    await frame();
+    await keep("wide");
+    check((await differs("blurred", "wide")) > 0, "a wider shutter did not change the frame");
+
+    // Preview at full quality equals export.
+    const versus = await page.evaluate(async (T) => {
+      const exported = await window.renderlyExports.exportPixels(T);
+      const shown = window.wide;
+      let max = 0;
+      for (let i = 0; i < shown.length; i++) max = Math.max(max, Math.abs(shown[i] - exported[i]));
+      return { max, sizes: [shown.length, exported.length] };
+    }, T);
+    check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+    check(versus.max === 0, `export differs from the preview by up to ${versus.max} steps`);
+
+    // At 1/2 the preview takes 8 of the 16 samples and says so.
+    await page.getByRole("button", { name: /^Quality: / }).click();
+    await page.getByRole("menuitem", { name: "Preview quality: 1/2" }).click();
+    await until(page, () =>
+      [...document.querySelectorAll("button")].some((b) =>
+        b.getAttribute("aria-label")?.includes("blur 8/16"),
+      ),
+    );
+    await page.getByRole("button", { name: /^Quality: / }).click();
+    await page.getByRole("menuitem", { name: "Preview quality: Full" }).click();
+    await until(
+      page,
+      () =>
+        ![...document.querySelectorAll("button")].some((b) =>
+          b.getAttribute("aria-label")?.includes("blur"),
+        ),
+    );
+    // Undo all three steps: the sharp frame again, byte for byte.
+    await page.evaluate(() => {
+      const store = window.renderlyTimeline["options"].store;
+      store.undo();
+      store.undo();
+      store.undo();
+    });
+    await frame();
+    await keep("undone");
+    check((await differs("sharp", "undone")) === 0, `undo did not restore the frame (${clip})`);
+    return `motion blur on changed the frame by up to ${blurDiff} steps; switch, shutter 270° and 16 samples one undo step each; preview at full samples equals export (max 0); 1/2 quality says blur 8/16; undo restores the sharp frame byte for byte`;
+  },
+
   async "HUD while playing; preview quality 1/2 and 1/4, export still full size"({ context }) {
     const folder = await projectWith(context, "Hud", [["a.webm", 4, "a", true]]);
     const page = await openEditor(context, folder);

@@ -81,6 +81,8 @@ export function componentSchema(): z.ZodType {
  * - `fit` (version 3): how a picture of another shape fills the frame at scale 1: `fit` shows
  *   all of it (letterboxed), `fill` covers the frame (cutting off the overflow), `stretch` covers
  *   it exactly (distorting).
+ * - `motionBlur` (version 19): blur the clip along its keyframed movement, with the sequence's
+ *   shutter and samples (decision 0034).
  */
 registerComponent("transform", {
   position: z.tuple([z.number(), z.number()]).default([0, 0]),
@@ -92,6 +94,7 @@ registerComponent("transform", {
   flipY: z.boolean().default(false),
   opacity: z.number().min(0).max(1).default(1),
   fit: z.enum(["fit", "fill", "stretch"]).default("fit"),
+  motionBlur: z.boolean().default(false),
 });
 
 /**

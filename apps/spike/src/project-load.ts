@@ -38,6 +38,7 @@ const normalise = (cuts: readonly Cut[]) =>
       start: cut.start,
       layer: cut.layer ?? 0,
       transform: toTransform(cut.transform),
+      motionBlur: cut.motionBlur !== undefined,
     }))
     .sort((a, b) => a.layer - b.layer || a.start - b.start);
 
@@ -82,7 +83,8 @@ function buildProject(
       .filter((cut) => (cut.layer ?? 0) === layer)
       .map((cut) => {
         const t = toTransform(cut.transform);
-        const moved = JSON.stringify(t) !== JSON.stringify(IDENTITY);
+        // Keys and motion blur (S5.6) go into the transform as the inspector writes them.
+        const moved = JSON.stringify(t) !== JSON.stringify(IDENTITY) || cut.keys || cut.motionBlur;
         return {
           id: createId(),
           media: mediaIds[cut.source],
@@ -100,6 +102,8 @@ function buildProject(
                   flipX: t.flipX,
                   flipY: t.flipY,
                   opacity: t.opacity,
+                  ...(cut.keys ? { keys: cut.keys } : {}),
+                  ...(cut.motionBlur ? { motionBlur: true } : {}),
                 },
               ]
             : [],

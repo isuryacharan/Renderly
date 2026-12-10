@@ -30,7 +30,7 @@ import {
   type TransitionUse,
   type TransitionWindow,
 } from "./transitions";
-import type { BackgroundSettings, Clip, Project, Sequence } from "./schema";
+import type { BackgroundSettings, Clip, MotionBlurSettings, Project, Sequence } from "./schema";
 import {
   captionFrameAt,
   captionGraphOf,
@@ -279,6 +279,11 @@ export interface GraphClip {
   /** Keyframes of the transform's fields, when it is animated. */
   keys?: TransformKeys;
   /**
+   * Motion blur is on and the clip has keys that move it (version 19, decision 0034): it is drawn
+   * at the sequence's sub-frame placements (`motionPlacements`), averaged.
+   */
+  motionBlur?: true;
+  /**
    * Where the clip's own time starts, when this piece of it plays elsewhere (a transition reads
    * a clip before its start or past its end): its keys and effects count clip time from here.
    */
@@ -310,10 +315,7 @@ export function transformAt(
   };
   const pair = (value: number | number[] | undefined, fallback: [number, number]) =>
     Array.isArray(value) ? [value[0] ?? fallback[0], value[1] ?? fallback[1]] : fallback;
-  const position = pair(at("position"), [transform.x, transform.y]);
-  const scale = pair(at("scale"), [transform.scaleX, transform.scaleY]);
-  const anchor = pair(at("anchor"), [transform.anchorX, transform.anchorY]);
-  const rotation = at("rotation");
+  const placement = placementAt(transform, keys, t);
   const opacity = at("opacity");
   let grade = transform.grade;
   for (const field of ADJUST_FIELDS) {
@@ -364,13 +366,7 @@ export function transformAt(
   }
   return {
     ...transform,
-    x: position[0] ?? transform.x,
-    y: position[1] ?? transform.y,
-    scaleX: Math.max(1e-6, scale[0] ?? transform.scaleX),
-    scaleY: Math.max(1e-6, scale[1] ?? transform.scaleY),
-    anchorX: anchor[0] ?? transform.anchorX,
-    anchorY: anchor[1] ?? transform.anchorY,
-    rotation: typeof rotation === "number" ? rotation : transform.rotation,
+    ...placement,
     opacity: typeof opacity === "number" ? Math.min(1, Math.max(0, opacity)) : transform.opacity,
     cropLeft: edge("cropLeft", transform.cropLeft),
     cropTop: edge("cropTop", transform.cropTop),
@@ -384,6 +380,44 @@ export function transformAt(
     key,
     mask,
     effects: hasEffectKeys(transform) ? effectsAt(transform, t).effects : transform.effects,
+  };
+}
+
+/** The fields that place a layer in the frame (core `layerMatrix` reads these). */
+export type Placement = Pick<
+  LayerTransform,
+  "x" | "y" | "scaleX" | "scaleY" | "rotation" | "anchorX" | "anchorY" | "flipX" | "flipY"
+>;
+
+/** The keyed fields that move a layer: what motion blur follows (decision 0034). */
+export const PLACEMENT_KEYS = ["position", "scale", "rotation", "anchor"] as const;
+
+/** Where a layer sits at clip time `t`: its placement fields with their keys evaluated. */
+export function placementAt(
+  transform: LayerTransform,
+  keys: TransformKeys | undefined,
+  t: number,
+): Placement {
+  const at = (field: keyof TransformKeys): number | number[] | undefined => {
+    const list = keys?.[field];
+    return list && list.length > 0 ? valueAt(list, t) : undefined;
+  };
+  const pair = (value: number | number[] | undefined, fallback: [number, number]) =>
+    Array.isArray(value) ? [value[0] ?? fallback[0], value[1] ?? fallback[1]] : fallback;
+  const position = pair(at("position"), [transform.x, transform.y]);
+  const scale = pair(at("scale"), [transform.scaleX, transform.scaleY]);
+  const anchor = pair(at("anchor"), [transform.anchorX, transform.anchorY]);
+  const rotation = at("rotation");
+  return {
+    x: position[0] ?? transform.x,
+    y: position[1] ?? transform.y,
+    scaleX: Math.max(1e-6, scale[0] ?? transform.scaleX),
+    scaleY: Math.max(1e-6, scale[1] ?? transform.scaleY),
+    anchorX: anchor[0] ?? transform.anchorX,
+    anchorY: anchor[1] ?? transform.anchorY,
+    rotation: typeof rotation === "number" ? rotation : transform.rotation,
+    flipX: transform.flipX,
+    flipY: transform.flipY,
   };
 }
 
@@ -521,6 +555,8 @@ export interface SequenceGraph {
   height: number;
   fps: Rate;
   background: BackgroundSettings;
+  /** The shutter and the export sample count of clips with motion blur on (version 19). */
+  motionBlur: MotionBlurSettings;
   /** Bottom first. Only tracks that draw something. */
   layers: GraphLayer[];
   /** The sequence's length, including tracks that draw nothing (audio). */
@@ -544,6 +580,7 @@ interface TransformComponent {
   flipY?: boolean;
   opacity?: number;
   fit?: Fit;
+  motionBlur?: boolean;
 }
 
 interface CropComponent {
@@ -651,6 +688,7 @@ function piece(
     ...(fits ? {} : { freeze: true as const }),
     transform: own.transform,
     ...(own.keys ? { keys: own.keys } : {}),
+    ...(own.motionBlur ? { motionBlur: true as const } : {}),
     origin: clip.start,
   };
 }
@@ -874,6 +912,14 @@ function keysOf(clip: Clip): TransformKeys | undefined {
   return Object.keys(keys).length > 0 ? keys : undefined;
 }
 
+/** True when a clip's motion blur is on and keys move it (text clips are not blurred: 0034). */
+function blurs(clip: Clip, keys: TransformKeys | undefined): boolean {
+  return (
+    componentOf<TransformComponent>(clip, "transform")?.motionBlur === true &&
+    PLACEMENT_KEYS.some((field) => (keys?.[field]?.length ?? 0) > 0)
+  );
+}
+
 export function evaluateSequence(
   project: Project,
   sequenceId: string,
@@ -945,6 +991,7 @@ export function evaluateSequence(
         transform: transformOf(clip, effectsOf(clip, project, sequence.fps)),
         ...(clip.speed === 0 ? { freeze: true as const } : {}),
         ...(keys ? { keys } : {}),
+        ...(blurs(clip, keys) ? { motionBlur: true as const } : {}),
       });
     }
     const transitions =
@@ -963,6 +1010,7 @@ export function evaluateSequence(
     height: sequence.height,
     fps: sequence.fps,
     background: { ...sequence.background },
+    motionBlur: { ...sequence.motionBlur },
     layers,
     duration: sequenceDuration(sequence as Sequence),
     skipped,
@@ -975,6 +1023,8 @@ export interface FrameLayer {
   track: string;
   clip: string;
   media: string;
+  /** The clip (or the transition's other piece) is drawn with motion blur (S5.6). */
+  motionBlur?: true;
   /** A sticker clip's item (`media` is ""): it shows the sticker at `sourceTime`. */
   sticker?: string;
   /** A text clip's text at this time (`media` is ""). */
@@ -1065,6 +1115,7 @@ export function frameAt(
       track: layer.track,
       clip: clip.clip,
       media: clip.media,
+      ...(clip.motionBlur || other?.motionBlur ? { motionBlur: true as const } : {}),
       ...(clip.sticker ? { sticker: clip.sticker } : {}),
       ...(clip.text
         ? { text: frameTextAt(clip.text, t - clip.start, graph.width, graph.height, captionStyle) }
@@ -1094,6 +1145,8 @@ export function frameAt(
       l.sourceTime,
       l.transform,
       l.transform.effects.length > 0 ? l.clipTime : null,
+      // Motion blur samples the keys around the time, under the sequence's shutter.
+      l.motionBlur ? [l.clipTime, graph.motionBlur] : null,
       l.transition
         ? [
             l.transition.item,
@@ -1118,6 +1171,7 @@ export function graphHash(graph: SequenceGraph): string {
     graph.fps,
     graph.duration,
     graph.background,
+    graph.motionBlur,
     graph.layers.map((l) => [
       l.kind,
       l.muted,
@@ -1133,13 +1187,22 @@ export function graphHash(graph: SequenceGraph): string {
         c.timing ?? null,
         c.transform,
         c.keys ?? null,
+        c.motionBlur ?? false,
       ]),
       (l.transitions ?? []).map((w) => [
         w.start,
         w.at,
         w.end,
         w.use,
-        w.pieces.map((p) => [p.media, p.in, p.out, p.start, p.freeze ?? false, p.origin ?? null]),
+        w.pieces.map((p) => [
+          p.media,
+          p.in,
+          p.out,
+          p.start,
+          p.freeze ?? false,
+          p.origin ?? null,
+          p.motionBlur ?? false,
+        ]),
       ]),
     ]),
   ]);

@@ -264,10 +264,11 @@ function uploadFrame(
   };
   const draw = (
     layer: number,
-    { transform, adjustment, seed, clipTime, sticker, text }: ReferenceLayer,
+    { transform, adjustment, seed, clipTime, sticker, text, motion }: ReferenceLayer,
   ) => ({
     layer,
     transform,
+    ...(motion ? { motion } : {}),
     ...(adjustment ? { adjustment } : {}),
     ...(sticker ? { sticker } : {}),
     ...(text ? { text: { text: text.text, time: text.time } } : {}),

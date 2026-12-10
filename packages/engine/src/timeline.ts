@@ -16,6 +16,10 @@
 import {
   IDENTITY_TRANSFORM,
   clipOffset,
+  motionOffsets,
+  motionPlacements,
+  previewSamples,
+  type Placement,
   hasEffectKeys,
   sourceOffset,
   transformAt,
@@ -91,6 +95,18 @@ export interface Cut {
   origin?: Flicks;
   /** A transition's piece: the layer it pairs with and the transition (see the top). */
   pair?: CutPair;
+  /** Motion blur (S5.6, decision 0034): the clip is drawn averaged over sub-frame placements. */
+  motionBlur?: MotionBlurUse;
+}
+
+/**
+ * A clip's motion blur: the sequence's frame length in flicks, its shutter angle in degrees and
+ * the samples an export takes (core `motionOffsets`).
+ */
+export interface MotionBlurUse {
+  frame: Flicks;
+  shutter: number;
+  samples: number;
 }
 
 /** A transition, as the pieces it reads carry it. */
@@ -132,6 +148,8 @@ export interface Run {
   pair?: CutPair;
   /** FPS lag (fps-lag.ts): the picture holds frames; only on a run of one clip with effects. */
   hold?: Hold;
+  /** See `Cut`. */
+  motionBlur?: MotionBlurUse;
 }
 
 /** Clip time at timeline time `t` within `run`. */
@@ -218,6 +236,7 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(cut.text ? { text: cut.text } : {}),
         ...(cut.pair ? { pair: cut.pair } : {}),
         ...(hold ? { hold } : {}),
+        ...(cut.motionBlur ? { motionBlur: cut.motionBlur } : {}),
       });
     }
   }
@@ -333,13 +352,13 @@ export function adjustmentDraws(
 }
 
 /** The sticker layers' runs at `t`, as draws: each names its item and the sticker's own time. */
-export function stickerDraws(timeline: Timeline, t: Flicks): FrameDraw[] {
+export function stickerDraws(timeline: Timeline, t: Flicks, scale = 1): FrameDraw[] {
   const draws: FrameDraw[] = [];
   for (const { layer, runs } of timeline.stickers) {
     const run = runs[runAt(runs, t)];
     if (run?.sticker)
       draws.push({
-        ...runDraw(layer, run, t),
+        ...runDraw(layer, run, t, scale),
         sticker: { key: run.sticker, time: sourceTime(run, t) },
       });
   }
@@ -386,13 +405,30 @@ export function textsChange(timeline: Timeline, a: Flicks, b: Flicks): boolean {
   });
 }
 
-/** A drawing layer's run at `t`, as a draw for the compositor. */
-export function runDraw(layer: number, run: Run, t: Flicks) {
+/**
+ * Where a run with motion blur sits at each sample of the frame at `t` (core `motionPlacements`),
+ * or undefined when it is drawn once. `scale` is the preview's (1 for export): below 1 the preview
+ * takes fewer samples (core `previewSamples`).
+ */
+export function runMotion(run: Run, t: Flicks, scale = 1): Placement[] | undefined {
+  const blur = run.motionBlur;
+  if (!blur || !run.keys) return undefined;
+  const offsets = motionOffsets(blur.frame, blur.shutter, previewSamples(blur.samples, scale));
+  return motionPlacements(run.transform, run.keys, clipTimeOf(run, t), offsets) ?? undefined;
+}
+
+/**
+ * A drawing layer's run at `t`, as a draw for the compositor. `scale` is the preview's: it sets
+ * how many motion blur samples the draw takes (1, export's, takes them all).
+ */
+export function runDraw(layer: number, run: Run, t: Flicks, scale = 1) {
+  const motion = runMotion(run, t, scale);
   return {
     layer,
     transform: runTransformAt(run, t),
     seed: grainSeed(t),
     clipTime: clipTimeOf(run, t),
+    ...(motion ? { motion } : {}),
   };
 }
 
@@ -409,6 +445,8 @@ export interface FrameDraw {
   text?: { text: GraphText; time: Flicks };
   /** A transition: `from` and `to` drawn into it, at its progress (S3.3). */
   transition?: { from: FrameDraw; to: FrameDraw; pair: CutPair; t: Flicks };
+  /** Motion blur (S5.6): the clip's placements at the frame's samples, averaged when drawn. */
+  motion?: readonly Placement[];
 }
 
 /**
@@ -422,10 +460,12 @@ export function frameDraws(
   timeline: Timeline,
   draws: readonly FrameDraw[],
   t: Flicks,
+  /** The preview's scale: below 1 motion blur takes fewer samples (export leaves it at 1). */
+  scale = 1,
 ): FrameDraw[] {
   const all = [
     ...draws,
-    ...stickerDraws(timeline, t),
+    ...stickerDraws(timeline, t, scale),
     ...textDraws(timeline, t),
     ...adjustmentDraws(timeline, t),
   ].sort((a, b) => a.layer - b.layer);

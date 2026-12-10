@@ -45,6 +45,7 @@ import { loadTransitions, transitionCases, transitionChecks } from "./golden-tra
 import { builtinCases, builtinDeterminism, builtinReference, loadBuiltin } from "./golden-builtin";
 import { stickerGolden } from "./golden-stickers";
 import { textGolden } from "./golden-text";
+import { motionCases, motionDeterminism } from "./golden-motion";
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -806,6 +807,26 @@ async function determinism(frames = 12) {
       changesPicture: !same(cold, plain),
     });
   }
+  // Motion blur (S5.6): a blurred clip's frame, cold and after playing, and without its samples.
+  {
+    const blur = motionDeterminism(base, overlay);
+    const canvas = () => document.createElement("canvas");
+    const cold = renderGolden(canvas(), WIDTH, HEIGHT, blur.frame(frames));
+    const played = renderGoldenFrames(
+      canvas(),
+      WIDTH,
+      HEIGHT,
+      Array.from({ length: frames + 1 }, (_, n) => blur.frame(n)),
+    );
+    const plain = renderGolden(canvas(), WIDTH, HEIGHT, blur.unblurred(frames));
+    results.push({
+      name: "motion blur",
+      identical: same(cold, played[frames]),
+      worst: worst(cold, played[frames]),
+      animates: !same(played[0], played[frames]),
+      changesPicture: !same(cold, plain),
+    });
+  }
   const cases = { ...determinismCases(packs, base, overlay), ...builtinDeterminism(builtin, base) };
   for (const [name, at] of Object.entries(cases)) {
     const canvas = () => document.createElement("canvas");
@@ -866,6 +887,7 @@ void Promise.all([
       builtinReference(own, use, picture) ?? packEffect(use, picture, clipTime);
     Object.assign(CASES, effectCases(loaded, base, overlay, negative));
     Object.assign(CASES, builtinCases(own, base, overlay));
+    Object.assign(CASES, motionCases(base, overlay, negative));
     Object.assign(window, {
       golden: {
         cases: () => Object.keys(CASES),

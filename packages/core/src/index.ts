@@ -34,6 +34,8 @@ export {
 } from "./components";
 export {
   Background,
+  MotionBlur,
+  type MotionBlurSettings,
   ProjectImage,
   CURRENT_VERSION,
   formatPath,
@@ -231,6 +233,9 @@ export {
   DEFAULT_MASK_VALUES,
   stableHash,
   transformAt,
+  placementAt,
+  PLACEMENT_KEYS,
+  type Placement,
   type EffectUse,
   type EvaluateOptions,
   type FrameGraph,
@@ -248,6 +253,7 @@ export {
   type TransformKeys,
 } from "./evaluate";
 export * from "./matrix";
+export * from "./motion";
 export {
   applyBezier,
   applyEase,
