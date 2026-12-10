@@ -1,0 +1,22 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.cool-fade",
+  "version": "1.0.0",
+  "name": "Cool fade",
+  "description": "Tutorial: a filter from a small 3D LUT.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "filter",
+      "path": "filters/cool-fade/filter.json"
+    }
+  ]
+}

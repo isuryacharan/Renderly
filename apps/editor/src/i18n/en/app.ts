@@ -8,6 +8,9 @@ export const app = {
   "app.unsupported.advice":
     "Open Renderly in a current version of Chrome or Edge on a desktop computer.",
 
+  // The user guide links (help actions): off when the build was given no guide address.
+  "app.guide.unavailable": "This copy of Renderly has no address for the user guide.",
+
   // The error screen: something in the interface failed and the page cannot go on.
   "app.error.title": "Something went wrong",
   "app.error.body":

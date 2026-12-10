@@ -1,0 +1,139 @@
+# The timeline
+
+A project has a sequence: tracks of clips over time, with a frame rate and a canvas size. The
+timeline shows it, and the viewer shows the frame under the playhead.
+
+## Tracks
+
+| Track | Name | Holds |
+|---|---|---|
+| Video | V1, V2, … | Video clips and stickers. Higher tracks are drawn over lower ones. |
+| Audio | A1, A2, … | Sound. |
+| Effect | E1, … | Adjustment layers, which change everything below them ([Colour](colour.md#adjustment-layers)). |
+| Text | T1, … | Text clips; a caption track is a text track for captions ([Text and captions](text-and-captions.md)). |
+
+The buttons in the timeline's top-left corner add a video track, an audio track, an adjustment
+layer and a text; **Add a caption track** is in the library's Captions tab. Every one of them is
+also in the command palette. Each track header has buttons to **lock** it (its clips cannot be edited),
+**hide** it, **mute** it, make it **magnetic** and **solo** it, plus a **…** menu with **Delete
+track and its clips**. Drag the bottom edge of a header to change the track's height.
+
+**The main track.** The first video track is magnetic: its clips always sit end to end, so moving,
+trimming or deleting a clip there closes or opens the gap after it. The magnet button switches
+this on or off for any video or audio track; switching it on closes the gaps (one undo step).
+Other tracks start free, so clips can have gaps between them.
+
+## Moving around
+
+- <kbd>Space</kbd> plays and pauses; <kbd>L</kbd> plays, <kbd>K</kbd> pauses and <kbd>J</kbd>
+  steps back a second (playing backwards is not supported yet).
+- <kbd>←</kbd> and <kbd>→</kbd> step one frame, with <kbd>Shift</kbd> ten frames. <kbd>↑</kbd> and
+  <kbd>↓</kbd> go to the previous and next cut. <kbd>Home</kbd> and <kbd>End</kbd> go to the start
+  and end.
+- Click the ruler to move the playhead, or drag it to scrub.
+- <kbd>Shift+L</kbd> loops the selected clips, or the whole sequence when nothing is selected.
+- The mouse wheel scrolls time; with <kbd>Shift</kbd> it scrolls the tracks, and with
+  <kbd>Ctrl</kbd> or <kbd>Alt</kbd> it zooms. A trackpad scrolls both ways and pinches to zoom.
+  You can choose other modifiers in **Change keyboard shortcuts…**.
+- <kbd>=</kbd> and <kbd>-</kbd> zoom in and out; <kbd>Shift+Z</kbd> fits the whole sequence.
+
+## Selecting
+
+Click a clip to select it; <kbd>Shift</kbd>-click or <kbd>Ctrl</kbd>-click adds to the selection. Drag from an empty part of
+the timeline to select every clip in a box. <kbd>Ctrl+A</kbd> selects everything, <kbd>D</kbd> the
+clips under the playhead, <kbd>Ctrl+Shift+→</kbd> everything from the playhead on and
+<kbd>Ctrl+Shift+←</kbd> everything before it. <kbd>Esc</kbd> clears the selection.
+
+## Editing clips
+
+- **Move** a clip by dragging it, to another time or another track. It snaps to clip edges, the
+  playhead and markers while **Snapping** (<kbd>N</kbd>) is on.
+- **Overwrite or insert.** A drop or a move covers what is under it. In **Insert mode**
+  (<kbd>Shift+V</kbd>) it pushes later clips along instead. Holding <kbd>Ctrl</kbd> while dragging
+  does the other one; a badge beside the clip says which. Dropping below the last track makes a
+  new track.
+- **Trim** a clip by dragging its start or end. A trim stops at the end of the source footage, at
+  the neighbouring clip and at one frame. <kbd>[</kbd> and <kbd>]</kbd> trim the selected clips'
+  start or end to the playhead.
+- **Split** at the playhead with <kbd>S</kbd>, or click with the **Blade tool** (<kbd>B</kbd>;
+  <kbd>V</kbd> returns to the selection tool). **Rejoin the cut at the playhead** puts a split
+  clip back together.
+- **Delete** with <kbd>Delete</kbd>, which leaves a gap, or **Ripple delete**
+  (<kbd>Shift+Delete</kbd>), which closes it. <kbd>Q</kbd> and <kbd>W</kbd> delete the part of the
+  clip before or after the playhead and close the gap.
+- **Nudge** the selected clips a frame with <kbd>,</kbd> and <kbd>.</kbd> (ten with
+  <kbd>Shift</kbd>), or to the track above or below with <kbd>Alt+↑</kbd> and <kbd>Alt+↓</kbd>.
+- **Copy, cut and paste** with <kbd>Ctrl+C</kbd>, <kbd>Ctrl+X</kbd> and <kbd>Ctrl+V</kbd> (pastes
+  at the playhead, onto the tracks the clips came from). <kbd>Ctrl+D</kbd> duplicates the selected
+  clips after themselves. **Paste attributes** (<kbd>Ctrl+Alt+V</kbd>) copies chosen settings of
+  the copied clip (transform, colour, effects and so on) onto the selected clips.
+- **Freeze frame** holds the frame at the playhead for 2 seconds, pushing the rest of that track
+  along.
+- **Colour labels** colour clips so you can tell them apart; the label menu is in the timeline's
+  toolbar, with buttons for most of the edits above, mirroring the selected clips and turning
+  them a quarter clockwise.
+
+Every edit is one undo step: <kbd>Ctrl+Z</kbd> undoes, <kbd>Ctrl+Shift+Z</kbd> redoes, and
+**Undo history** (<kbd>Ctrl+Shift+H</kbd>) lists every step since you opened the project; click
+one to go back or forward to it. <kbd>Esc</kbd> during a drag cancels it.
+
+## Markers and in and out marks
+
+- <kbd>M</kbd> adds a marker at the playhead; <kbd>Shift+M</kbd> gives it a name, a colour and a
+  note. Markers are flags on the ruler: click one to go to it, drag it to move it, double-click it
+  to edit it. <kbd>Shift+↑</kbd> and <kbd>Shift+↓</kbd> go to the previous and next marker.
+- <kbd>I</kbd> and <kbd>O</kbd> mark the in and out points of the part you want to export;
+  <kbd>Shift+I</kbd> and <kbd>Shift+O</kbd> go to them and <kbd>Alt+X</kbd> clears them. Export
+  offers this range as **In to out**.
+
+## The inspector's Video tab
+
+Select clips to change them in the inspector. The **Video** tab has:
+
+- **Transform:** position, scale (both axes together or apart), rotation, anchor, opacity, and how
+  a picture of another shape fills the frame (**Fit**, **Fill** or **Stretch**). With a clip
+  selected the viewer shows handles to move, scale and turn it.
+- **Blending:** the blend mode, such as Multiply, Screen or Overlay.
+- **Crop:** cuts the picture back from each edge.
+- **Chroma key** and **Mask:** see [Colour and effects](colour.md#masks).
+
+Every number is a property row: drag its label to scrub it, type a value, or use the slider. A
+change made to several selected clips at once is one undo step.
+
+## Keyframes
+
+The diamond beside a property adds a keyframe at the playhead; change the value at another time
+to add the next one. The arrows beside it go to the previous and next keyframe. Right-click a
+keyframe's diamond to choose its easing: **Linear**, **Ease in**, **Ease out**, **Ease in and
+out**, **Auto (smooth)** or **Hold**. Keyframes show as diamonds on the clip in the timeline; drag
+one to move every keyframe at that time.
+
+The **Animation presets** in the library's **Presets** tab (and the inspector's Animation tab for
+text) add ready-made keyframes, which you can then edit.
+
+## Speed
+
+The **Speed** tab sets a clip's speed: **Constant** (a speed or a duration) or a **Curve** that
+changes speed through the clip, drawn in the curve editor or chosen from the presets. **Pitch**
+chooses whether the sound keeps its pitch or follows the speed. Changing a clip's speed changes
+its length; on the main track the clips after it move up.
+
+## Transitions
+
+A transition plays across the cut between two clips on a video track.
+
+- Drag one from the library's **Transitions** tab onto a cut, or click it to add it after the
+  selected clips, or press <kbd>Shift+T</kbd> to add one at the end of the selected clips.
+- The badge on the cut shows the transition; drag its edge to change its length. Its settings are
+  in the inspector's **Transition** tab.
+- **Apply the transition to every cut** copies it to every cut; **Remove the transitions of the
+  selected clips** takes them off. Both are in the command palette.
+
+A transition that needs more footage than a clip has holds the clip's edge frame.
+
+## The canvas
+
+With nothing selected, the inspector shows the sequence's **Canvas**: its ratio (16:9, 9:16, 1:1,
+4:5, 4:3 or 21:9), its size and frame rate, and the **Background** behind the clips: a colour, a
+blurred copy of the picture, or a picture you choose. Changing the ratio keeps your clips as they
+are and centred.

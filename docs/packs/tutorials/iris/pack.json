@@ -1,0 +1,22 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.iris",
+  "version": "1.0.0",
+  "name": "Iris",
+  "description": "Tutorial: a transition with exact ends.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "transition",
+      "path": "transitions/iris/transition.json"
+    }
+  ]
+}

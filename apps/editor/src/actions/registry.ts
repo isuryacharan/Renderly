@@ -314,6 +314,18 @@ export interface Action {
   run: (ctx: ActionContext, args?: Record<string, unknown>) => unknown;
 }
 
+/** Groups in the order the shortcuts list, the keymap editor, the palette and the guide show them. */
+export const ACTION_GROUPS: readonly Action["group"][] = [
+  "Playback",
+  "Timeline",
+  "Viewer",
+  "Edit",
+  "Media",
+  "Layout",
+  "Project",
+  "Help",
+];
+
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Physical keys whose character changes with Shift or the layout: matched by code. */

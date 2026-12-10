@@ -1,8 +1,9 @@
 # Writing a pack
 
-This guide takes you from an empty folder to an effect, transition or filter you can see in the
-editor, and covers the rules that keep packs fast and predictable. The full reference for every
-field is [format.md](format.md); this page links to it rather than repeating it.
+This guide takes you from an empty folder to a pack you can see in the editor, covers the rules
+that keep packs fast and predictable, and ends with a tutorial for every item type. The full
+reference for every field is [format.md](format.md); this page links to it rather than repeating
+it.
 
 - [Getting started](#getting-started)
 - [The command-line tool](#the-command-line-tool)
@@ -10,6 +11,7 @@ field is [format.md](format.md); this page links to it rather than repeating it.
 - [The seek rule](#the-seek-rule)
 - [Parameters and the vocabulary](#parameters-and-the-vocabulary)
 - [Performance](#performance)
+- [Tutorials, one per item type](#tutorials)
 - [Publishing](#publishing)
 
 ## Getting started
@@ -33,16 +35,22 @@ my-glow/
   effects/my-effect/my-effect.frag  the shader, with comments on what it can read
 ```
 
-There is a template per item type: `new effect`, `new transition`, `new filter`. Each one is a
-complete, working pack that passes the validator with no issues. Pick an id that is yours:
+There is a template per item type: `new effect`, `new transition`, `new filter`, `new animation`,
+`new curve`, `new sticker`, `new adjustment`, `new textAnimation` and `new captionStyle`. Each one
+is a complete, working pack that passes the validator with no issues; the
+[tutorials](#tutorials) below take each type further. Pick an id that is yours:
 reverse-dotted lowercase words, such as `yourname.glow`. `builtin.` is reserved for the app.
 
-**2. Open it in the editor.** Open Pack Studio from the toolbar (or "Pack Studio" in the command
-palette) and choose the folder. Studio shows the item on a sample picture, or an effect on the
+**2. Open it in the editor.** For an effect or a transition, open Pack Studio from the toolbar
+(or "Pack Studio" in the command palette) and choose the folder. Studio shows the item on a sample picture, or an effect on the
 clip you have selected, reloads it whenever you save a file, builds the parameter panel from the
 manifest, and runs the determinism and transition checks as you work. A pack open in Studio is
-for this session only: it is never saved into a project. To use it in a project, build it
-(`renderly-pack build`) and install the archive.
+for this session only: it is never saved into a project. Pack Studio shows effects and
+transitions only; for the other item types, and to use any pack in a project, install it: open
+the **Pack store** from the toolbar and choose **Install a pack from a folder** (or **Install a
+pack from a file** for a built `.zip`). A pack installed this way is marked "Unreviewed". After a
+change, install it again with a new version number; see [Publishing](#publishing) for why a
+version never changes once others have it.
 
 **3. Change it.** Edit the shader and `effect.json`, save, and watch the viewer. When something is
 wrong, the problem is shown with its file, line or JSON path. You can check the same thing from
@@ -168,14 +176,729 @@ below the budget.
 - **Check on ordinary hardware.** Pack Studio's frame time on the sample picture is measured at
   640×360; switch it to a selected 1080p or 4K clip to see the time at the sizes people edit at.
 
+## Tutorials
+
+One short tutorial per item type. Each builds a small, complete pack that lives in
+[`tutorials/`](tutorials/) next to this guide, so you can copy the folder instead of typing. A
+unit test runs `renderly-pack validate` on every one of them and checks that the files shown here
+are the files in the folders, so what you read is what passes.
+
+Every tutorial follows the same steps:
+
+1. **Start from the template:** `pnpm pack:cli new <type> ../my-pack --id yourname.my-pack`. It
+   writes `pack.json` and one item; rename the item's folder and file as you like and keep the
+   `path` in `pack.json` pointing at it.
+2. **Write the item** as shown.
+3. **Validate:** `pnpm pack:cli validate ../my-pack` must say `valid (0 errors, 0 warnings)`.
+4. **Try it in the editor:** effects and transitions in Pack Studio; everything else by
+   installing the folder from the Pack store (**Install a pack from a folder**) and finding the
+   item where the tutorial says.
+
+The tutorial packs are under CC0-1.0, so you may copy them freely; put your own licence in
+`pack.json` when you make them yours.
+
+- [Effect: Duotone](#effect-duotone)
+- [Transition: Iris](#transition-iris)
+- [Filter: Cool fade](#filter-cool-fade)
+- [Animation preset: Drop in](#animation-preset-drop-in)
+- [Curves: Speed up and Snap](#curves-speed-up-and-snap)
+- [Sticker: Pulse dot](#sticker-pulse-dot)
+- [Adjustment preset: Morning](#adjustment-preset-morning)
+- [Text animation: Word drop](#text-animation-word-drop)
+- [Caption style: Marker](#caption-style-marker)
+
+### Effect: Duotone
+
+Folder: [`tutorials/duotone/`](tutorials/duotone/). An effect is one or more shader passes over
+the clip's picture ([format.md, Effects](format.md#effects)). Duotone maps brightness onto two
+colours: dark parts take the first, bright parts the second.
+
+Every pack has a `pack.json`. This one lists a single effect item:
+
+<!-- tutorial-file: duotone/pack.json -->
+```json
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.duotone",
+  "version": "1.0.0",
+  "name": "Duotone",
+  "description": "Tutorial: an effect with one shader pass.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "effect",
+      "path": "effects/duotone/effect.json"
+    }
+  ]
+}
+```
+
+The item declares three parameters. `color` and `secondaryColor` are vocabulary keys, so the
+inspector labels them without a `label` of your own; `intensity` becomes the shaped uniform
+`u_amount`, computed once per frame:
+
+<!-- tutorial-file: duotone/effects/duotone/effect.json -->
+```json
+{
+  "id": "duotone",
+  "name": "Duotone",
+  "description": "Maps the picture's brightness onto two colours: dark parts take one, bright parts the other.",
+  "category": "looks",
+  "tags": ["duotone", "colour"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "params": [
+    { "key": "color", "type": "color", "default": "#1b2a6b" },
+    { "key": "secondaryColor", "type": "color", "default": "#ffb35c" },
+    { "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 1 }
+  ],
+  "uniforms": { "u_amount": "intensity" },
+  "passes": [{ "frag": "duotone.frag", "inputs": ["source"], "target": "out" }]
+}
+```
+
+The shader holds only `main()`: the host declares `u_source`, `p_color`, `p_secondaryColor`,
+`u_amount` and the `rl_` helpers above it. Undo the premultiplication before colour maths and
+premultiply again on the way out:
+
+<!-- tutorial-file: duotone/effects/duotone/duotone.frag -->
+```glsl
+// Duotone: the picture's brightness picks a colour between p_color (dark) and
+// p_secondaryColor (bright). u_amount mixes the result over the original picture.
+void main() {
+  vec4 src = rl_unpremultiply(texture(u_source, v_uv));
+  float luma = rl_luma(src.rgb);
+  vec3 toned = mix(p_color.rgb, p_secondaryColor.rgb, luma);
+  o_color = rl_premultiply(vec4(mix(src.rgb, toned, u_amount), src.a));
+}
+```
+
+**Try it.** Open Pack Studio and choose the folder: Duotone shows on the sample picture; select a
+clip and choose **Show on the selected clip** to see it on your footage. Change the
+default colours in `effect.json` and save: Studio reloads it. The determinism check passes because
+the output depends only on the picture and the parameters.
+
+**Next steps.** Animate something with `u_time`; add a half-size target and a blur pass as Retro
+VHS does ([`examples/retro-vhs/`](examples/retro-vhs/)).
+
+### Transition: Iris
+
+Folder: [`tutorials/iris/`](tutorials/iris/). A transition reads two pictures, `from` and `to`, and
+`u_progress` from 0 to 1 ([format.md, Transitions](format.md#transitions)). Iris opens the incoming
+clip in a growing circle around a point.
+
+<!-- tutorial-file: iris/pack.json -->
+```json
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.iris",
+  "version": "1.0.0",
+  "name": "Iris",
+  "description": "Tutorial: a transition with exact ends.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "transition",
+      "path": "transitions/iris/transition.json"
+    }
+  ]
+}
+```
+
+`center` is a `point` parameter: it arrives in the shader in texture coordinates, and the person
+can pick it on the viewer. `overlap: true` makes the two clips overlap for the transition's
+length; `easing` shapes `u_progress`:
+
+<!-- tutorial-file: iris/transitions/iris/transition.json -->
+```json
+{
+  "id": "iris",
+  "name": "Iris",
+  "description": "The incoming clip opens out from a point in a growing circle.",
+  "category": "wipe",
+  "shader": "glsl300es",
+  "defaultDuration": 0.8,
+  "overlap": true,
+  "easing": "easeInOut",
+  "params": [
+    { "key": "center", "type": "point", "default": [0.5, 0.5] },
+    { "key": "softness", "type": "range", "min": 0, "max": 1, "default": 0.2 }
+  ],
+  "uniforms": { "u_soft": "mix(0.001, 0.2, softness)" },
+  "passes": [{ "frag": "iris.frag", "inputs": ["from", "to"], "target": "out" }]
+}
+```
+
+The circle's radius grows until it passes the farthest corner. The last two `if` lines are the
+rule every transition keeps: exactly the outgoing picture at progress 0 and exactly the incoming
+one at 1, whatever the arithmetic does in between.
+
+<!-- tutorial-file: iris/transitions/iris/iris.frag -->
+```glsl
+// Iris: a circle around p_center grows until it covers the frame. Distances are measured in
+// frame heights, so the circle stays round on any frame shape.
+void main() {
+  vec2 scale = vec2(rl_aspect(), 1.0);
+  float d = length((v_uv - p_center) * scale);
+  // The farthest corner from the centre: the radius the circle must reach to cover the frame.
+  vec2 far = max(p_center, 1.0 - p_center) * scale;
+  float reach = length(far) + u_soft;
+  float radius = u_progress * reach;
+  float w = 1.0 - smoothstep(radius - u_soft, radius, d);
+  // Exact ends: the outgoing picture at 0, the incoming one at 1.
+  if (u_progress <= 0.0) w = 0.0;
+  if (u_progress >= 1.0) w = 1.0;
+  o_color = mix(texture(u_from, v_uv), texture(u_to, v_uv), w);
+}
+```
+
+**Try it.** Open the folder in Pack Studio. It plays the transition between two sample pictures and
+runs the 0-and-1 check; remove the two `if` lines and watch the check fail.
+
+### Filter: Cool fade
+
+Folder: [`tutorials/cool-fade/`](tutorials/cool-fade/). A filter is a 3D LUT with an intensity; it
+has no shader ([format.md, Filters](format.md#filters)).
+
+<!-- tutorial-file: cool-fade/pack.json -->
+```json
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.cool-fade",
+  "version": "1.0.0",
+  "name": "Cool fade",
+  "description": "Tutorial: a filter from a small 3D LUT.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "filter",
+      "path": "filters/cool-fade/filter.json"
+    }
+  ]
+}
+```
+
+<!-- tutorial-file: cool-fade/filters/cool-fade/filter.json -->
+```json
+{
+  "id": "cool-fade",
+  "name": "Cool fade",
+  "description": "Lifted blacks, softened whites and a cool cast.",
+  "category": "film",
+  "lut": "cool-fade.cube",
+  "intensity": 0.8
+}
+```
+
+The LUT is the smallest a `.cube` file may be: 2 points a side, so 2³ = 8 rows, red changing
+fastest. Each row is where one corner of the colour cube goes. Here every channel is squeezed into
+0.08 to 0.92 (lifted blacks, softer whites), red is pulled down a little and blue pushed up; the
+app interpolates between the corners. Real looks use 17 to 65 points, written by a grading tool.
+
+<!-- tutorial-file: cool-fade/filters/cool-fade/cool-fade.cube -->
+```
+TITLE "Cool fade (tutorial)"
+LUT_3D_SIZE 2
+DOMAIN_MIN 0 0 0
+DOMAIN_MAX 1 1 1
+0.060000 0.080000 0.120000
+0.900000 0.080000 0.120000
+0.060000 0.920000 0.120000
+0.900000 0.920000 0.120000
+0.060000 0.080000 0.960000
+0.900000 0.080000 0.960000
+0.060000 0.920000 0.960000
+0.900000 0.920000 0.960000
+```
+
+**Try it.** Install the folder from the Pack store, then open the library's **LUTs** tab: Cool fade
+is listed with the other filters. Click it to apply it to the selected clips; its intensity is in
+the inspector's Colour tab.
+
+### Animation preset: Drop in
+
+Folder: [`tutorials/drop-in/`](tutorials/drop-in/). An animation preset is keyframes for a clip's
+transform, written into the clip as ordinary keys when it is applied
+([format.md, Animation presets](format.md#animation-presets)).
+
+<!-- tutorial-file: drop-in/pack.json -->
+```json
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.drop-in",
+  "version": "1.0.0",
+  "name": "Drop in",
+  "description": "Tutorial: an animation preset.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "animation",
+      "path": "animations/drop-in/animation.json"
+    }
+  ]
+}
+```
+
+`kind: "in"` runs over the clip's first `duration` seconds. Values are relative to the clip:
+`position` is added to where the clip sits, `opacity` multiplies its own. An `in` preset should
+end at the neutral value (position `[0, 0]`, opacity 1), or the validator warns. The cubic Bézier
+`[0.34, 1.56, 0.64, 1]` overshoots, so the clip drops a little past its place and settles:
+
+<!-- tutorial-file: drop-in/animations/drop-in/animation.json -->
+```json
+{
+  "id": "drop-in",
+  "name": "Drop in",
+  "description": "The clip drops in from above, overshoots a little and settles.",
+  "category": "in",
+  "kind": "in",
+  "duration": 0.6,
+  "keys": {
+    "position": [
+      { "t": 0, "v": [0, -0.3], "ease": [0.34, 1.56, 0.64, 1] },
+      { "t": 1, "v": [0, 0] }
+    ],
+    "opacity": [
+      { "t": 0, "v": 0, "ease": "easeOut" },
+      { "t": 0.3, "v": 1 },
+      { "t": 1, "v": 1 }
+    ]
+  }
+}
+```
+
+**Try it.** Install the folder from the Pack store, open the library's **Presets** tab and find
+Drop in under "Animation in". Click it to apply it to the selected clips; the keys it writes show
+on the timeline and can be edited like any other.
+
+### Curves: Speed up and Snap
+
+Folder: [`tutorials/ramps/`](tutorials/ramps/). A curve item is either a speed curve for the speed
+editor or an easing for keyframes ([format.md, Curve presets](format.md#curve-presets)). One pack
+may hold several items; this one has one of each:
+
+<!-- tutorial-file: ramps/pack.json -->
+```json
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.ramps",
+  "version": "1.0.0",
+  "name": "Ramps",
+  "description": "Tutorial: a speed curve and an easing curve.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "curve",
+      "path": "curves/speed-up/curve.json"
+    },
+    {
+      "type": "curve",
+      "path": "curves/snap/curve.json"
+    }
+  ]
+}
+```
+
+A speed curve is points over the clip's source: `x` from 0 to 1, `v` the speed there. Between
+points the speed changes smoothly (log-linearly). Speed up plays at normal speed for 60% of the
+source, then ramps to 4×:
+
+<!-- tutorial-file: ramps/curves/speed-up/curve.json -->
+```json
+{
+  "id": "speed-up",
+  "name": "Speed up",
+  "description": "Starts at normal speed and ends four times faster.",
+  "category": "speed",
+  "kind": "speed",
+  "points": [
+    { "x": 0, "v": 1 },
+    { "x": 0.6, "v": 1 },
+    { "x": 1, "v": 4 }
+  ]
+}
+```
+
+An easing is a cubic Bézier applied to the span after a keyframe. Snap leaves the key fast and
+eases into the next one:
+
+<!-- tutorial-file: ramps/curves/snap/curve.json -->
+```json
+{
+  "id": "snap",
+  "name": "Snap",
+  "description": "Leaves a keyframe fast and eases into the next one.",
+  "category": "easing",
+  "kind": "easing",
+  "bezier": [0.1, 0.9, 0.2, 1]
+}
+```
+
+**Try it.** Install the folder, open the **Presets** tab: Speed up is under "Speed curves" and Snap
+under "Easing". A speed curve applies to the selected clips (their length changes with it); an
+easing applies at the keyframe under the playhead.
+
+### Sticker: Pulse dot
+
+Folder: [`tutorials/pulse-dot/`](tutorials/pulse-dot/). A sticker is a picture with transparency
+placed on a video track: a still, an animated picture or a Lottie file
+([format.md, Stickers](format.md#stickers)). This one is a Lottie file written by hand, so it needs
+no drawing tool.
+
+<!-- tutorial-file: pulse-dot/pack.json -->
+```json
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.pulse-dot",
+  "version": "1.0.0",
+  "name": "Pulse dot",
+  "description": "Tutorial: a Lottie sticker written by hand.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "sticker",
+      "path": "stickers/pulse-dot/sticker.json"
+    }
+  ]
+}
+```
+
+<!-- tutorial-file: pulse-dot/stickers/pulse-dot/sticker.json -->
+```json
+{
+  "id": "pulse-dot",
+  "name": "Pulse dot",
+  "description": "An orange dot that grows and shrinks once a second.",
+  "category": "animated",
+  "tags": ["dot", "loop", "lottie"],
+  "kind": "lottie",
+  "file": "pulse-dot.json",
+  "duration": 3
+}
+```
+
+The Lottie file is one shape layer holding a group: an ellipse, a fill and the group's transform.
+The layer's scale is keyframed from 70% to 100% and back over 30 frames at 30 fps, so the dot
+pulses once a second; the sticker loops. Renderly draws Lottie with its own code and accepts only
+the [subset](format.md#lottie-subset) the format lists; anything else is refused with the JSON path
+of the first part it cannot draw.
+
+<!-- tutorial-file: pulse-dot/stickers/pulse-dot/pulse-dot.json -->
+```json
+{
+  "v": "5.7.0",
+  "nm": "Pulse dot",
+  "fr": 30,
+  "ip": 0,
+  "op": 30,
+  "w": 256,
+  "h": 256,
+  "layers": [
+    {
+      "ty": 4,
+      "nm": "Dot",
+      "ind": 1,
+      "ip": 0,
+      "op": 30,
+      "st": 0,
+      "ks": {
+        "p": { "a": 0, "k": [128, 128] },
+        "s": {
+          "a": 1,
+          "k": [
+            {
+              "t": 0,
+              "s": [70, 70],
+              "o": { "x": [0.33], "y": [0] },
+              "i": { "x": [0.67], "y": [1] }
+            },
+            {
+              "t": 15,
+              "s": [100, 100],
+              "o": { "x": [0.33], "y": [0] },
+              "i": { "x": [0.67], "y": [1] }
+            },
+            { "t": 30, "s": [70, 70] }
+          ]
+        },
+        "o": { "a": 0, "k": 100 }
+      },
+      "shapes": [
+        {
+          "ty": "gr",
+          "it": [
+            { "ty": "el", "p": { "a": 0, "k": [0, 0] }, "s": { "a": 0, "k": [200, 200] } },
+            { "ty": "fl", "c": { "a": 0, "k": [1, 0.6, 0.2, 1] }, "o": { "a": 0, "k": 100 } },
+            { "ty": "tr", "p": { "a": 0, "k": [0, 0] } }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Try it.** Install the folder, open the **Stickers** tab and click Pulse dot: a 3-second sticker
+clip goes onto a video track at the playhead. Move and scale it in the viewer like any clip.
+
+### Adjustment preset: Morning
+
+Folder: [`tutorials/morning/`](tutorials/morning/). An adjustment preset is values for the basic
+colour tools ([format.md, Adjustment presets](format.md#adjustment-presets)): the same sliders as
+the inspector's Adjust section.
+
+<!-- tutorial-file: morning/pack.json -->
+```json
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.morning",
+  "version": "1.0.0",
+  "name": "Morning",
+  "description": "Tutorial: an adjustment preset.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "adjustment",
+      "path": "adjustments/morning/adjustment.json"
+    }
+  ]
+}
+```
+
+Fields left out are set to 0 when the preset is applied, so a preset always gives the same look
+whatever the clip had before:
+
+<!-- tutorial-file: morning/adjustments/morning/adjustment.json -->
+```json
+{
+  "id": "morning",
+  "name": "Morning",
+  "description": "Warm, bright and a little faded, with open shadows.",
+  "category": "warm",
+  "values": {
+    "temperature": 0.15,
+    "exposure": 0.1,
+    "shadows": 0.2,
+    "saturation": -0.1,
+    "fade": 0.15
+  }
+}
+```
+
+**Try it.** Install the folder, open the **Presets** tab and find Morning under "Colour". Applying
+it sets the selected clips' adjust values in one undo step; they stay editable in the Colour tab.
+
+### Text animation: Word drop
+
+Folder: [`tutorials/word-drop/`](tutorials/word-drop/). A text animation moves a text clip's
+letters, words or lines in, out or in a loop ([format.md, Text animations](format.md#text-animations)).
+
+<!-- tutorial-file: word-drop/pack.json -->
+```json
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.word-drop",
+  "version": "1.0.0",
+  "name": "Word drop",
+  "description": "Tutorial: a text animation.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "textAnimation",
+      "path": "text-animations/word-drop/text-animation.json"
+    }
+  ]
+}
+```
+
+One animator cuts the text into words and passes over them in reading order. `spread: 0.6` makes
+the words overlap: each starts before the one before it has landed. Positions are in em (the font
+size), so the drop looks the same at any text size, and every property ends as the text was set,
+as an `in` animation must:
+
+<!-- tutorial-file: word-drop/text-animations/word-drop/text-animation.json -->
+```json
+{
+  "id": "word-drop",
+  "name": "Word drop",
+  "description": "Words fall into place one after another, coming into focus.",
+  "category": "in",
+  "kind": "in",
+  "duration": 1,
+  "animators": [
+    {
+      "unit": "word",
+      "order": "forward",
+      "spread": 0.6,
+      "properties": {
+        "position": [
+          { "t": 0, "v": [0, -0.6], "ease": "easeOut" },
+          { "t": 1, "v": [0, 0] }
+        ],
+        "opacity": [
+          { "t": 0, "v": 0, "ease": "easeOut" },
+          { "t": 1, "v": 1 }
+        ],
+        "blur": [
+          { "t": 0, "v": 0.3, "ease": "easeOut" },
+          { "t": 1, "v": 0 }
+        ]
+      }
+    }
+  ]
+}
+```
+
+**Try it.** Install the folder, add a text (<kbd>T</kbd>), and open the inspector's **Animation**
+tab. Choose Word drop in the **In** slot and play.
+
+### Caption style: Marker
+
+Folder: [`tutorials/marker-captions/`](tutorials/marker-captions/). A caption style draws a caption
+clip's pages and animates its words by their timing
+([format.md, Caption styles](format.md#caption-styles)).
+
+<!-- tutorial-file: marker-captions/pack.json -->
+```json
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.marker-captions",
+  "version": "1.0.0",
+  "name": "Marker captions",
+  "description": "Tutorial: a caption style.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "captionStyle",
+      "path": "caption-styles/marker/caption-style.json"
+    }
+  ]
+}
+```
+
+`base` patches the default caption style (bolder, a little larger). Two word animators do the
+rest: words still to come (`"select": "upcoming"`) get a see-through white, and the word being
+spoken (`"select": "active"`) gets a yellow box behind dark letters. A property with a single key
+holds that value for as long as the word is selected. `placement` keeps the block near the bottom,
+at most 80% of the frame wide:
+
+<!-- tutorial-file: marker-captions/caption-styles/marker/caption-style.json -->
+```json
+{
+  "id": "marker",
+  "name": "Marker",
+  "description": "Words still to come are dimmed; the word being spoken gets a yellow marker behind it.",
+  "category": "highlight",
+  "tags": ["marker", "highlight"],
+  "base": {
+    "font": { "weight": 700 },
+    "size": 68
+  },
+  "words": [
+    {
+      "select": "upcoming",
+      "properties": {
+        "fill": [{ "t": 0, "v": "#ffffff99" }]
+      }
+    },
+    {
+      "select": "active",
+      "properties": {
+        "box": [{ "t": 0, "v": "#ffd23cff" }],
+        "fill": [{ "t": 0, "v": "#111111ff" }]
+      }
+    }
+  ],
+  "placement": { "anchor": "bottom", "margin": 0.12, "maxWidth": 0.8 }
+}
+```
+
+**Try it.** Install the folder, select a caption clip (or generate captions first; see the user
+guide's [captions page](../guide/text-and-captions.md)), open the library's **Captions** tab and
+choose Marker in its caption style list.
+
 ## Publishing
 
-The store's registry, where packs are submitted by pull request, is not open yet (its documents
-are drafted in `registry/`; see its CONTRIBUTING.md). Its checks are `renderly-pack check`, which
-you can run on a copy of the registry before opening a pull request: the validator, the folder
-name, the licence, size limits, no external URLs, the version rules, then shader compile,
-determinism, transition endpoints, frame time (on a GPU) and previews, with the bot's comment in
-`comment.md`. Until the registry is open:
+Packs reach the store through the registry repository: you open a pull request that adds your
+pack's folder, its checks run, a reviewer looks at it, and merging publishes it. How to submit is
+in `registry/CONTRIBUTING.md` (the registry's own copy of these documents lives in `registry/`, and
+`registry/README.md` names the live repository). The checks are `renderly-pack check`, which you
+can run on a copy of the registry before opening a pull request: the validator, the folder name,
+the licence, size limits, no external URLs, the version rules, then shader compile, determinism,
+transition endpoints, frame time (on a GPU) and previews, with the bot's comment in
+`comment.md`. Before you submit:
 
 - Choose a licence from the allow-list in [format.md, Versions and licences](format.md#versions-and-licences).
   Packs under CC-BY-4.0 need an `attribution`.

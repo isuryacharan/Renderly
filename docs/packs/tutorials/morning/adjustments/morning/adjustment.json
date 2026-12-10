@@ -1,0 +1,13 @@
+{
+  "id": "morning",
+  "name": "Morning",
+  "description": "Warm, bright and a little faded, with open shadows.",
+  "category": "warm",
+  "values": {
+    "temperature": 0.15,
+    "exposure": 0.1,
+    "shadows": 0.2,
+    "saturation": -0.1,
+    "fade": 0.15
+  }
+}

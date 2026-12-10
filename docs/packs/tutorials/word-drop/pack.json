@@ -1,0 +1,22 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.word-drop",
+  "version": "1.0.0",
+  "name": "Word drop",
+  "description": "Tutorial: a text animation.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "textAnimation",
+      "path": "text-animations/word-drop/text-animation.json"
+    }
+  ]
+}

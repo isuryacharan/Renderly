@@ -1,0 +1,27 @@
+{
+  "id": "marker",
+  "name": "Marker",
+  "description": "Words still to come are dimmed; the word being spoken gets a yellow marker behind it.",
+  "category": "highlight",
+  "tags": ["marker", "highlight"],
+  "base": {
+    "font": { "weight": 700 },
+    "size": 68
+  },
+  "words": [
+    {
+      "select": "upcoming",
+      "properties": {
+        "fill": [{ "t": 0, "v": "#ffffff99" }]
+      }
+    },
+    {
+      "select": "active",
+      "properties": {
+        "box": [{ "t": 0, "v": "#ffd23cff" }],
+        "fill": [{ "t": 0, "v": "#111111ff" }]
+      }
+    }
+  ],
+  "placement": { "anchor": "bottom", "margin": 0.12, "maxWidth": 0.8 }
+}

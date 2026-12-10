@@ -1,0 +1,8 @@
+{
+  "id": "cool-fade",
+  "name": "Cool fade",
+  "description": "Lifted blacks, softened whites and a cool cast.",
+  "category": "film",
+  "lut": "cool-fade.cube",
+  "intensity": 0.8
+}

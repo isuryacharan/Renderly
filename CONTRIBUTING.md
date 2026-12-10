@@ -20,6 +20,15 @@ pnpm format     # rewrite code with Prettier
 
 Use Chrome or Edge for development. Safari and Firefox are best-effort targets.
 
+## Find your way
+
+- [docs/architecture/](docs/architecture/README.md): the packages, the threads and workers, and
+  how an edit reaches the screen.
+- [Adding a command](docs/architecture/commands.md) and
+  [adding a component](docs/architecture/components.md), step by step.
+- [The user guide](docs/guide/README.md) describes the app as people use it. Update it when you
+  change what people see; its shortcuts page is generated (`pnpm docs:shortcuts`).
+
 ## Making a change
 
 - Keep a pull request to one thing. Work that follows a planned slice names the slice.

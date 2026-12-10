@@ -1,0 +1,16 @@
+{
+  "id": "iris",
+  "name": "Iris",
+  "description": "The incoming clip opens out from a point in a growing circle.",
+  "category": "wipe",
+  "shader": "glsl300es",
+  "defaultDuration": 0.8,
+  "overlap": true,
+  "easing": "easeInOut",
+  "params": [
+    { "key": "center", "type": "point", "default": [0.5, 0.5] },
+    { "key": "softness", "type": "range", "min": 0, "max": 1, "default": 0.2 }
+  ],
+  "uniforms": { "u_soft": "mix(0.001, 0.2, softness)" },
+  "passes": [{ "frag": "iris.frag", "inputs": ["from", "to"], "target": "out" }]
+}
