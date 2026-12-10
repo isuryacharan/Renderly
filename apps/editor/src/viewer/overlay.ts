@@ -1249,9 +1249,7 @@ export class ViewerOverlay {
     const path = this.motionPath(this.selectedLayers());
     const p = this.picture();
     if (!path || !p) return null;
-    const found = tangentHandles(path, p).find(
-      (h) => h.hit.index === index && h.hit.side === side,
-    );
+    const found = tangentHandles(path, p).find((h) => h.hit.index === index && h.hit.side === side);
     return found ? windowPoint(this.canvas, found.at.x, found.at.y) : null;
   }
 
