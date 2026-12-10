@@ -146,15 +146,22 @@ before, 12 of 40 failed (empty draws: picture background, star with stroke and s
 mask; earlier runs 27 of 40). After: no empty draws; 32 of 40 passed, the 8 failures all the
 one-step difference below. Three full `pnpm test:timeline` runs passed.
 
-Left open: in some rounds (2-9 of 40), one preview read of the star with stroke and shadow
+The rest: in some rounds (2-9 of 40), one preview read of the star with stroke and shadow
 differs from export by one step on about 50 pixels (mean 0.000006-0.000007), the next read
 matching export. It happens more often the more draws are given a new value (none in 28 good
 rounds without the workaround, 1-2 of 40 with the full program only, 2-9 with every clip draw),
 so it looks like the driver's other shader variant rounding differently. It is not a
 neighbouring frame (those differ by a mean of 2.6-8.3), not the frame upload (converting
 software-decoded frames to RGBA ourselves gave the same) and not a missing uniform upload in
-any other pass (a new value per draw in every pass gave the same). The scenario's
-preview-equals-export check is exact, so these rounds fail.
+any other pass (a new value per draw in every pass gave the same).
+
+The owner's choice (2026-12-10): the scenario's three preview-against-export checks (star with
+stroke and shadow, text mask, picture background) use golden frames' tolerance, the suite's
+`sameFrame`: within 1 step on all but 0.01% of pixels. The scenario checks the tolerance itself
+on copies of the export: 50 pixels one step off pass; one pixel two steps off, 300 pixels one
+step off (just over 0.01%) and the clip without its mask fail. With the engine from before the
+workaround put back, the missing clips still failed it (4 of 10 rounds: 5% and 13% of pixels
+off).
 
 ## Consequences
 

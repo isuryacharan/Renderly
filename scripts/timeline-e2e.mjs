@@ -4083,15 +4083,21 @@ const scenarios = {
         ({ a, b }) => {
           const x = window.shapeFrames[a];
           const y = window.shapeFrames[b];
-          if (x.length !== y.length) return { mean: Infinity, max: Infinity };
+          if (x.length !== y.length) return { mean: Infinity, max: Infinity, share: Infinity };
           let sum = 0;
           let max = 0;
-          for (let i = 0; i < x.length; i++) {
-            const d = Math.abs(x[i] - y[i]);
-            sum += d;
-            max = Math.max(max, d);
+          let pixels = 0;
+          for (let i = 0; i < x.length; i += 4) {
+            let p = 0;
+            for (let c = 0; c < 4; c++) {
+              const d = Math.abs(x[i + c] - y[i + c]);
+              sum += d;
+              p = Math.max(p, d);
+            }
+            if (p) pixels++;
+            max = Math.max(max, p);
           }
-          return { mean: sum / x.length, max };
+          return { mean: sum / x.length, max, pixels, share: pixels / (x.length / 4) };
         },
         { a, b },
       );
@@ -4161,13 +4167,48 @@ const scenarios = {
           `${label} changes the picture (mean ${changed.mean.toFixed(3)}; mask ${JSON.stringify(mask)})`,
         );
     }
-    // Preview equals export, with the stroke and shadow reaching outside the clip.
+    // Preview equals export, with the stroke and shadow reaching outside the clip, within golden
+    // frames' tolerance (`sameFrame`; decision 0028).
     const previewed = await frame(T);
     const exported = await frame(T, true);
     const same = await difference(previewed, exported);
     check(
-      same.max === 0,
+      sameFrame(same),
       `star with stroke and shadow: preview equals export (${JSON.stringify(same)})`,
+    );
+    // The tolerance is golden frames' (`sameFrame`): on Direct3D 11 (NVIDIA) a preview read can
+    // be one step off export on about 50 pixels (decision 0028). Planted on copies of the export:
+    // that passes, and a real difference still fails.
+    const planted = (count, step) =>
+      page.evaluate(
+        ({ from, name, count, step }) => {
+          const copy = new Uint8Array(window.shapeFrames[from]);
+          const stride = Math.floor(copy.length / 4 / count);
+          for (let n = 0; n < count; n++) {
+            const g = n * stride * 4 + 1;
+            copy[g] = copy[g] >= step ? copy[g] - step : copy[g] + step;
+          }
+          window.shapeFrames[name] = copy;
+          return name;
+        },
+        { from: exported, name: `planted ${frames++}`, count, step },
+      );
+    const plantedCases = [
+      ["50 pixels one step off", await planted(50, 1), true],
+      ["one pixel two steps off", await planted(1, 2), false],
+      ["300 pixels one step off (over 0.01%)", await planted(300, 1), false],
+    ];
+    for (const [label, name, passes] of plantedCases) {
+      const d = await difference(name, exported);
+      check(
+        sameFrame(d) === passes,
+        `planted ${label}: ${passes ? "within" : "outside"} the tolerance (${JSON.stringify(d)})`,
+      );
+    }
+    const unmasked = await difference(plain, star);
+    check(
+      !sameFrame(unmasked),
+      `the clip without its mask is outside the tolerance (${JSON.stringify(unmasked)})`,
     );
     // Heart and polygon draw too.
     for (const shape of ["heart", "polygon"]) {
@@ -4195,7 +4236,7 @@ const scenarios = {
         return n;
       }, name);
     check(
-      textSame.max === 0,
+      sameFrame(textSame),
       `text mask: preview equals export (${JSON.stringify(textSame)}; lit ${await lit(words)} words, ${await lit(hi)} preview, ${await lit(hiExported)} export, ${await lit(plain)} plain)`,
     );
 
@@ -4240,7 +4281,7 @@ const scenarios = {
     const pictureExported = await frame(T, true);
     const pictureSame = await difference(pictured, pictureExported);
     check(
-      pictureSame.max === 0,
+      sameFrame(pictureSame),
       `picture background: preview equals export (${JSON.stringify(pictureSame)}; corner preview ${await pixelOf(pictured, 0.03, 0.05)} export ${await pixelOf(pictureExported, 0.03, 0.05)}; centre preview ${await pixelOf(pictured, 0.5, 0.5)} export ${await pixelOf(pictureExported, 0.5, 0.5)})`,
     );
     // Undo takes the picture away (the colour again); the file stays for redo.
