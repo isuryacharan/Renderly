@@ -1,0 +1,22 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.duotone",
+  "version": "1.0.0",
+  "name": "Duotone",
+  "description": "Tutorial: an effect with one shader pass.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "effect",
+      "path": "effects/duotone/effect.json"
+    }
+  ]
+}

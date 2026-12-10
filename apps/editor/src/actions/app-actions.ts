@@ -46,4 +46,12 @@ export const APP_ACTIONS: readonly Action[] = [
     enabled: (ctx) => !!ctx.openDiagnostics && diagnostics.available,
     run: (ctx) => ctx.openDiagnostics?.(),
   },
+  {
+    id: "help.browserFeatures",
+    label: "Browser features",
+    group: "Help",
+    icon: "info",
+    enabled: (ctx) => !!ctx.openBrowserFeatures,
+    run: (ctx) => ctx.openBrowserFeatures?.(),
+  },
 ];

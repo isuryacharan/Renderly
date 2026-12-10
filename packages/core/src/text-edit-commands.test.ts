@@ -6,7 +6,7 @@ import "./text-commands";
 import "./text-edit-commands";
 import "./timeline-commands";
 import { serialiseProject } from "./migrate";
-import { projectSchema, type Project } from "./schema";
+import { CURRENT_VERSION, projectSchema, type Project } from "./schema";
 import { ProjectStore } from "./store";
 import type { TextComponent } from "./text";
 
@@ -20,7 +20,7 @@ const TX = id("tx");
 function setup() {
   const project = projectSchema().parse({
     format: "renderly",
-    version: 18,
+    version: CURRENT_VERSION,
     id: id("pj"),
     name: "Text",
     revision: 0,

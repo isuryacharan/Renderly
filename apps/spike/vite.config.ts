@@ -13,7 +13,8 @@ const crossOriginIsolation = {
 
 export default defineConfig({
   plugins: [
-    testMedia(resolve(import.meta.dirname, "../../test-media")),
+    // RENDERLY_TEST_MEDIA points at test media elsewhere (a worktree reads the main checkout's).
+    testMedia(process.env.RENDERLY_TEST_MEDIA ?? resolve(import.meta.dirname, "../../test-media")),
     hostileProbe(),
     textFonts(resolve(import.meta.dirname, "../../.cache/fonts")),
   ],

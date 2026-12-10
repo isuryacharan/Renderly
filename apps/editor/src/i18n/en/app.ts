@@ -7,6 +7,26 @@ export const app = {
   "app.unsupported.missing": "It is missing:",
   "app.unsupported.advice":
     "Open Renderly in a current version of Chrome or Edge on a desktop computer.",
+  // What is missing (start-up probe, probe.ts): a feature, then why Renderly needs it.
+  "app.need.webcodecs": "WebCodecs video decoding",
+  "app.need.webcodecs.why": "to decode video",
+  "app.need.audioWorklet": "Audio worklets",
+  "app.need.audioWorklet.why": "to play sound in time with the picture",
+  "app.need.sharedMemory": "Shared memory",
+  "app.need.sharedMemory.why": "to keep sound and picture in sync",
+  "app.need.offscreenCanvas": "Drawing in workers (OffscreenCanvas)",
+  "app.need.offscreenCanvas.why": "to draw the picture without holding up the interface",
+  "app.need.opfs": "Browser file storage",
+  "app.need.opfs.why": "to keep projects",
+  "app.need.writableFiles": "Writable files",
+  "app.need.writableFiles.why": "to save projects safely",
+  "app.need.locks": "Web Locks",
+  "app.need.locks.why": "so two tabs never edit one project at once",
+  "app.need.broadcastChannel": "Tab messaging",
+  "app.need.broadcastChannel.why": "so other tabs see your changes",
+
+  // The user guide links (help actions): off when the build was given no guide address.
+  "app.guide.unavailable": "This copy of Renderly has no address for the user guide.",
 
   // The error screen: something in the interface failed and the page cannot go on.
   "app.error.title": "Something went wrong",

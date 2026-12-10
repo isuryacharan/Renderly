@@ -31,10 +31,11 @@ import {
   useToast,
 } from "@renderly/ui/react";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { COVER_EVENT } from "../export/cover";
+import { COVER_EVENT } from "../export/cover-event";
 import { formatBytes, formatDate, formatDuration } from "../format";
 import { diagnostics } from "../diagnostics";
 import { DiagnosticsBanner, DiagnosticsDialog } from "../diagnostics/Diagnostics";
+import { BrowserFeaturesBanner, BrowserFeaturesDialog } from "../capabilities/BrowserFeatures";
 import { webgl2Available } from "../gpu/webgl";
 import { t } from "../i18n";
 import {
@@ -68,6 +69,7 @@ export function Home() {
   // Without WebGL 2 projects can be managed here but not edited (decision record 0021).
   const [gpu] = useState(webgl2Available);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [featuresOpen, setFeaturesOpen] = useState(false);
   const [place, setPlace] = useState<Place>(savedPlace);
   const [root, setRoot] = useState<RootState | null>(null);
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
@@ -177,6 +179,8 @@ export function Home() {
       </header>
       <DiagnosticsBanner onWhat={() => setDiagnosticsOpen(true)} />
       <DiagnosticsDialog open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
+      <BrowserFeaturesBanner onWhat={() => setFeaturesOpen(true)} />
+      <BrowserFeaturesDialog open={featuresOpen} onClose={() => setFeaturesOpen(false)} />
       {!gpu && (
         <div className="r-banner r-banner--warning" role="alert" data-gpu="unavailable">
           <span className="r-banner__kind">

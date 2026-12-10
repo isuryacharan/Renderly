@@ -50,6 +50,14 @@ interface PickerWindow {
   showDirectoryPicker?(options: object): Promise<FileSystemDirectoryHandle>;
 }
 const picker = globalThis as PickerWindow;
+/**
+ * Whether files can be linked where they are (a picker or a drop gives handles). Without, every
+ * import is copied into the project (decision record 0026), and the bin says so.
+ */
+const canLinkFiles = () =>
+  picker.showOpenFilePicker !== undefined ||
+  (typeof DataTransferItem !== "undefined" &&
+    "getAsFileSystemHandle" in DataTransferItem.prototype);
 const PICKER_TYPES = [
   {
     description: t("bin.picker.types"),
@@ -106,6 +114,7 @@ export function MediaBin({
   const [view, setView] = useState(() =>
     remembered("renderly:bin-view", "grid", ["grid", "list"] as const),
   );
+  const [linking] = useState(canLinkFiles);
   const [copy, setCopy] = useState(
     () => remembered("renderly:bin-copy", "link", ["link", "copy"] as const) === "copy",
   );
@@ -394,7 +403,8 @@ export function MediaBin({
           <input
             type="checkbox"
             className="r-checkbox"
-            checked={copy}
+            checked={copy || !linking}
+            disabled={!linking}
             onChange={(event) => {
               setCopy(event.target.checked);
               remember("renderly:bin-copy", event.target.checked ? "copy" : "link");
@@ -417,6 +427,13 @@ export function MediaBin({
           }}
         />
       </div>
+
+      {!linking && !readOnly && (
+        <p className="r-bin__notice bin__copy-only" role="note" data-copy-only="">
+          <Icon name="info" />
+          <span>{t("browser.copyOnly")}</span>
+        </p>
+      )}
 
       {progress && (
         <p className="r-bin__notice" role="status">

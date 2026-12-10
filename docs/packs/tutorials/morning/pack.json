@@ -1,0 +1,22 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.morning",
+  "version": "1.0.0",
+  "name": "Morning",
+  "description": "Tutorial: an adjustment preset.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "adjustment",
+      "path": "adjustments/morning/adjustment.json"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.pulse-dot",
+  "version": "1.0.0",
+  "name": "Pulse dot",
+  "description": "Tutorial: a Lottie sticker written by hand.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "sticker",
+      "path": "stickers/pulse-dot/sticker.json"
+    }
+  ]
+}

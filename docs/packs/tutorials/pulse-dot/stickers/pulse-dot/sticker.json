@@ -1,0 +1,10 @@
+{
+  "id": "pulse-dot",
+  "name": "Pulse dot",
+  "description": "An orange dot that grows and shrinks once a second.",
+  "category": "animated",
+  "tags": ["dot", "loop", "lottie"],
+  "kind": "lottie",
+  "file": "pulse-dot.json",
+  "duration": 3
+}

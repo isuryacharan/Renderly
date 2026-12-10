@@ -5,7 +5,7 @@ import "./keyframe-commands";
 import "./timeline-commands";
 import type { Command } from "./commands";
 import { audioGraphHash, audioSourcesHash, evaluateAudio } from "./evaluate-audio";
-import { projectSchema, type Clip, type Project, type Track } from "./schema";
+import { CURRENT_VERSION, projectSchema, type Clip, type Project, type Track } from "./schema";
 import { ProjectStore } from "./store";
 import { checkTimeline } from "./timeline";
 
@@ -66,7 +66,7 @@ const media = (mediaId: string, video: boolean, audio: { streams: number } | nul
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 18,
+    version: CURRENT_VERSION,
     id: id("pj"),
     name: "Audio",
     revision: 0,

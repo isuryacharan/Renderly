@@ -7,7 +7,7 @@ import {
   NO_GRADE_VALUES,
   stableHash,
 } from "./evaluate";
-import { projectSchema, type Clip, type Project, type Track } from "./schema";
+import { CURRENT_VERSION, projectSchema, type Clip, type Project, type Track } from "./schema";
 
 const id = (prefix: string) => prefix.padEnd(16, "0");
 const SEC = 705_600_000;
@@ -58,7 +58,7 @@ const media = (mediaId: string) => ({
 function fixture(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 18,
+    version: CURRENT_VERSION,
     id: id("pj"),
     name: "Evaluate",
     revision: 0,

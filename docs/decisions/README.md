@@ -35,4 +35,7 @@ record.
 | [0022](0022-low-spec-budgets-and-recovery.md) | Low-spec budgets and recovery: one device profile, supervised workers | Proposed |
 | [0023](0023-project-covers.md) | Project covers: one export-path frame, kept in the cache, named in the meta file | Proposed |
 | [0024](0024-diagnostics.md) | Opt-in diagnostics: anonymous crash reports and action counts, sent only when turned on | Accepted |
-| [0025](0025-interface-scale.md) | Interface scale: CSS zoom on the root, canvases sized and hit through their zoom | Proposed |
+| [0025](0025-interface-scale.md) | Interface scale: CSS zoom on the root, canvases sized and hit through their zoom | Accepted |
+| [0026](0026-browser-coverage.md) | Browser coverage: probe each feature, gate it with what happens instead | Accepted |
+| [0027](0027-user-guide.md) | User guide: Markdown in the repository, linked on GitHub by default | Accepted |
+| [0028](0028-performance-and-stability.md) | Performance and stability checks: benchmark alerts, soak, leak and crash-recovery tests | Proposed |

@@ -8,7 +8,7 @@ import type { Command } from "./commands";
 import { evaluateAudio } from "./evaluate-audio";
 import { evaluateSequence, frameAt, graphHash } from "./evaluate";
 import type { TransitionEasing } from "./components";
-import { projectSchema, type Project } from "./schema";
+import { CURRENT_VERSION, projectSchema, type Project } from "./schema";
 import { ProjectStore } from "./store";
 import { checkTimeline } from "./timeline";
 import {
@@ -39,7 +39,7 @@ const FADE = { pack: "builtin.transitions", item: "crossfade", version: "1.0.0" 
 function project(magnetic = false): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 18,
+    version: CURRENT_VERSION,
     id: id("pj"),
     name: "Transitions",
     revision: 0,

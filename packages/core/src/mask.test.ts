@@ -5,7 +5,7 @@ import "./timeline-commands";
 import type { Command } from "./commands";
 import { componentDefaults } from "./components";
 import { DEFAULT_MASK_VALUES, evaluateSequence, frameAt } from "./evaluate";
-import { projectSchema, type Project } from "./schema";
+import { CURRENT_VERSION, projectSchema, type Project } from "./schema";
 import { ProjectStore } from "./store";
 
 const id = (prefix: string) => prefix.padEnd(16, "0");
@@ -18,7 +18,7 @@ const CLIP = id("ca");
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 18,
+    version: CURRENT_VERSION,
     id: id("pj"),
     name: "Masks",
     revision: 0,

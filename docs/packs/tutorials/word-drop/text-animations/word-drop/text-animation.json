@@ -1,0 +1,29 @@
+{
+  "id": "word-drop",
+  "name": "Word drop",
+  "description": "Words fall into place one after another, coming into focus.",
+  "category": "in",
+  "kind": "in",
+  "duration": 1,
+  "animators": [
+    {
+      "unit": "word",
+      "order": "forward",
+      "spread": 0.6,
+      "properties": {
+        "position": [
+          { "t": 0, "v": [0, -0.6], "ease": "easeOut" },
+          { "t": 1, "v": [0, 0] }
+        ],
+        "opacity": [
+          { "t": 0, "v": 0, "ease": "easeOut" },
+          { "t": 1, "v": 1 }
+        ],
+        "blur": [
+          { "t": 0, "v": 0.3, "ease": "easeOut" },
+          { "t": 1, "v": 0 }
+        ]
+      }
+    }
+  ]
+}

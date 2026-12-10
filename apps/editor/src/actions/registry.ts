@@ -144,6 +144,8 @@ export interface ActionContext {
   openTour?: (() => void) | undefined;
   /** Opens the diagnostics setting (decision 0024); absent in a build without diagnostics. */
   openDiagnostics?: (() => void) | undefined;
+  /** Opens the list of what this browser can and cannot do (decision 0026). */
+  openBrowserFeatures?: (() => void) | undefined;
   /** The open project's packs; attached by the editor frame (S3.5). */
   packs?: PacksApi | null;
   /** Applying and importing LUTs; attached by the library's LUTs tab. */
@@ -313,6 +315,18 @@ export interface Action {
   reason?: (ctx: ActionContext) => string | null;
   run: (ctx: ActionContext, args?: Record<string, unknown>) => unknown;
 }
+
+/** Groups in the order the shortcuts list, the keymap editor, the palette and the guide show them. */
+export const ACTION_GROUPS: readonly Action["group"][] = [
+  "Playback",
+  "Timeline",
+  "Viewer",
+  "Edit",
+  "Media",
+  "Layout",
+  "Project",
+  "Help",
+];
 
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
 

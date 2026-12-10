@@ -100,7 +100,8 @@ Read `docs/design-system/README.md` before building or changing any interface.
   If a token is missing, add it to `packages/ui/tokens/tokens.json` with a usage note and run
   `node packages/ui/scripts/build-tokens.mjs`. Never edit the generated files.
 - **Buttons, menu items and shortcuts are actions.** Add each new one to the actions registry
-  (`apps/editor/src/actions/editor-actions.ts`: id, label, icon, default keys, enabled-when) and
+  (a list in `apps/editor/src/actions/`, such as `editor-actions.ts`: id, label, icon, default
+  keys, enabled-when; see `docs/architecture/commands.md`) and
   render it with `ActionButton`, `ActionSegment` or `actionItem`, never with its own handler. A
   default key must not clash with another global key (a unit test checks).
 - **Use the existing component styles** (`.r-*` classes in `packages/ui/src/styles/components/`)

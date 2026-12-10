@@ -1,7 +1,8 @@
 // The export dialog: a video, a sound-only file, a GIF or the current frame. Formats and codecs
 // are probed on this machine and only what can be encoded is offered; the last choice and which
 // encoders worked are remembered in this browser (memory.ts). The file is chosen with the save
-// picker, then the export runs as a job and the dialog closes: editing goes on meanwhile.
+// picker (or, in a browser without one, downloaded when it is done: save.ts), then the export
+// runs as a job and the dialog closes: editing goes on meanwhile.
 
 import {
   flicksToSeconds,
@@ -31,6 +32,7 @@ import {
   CONTAINER_AUDIO,
   CONTAINER_CODECS,
   CONTAINER_NAMES,
+  workingContainers,
   fileName,
   fileType,
   frameCount,
@@ -50,6 +52,7 @@ import {
   type SoundCodec,
   type VideoContainer,
 } from "./options";
+import { canChooseWhereToSave, saveTarget } from "./save";
 import type { VideoCodec } from "mediabunny";
 import { t } from "../i18n";
 
@@ -81,10 +84,6 @@ const KINDS: { id: ExportKind; label: string }[] = [
 
 /** GIFs longer than this are large and slow to open: say so. */
 const LONG_GIF_SECONDS = 15;
-
-interface SavePicker {
-  showSaveFilePicker?(options: object): Promise<FileSystemFileHandle>;
-}
 
 export function ExportDialog({
   open,
@@ -215,34 +214,43 @@ export function ExportDialog({
       ? choice.audioFormat === "wav" ||
         (encoders?.audio.has(AUDIO_FORMATS[choice.audioFormat].codec as SoundCodec) ?? false)
       : (encoders?.audio.has(choice.audioCodec) ?? false);
+  // Where nothing in this container can be encoded, the containers that work here (R.3).
+  const working = encoders ? workingContainers(encoders) : [];
+  const elsewhere =
+    kind === "video" && encoders && (!canVideo || !canAudio) && !working.includes(choice.container)
+      ? working.length > 0
+        ? t("export.problem.container", {
+            container: CONTAINER_NAMES[choice.container],
+            others: working.map((c) => CONTAINER_NAMES[c]).join(", "),
+          })
+        : t("export.problem.noVideo")
+      : null;
   const problem =
     kind !== "frame" && span.to <= span.from
       ? t("export.problem.emptyRange")
-      : kind === "video" && encoders && !canVideo
-        ? t("export.problem.video", {
-            codec: CODEC_NAMES[choice.videoCodec] ?? choice.videoCodec,
-            width: preview.width,
-            height: preview.height,
-          })
-        : kind === "video" && encoders && !canAudio
-          ? t("export.problem.sound", {
-              codec: CODEC_NAMES[choice.audioCodec] ?? choice.audioCodec,
+      : elsewhere
+        ? elsewhere
+        : kind === "video" && encoders && !canVideo
+          ? t("export.problem.video", {
+              codec: CODEC_NAMES[choice.videoCodec] ?? choice.videoCodec,
+              width: preview.width,
+              height: preview.height,
             })
-          : kind === "audio" && encoders && !canAudio
-            ? t("export.problem.audioFormat", { format: AUDIO_FORMATS[choice.audioFormat].label })
-            : null;
+          : kind === "video" && encoders && !canAudio
+            ? t("export.problem.sound", {
+                codec: CODEC_NAMES[choice.audioCodec] ?? choice.audioCodec,
+              })
+            : kind === "audio" && encoders && !canAudio
+              ? t("export.problem.audioFormat", { format: AUDIO_FORMATS[choice.audioFormat].label })
+              : null;
   const waiting = kind !== "frame" && kind !== "gif" && encoders === null;
-  const picker = window as unknown as SavePicker;
+  const choosing = canChooseWhereToSave();
 
   const start = async () => {
-    if (!picker.showSaveFilePicker) {
-      onError(t("export.error.cannotSave"));
-      return;
-    }
     const type = fileType(choice);
     setBusy(true);
     try {
-      const handle = await picker.showSaveFilePicker({
+      const handle = await saveTarget({
         id: "renderly-export",
         suggestedName: fileName(projectName, choice),
         types: [{ description: type.description, accept: { [type.mime]: [`.${type.extension}`] } }],
@@ -253,25 +261,23 @@ export function ExportDialog({
       if (kind === "video" && sequence.captions && sidecar !== "none") {
         const base = handle.name.replace(/\.[^.]+$/, "");
         for (const format of sidecar === "both" ? (["srt", "vtt"] as const) : [sidecar]) {
-          const file = await picker
-            .showSaveFilePicker({
-              id: "renderly-export",
-              startIn: handle,
-              suggestedName: `${base}.${format}`,
-              types: [
-                {
-                  description: format === "srt" ? "SubRip" : "WebVTT",
-                  accept: {
-                    [format === "srt" ? "application/x-subrip" : "text/vtt"]: [`.${format}`],
-                  },
+          const file = await saveTarget({
+            id: "renderly-export",
+            startIn: handle,
+            suggestedName: `${base}.${format}`,
+            types: [
+              {
+                description: format === "srt" ? "SubRip" : "WebVTT",
+                accept: {
+                  [format === "srt" ? "application/x-subrip" : "text/vtt"]: [`.${format}`],
                 },
-              ],
-            })
-            .catch((error: unknown) => {
-              // Closing this picker skips the file; the video still exports.
-              if (error instanceof DOMException && error.name === "AbortError") return null;
-              throw error;
-            });
+              },
+            ],
+          }).catch((error: unknown) => {
+            // Closing this picker skips the file; the video still exports.
+            if (error instanceof DOMException && error.name === "AbortError") return null;
+            throw error;
+          });
           if (file) sidecars.push({ format, file });
         }
       }
@@ -635,6 +641,12 @@ export function ExportDialog({
         <p className="r-field-message export__note" role="note">
           <Icon name="warning" />
           {t("export.note.longGif", { seconds: LONG_GIF_SECONDS })}
+        </p>
+      )}
+      {!choosing && (
+        <p className="r-field-message export__info" role="note" data-download-note="">
+          <Icon name="info" />
+          {t("browser.download.note")}
         </p>
       )}
       {waiting && <p className="r-dialog__text">{t("export.checking")}</p>}

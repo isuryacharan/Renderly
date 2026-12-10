@@ -1,0 +1,24 @@
+{
+  "commit": "d90aa4b",
+  "date": "2026-12-10T04:40:16.471Z",
+  "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 (0x00002D05) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "browser": "msedge",
+  "measures": {
+    "decode.openMs": 54.2,
+    "decode.mainHeapMB": 9,
+    "decode.seekMedianMs": 114.1,
+    "play4k.fpsMin": 59.6,
+    "play4k.droppedPercent": 0,
+    "layers.threeLayers1080p.fpsMin": 59.6,
+    "effects.fpsMin": 59.6,
+    "effects.stackP95Ms": 0.8,
+    "scrub.updatesPerSecond": 40,
+    "scrub.maxUiFrameMs": 6.3,
+    "graded.fpsMin": 59.6,
+    "text.fpsMin": 59.6,
+    "export.timesRealTime": 14.6,
+    "waveform.firstMs": 87,
+    "mix.timesRealTime": 26.4,
+    "coldStart.readyMs": 575
+  }
+}

@@ -1224,3 +1224,55 @@ body {
   border-radius: var(--radius-md);
   white-space: pre;
 }
+
+/* --- browser features (R.3, decision record 0026) --- */
+
+/* A plain fact about this browser in a dialog or a panel: neutral, with its icon. */
+.export__info {
+  color: var(--text-secondary);
+}
+.bin__copy-only {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  margin: 0;
+}
+.bin__copy-only > .r-icon {
+  flex: none;
+  margin-top: 1px;
+}
+
+.browser-features {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0 0 var(--space-16);
+  padding: 0;
+  list-style: none;
+}
+.browser-features__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-4) var(--space-12);
+  align-items: center;
+}
+.browser-features__instead {
+  grid-column: 1 / -1;
+  color: var(--text-secondary);
+}
+.browser-features__codecs {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.browser-features__codecs th,
+.browser-features__codecs td {
+  padding: var(--space-4) var(--space-12) var(--space-4) 0;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+.browser-features__codecs thead th {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.browser-features__no {
+  color: var(--text-secondary);
+}

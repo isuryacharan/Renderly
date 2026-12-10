@@ -3,11 +3,12 @@ import "@renderly/ui/styles.css";
 import "./app.css";
 import { budgets, device, measureDevice, setDevice } from "@renderly/media";
 import { createRoot } from "react-dom/client";
-import { App, Unsupported } from "./App";
+import { App, loadScreenFor, Unsupported } from "./App";
 import { diagnostics } from "./diagnostics";
 import { watchStrayErrors } from "./problems";
 import { probe } from "./probe";
 import { registerServiceWorker } from "./pwa";
+import { parseRoute } from "./route";
 import { applyScale, followOtherTabs, savedScale } from "./scale";
 import { applyTheme, savedTheme } from "./theme";
 
@@ -30,12 +31,16 @@ const root = createRoot(document.getElementById("root") as HTMLElement);
 /**
  * The device is measured before the app starts (a few ms: client hints and four decoder
  * questions), so the first preview already has its budgets; a browser that takes longer than half
- * a second starts with the M0 budgets.
+ * a second starts with the M0 budgets. The code of the screen the page opens on (the editor or the
+ * store, which load on demand) is fetched meanwhile; a failure is left for the screen to show.
  */
 async function start(): Promise<void> {
-  await Promise.race([
-    measureDevice().then(setDevice, () => budgets()),
-    new Promise((resolve) => setTimeout(resolve, 500)),
+  await Promise.all([
+    Promise.race([
+      measureDevice().then(setDevice, () => budgets()),
+      new Promise((resolve) => setTimeout(resolve, 500)),
+    ]),
+    loadScreenFor(parseRoute(location.hash)).catch(() => {}),
   ]);
   window.renderlyDevice = {
     get device() {

@@ -1,0 +1,8 @@
+{
+  "id": "snap",
+  "name": "Snap",
+  "description": "Leaves a keyframe fast and eases into the next one.",
+  "category": "easing",
+  "kind": "easing",
+  "bezier": [0.1, 0.9, 0.2, 1]
+}

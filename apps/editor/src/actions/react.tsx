@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { formatKey, type Action, type Actions } from "./registry";
+import { ACTION_GROUPS, formatKey, type Actions } from "./registry";
 
 const ActionsContext = createContext<Actions | null>(null);
 
@@ -149,17 +149,7 @@ function keyWords(actions: Actions, id: string, fallback: string): string {
   return keys.length ? keys.join(" or ") : fallback;
 }
 
-/** Groups in the order the shortcuts list, the keymap editor and the palette show them. */
-export const ACTION_GROUPS: Action["group"][] = [
-  "Playback",
-  "Timeline",
-  "Viewer",
-  "Edit",
-  "Media",
-  "Layout",
-  "Project",
-  "Help",
-];
+export { ACTION_GROUPS };
 
 /**
  * The cheat sheet: every action that has a key in the keymap in use, grouped, generated from the

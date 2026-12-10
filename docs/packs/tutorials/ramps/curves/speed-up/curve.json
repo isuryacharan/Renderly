@@ -1,0 +1,12 @@
+{
+  "id": "speed-up",
+  "name": "Speed up",
+  "description": "Starts at normal speed and ends four times faster.",
+  "category": "speed",
+  "kind": "speed",
+  "points": [
+    { "x": 0, "v": 1 },
+    { "x": 0.6, "v": 1 },
+    { "x": 1, "v": 4 }
+  ]
+}
