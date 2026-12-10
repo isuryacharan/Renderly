@@ -29,7 +29,7 @@ const round = (v: number, digits = 4) => Math.round(v * 10 ** digits) / 10 ** di
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** The theme on screen; also renders again when the interface scale changes (canvases redraw). */
-function useTheme() {
+export function useTheme() {
   useUiScale();
   const [theme, setTheme] = useState(resolvedTheme);
   useEffect(() => onThemeChange(() => setTheme(resolvedTheme())), []);

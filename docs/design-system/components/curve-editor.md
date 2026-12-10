@@ -1,7 +1,7 @@
 # Curve editor
 
-A curve editor shapes a value over time inside an inspector section: today the speed curve of a
-clip.
+A curve editor shapes a value inside an inspector section: the speed curve of a clip, the curve
+parameters of effects, and the colour curves (luma, red, green, blue) in the Colour tab.
 
 - A canvas the width of the section and `curve-editor` tall, on the `field` fill with a 1px
   `border` and `radius-sm`.
@@ -21,5 +21,9 @@ clip.
 ## In code
 
 - **Styles**: `packages/ui/src/styles/components/curve-editor.css` (`.r-curve-editor`)
-- **React**: `SpeedCurve` in `apps/editor/src/inspector/SpeedSection.tsx`; colours from
+- The colour curves use one editor with a small segmented switch above it for the channel (Luma,
+  Red, Green, Blue); a channel whose curve is not straight carries a dot after its name. Input runs left to
+  right and output bottom to top, both 0 to 1.
+- **React**: `SpeedCurve` in `apps/editor/src/inspector/SpeedSection.tsx`; `CurveEditor` in
+  `apps/editor/src/inspector/ParamEditors.tsx` (effect and colour curves); colours from
   `packages/ui/src/tokens.ts`

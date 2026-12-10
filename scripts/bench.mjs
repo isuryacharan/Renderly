@@ -464,9 +464,9 @@ const scenarios = {
   },
 
   /**
-   * Colour (S2.6): 4K60 played with every stage of the grade on (all fourteen adjust values and a
-   * 33-point LUT) and an adjustment layer over it grading again: the heaviest per-pixel colour work
-   * a clip can ask for, at four times 1080p.
+   * Colour (S2.6, S6.1-S6.3): 4K60 played with every stage of the grade on (all fourteen adjust
+   * values, a 33-point LUT, curves, HSL bands and colour wheels) and an adjustment layer over it
+   * grading again: the heaviest per-pixel colour work a clip can ask for, at four times 1080p.
    */
   async graded(context) {
     const page = await openPage(context, PREVIEW);
@@ -498,6 +498,41 @@ const scenarios = {
           vignette: 0.5,
           fade: 0.2,
           grain: 0.3,
+          // Colour depth (S6.1-S6.3): curves on every channel, every HSL band and every wheel.
+          curves: {
+            luma: [
+              [0, 0],
+              [0.25, 0.2],
+              [0.75, 0.82],
+              [1, 1],
+            ],
+            red: [
+              [0, 0.02],
+              [0.5, 0.52],
+              [1, 1],
+            ],
+            green: [
+              [0, 0],
+              [0.5, 0.48],
+              [1, 0.98],
+            ],
+            blue: [
+              [0, 0.05],
+              [0.5, 0.5],
+              [1, 0.95],
+            ],
+          },
+          hsl: Object.fromEntries(
+            ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"].map(
+              (band, i) => [band, [0.1 * ((i % 3) - 1), 0.2, -0.05]],
+            ),
+          ),
+          wheels: {
+            lift: [-0.2, -0.2, 0.05],
+            gamma: [0.1, 0, 0],
+            gain: [0.2, 0.15, -0.05],
+            offset: [0, 0.05, 0],
+          },
         };
         const duration = (seconds + 2) * F;
         const cuts = [

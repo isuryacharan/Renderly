@@ -21,6 +21,16 @@ import {
   MASK_TEXT_FONT,
 } from "./components";
 import { isHexColour, keyToColour, valueAt, type Key } from "./keyframes";
+import {
+  clampBand,
+  clampWheel,
+  depthValues,
+  HSL_BANDS,
+  WHEELS,
+  type DepthValues,
+  type HslBand,
+  type Wheel,
+} from "./colour-depth";
 import { clipEnd, clipTiming, sequenceDuration, sourceSpan } from "./timeline";
 import { sourceOffset, type ClipTiming } from "./timemap";
 import { flicksPerFrame } from "./time";
@@ -185,11 +195,15 @@ export const DEFAULT_MASK_VALUES: Omit<MaskValues, "shape"> = {
   shadowBlur: 0,
 };
 
-export type GradeValues = Record<AdjustField, number>;
+/**
+ * The grade of a layer: the `adjust` values, and (version 19) the curves, HSL bands and colour
+ * wheels when they change anything (left out otherwise, so older pictures hash as before).
+ */
+export type GradeValues = Record<AdjustField, number> & DepthValues;
 
 export const NO_GRADE_VALUES: GradeValues = Object.fromEntries(
   ADJUST_FIELDS.map((f) => [f, 0]),
-) as GradeValues;
+) as unknown as GradeValues;
 
 export const IDENTITY_TRANSFORM: LayerTransform = {
   x: 0,
@@ -244,7 +258,9 @@ export type TransformKeys = Partial<
     | "maskStrokeWidth"
     | "maskShadowOpacity"
     | "maskShadowOffset"
-    | "maskShadowBlur",
+    | "maskShadowBlur"
+    | `hsl.${HslBand}`
+    | `wheels.${Wheel}`,
     Key[]
   >
 >;
@@ -297,6 +313,11 @@ export interface GraphTransition extends TransitionWindow {
   pieces: GraphClip[];
 }
 
+const zeroBands = () =>
+  Object.fromEntries(HSL_BANDS.map((b) => [b, [0, 0, 0]])) as NonNullable<DepthValues["hsl"]>;
+const zeroWheels = () =>
+  Object.fromEntries(WHEELS.map((w) => [w, [0, 0, 0]])) as NonNullable<DepthValues["wheels"]>;
+
 /** A transform at clip time `t`: each keyed field from its keys, the rest as set. */
 export function transformAt(
   transform: LayerTransform,
@@ -321,6 +342,18 @@ export function transformAt(
     if (typeof value !== "number") continue;
     const low = (ADJUST_POSITIVE as readonly string[]).includes(field) ? 0 : -1;
     grade = { ...grade, [field]: Math.min(1, Math.max(low, value)) };
+  }
+  for (const band of HSL_BANDS) {
+    const value = at(`hsl.${band}`);
+    if (!Array.isArray(value)) continue;
+    const hsl = grade.hsl ?? zeroBands();
+    grade = { ...grade, hsl: { ...hsl, [band]: clampBand(value) } };
+  }
+  for (const name of WHEELS) {
+    const value = at(`wheels.${name}`);
+    if (!Array.isArray(value)) continue;
+    const wheels = grade.wheels ?? zeroWheels();
+    grade = { ...grade, wheels: { ...wheels, [name]: clampWheel(value) } };
   }
   const lutIntensity = at("lutIntensity");
   const edge = (field: keyof TransformKeys, fallback: number, low = 0, high = 1) => {
@@ -767,7 +800,22 @@ function transformOf(clip: Clip, effects: EffectUse[] = []): LayerTransform {
     cropRight: crop?.right ?? 0,
     cropBottom: crop?.bottom ?? 0,
     blend,
-    grade: Object.fromEntries(ADJUST_FIELDS.map((f) => [f, adjust?.[f] ?? 0])) as GradeValues,
+    grade: {
+      ...(Object.fromEntries(
+        ADJUST_FIELDS.map((f) => [f, adjust?.[f] ?? 0]),
+      ) as unknown as GradeValues),
+      ...depthValues({
+        curves: componentOf<NonNullable<Parameters<typeof depthValues>[0]["curves"]>>(
+          clip,
+          "curves",
+        ),
+        hsl: componentOf<NonNullable<Parameters<typeof depthValues>[0]["hsl"]>>(clip, "hsl"),
+        wheels: componentOf<NonNullable<Parameters<typeof depthValues>[0]["wheels"]>>(
+          clip,
+          "wheels",
+        ),
+      }),
+    },
     lut: lut?.lut ?? "",
     lutIntensity: lut?.intensity ?? 1,
     key: key?.enabled
@@ -858,6 +906,16 @@ function keysOf(clip: Clip): TransformKeys | undefined {
   for (const field of ADJUST_FIELDS) {
     const list = adjust?.[field];
     if (list && list.length > 0) keys[field] = list;
+  }
+  const hsl = componentOf<{ keys?: Record<string, Key[]> }>(clip, "hsl")?.keys;
+  for (const band of HSL_BANDS) {
+    const list = hsl?.[band];
+    if (list && list.length > 0) keys[`hsl.${band}`] = list;
+  }
+  const wheels = componentOf<{ keys?: Record<string, Key[]> }>(clip, "wheels")?.keys;
+  for (const name of WHEELS) {
+    const list = wheels?.[name];
+    if (list && list.length > 0) keys[`wheels.${name}`] = list;
   }
   const intensity = componentOf<{ keys?: Record<string, Key[]> }>(clip, "lut")?.keys?.["intensity"];
   if (intensity && intensity.length > 0) keys.lutIntensity = intensity;

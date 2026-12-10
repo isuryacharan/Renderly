@@ -190,7 +190,8 @@ export {
   type AnimationPresetValue,
 } from "./item-commands";
 export { ImportMedia, RemoveMedia } from "./media-commands";
-export { AddLut, RemoveLuts } from "./colour-commands";
+export { AddLut, RemoveLuts, SetCurve } from "./colour-commands";
+export * from "./colour-depth";
 export {
   AddFont,
   AddFontFiles,

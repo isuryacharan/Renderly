@@ -36,6 +36,7 @@ import {
 import { BLACK_BACKGROUND, BLUR_TAPS, blurPlan, fillZoom, hexColor } from "./blend";
 import type { CutPair, Transform } from "./timeline";
 import { LUMA, grainNoise, isNoGrade, planGrade, toEncoded, toLinear, type Grade } from "./grade";
+import { applyCdl, bandArray, cdlFromWheels, curvesReference, hslReference } from "./grade-depth";
 import type { LutData } from "./grade-shader";
 import { gaussianWeights, invert, quadAt, type TextScene } from "./text-scene";
 import { coverScale } from "./background-image";
@@ -334,6 +335,14 @@ function curveAt(curve: Float32Array, x: number): number {
   return a + (b - a) * (f - i);
 }
 
+/** Plans by grade object: a frame grades every pixel with the same one (the plan bakes curves). */
+const plans = new WeakMap<Grade, ReturnType<typeof planGrade>>();
+const planOf = (grade: Grade) => {
+  let plan = plans.get(grade);
+  if (!plan) plans.set(grade, (plan = planGrade(grade)));
+  return plan;
+};
+
 /** Every stage of the grade after sharpening, on straight colour (grade-shader.ts `gradeColor`). */
 export function gradeReference(
   c: RGB,
@@ -345,7 +354,7 @@ export function gradeReference(
   pixel: [number, number],
   seed: number,
 ): RGB {
-  const plan = planGrade(grade);
+  const plan = planOf(grade);
   let v = c.map(clamp01) as RGB;
   if (lut && lutIntensity > 0) {
     const l = lutAt(lut, v);
@@ -359,10 +368,15 @@ export function gradeReference(
     const out = [row(0), row(1), row(2)];
     v = out.map((x) => clamp01(toEncoded(Math.max(0, x)))) as RGB;
   }
+  // Colour depth from the exact maths (grade-depth.ts): the wheels as the ASC CDL, the curves
+  // evaluated on their points (not the baked table the shader reads), HSL by band.
+  if (grade.wheels) v = applyCdl(v, cdlFromWheels(grade.wheels));
   if (plan.curve) {
     const curve = plan.curve;
     v = v.map((x) => curveAt(curve, x)) as RGB;
   }
+  if (grade.curves) v = curvesReference(v, grade.curves);
+  if (grade.hsl) v = hslReference(v, plan.hsl ?? bandArray(grade.hsl));
   if (grade.saturation !== 0 || grade.vibrance !== 0) {
     const luma = v[0] * LUMA[0] + v[1] * LUMA[1] + v[2] * LUMA[2];
     const s = Math.max(...v) - Math.min(...v);

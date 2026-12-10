@@ -1769,7 +1769,9 @@ const scenarios = {
       ids.bottom,
     );
     await inspectorTab(page, "Colour");
-    const saturation = page.locator('input[aria-label="Saturation value"]');
+    const saturation = page.locator(
+      'section[aria-label="Adjust"] input[aria-label="Saturation value"]',
+    );
     await saturation.fill("-100");
     await saturation.press("Enter");
     await until(page, () => window.renderlyViewer.updates > 0);
@@ -1918,6 +1920,137 @@ const scenarios = {
       `reopened, the LUT and grade show the same: ${graded} → ${reopened}`,
     );
     return `grey ${grey}, inverted ${inverted}; below the adjustment layer ${corner}, above it ${middle}`;
+  },
+
+  async "colour depth: a wheel drag (Shift fine), a curve drag and an HSL row are one undo step each; preview equals export"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Colour depth");
+    const clip = await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      const id = t.sequence.tracks[0].clips[0].id;
+      t["options"].view.set({ selection: [id], playhead: 0.5 * S });
+      return id;
+    }, SECOND);
+    const component = (type) =>
+      page.evaluate(
+        ({ id, type }) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === id)
+            ?.components.find((c) => c.type === type) ?? null,
+        { id: clip, type },
+      );
+    const undo = () => page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels);
+    let frames = 0;
+    const frame = (t, exported = false) =>
+      page.evaluate(
+        async ({ t, name, exported }) => {
+          await window.renderlyViewer.settled();
+          window.depthFrames ??= {};
+          window.depthFrames[name] = exported
+            ? await window.renderlyExports.exportPixels(t)
+            : await window.renderlyViewer.preview.readFrame(t);
+          return name;
+        },
+        { t, name: `frame ${frames++}`, exported },
+      );
+    const difference = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const x = window.depthFrames[a];
+          const y = window.depthFrames[b];
+          if (x.length !== y.length) return { mean: Infinity, max: Infinity, share: 1 };
+          let sum = 0;
+          let max = 0;
+          let off = 0;
+          for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            sum += d;
+            max = Math.max(max, d);
+            if (d > 1) off++;
+          }
+          return { mean: sum / x.length, max, share: off / x.length };
+        },
+        { a, b },
+      );
+    const T = 0.5 * SECOND;
+    await inspectorTab(page, "Colour");
+    await until(page, () => document.querySelectorAll(".r-colour-wheel").length === 4);
+    const plain = await frame(T);
+
+    // The lift wheel dragged 20 px to the right: one undo step, the point moves by the drag.
+    let before = (await undo()).length;
+    const lift = page.getByRole("slider", { name: "Lift colour", exact: true });
+    await lift.scrollIntoViewIfNeeded();
+    let box = await lift.boundingBox();
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    await drag(page, cx + 30, cy + 30, cx + 50, cy + 30);
+    let wheels = await component("wheels");
+    check(
+      wheels && wheels.lift[0] > 0.25 && Math.abs(wheels.lift[1]) < 0.01,
+      `the lift wheel moved by the drag, not to the pointer: ${JSON.stringify(wheels?.lift)}`,
+    );
+    check((await undo()).length === before + 1, "a wheel drag is one undo step");
+    const coarse = wheels.lift[0];
+
+    // The gain wheel dragged as far with Shift held: a tenth of the movement.
+    before = (await undo()).length;
+    const gain = page.getByRole("slider", { name: "Gain colour", exact: true });
+    await gain.scrollIntoViewIfNeeded();
+    box = await gain.boundingBox();
+    const gx = box.x + box.width / 2;
+    const gy = box.y + box.height / 2;
+    await page.keyboard.down("Shift");
+    await drag(page, gx, gy, gx + 20, gy);
+    await page.keyboard.up("Shift");
+    wheels = await component("wheels");
+    check(
+      Math.abs(wheels.gain[0] - coarse / 10) < 0.01,
+      `Shift moves a tenth: gain ${wheels.gain[0]} against lift ${coarse}`,
+    );
+    check((await undo()).length === before + 1, "a fine wheel drag is one undo step");
+
+    // The luma curve's black point dragged up: one undo step.
+    before = (await undo()).length;
+    const curve = page.locator('section[aria-label="Curves"] canvas');
+    await curve.scrollIntoViewIfNeeded();
+    box = await curve.boundingBox();
+    await drag(page, box.x + 8, box.y + box.height - 8, box.x + 8, box.y + box.height - 38);
+    const curves = await component("curves");
+    check(
+      curves && curves.luma[0][0] === 0 && curves.luma[0][1] > 0.1,
+      `the black point rose: ${JSON.stringify(curves?.luma)}`,
+    );
+    check((await undo()).length === before + 1, "a curve drag is one undo step");
+
+    // An HSL band's saturation typed: one undo step.
+    before = (await undo()).length;
+    const saturation = page.locator(
+      'section[aria-label="HSL"] input[aria-label="Saturation value"]',
+    );
+    await saturation.scrollIntoViewIfNeeded();
+    await saturation.fill("-100");
+    await saturation.press("Enter");
+    const hsl = await component("hsl");
+    check(hsl && hsl.red[1] === -1, `red desaturated: ${JSON.stringify(hsl?.red)}`);
+    check((await undo()).length === before + 1, "an HSL row is one undo step");
+
+    // The picture changed; the export path renders the same frame.
+    const graded = await frame(T);
+    const change = await difference(plain, graded);
+    check(change.mean > 2, `the grade changes the picture: ${JSON.stringify(change)}`);
+    const exported = await frame(T, true);
+    const same = await difference(graded, exported);
+    check(sameFrame(same), `preview equals export: ${JSON.stringify(same)}`);
+
+    // Four undos take the picture back.
+    for (let i = 0; i < 4; i++)
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    const back = await difference(plain, await frame(T));
+    check(sameFrame(back), `undo restores the picture: ${JSON.stringify(back)}`);
+    return `lift ${coarse}, gain (Shift) ${wheels.gain[0]}; change ${change.mean.toFixed(1)}; preview against export ${JSON.stringify(same)}`;
   },
 
   async "pack effects: add from the inspector, parameters and keys, preview equals export, a broken shader is skipped"({

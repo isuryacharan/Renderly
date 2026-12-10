@@ -9,6 +9,7 @@ import { z } from "./zod";
 import { ID_PATTERN } from "./ids";
 import { textAnimationFields, textFields } from "./text-schema";
 import { curveProblem } from "./timemap";
+import { curvesFields, hslFields, wheelsFields } from "./colour-depth";
 
 export const Ease = z.enum(["linear", "auto", "bezier", "hold"]);
 
@@ -216,6 +217,25 @@ registerComponent("lut", {
     .default(""),
   intensity: z.number().min(0).max(1).default(1),
 });
+
+/**
+ * Curves (version 19, S6.1): luma, red, green and blue, each a list of points [x, y] from x 0 to
+ * x 1 (colour-depth.ts). After the adjust tone curve. Not keyframed.
+ */
+registerComponent("curves", curvesFields);
+
+/**
+ * HSL by eight hue bands (version 19, S6.2): each band [hue, saturation, lightness] from -1 to 1,
+ * weighted smoothly between neighbouring bands. Keyframable.
+ */
+registerComponent("hsl", hslFields);
+
+/**
+ * Colour wheels (version 19, S6.3): lift, gamma, gain and offset, each [x, y, luminance], the
+ * point inside the unit disc. Worked out as one ASC CDL (slope, offset, power) per channel.
+ * Keyframable.
+ */
+registerComponent("wheels", wheelsFields);
 
 /**
  * How a clip's speed plays (version 5); the clip's `speed` is its average speed.

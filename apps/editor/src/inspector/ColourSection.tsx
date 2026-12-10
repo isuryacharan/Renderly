@@ -1,7 +1,8 @@
 // The inspector's colour (S2.6): the LUT (filter slot) with its intensity, then the `adjust`
 // component's fourteen controls in three groups, every one keyframable. Presets keep a set of
 // adjust values for reuse (in this browser); "Apply to all" copies the selected clip's adjust
-// values to every picture clip of the sequence in one undo step.
+// values to every picture clip of the sequence in one undo step. Then colour depth (S6.1-S6.3,
+// ColourDepthSection.tsx): wheels, curves and HSL.
 
 import {
   ADJUST_FIELDS,
@@ -29,6 +30,7 @@ import { SaveAsPackItem } from "./AnimationSection";
 import type { ProjectLuts } from "../colour/luts";
 import { t } from "../i18n";
 import { useComponentEditor, type Fields } from "./Inspector";
+import { ColourDepthSection } from "./ColourDepthSection";
 
 type AdjustFields = Record<AdjustField, number> & Fields;
 interface LutFields extends Fields {
@@ -287,6 +289,7 @@ export function ColourSection({
           <SaveAsPackItem kind="adjustment" disabled={readOnly || clips.length !== 1} />
         </div>
       </PropertySection>
+      <ColourDepthSection store={store} clips={clips} readOnly={readOnly} />
       <Dialog
         open={naming !== null}
         onClose={() => setNaming(null)}
