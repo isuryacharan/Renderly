@@ -1,0 +1,13 @@
+{
+  "id": "golden-hour",
+  "name": "Golden Hour",
+  "description": "Warm, low sun: amber light, gentle contrast and highlights that glow rather than clip.",
+  "category": "warm",
+  "tags": [
+    "look",
+    "colour",
+    "warm"
+  ],
+  "lut": "golden-hour.cube",
+  "intensity": 0.85
+}

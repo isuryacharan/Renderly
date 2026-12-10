@@ -1,0 +1,13 @@
+{
+  "id": "moonlight",
+  "name": "Moonlight",
+  "description": "Day for night: darker, cooler and quieter, with blue shadows and soft highlights.",
+  "category": "cool",
+  "tags": [
+    "look",
+    "colour",
+    "cool"
+  ],
+  "lut": "moonlight.cube",
+  "intensity": 0.9
+}

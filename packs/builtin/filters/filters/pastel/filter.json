@@ -1,0 +1,13 @@
+{
+  "id": "pastel",
+  "name": "Pastel",
+  "description": "Soft and airy: low contrast, raised blacks, light colour with a faint rose and mint tint.",
+  "category": "creative",
+  "tags": [
+    "look",
+    "colour",
+    "creative"
+  ],
+  "lut": "pastel.cube",
+  "intensity": 0.85
+}

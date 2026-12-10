@@ -1,0 +1,13 @@
+{
+  "id": "bleach-bypass",
+  "name": "Bleach Bypass",
+  "description": "Silvery and hard: most of the colour drained, contrast raised, a metallic sheen.",
+  "category": "film",
+  "tags": [
+    "look",
+    "colour",
+    "film"
+  ],
+  "lut": "bleach-bypass.cube",
+  "intensity": 0.8
+}
