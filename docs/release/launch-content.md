@@ -182,7 +182,7 @@ adds `--builtin`, which accepts them, for checking the app's own packs laid out 
 
 ## Not done
 
-- **Liquid Ink's cost:** a cheaper version needs a new version of `builtin.transitions`, which
-  needs the owner's decision on versioning built-in packs (above).
+- **Liquid Ink's cost:** accepted as it is for 1.0 by the owner (2026-12-10). A cheaper version
+  would need a new version of `builtin.transitions`; measure it again on the `gpu` runner.
 - **Three packs from outside contributors** through the public pull-request path (part of the
   launch bar). Nobody outside has sent one yet.

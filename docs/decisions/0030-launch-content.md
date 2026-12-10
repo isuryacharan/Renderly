@@ -51,7 +51,8 @@ filters (LUT looks) in any built-in pack.
 6. **A shipped built-in item is not changed in place.** The review found Liquid Ink at 3.7-4.8 ms
    at 1080p under a shared GPU (best runs 2.5-3.4 ms). A cheaper version is not identical, so it
    would be a new version, and built-in packs, named by version only, have no way yet to ship
-   one beside 1.0.0. Left for the owner. Mosaic Flip (new in R.5, not shipped) was sped up from
+   one beside 1.0.0. The owner accepted Liquid Ink as it is for 1.0 (2026-12-10); its time is
+   measured again on the `gpu` runner once it exists. Mosaic Flip (new in R.5, not shipped) was sped up from
    3.75 to 1.15 ms with identical pictures.
 7. **Scripted items stay out of the library until scripted packs are offered (M7).** Pixel sort
    and feathers have previews (the previews page now renders `packs/scripted` through QuickJS) but
