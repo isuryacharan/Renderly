@@ -76,7 +76,7 @@ import type { ScriptedItemData } from "@renderly/packs/scripted";
 import { effectItemKey } from "@renderly/core";
 import type { Size } from "./layout";
 import { applyMatte, matteGlsl, matteUniforms, needsFullMask } from "./matte-shader";
-import { layerCoordinate } from "./reference";
+import { layerCoordinate, layerFromFrame } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { StickerRuntime, type StickerData } from "./sticker-runtime";
 import { BackgroundImages, coverScale, type BackgroundImageData } from "./background-image";
@@ -91,19 +91,15 @@ import type { CutPair, Transform } from "./timeline";
 export const FRAME_CACHE_ENTRIES = 12;
 
 /**
- * Where an output pixel samples its layer. Each output pixel is mapped back to the layer: undo
- * the position, then the rotation (in pixels, so a non-square frame does not shear), then the
- * scale, add the anchor, mirror. Pixels outside the picture's box less the crop sample nothing.
- * The same mapping, written separately on the CPU, is the golden-frame reference (reference.ts).
+ * Where an output pixel samples its layer. Each output pixel is mapped back to the layer through
+ * the inverse of the layer's matrix (core `layerMatrix`, decision 0033), worked out on the CPU
+ * once per draw. Pixels outside the picture's box less the crop sample nothing. The CPU
+ * reference (reference.ts) samples through the same inverse.
  */
 const MAPPING_UNIFORMS = /* glsl */ `
 uniform sampler2D tLayer;
 uniform vec2 uSize;      // composite size in pixels
-uniform vec2 uOffset;    // where the anchor sits, as a fraction of the frame from its centre (y down)
-uniform vec2 uScale;     // per axis
-uniform float uRotation; // radians, clockwise on screen
-uniform vec2 uAnchor;    // fraction of the layer from its centre
-uniform vec2 uFlip;      // 1 or -1 per axis
+uniform mat3 uLayerFromFrame; // frame pixels (from the top-left, y down) to layer pixels (from its centre)
 uniform float uOpacity;
 uniform vec2 uBox;       // share of the layer the picture covers, per axis (about the centre)
 uniform vec4 uCrop;      // left, top, right, bottom, as a fraction of the picture
@@ -126,12 +122,8 @@ bool layerAt(out vec4 color) {
   color = vec4(0.0);
   if (uDrawSerial < 0) return false;
   vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
-  vec2 q = (d - 0.5 - uOffset) * uSize;               // pixels from the anchor's place
-  float c = cos(uRotation);
-  float s = sin(uRotation);
-  q = vec2(c * q.x + s * q.y, -s * q.x + c * q.y);     // undo a clockwise rotation (y down)
-  vec2 l = (q / (uScale * uSize) + uAnchor) * uFlip;  // layer, from its centre
-  vec2 p = l + 0.5;
+  vec3 h = uLayerFromFrame * vec3(d * uSize, 1.0);   // layer pixels, from its centre
+  vec2 p = h.xy / (h.z * uSize) + 0.5;               // layer, 0..1 (y down)
   vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
   if (uProcessed == 1) {
     // Keyed, graded and through its effects already; effects may reach past the picture's edges.
@@ -175,12 +167,8 @@ bool layerAt(out vec4 color) {
   color = vec4(0.0);
   if (uDrawSerial < 0) return false;
   vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
-  vec2 q = (d - 0.5 - uOffset) * uSize;               // pixels from the anchor's place
-  float c = cos(uRotation);
-  float s = sin(uRotation);
-  q = vec2(c * q.x + s * q.y, -s * q.x + c * q.y);     // undo a clockwise rotation (y down)
-  vec2 l = (q / (uScale * uSize) + uAnchor) * uFlip;  // layer, from its centre
-  vec2 p = l + 0.5;
+  vec3 h = uLayerFromFrame * vec3(d * uSize, 1.0);   // layer pixels, from its centre
+  vec2 p = h.xy / (h.z * uSize) + 0.5;               // layer, 0..1 (y down)
   vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
   vec2 px = uBox * uSize;
   bool processed = uProcessed == 1;
@@ -383,11 +371,7 @@ function mappingUniforms(): Record<string, THREE.IUniform> {
     uMatte: { value: 0 },
     tLayer: { value: null },
     uSize: { value: new THREE.Vector2(2, 2) },
-    uOffset: { value: new THREE.Vector2() },
-    uScale: { value: new THREE.Vector2(1, 1) },
-    uRotation: { value: 0 },
-    uAnchor: { value: new THREE.Vector2() },
-    uFlip: { value: new THREE.Vector2(1, 1) },
+    uLayerFromFrame: { value: new THREE.Matrix3() },
     uOpacity: { value: 1 },
     uBox: { value: new THREE.Vector2(1, 1) },
     uCrop: { value: new THREE.Vector4() },
@@ -1058,11 +1042,9 @@ export class Compositor {
     const box = this.boxes.get(layer) ?? [1, 1];
     (u["tLayer"] as THREE.IUniform).value = target.texture;
     (u["uSize"]?.value as THREE.Vector2).set(this.size.width, this.size.height);
-    (u["uOffset"]?.value as THREE.Vector2).set(t.x, t.y);
-    (u["uScale"]?.value as THREE.Vector2).set(t.scaleX, t.scaleY);
-    (u["uRotation"] as THREE.IUniform).value = (t.rotation * Math.PI) / 180;
-    (u["uAnchor"]?.value as THREE.Vector2).set(t.anchorX, t.anchorY);
-    (u["uFlip"]?.value as THREE.Vector2).set(t.flipX ? -1 : 1, t.flipY ? -1 : 1);
+    (u["uLayerFromFrame"]?.value as THREE.Matrix3).set(
+      ...layerFromFrame(t, this.size.width, this.size.height),
+    );
     (u["uOpacity"] as THREE.IUniform).value = t.opacity;
     (u["uBox"]?.value as THREE.Vector2).set(box[0], box[1]);
     (u["uCrop"]?.value as THREE.Vector4).set(t.cropLeft, t.cropTop, t.cropRight, t.cropBottom);
