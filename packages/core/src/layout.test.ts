@@ -440,7 +440,7 @@ describe("clip markers", () => {
     // Twice as fast: the marker comes half as far from the start (start 3 s, in 3 s, t 5 s).
     run({ type: "clip.speed", payload: { clips: [a], speed: 2 } });
     expect(clipMarkerTimes(clip(a))[0]?.time).toBe(3 * SEC + SEC);
-    expect(store.project.version).toBe(20);
+    expect(store.project.version).toBe(CURRENT_VERSION);
   });
 
   it("are edited, moved and removed in one undo step each", () => {

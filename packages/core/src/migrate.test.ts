@@ -25,6 +25,7 @@ import {
   upgrade17to18,
   upgrade18to19,
   upgrade19to20,
+  upgrade20to21,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
@@ -161,6 +162,10 @@ describe("upgrades", () => {
     "utf8",
   );
 
+  const v20 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v20.project.json"),
+    "utf8",
+  );
   const v19 = readFileSync(
     join(import.meta.dirname, "..", "fixtures", "holiday-edit.v19.project.json"),
     "utf8",
@@ -170,7 +175,7 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 19 projects to exactly the current fixture", () => {
+  it("upgrade version 1 to 20 projects to exactly the current fixture", () => {
     for (const old of [
       v1,
       v2,
@@ -191,6 +196,7 @@ describe("upgrades", () => {
       v17,
       v18,
       v19,
+      v20,
     ]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
@@ -230,6 +236,15 @@ describe("upgrades", () => {
     // Nothing else changes.
     for (const s of upgraded.sequences) delete s["guides"];
     expect(upgraded.sequences).toEqual(document.sequences);
+  });
+
+  it("20 → 21 changes nothing stored, without touching the input", () => {
+    const document = JSON.parse(v20) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade20to21(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+    // No clip of version 20 holds curves, HSL bands or colour wheels.
+    expect(before).not.toMatch(/"type": "(curves|hsl|wheels)"/);
   });
 
   it("a version 17 mask upgrades with no stroke, no shadow and its shape unchanged", () => {

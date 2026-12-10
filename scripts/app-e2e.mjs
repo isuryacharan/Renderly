@@ -883,6 +883,14 @@ const scenarios = {
     done(`editor ${e.controls}`);
     check(e.problems.length === 0, `editor:\n  ${e.problems.join("\n  ")}`);
 
+    // The Colour tab (S2.6, S6.1-S6.3): adjust, colour wheels, curves and HSL.
+    await inspectorTab(page, "Colour");
+    await until(page, () => document.querySelectorAll(".r-colour-wheel").length === 4);
+    const c = await accessibility(page);
+    done(`Colour tab ${c.controls}`);
+    check(c.problems.length === 0, `Colour tab:\n  ${c.problems.join("\n  ")}`);
+    await inspectorTab(page, "Video");
+
     // The effects library (S3.4): its tab, tiles and their buttons; and an effect in the
     // inspector with its generated controls.
     await page

@@ -4,10 +4,21 @@
 // every stage out again.
 //
 // Stage order: sharpen (on the source picture: it needs its neighbours) → LUT → white balance and
-// exposure (linear light) → tone curve → saturation and vibrance → vignette → grain.
+// exposure (linear light) → colour wheels (one ASC CDL) → tone curve → curves (luma, red, green,
+// blue) → HSL by hue band → saturation and vibrance → vignette → grain. The colour depth stages
+// (S6.1-S6.3) are written out in grade-depth.ts; the GLSL below repeats them.
 
 import * as THREE from "three";
 import { CURVE_SIZE, LUMA, isNoGrade, planGrade, type Grade, type GradePlan } from "./grade";
+import {
+  BAND_CENTRES,
+  DEPTH_CURVE_SIZE,
+  HSL_FULL_CHROMA,
+  HSL_HUE_DEGREES,
+  HSL_LIGHTNESS,
+} from "./grade-depth";
+
+const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(v));
 
 export const GRADE_GLSL = /* glsl */ `
 precision highp sampler3D;
@@ -26,6 +37,14 @@ uniform float uVibrance;
 uniform float uVignette;
 uniform float uGrain;
 uniform int uSeed;
+uniform int uCdlOn;
+uniform vec3 uCdlSlope;
+uniform vec3 uCdlOffset;
+uniform vec3 uCdlPower;
+uniform int uCurvesOn;
+uniform sampler2D tCurves;
+uniform int uHslOn;
+uniform float uHsl[24];
 
 /** A premultiplied sample of image at uv, sharpened (unsharp mask over the four neighbours). */
 vec4 sharpenedAt(sampler2D image, vec2 uv) {
@@ -49,6 +68,57 @@ float curveAt(float x) {
   float a = texelFetch(tCurve, ivec2(i, 0), 0).r;
   float b = texelFetch(tCurve, ivec2(j, 0), 0).r;
   return mix(a, b, f - float(i));
+}
+
+/** The four curves at x: red, green, blue, luma (grade-depth.ts bakeCurves). */
+vec4 curvesAt(float x) {
+  float f = clamp(x, 0.0, 1.0) * ${DEPTH_CURVE_SIZE - 1}.0;
+  int i = int(floor(f));
+  int j = min(i + 1, ${DEPTH_CURVE_SIZE - 1});
+  return mix(texelFetch(tCurves, ivec2(i, 0), 0), texelFetch(tCurves, ivec2(j, 0), 0), f - float(i));
+}
+
+/** The curves: luma moves Y' keeping Cb and Cr, then each channel through its own curve. */
+vec3 applyCurves(vec3 c) {
+  float y = dot(c, vec3(${LUMA[0]}, ${LUMA[1]}, ${LUMA[2]}));
+  vec3 v = clamp(c + (curvesAt(y).a - y), 0.0, 1.0);
+  return vec3(curvesAt(v.r).r, curvesAt(v.g).g, curvesAt(v.b).b);
+}
+
+const float BAND_CENTRES[9] = float[9](${BAND_CENTRES.map(f).join(", ")});
+
+/** HSL by hue band (grade-depth.ts hslReference). */
+vec3 applyHsl(vec3 c) {
+  float mx = max(c.r, max(c.g, c.b));
+  float mn = min(c.r, min(c.g, c.b));
+  float chroma = mx - mn;
+  if (chroma <= 0.0) return c;
+  float hue;
+  if (mx == c.r) hue = 60.0 * mod((c.g - c.b) / chroma, 6.0);
+  else if (mx == c.g) hue = 60.0 * ((c.b - c.r) / chroma + 2.0);
+  else hue = 60.0 * ((c.r - c.g) / chroma + 4.0);
+  hue = mod(hue, 360.0);
+  int i = 0;
+  for (int k = 0; k < 7; k++) if (BAND_CENTRES[k + 1] <= hue) i = k + 1;
+  float s = smoothstep(0.0, 1.0, (hue - BAND_CENTRES[i]) / (BAND_CENTRES[i + 1] - BAND_CENTRES[i]));
+  int j = (i + 1) % 8;
+  vec3 a = vec3(uHsl[i * 3], uHsl[i * 3 + 1], uHsl[i * 3 + 2]);
+  vec3 b = vec3(uHsl[j * 3], uHsl[j * 3 + 1], uHsl[j * 3 + 2]);
+  vec3 d = mix(a, b, s);
+  float lightness = (mx + mn) * 0.5;
+  float l = clamp(lightness + d.z * ${f(HSL_LIGHTNESS)} * smoothstep(0.0, ${f(HSL_FULL_CHROMA)}, chroma), 0.0, 1.0);
+  float k2 = max(0.0, min(chroma * (1.0 + d.y), 2.0 * min(l, 1.0 - l)));
+  float h = mod(hue + d.x * ${f(HSL_HUE_DEGREES)}, 360.0) / 60.0;
+  float x = k2 * (1.0 - abs(mod(h, 2.0) - 1.0));
+  float m = l - k2 * 0.5;
+  int sector = min(5, int(floor(h)));
+  vec3 rgb = sector == 0 ? vec3(k2, x, 0.0)
+           : sector == 1 ? vec3(x, k2, 0.0)
+           : sector == 2 ? vec3(0.0, k2, x)
+           : sector == 3 ? vec3(0.0, x, k2)
+           : sector == 4 ? vec3(x, 0.0, k2)
+           : vec3(k2, 0.0, x);
+  return clamp(rgb + m, 0.0, 1.0);
 }
 
 float grainNoise(ivec2 p, int seed) {
@@ -75,7 +145,10 @@ vec3 gradeColor(vec3 c, vec2 pos, float aspect, ivec2 pixel) {
     lin = max(uBalance * lin, 0.0);
     c = clamp(vec3(toEncoded1(lin.r), toEncoded1(lin.g), toEncoded1(lin.b)), 0.0, 1.0);
   }
+  if (uCdlOn == 1) c = clamp(pow(clamp(c * uCdlSlope + uCdlOffset, 0.0, 1.0), uCdlPower), 0.0, 1.0);
   if (uCurveOn == 1) c = vec3(curveAt(c.r), curveAt(c.g), curveAt(c.b));
+  if (uCurvesOn == 1) c = applyCurves(c);
+  if (uHslOn == 1) c = applyHsl(c);
   if (uSaturation != 0.0 || uVibrance != 0.0) {
     float luma = dot(c, vec3(${LUMA[0]}, ${LUMA[1]}, ${LUMA[2]}));
     float s = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
@@ -109,6 +182,14 @@ export function gradeUniforms(): Record<string, THREE.IUniform> {
     uVignette: { value: 0 },
     uGrain: { value: 0 },
     uSeed: { value: 0 },
+    uCdlOn: { value: 0 },
+    uCdlSlope: { value: new THREE.Vector3(1, 1, 1) },
+    uCdlOffset: { value: new THREE.Vector3(0, 0, 0) },
+    uCdlPower: { value: new THREE.Vector3(1, 1, 1) },
+    uCurvesOn: { value: 0 },
+    tCurves: { value: EMPTY_CURVES },
+    uHslOn: { value: 0 },
+    uHsl: { value: new Float32Array(24) },
   };
 }
 
@@ -142,7 +223,24 @@ function curveTexture(curve: Float32Array): THREE.DataTexture {
   return texture;
 }
 
+/** The four curves of grade-depth.ts `bakeCurves`, one RGBA texel per sample. */
+function curvesTexture(curves: Float32Array): THREE.DataTexture {
+  const texture = new THREE.DataTexture(
+    curves,
+    curves.length / 4,
+    1,
+    THREE.RGBAFormat,
+    THREE.FloatType,
+  );
+  texture.minFilter = THREE.NearestFilter;
+  texture.magFilter = THREE.NearestFilter;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 const EMPTY_CURVE = curveTexture(new Float32Array(CURVE_SIZE));
+const EMPTY_CURVES = curvesTexture(new Float32Array(DEPTH_CURVE_SIZE * 4));
 const EMPTY_LUT = lutTexture(2, new Float32Array(24));
 
 /** A colour lookup table as the compositor holds it. */
@@ -157,7 +255,10 @@ export interface LutData {
  * textures for the LUTs the engine was given.
  */
 export class GradeTextures {
-  private readonly plans = new Map<string, { plan: GradePlan; curve: THREE.DataTexture | null }>();
+  private readonly plans = new Map<
+    string,
+    { plan: GradePlan; curve: THREE.DataTexture | null; curves: THREE.DataTexture | null }
+  >();
   private readonly luts = new Map<string, { size: number; texture: THREE.Data3DTexture }>();
 
   setLut(id: string, lut: LutData | null): void {
@@ -175,10 +276,15 @@ export class GradeTextures {
     let entry = this.plans.get(key);
     if (!entry) {
       const plan = planGrade(grade);
-      entry = { plan, curve: plan.curve ? curveTexture(plan.curve) : null };
+      entry = {
+        plan,
+        curve: plan.curve ? curveTexture(plan.curve) : null,
+        curves: plan.curves ? curvesTexture(plan.curves) : null,
+      };
       if (this.plans.size >= 32) {
         const [oldest, value] = this.plans.entries().next().value as [string, typeof entry];
         value.curve?.dispose();
+        value.curves?.dispose();
         this.plans.delete(oldest);
       }
       this.plans.set(key, entry);
@@ -199,7 +305,7 @@ export class GradeTextures {
     const on = lutOn || !isNoGrade(grade);
     (u["uGradeOn"] as THREE.IUniform).value = on ? 1 : 0;
     if (!on) return;
-    const { plan, curve } = this.planFor(grade);
+    const { plan, curve, curves } = this.planFor(grade);
     (u["uSharpen"] as THREE.IUniform).value = grade.sharpen;
     (u["uLutOn"] as THREE.IUniform).value = lutOn ? 1 : 0;
     (u["tLut"] as THREE.IUniform).value = table?.texture ?? EMPTY_LUT;
@@ -214,10 +320,23 @@ export class GradeTextures {
     (u["uVignette"] as THREE.IUniform).value = grade.vignette;
     (u["uGrain"] as THREE.IUniform).value = grade.grain;
     (u["uSeed"] as THREE.IUniform).value = seed;
+    (u["uCdlOn"] as THREE.IUniform).value = plan.cdl ? 1 : 0;
+    if (plan.cdl) {
+      (u["uCdlSlope"]?.value as THREE.Vector3).set(...plan.cdl.slope);
+      (u["uCdlOffset"]?.value as THREE.Vector3).set(...plan.cdl.offset);
+      (u["uCdlPower"]?.value as THREE.Vector3).set(...plan.cdl.power);
+    }
+    (u["uCurvesOn"] as THREE.IUniform).value = curves ? 1 : 0;
+    (u["tCurves"] as THREE.IUniform).value = curves ?? EMPTY_CURVES;
+    (u["uHslOn"] as THREE.IUniform).value = plan.hsl ? 1 : 0;
+    if (plan.hsl) (u["uHsl"] as THREE.IUniform).value = plan.hsl;
   }
 
   dispose(): void {
-    for (const { curve } of this.plans.values()) curve?.dispose();
+    for (const { curve, curves } of this.plans.values()) {
+      curve?.dispose();
+      curves?.dispose();
+    }
     for (const { texture } of this.luts.values()) texture.dispose();
     this.plans.clear();
     this.luts.clear();

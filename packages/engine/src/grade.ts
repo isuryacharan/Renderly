@@ -3,8 +3,10 @@
 //
 // The grade works on display (sRGB-encoded) values, as v1 does everywhere (spec §10.1). Its
 // stages, in this fixed order, after the LUT (the filter slot):
-//   sharpen → white balance and exposure (in linear light) → tone curve (contrast, highlights,
-//   shadows, whites, blacks, fade) → saturation and vibrance → vignette → grain.
+//   sharpen → white balance and exposure (in linear light) → colour wheels (S6.3) → tone curve
+//   (contrast, highlights, shadows, whites, blacks, fade) → curves (S6.1) → HSL by hue band (S6.2)
+//   → saturation and vibrance → vignette → grain.
+// The colour depth stages (wheels, curves, HSL) are in grade-depth.ts.
 //
 // White balance is chromatic adaptation. The slider positions pick a source white: temperature
 // moves along the Planckian locus in mireds and tint moves across it (Duv), both measured from the
@@ -13,7 +15,13 @@
 // Kim et al.'s cubic fit (Kim, Kang, Kim, Lee and Lee, "Design of Advanced Color Temperature
 // Control System for HDTV Applications", 2002), valid from 1667 K to 25000 K.
 
-/** The `adjust` component's values: each 0 does nothing. */
+import type { CurveSet, HslValues, WheelValues } from "@renderly/core";
+import { bakeCurves, bandArray, cdlFromWheels, type Cdl } from "./grade-depth";
+
+/**
+ * The `adjust` component's values (each 0 does nothing), and colour depth (S6.1-S6.3,
+ * grade-depth.ts): curves, HSL bands and wheels, each present only when it changes anything.
+ */
 export interface Grade {
   temperature: number;
   tint: number;
@@ -29,6 +37,9 @@ export interface Grade {
   vignette: number;
   fade: number;
   grain: number;
+  curves?: CurveSet;
+  hsl?: HslValues;
+  wheels?: WheelValues;
 }
 
 export const NO_GRADE: Grade = {
@@ -49,7 +60,10 @@ export const NO_GRADE: Grade = {
 };
 
 export const isNoGrade = (g: Grade) =>
-  (Object.keys(NO_GRADE) as (keyof Grade)[]).every((k) => g[k] === 0);
+  (Object.keys(NO_GRADE) as (keyof Grade)[]).every((k) => g[k] === 0) &&
+  !g.curves &&
+  !g.hsl &&
+  !g.wheels;
 
 /** Stops of exposure at the slider's ends. */
 export const EXPOSURE_STOPS = 2;
@@ -244,6 +258,12 @@ export interface GradePlan {
   balance: Matrix3 | null;
   /** The tone curve; null when flat. */
   curve: Float32Array | null;
+  /** The colour wheels as one ASC CDL; null without wheels. */
+  cdl: Cdl | null;
+  /** The four curves baked (grade-depth.ts `bakeCurves`); null without curves. */
+  curves: Float32Array | null;
+  /** HSL band values (hue, saturation, lightness per band, 24 numbers); null without. */
+  hsl: Float32Array | null;
 }
 
 export function planGrade(grade: Grade): GradePlan {
@@ -252,6 +272,9 @@ export function planGrade(grade: Grade): GradePlan {
     grade,
     balance: balanced ? balanceMatrix(grade) : null,
     curve: flatTone(grade) ? null : toneCurve(grade),
+    cdl: grade.wheels ? cdlFromWheels(grade.wheels) : null,
+    curves: grade.curves ? bakeCurves(grade.curves) : null,
+    hsl: grade.hsl ? bandArray(grade.hsl) : null,
   };
 }
 

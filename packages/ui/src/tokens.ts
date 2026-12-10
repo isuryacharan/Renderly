@@ -144,6 +144,7 @@ export const size = {
   trackAudio: 48,
   trackAux: 40,
   curveEditor: 120,
+  colourWheel: 112,
   fontRow: 44,
   ruler: 18,
 } as const;

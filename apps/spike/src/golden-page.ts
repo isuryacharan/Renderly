@@ -9,8 +9,16 @@ import {
   ADJUST_SIGNED,
   BLEND_MODES,
   DEFAULT_MASK_VALUES,
+  HSL_BANDS,
   NO_GRADE_VALUES,
+  WHEELS,
   type AdjustField,
+  type CurveSet,
+  type GradeValues,
+  type HslBand,
+  type HslValues,
+  type Wheel,
+  type WheelValues,
   type BackgroundSettings,
   type KeyValues,
   type MaskValues,
@@ -120,6 +128,216 @@ const gradeCases = Object.fromEntries([
     [`adjust: ${field} 1`, gradeCase(field, 1)],
   ]),
 ]);
+
+// --- colour depth (S6.1-S6.3) ---
+
+/**
+ * Every hue across, lightness down (0.12 at the top to 0.88 at the bottom), at the most chroma
+ * that lightness holds, with a grey strip along the bottom: for HSL bands, whose edges are hues.
+ */
+const hueSweep: Image = (() => {
+  const data = new Float32Array(WIDTH * HEIGHT * 4);
+  for (let y = 0; y < HEIGHT; y++)
+    for (let x = 0; x < WIDTH; x++) {
+      const hue = ((x + 0.5) / WIDTH) * 360;
+      const l = 0.12 + 0.76 * ((y + 0.5) / HEIGHT);
+      const grey = y >= HEIGHT - 12;
+      const c = grey ? 0 : 0.92 * 2 * Math.min(l, 1 - l);
+      const h = hue / 60;
+      const k = c * (1 - Math.abs((h % 2) - 1));
+      const sector = Math.min(5, Math.floor(h));
+      const rgb = [
+        [c, k, 0],
+        [k, c, 0],
+        [0, c, k],
+        [0, k, c],
+        [k, 0, c],
+        [c, 0, k],
+      ][sector] as number[];
+      const m = grey ? (x + 0.5) / WIDTH : l - c / 2;
+      const o = (y * WIDTH + x) * 4;
+      data[o] = (rgb[0] ?? 0) + m;
+      data[o + 1] = (rgb[1] ?? 0) + m;
+      data[o + 2] = (rgb[2] ?? 0) + m;
+      data[o + 3] = 1;
+    }
+  return { width: WIDTH, height: HEIGHT, data };
+})();
+
+const IDENTITY_CURVE: [number, number][] = [
+  [0, 0],
+  [1, 1],
+];
+const curves = (set: Partial<CurveSet>): CurveSet => ({
+  luma: IDENTITY_CURVE,
+  red: IDENTITY_CURVE,
+  green: IDENTITY_CURVE,
+  blue: IDENTITY_CURVE,
+  ...set,
+});
+const bands = (set: Partial<HslValues>): HslValues =>
+  ({
+    ...Object.fromEntries(HSL_BANDS.map((b) => [b, [0, 0, 0]])),
+    ...set,
+  }) as HslValues;
+const wheels = (set: Partial<WheelValues>): WheelValues =>
+  ({
+    ...Object.fromEntries(WHEELS.map((w) => [w, [0, 0, 0]])),
+    ...set,
+  }) as WheelValues;
+const depthCase = (image: Image, grade: Partial<GradeValues>): Case => ({
+  layers: [{ image, transform: toTransform({ grade: { ...NO_GRADE_VALUES, ...grade } }) }],
+});
+
+const S_CURVE: [number, number][] = [
+  [0, 0],
+  [0.25, 0.15],
+  [0.5, 0.5],
+  [0.75, 0.88],
+  [1, 1],
+];
+const curveCases: Record<string, Case> = {
+  "curves: luma S-curve": depthCase(base, { curves: curves({ luma: S_CURVE }) }),
+  "curves: red lifted and capped": depthCase(base, {
+    curves: curves({
+      red: [
+        [0, 0.12],
+        [0.6, 0.7],
+        [1, 0.9],
+      ],
+    }),
+  }),
+  "curves: green bent down in the middle": depthCase(base, {
+    curves: curves({
+      green: [
+        [0, 0],
+        [0.45, 0.3],
+        [1, 1],
+      ],
+    }),
+  }),
+  "curves: blue inverted": depthCase(base, {
+    curves: curves({
+      blue: [
+        [0, 1],
+        [1, 0],
+      ],
+    }),
+  }),
+  "curves: all four, many points, on a hue sweep": depthCase(hueSweep, {
+    curves: curves({
+      luma: [
+        [0, 0.05],
+        [0.2, 0.1],
+        [0.4, 0.45],
+        [0.6, 0.5],
+        [0.8, 0.92],
+        [1, 0.97],
+      ],
+      red: S_CURVE,
+      green: [
+        [0, 0],
+        [0.3, 0.4],
+        [1, 1],
+      ],
+      blue: [
+        [0, 0.2],
+        [0.5, 0.4],
+        [1, 0.85],
+      ],
+    }),
+  }),
+};
+
+const hslCases: Record<string, Case> = Object.fromEntries(
+  HSL_BANDS.map((band: HslBand, i) => [
+    `hsl: ${band} band turned, saturated and lightened`,
+    depthCase(hueSweep, {
+      hsl: bands({ [band]: [i % 2 ? -1 : 1, i % 3 === 0 ? -0.8 : 0.9, i % 2 ? 0.7 : -0.7] }),
+    }),
+  ]),
+);
+hslCases["hsl: every band at once"] = depthCase(hueSweep, {
+  hsl: bands({
+    red: [0.4, 0.5, 0.2],
+    orange: [-0.3, 0.2, 0.4],
+    yellow: [0.6, -0.5, -0.3],
+    green: [-1, 1, 0.5],
+    aqua: [0.2, -1, -0.6],
+    blue: [0.8, 0.6, 1],
+    purple: [-0.5, -0.3, 0.3],
+    magenta: [1, 0.4, -1],
+  }),
+});
+
+const wheelCases: Record<string, Case> = Object.fromEntries(
+  WHEELS.map((wheel: Wheel, i) => {
+    const t = (i * 95 + 20) * (Math.PI / 180);
+    return [
+      `wheels: ${wheel} pushed towards a hue with luminance`,
+      depthCase(base, { wheels: wheels({ [wheel]: [0.7 * Math.cos(t), 0.7 * Math.sin(t), 0.4] }) }),
+    ];
+  }),
+);
+wheelCases["wheels: all four at once, darker luminance"] = depthCase(hueSweep, {
+  wheels: wheels({
+    lift: [-0.3, 0.4, -0.2],
+    gamma: [0.5, -0.2, 0.3],
+    gain: [0.1, 0.6, -0.4],
+    offset: [-0.4, -0.3, 0.1],
+  }),
+});
+
+const depthCases: Record<string, Case> = {
+  ...curveCases,
+  ...hslCases,
+  ...wheelCases,
+  "colour depth: wheels, curves and HSL with a full grade on a turned, letterboxed layer": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      {
+        image: letterboxed(0.6),
+        box: [1, 0.6],
+        seed: 3,
+        transform: toTransform({
+          scale: 0.7,
+          rotation: 10,
+          grade: {
+            ...NO_GRADE_VALUES,
+            temperature: -0.3,
+            exposure: 0.1,
+            contrast: 0.4,
+            saturation: 0.2,
+            vignette: 0.5,
+            sharpen: 0.3,
+            grain: 0.2,
+            wheels: wheels({ lift: [0.2, -0.3, 0.1], gain: [-0.2, 0.3, 0.1] }),
+            curves: curves({ luma: S_CURVE }),
+            hsl: bands({ blue: [0.5, 0.5, -0.3], orange: [0, 0.4, 0.2] }),
+          },
+        }),
+      },
+    ],
+  },
+  "colour depth: an adjustment layer with curves, HSL and wheels at 70%": {
+    layers: [
+      { image: hueSweep, transform: toTransform({}) },
+      {
+        image: base,
+        adjustment: true,
+        transform: toTransform({
+          opacity: 0.7,
+          grade: {
+            ...NO_GRADE_VALUES,
+            curves: curves({ luma: S_CURVE, blue: S_CURVE }),
+            hsl: bands({ green: [-0.6, -0.8, 0.4], red: [0.3, 0.6, 0] }),
+            wheels: wheels({ gamma: [0.3, 0.3, -0.3] }),
+          },
+        }),
+      },
+    ],
+  },
+};
 
 /** A 17-point LUT that pushes shadows to teal and highlights to orange. */
 const tealOrange: LutData = (() => {
@@ -510,6 +728,7 @@ const CASES: Record<string, Case> = {
   },
   ...blendCases,
   ...gradeCases,
+  ...depthCases,
   "lut: teal and orange at 60%": {
     layers: [
       { image: base, transform: toTransform({ lut: LUT_ID, lutIntensity: 0.6 }), lut: tealOrange },

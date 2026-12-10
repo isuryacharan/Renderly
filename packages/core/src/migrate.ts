@@ -299,6 +299,15 @@ export function upgrade19to20(document: Record<string, unknown>): Record<string,
   };
 }
 
+/**
+ * 20 → 21 (curves, HSL and colour wheels, S6.1-S6.3): nothing stored changes. A picture clip or
+ * an adjustment layer may now hold `curves`, `hsl` and `wheels` components; older clips have none
+ * and grade exactly as before.
+ */
+export function upgrade20to21(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -319,6 +328,7 @@ const UPGRADES: Record<number, Upgrade> = {
   17: upgrade17to18,
   18: upgrade18to19,
   19: upgrade19to20,
+  20: upgrade20to21,
 };
 
 export function migrate(raw: unknown): MigrateResult {

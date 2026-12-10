@@ -44,3 +44,4 @@ record.
 | [0031](0031-project-format-1.0.md) | Project format 1.0 is schema version 18 | Accepted |
 | [0032](0032-launch-content.md) | Launch content: generated filters, the remaining POC transitions, built-in items never changed in place | Accepted |
 | [0035](0035-layout-tools.md) | Layout tools: boxes people see, guides as fractions, snapping in screen pixels, clip markers on source time | Proposed |
+| [0036](0036-colour-depth.md) | Colour depth: curves, HSL bands and colour wheels, their place in the grade order | Proposed |
