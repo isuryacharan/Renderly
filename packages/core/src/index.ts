@@ -45,6 +45,8 @@ export {
   type LabelColor,
   type MarkerColor,
   type SequenceMarker,
+  type SequenceGuide,
+  Guide,
   type SequenceRange,
   type ProjectLut,
   FONT_CATEGORIES,
@@ -437,3 +439,19 @@ export {
   type CueWord,
   type SubtitleFormat,
 } from "./subtitles";
+export {
+  ALIGN_EDGES,
+  AddClipMarker,
+  AddGuide,
+  AlignClips,
+  DistributeClips,
+  MoveGuide,
+  RemoveClipMarkers,
+  RemoveGuides,
+  SetClipMarker,
+  clipBox,
+  clipMarkerTimes,
+  contentShare,
+  type AlignEdge,
+  type Box,
+} from "./layout";

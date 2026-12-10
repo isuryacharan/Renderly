@@ -166,6 +166,20 @@ export interface ActionContext {
   textEditing?: TextEditingApi | null;
   /** Shows a tab of the library panel ("media", "captions", …); attached by the layout. */
   libraryTab?: ((tab: string) => void) | null;
+  /** The viewer's rulers, guides and what align measures (S5.5); attached by the viewer. */
+  layoutTools?: LayoutToolsApi | null;
+}
+
+/** The viewer's layout tools (S5.5). */
+export interface LayoutToolsApi {
+  /** Rulers and guides are shown over the picture (and guides snap). */
+  rulers: boolean;
+  setRulers(on: boolean): void;
+  /** Align and distribute go to the frame even with several clips selected. */
+  toFrame: boolean;
+  setToFrame(on: boolean): void;
+  /** Shares of the frame for clips core cannot measure (texts' laid-out blocks), by clip. */
+  shares(clips: readonly string[]): Record<string, [number, number]>;
 }
 
 /**

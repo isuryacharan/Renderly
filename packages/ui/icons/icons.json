@@ -275,6 +275,36 @@
       "name": "update",
       "tabler": "rotate-clockwise",
       "usage": "A new version of the app: restart to use it"
+    },
+    { "name": "rulers", "tabler": "ruler-2", "usage": "Show rulers and guides over the picture" },
+    { "name": "align-left", "tabler": "layout-align-left", "usage": "Line up left edges" },
+    {
+      "name": "align-centre-x",
+      "tabler": "layout-align-center",
+      "usage": "Line up centres across (on one vertical line)"
+    },
+    { "name": "align-right", "tabler": "layout-align-right", "usage": "Line up right edges" },
+    { "name": "align-top", "tabler": "layout-align-top", "usage": "Line up top edges" },
+    {
+      "name": "align-centre-y",
+      "tabler": "layout-align-middle",
+      "usage": "Line up centres down (on one horizontal line)"
+    },
+    { "name": "align-bottom", "tabler": "layout-align-bottom", "usage": "Line up bottom edges" },
+    {
+      "name": "distribute-x",
+      "tabler": "layout-distribute-vertical",
+      "usage": "Space clips evenly across the picture"
+    },
+    {
+      "name": "distribute-y",
+      "tabler": "layout-distribute-horizontal",
+      "usage": "Space clips evenly down the picture"
+    },
+    {
+      "name": "clip-marker",
+      "tabler": "bookmark-plus",
+      "usage": "Add a marker on a clip (it moves with the clip)"
     }
   ]
 }

@@ -3828,6 +3828,197 @@ const scenarios = {
     await page.evaluate(() => window.renderlyActions.run("interface.scale100"));
     return `${results.join("; ")}; reload kept 150%; accessibility at 150%: ${a.controls} controls, no problems`;
   },
+
+  async "layout tools: align, guides, snapping and clip markers"({ context }) {
+    const folder = await projectWith(context, "Layout", [["a.webm", 3, "a", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyTimeline["project"].media.length === 1);
+    const ids = await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      t["options"].view.set({ playhead: S, selection: [] });
+      return { sequence: t.sequence.id, video: t.sequence.tracks[0].clips[0].id };
+    }, SECOND);
+    await page.evaluate(() => window.renderlyActions.run("text.add"));
+    const text = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const clip = t.sequence.tracks.find((x) => x.kind === "text").clips[0].id;
+      t["options"].view.set({ selection: [clip], playhead: 705_600_000 * 1.5 });
+      return clip;
+    });
+    // Align and snapping use the text's laid-out block, measured once its font is loaded.
+    await until(page, (clip) => window.renderlyOverlay.shares([clip])[clip] !== undefined, text, {
+      timeout: 20_000,
+    });
+    const undoCount = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const lastUndo = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels[0]);
+    const undo = () => page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    const clipOf = (id) =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks.flatMap((x) => x.clips).find((c) => c.id === id),
+        id,
+      );
+    const position = async (id) =>
+      (await clipOf(id)).components.find((c) => c.type === "transform")?.position ?? [0, 0];
+    const results = [];
+
+    // Each tool is one undo step, and undo puts the clip back.
+    const tool = async (action, label) => {
+      const before = await undoCount();
+      const was = await position(text);
+      await page.evaluate((a) => window.renderlyActions.run(a), action);
+      await until(
+        page,
+        (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+        before + 1,
+      );
+      check((await lastUndo()) === label, `${action}: undo step "${await lastUndo()}"`);
+      const moved = await position(text);
+      check(moved.join() !== was.join(), `${action} did not move the text: ${moved}`);
+      await undo();
+      check(
+        (await position(text)).join() === was.join(),
+        `${action}: undo left ${await position(text)}`,
+      );
+      return moved;
+    };
+    const left = await tool("layout.alignLeft", "Align left edges to the frame");
+    const bottom = await tool("layout.alignBottom", "Align bottom edges to the frame");
+    check(left[0] < 0 && left[1] === 0 && bottom[1] > 0, `align: ${left} and ${bottom}`);
+    results.push(`align left ${left[0].toFixed(3)}, bottom ${bottom[1].toFixed(3)}, one step each`);
+
+    // Clip markers: one step, kept on the clip's picture when the clip moves later.
+    await page.evaluate(
+      ({ clip, S }) => {
+        window.renderlyTimeline["options"].view.set({ selection: [clip], playhead: S });
+        window.renderlyActions.run("timeline.addClipMarker");
+      },
+      { clip: ids.video, S: SECOND },
+    );
+    await until(
+      page,
+      () => window.renderlyTimeline["options"].store.undoLabels[0] === "Add clip marker",
+    );
+    const marker = (await clipOf(ids.video)).markers;
+    check(marker?.length === 1 && marker[0].t === SECOND, `clip marker: ${JSON.stringify(marker)}`);
+    await undo();
+    check((await clipOf(ids.video)).markers === undefined, "undo kept the clip marker");
+    results.push("clip marker at 1 s, one step");
+
+    // Rulers on; the text selected again.
+    await page.evaluate((clip) => {
+      if (!window.renderlyOverlay.layout.rulers) window.renderlyActions.run("viewer.rulers");
+      window.renderlyTimeline["options"].view.set({ selection: [clip] });
+    }, text);
+    await until(page, () => window.renderlyOverlay.layout.rulers === true);
+
+    // A page point for a point of the frame (fractions from its top left).
+    const at = (fx, fy, dx = 0, dy = 0) =>
+      page.evaluate(
+        ({ fx, fy, dx, dy }) => {
+          const r = window.renderlyOverlay.pictureRect();
+          return window.renderlyOverlay.canvasPointAt(
+            r.x + r.width * fx + dx,
+            r.y + r.height * fy + dy,
+          );
+        },
+        { fx, fy, dx, dy },
+      );
+    const drag = async (from, to) => {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 8 });
+      await page.mouse.up();
+    };
+    const setZoom = async (zoom) => {
+      await page.evaluate((z) => window.renderlyActions.run(z), zoom);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+    };
+    const setScale = async (percent) => {
+      await page.evaluate((p) => window.renderlyActions.run(`interface.scale${p}`), percent);
+      await until(
+        page,
+        (z) => Math.abs(document.documentElement.currentCSSZoom - z) < 1e-6,
+        percent / 100,
+      );
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+    };
+
+    // A guide dragged out of the top ruler: one step, then a guide at 0.45 across for snapping.
+    {
+      const before = await undoCount();
+      const top = await page.evaluate(() => {
+        const r = window.renderlyOverlay.pictureRect();
+        return window.renderlyOverlay.canvasPointAt(r.x + r.width * 0.3, 9);
+      });
+      await drag(top, await at(0.3, 0.3));
+      await until(page, () => window.renderlyTimeline.sequence.guides.length === 1);
+      const [guide] = await page.evaluate(() => window.renderlyTimeline.sequence.guides);
+      check(
+        guide.axis === "y" && Math.abs(guide.at - 0.3) < 0.01,
+        `ruler guide: ${JSON.stringify(guide)}`,
+      );
+      check(
+        (await undoCount()) === before + 1 && (await lastUndo()) === "Add guide",
+        "guide: not one step",
+      );
+      await undo();
+      check(
+        (await page.evaluate(() => window.renderlyTimeline.sequence.guides.length)) === 0,
+        "guide undo",
+      );
+      results.push(`guide from the ruler at ${guide.at.toFixed(4)}, one step`);
+    }
+    await page.evaluate((sequence) => {
+      window.renderlyTimeline["options"].store.dispatch({
+        type: "guide.add",
+        payload: { sequence, id: "g100000000000000", axis: "x", at: 0.45 },
+      });
+    }, ids.sequence);
+
+    // Snapping: the text's centre (the frame's centre) dragged to 3 screen pixels right of the
+    // guide snaps onto it; 20 pixels right does not. At every viewer zoom and interface scale.
+    const cases = [
+      [100, "viewer.zoom25"],
+      [100, "viewer.zoom50"],
+      [100, "viewer.zoom100"],
+      [100, "viewer.zoom200"],
+      [100, "viewer.fit"],
+      [90, "viewer.fit"],
+      [150, "viewer.fit"],
+      [150, "viewer.zoom200"],
+    ];
+    for (const [scale, zoom] of cases) {
+      await setScale(scale);
+      await setZoom(zoom);
+      for (const [off, snaps] of [
+        [3, true],
+        [20, false],
+      ]) {
+        const before = await undoCount();
+        await drag(await at(0.5, 0.5, 1, 1), await at(0.45, 0.5, off, 0));
+        await until(
+          page,
+          (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+          before + 1,
+        );
+        const [x, y] = await position(text);
+        const onGuide = Math.abs(x - -0.05) < 1e-9;
+        check(
+          onGuide === snaps && Math.abs(y) < 1e-9,
+          `${scale}% ${zoom}, ${off} px off the guide: position ${x}, ${y}`,
+        );
+        await undo();
+      }
+      results.push(`${scale}% ${zoom.replace("viewer.", "")} snaps`);
+    }
+    await setScale(100);
+    await setZoom("viewer.fit");
+    return results.join("; ");
+  },
 };
 
 /** Runs on a production build: offline. */

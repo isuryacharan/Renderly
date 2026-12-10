@@ -142,6 +142,7 @@
   --track-aux: 40px;
   --curve-editor: 120px;
   --font-row: 44px;
+  --ruler: 18px;
   --font-sans: "Geist Variable", "Geist", system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
 }

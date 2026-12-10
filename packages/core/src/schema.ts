@@ -11,7 +11,7 @@ import { textComponentProblems } from "./text";
 import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 19;
+export const CURRENT_VERSION = 20;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -126,6 +126,13 @@ function clipSchema() {
       enabled: z.boolean().default(true),
       /** A colour label (version 8); none when left out. */
       label: z.enum(LABEL_COLORS).optional(),
+      /**
+       * Clip markers (version 20, S5.5): marks on the clip's own source time (`t`), so they move
+       * with the clip and stay on the same moment of its footage through trims, splits and speed
+       * changes; a clip shows the ones inside the source it plays. Left out when there are none;
+       * kept sorted by `t`; ids are unique within the clip.
+       */
+      markers: z.array(Marker).optional(),
       components: z.array(componentSchema()).default([]),
     })
     .refine((clip) => clip.media === undefined || clip.sequence === undefined, {
@@ -267,6 +274,17 @@ export const Range = z
     message: "`in` must come before `out`",
   });
 
+/**
+ * A guide over the picture (version 20, S5.5): an `x` guide is a vertical line at `at` of the
+ * frame's width from its left edge, a `y` guide a horizontal line at `at` of its height from the
+ * top. Fractions, so a new canvas size keeps every guide where it was relative to the frame.
+ */
+export const Guide = z.strictObject({
+  id: Id,
+  axis: z.enum(["x", "y"]),
+  at: z.number().min(0).max(1),
+});
+
 function sequenceSchema() {
   return z.strictObject({
     id: Id,
@@ -278,6 +296,8 @@ function sequenceSchema() {
     background: Background.default(() => ({ kind: "color" as const, color: "#000000", blur: 0.5 })),
     tracks: z.array(trackSchema()).default([]),
     markers: z.array(Marker).default([]),
+    /** Guides over the picture (version 20, S5.5), in the order they were added. */
+    guides: z.array(Guide).default([]),
     range: Range.optional(),
   });
 }
@@ -353,6 +373,7 @@ function buildProjectSchema() {
       project.sequences.forEach((sequence, s) => {
         claim(sequence.id, ["sequences", s]);
         sequence.markers.forEach((marker, m) => claim(marker.id, ["sequences", s, "markers", m]));
+        sequence.guides.forEach((guide, g) => claim(guide.id, ["sequences", s, "guides", g]));
         sequence.tracks.forEach((track, t) => {
           claim(track.id, ["sequences", s, "tracks", t]);
           if (track.captions && track.kind !== "text")
@@ -364,6 +385,18 @@ function buildProjectSchema() {
           track.clips.forEach((clip, c) => {
             const path = ["sequences", s, "tracks", t, "clips", c];
             claim(clip.id, path);
+            // Clip markers' ids are unique within their clip only: a split or a paste copies
+            // them with the clip, and each copy shows the ones inside its own source range.
+            const markerIds = new Set<string>();
+            clip.markers?.forEach((marker, m) => {
+              if (markerIds.has(marker.id))
+                ctx.addIssue({
+                  code: "custom",
+                  path: [...path, "markers", m, "id"],
+                  message: "repeats a marker id of this clip",
+                });
+              markerIds.add(marker.id);
+            });
             if (clip.media !== undefined && !mediaIds.has(clip.media)) {
               ctx.addIssue({
                 code: "custom",
@@ -547,6 +580,7 @@ export type FontCategory = (typeof FONT_CATEGORIES)[number];
 export type ProjectPack = z.infer<typeof PackRef>;
 export type StickerRefValue = z.infer<typeof StickerRef>;
 export type SequenceMarker = z.infer<typeof Marker>;
+export type SequenceGuide = z.infer<typeof Guide>;
 export type SequenceRange = z.infer<typeof Range>;
 
 /** `sequences[0].tracks[1].clips[2].start` from a path array. */

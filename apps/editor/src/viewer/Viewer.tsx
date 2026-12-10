@@ -21,6 +21,7 @@ import { LevelMeter } from "./LevelMeter";
 import type { MeterState } from "./meters";
 import { EngineLink } from "./link";
 import { ViewerOverlay } from "./overlay";
+import { AlignMenu, useLayoutTools } from "./LayoutTools";
 import type { TextEditor } from "./text-edit/editor";
 import { t } from "../i18n";
 import { diagnostics } from "../diagnostics";
@@ -159,6 +160,7 @@ export function Viewer({
   const linkNow = useRef<EngineLink | null>(null);
   const [meterLink] = useState(() => () => linkNow.current);
   const [overlays, setOverlays] = useState({ safeArea: false, thirds: false });
+  useLayoutTools(overlay);
   const [matte, setMatte] = useState(false);
   const [picking, setPicking] = useState(false);
   // Full screen (spec §9.2): the whole panel, so the transport stays usable; Escape leaves.
@@ -523,6 +525,8 @@ export function Viewer({
         <ActionButton id="viewer.matte" />
         <ActionButton id="viewer.safeArea" />
         <ActionButton id="viewer.thirds" />
+        <ActionButton id="viewer.rulers" />
+        <AlignMenu view={view} />
         <ActionButton id="viewer.hud" />
         <MenuButton
           label={

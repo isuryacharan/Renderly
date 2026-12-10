@@ -7,6 +7,7 @@
 import { itemLibrary } from "../items/library";
 import {
   clipEnd,
+  clipMarkerTimes,
   createId,
   clipTiming,
   flicksPerFrame,
@@ -88,6 +89,8 @@ const WAVE_CACHE_MAX_WIDTH = 4096;
 export type Tool = "select" | "blade";
 
 const SCROLLBAR = 10;
+/** The flag at the foot of a clip marker, in pixels (S5.5). */
+const MARK_FLAG = 7;
 /** Keyframe diamonds on clips, in pixels. */
 const KEY_SIZE = 8;
 /** Clips narrower than this are drawn as plain rectangles, batched per track. */
@@ -2367,6 +2370,40 @@ export class TimelineView {
         ctx.lineTo(kx - KEY_SIZE / 2, mid);
         ctx.closePath();
         ctx.fillStyle = c.selection;
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = c.selectionEdge;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Clip markers (S5.5): a line down the clip in the marker's colour, with a flag at its foot.
+    const marks = clipMarkerTimes(clip);
+    if (marks.length && w > 6) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0, y, w, h);
+      ctx.clip();
+      for (const { marker, time } of marks) {
+        const mx = Math.round(timeToX(view, time)) + 0.5;
+        if (mx < -MARK_FLAG || mx > width + MARK_FLAG) continue;
+        const colour = labelColor(c, marker.color);
+        ctx.beginPath();
+        ctx.moveTo(mx, y);
+        ctx.lineTo(mx, y + h);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = c.selectionEdge;
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = colour;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(mx - 0.5, y + h);
+        ctx.lineTo(mx - 0.5, y + h - MARK_FLAG);
+        ctx.lineTo(mx + MARK_FLAG - 0.5, y + h - MARK_FLAG / 2);
+        ctx.closePath();
+        ctx.fillStyle = colour;
         ctx.fill();
         ctx.lineWidth = 1;
         ctx.strokeStyle = c.selectionEdge;

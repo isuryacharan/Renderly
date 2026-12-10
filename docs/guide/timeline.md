@@ -85,6 +85,9 @@ one to go back or forward to it. <kbd>Esc</kbd> during a drag cancels it.
 - <kbd>I</kbd> and <kbd>O</kbd> mark the in and out points of the part you want to export;
   <kbd>Shift+I</kbd> and <kbd>Shift+O</kbd> go to them and <kbd>Alt+X</kbd> clears them. Export
   offers this range as **In to out**.
+- <kbd>Alt+Shift+M</kbd> adds a marker to the selected clip at the playhead. A clip marker stays on
+  the same moment of the clip's picture when you move, trim, split or speed up the clip, shows on
+  the clip as a small flag, and is a snap point while dragging.
 
 ## The inspector's Video tab
 
@@ -99,6 +102,20 @@ Select clips to change them in the inspector. The **Video** tab has:
 
 Every number is a property row: drag its label to scrub it, type a value, or use the slider. A
 change made to several selected clips at once is one undo step.
+
+## Placing clips in the picture
+
+The viewer's **Align and guides** menu lines up the selected pictures, texts and stickers: their
+left edges, centres or right edges, and their top edges, centres or bottom edges, to the frame or,
+with **Align to the frame** off and two or more selected, to each other. **Space evenly across**
+and **Space evenly down** make equal gaps between them. Each is one undo step.
+
+<kbd>Shift+R</kbd> shows rulers in sequence pixels along the viewer's top and left edges. Drag
+from a ruler into the picture to make a guide; drag a guide to move it, or back onto a ruler to
+remove it. Guides are saved with the sequence; **Remove all guides** clears them.
+
+While you move a clip in the viewer, its edges and centre snap to guides, the frame's edges and
+centre, and the other clips' edges and centres. Hold <kbd>Alt</kbd> to move it freely.
 
 ## Keyframes
 

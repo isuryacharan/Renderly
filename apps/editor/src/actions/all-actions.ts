@@ -6,6 +6,7 @@ import { APP_ACTIONS } from "./app-actions";
 import { EDITOR_ACTIONS } from "./editor-actions";
 import { FONT_ACTIONS } from "./font-actions";
 import { HELP_ACTIONS } from "./help-actions";
+import { LAYOUT_TOOL_ACTIONS } from "./layout-tool-actions";
 import type { Action } from "./registry";
 import { STUDIO_ACTIONS } from "./studio-actions";
 
@@ -16,4 +17,5 @@ export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   FONT_ACTIONS,
   AI_ACTIONS,
   HELP_ACTIONS,
+  LAYOUT_TOOL_ACTIONS,
 ];

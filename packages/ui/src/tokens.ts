@@ -145,6 +145,7 @@ export const size = {
   trackAux: 40,
   curveEditor: 120,
   fontRow: 44,
+  ruler: 18,
 } as const;
 
 export const fonts = {

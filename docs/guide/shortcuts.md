@@ -68,6 +68,7 @@ you use now, and its **Print the shortcuts** button prints them. To change a key
 | Go to the out mark | <kbd>Shift+O</kbd> |
 | Insert mode: drops and moves push later clips along (Ctrl while dragging: the other) | <kbd>Shift+V</kbd> |
 | Add text at the playhead | <kbd>T</kbd> |
+| Add a clip marker | <kbd>Alt+Shift+M</kbd> |
 
 ## Viewer
 
@@ -78,6 +79,7 @@ you use now, and its **Print the shortcuts** button prints them. To change a key
 | Show a rule-of-thirds grid | <kbd>Shift+'</kbd> |
 | Show the selected clip's matte | <kbd>Alt+M</kbd> |
 | Full screen viewer | <kbd>F</kbd> |
+| Show rulers and guides | <kbd>Shift+R</kbd> |
 
 ## Edit
 
