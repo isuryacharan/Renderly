@@ -42,8 +42,8 @@ Last updated: 2026-12-10
   tier-1 row of spec §9 to what covers it and lists thirteen gaps (G1-G13). The ten left
   after the re-tiers were built by four agents, integrated on `r1-batch` (schema version 18)
   and merged (pull request #53, 2026-12-10; decided while the owner was away, with the
-  picture-background flake in the log left open). Waiting on the owner: the full-screen
-  Escape check in `docs/release/tier-1.md` and decision record 0025.
+  picture-background flake in the log left open). The owner's full-screen Escape check
+  passed (2026-12-10). Waiting on the owner: decision record 0025.
 - The owner's eleven change requests of 2026-11-30 (transitions and LUTs tabs, animated previews,
   transition drops on cuts, effect marks on clips, inspector tabs, a circle mask, design-system
   drop-downs, keyframe markers for every property, resampling, packs on demand) were built by five

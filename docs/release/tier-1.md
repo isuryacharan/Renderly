@@ -155,4 +155,5 @@ The owner accepted the three re-tiers on 2026-12-10 and the spec's feature list 
 
 - G2: press F with the viewer focused, then Escape: the viewer leaves full screen and the layout
   is as before. Headless browsers never pass Escape to their own full-screen handling, so the
-  browser scenario leaves with the "Leave full screen" button instead.
+  browser scenario leaves with the "Leave full screen" button instead. **Passed** (owner,
+  2026-12-10, on `main` after pull request #53).
