@@ -4738,9 +4738,16 @@ const scenarios = {
     const recording = () =>
       page.evaluate(() => window.renderlyTimeline["options"].view.get().record);
     check((await recording()) === false, "record mode is off when the project opens");
+    // Half size first (record mode off: a plain value), so the rotate handle is on the picture.
+    const scaleField = page.locator('input[aria-label="Scale value"]');
+    await scaleField.click();
+    await scaleField.fill("50");
+    await page.keyboard.press("Enter");
+    check(!(await transform())?.keys, "a change with record mode off keys nothing");
 
     // Shift+R turns it on: the viewer says so with a word and an icon.
-    await page.locator(".viewer__stage").hover();
+    // Out of any field first: shortcuts never fire while typing.
+    await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press("Shift+R");
     await until(page, () => window.renderlyTimeline["options"].view.get().record === true);
     await page.waitForSelector(".viewer__record .r-icon");
@@ -4829,7 +4836,8 @@ const scenarios = {
     check(!t?.keys, `undo removed every key: ${JSON.stringify(t?.keys)}`);
 
     // Shift+R turns it off; reopening the project starts with it off.
-    await page.locator(".viewer__stage").hover();
+    // Out of any field first: shortcuts never fire while typing.
+    await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press("Shift+R");
     await until(page, () => document.querySelector(".viewer__record") === null);
     await page.keyboard.press("Shift+R");
