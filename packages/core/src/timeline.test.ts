@@ -10,7 +10,7 @@ import "./text-commands";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
-import { projectSchema, type Clip, type Project, type Track } from "./schema";
+import { CURRENT_VERSION, projectSchema, type Clip, type Project, type Track } from "./schema";
 import { ProjectStore } from "./store";
 import {
   checkTimeline,
@@ -66,7 +66,7 @@ const track = (trackId: string, kind: Track["kind"], clips: Clip[], magnetic = f
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 18,
+    version: CURRENT_VERSION,
     id: id("pj"),
     name: "Timeline",
     revision: 0,

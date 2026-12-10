@@ -13,7 +13,7 @@ import { componentDefaults } from "./components";
 import { evaluateSequence, frameAt, graphHash } from "./evaluate";
 import type { Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
-import { projectSchema, type Project } from "./schema";
+import { CURRENT_VERSION, projectSchema, type Project } from "./schema";
 import { ProjectStore } from "./store";
 import { resolveSpans, type TextComponent } from "./text";
 import { StylePatch, TextStyle, type AnimatorValue } from "./text-schema";
@@ -40,7 +40,7 @@ const saved = (p: Project) => serialiseProject({ ...p, revision: 0 });
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 18,
+    version: CURRENT_VERSION,
     id: id("pj"),
     name: "Text",
     revision: 0,

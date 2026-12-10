@@ -7,7 +7,7 @@ import "./timeline-commands";
 import type { Command } from "./commands";
 import { evaluateSequence, frameAt, transformAt } from "./evaluate";
 import { migrate } from "./migrate";
-import { projectSchema, type Project } from "./schema";
+import { CURRENT_VERSION, projectSchema, type Project } from "./schema";
 import { ProjectStore } from "./store";
 import { checkTimeline } from "./timeline";
 
@@ -29,7 +29,7 @@ const VHS = { pack: "example.retro-vhs", item: "retro-vhs", version: "1.0.0", ha
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 18,
+    version: CURRENT_VERSION,
     id: id("pj"),
     name: "Effects",
     revision: 0,

@@ -40,8 +40,8 @@ What each part does (`CommandDefinition` in `packages/core/src/commands.ts`):
 - **`type`** is the command's name, `subject.verb`. It must be unique: `defineCommand` throws when
   a type is registered twice.
 - **`payload`** is a Zod schema. Use `z.strictObject`, so a misspelt field is an error, and the
-  shared types from `packages/core/src/schema.ts`: `Id` for ids, `Flicks` for times (integers,
-  rule 6). The store turns a payload that does not match into an `invalid-payload` failure with
+  shared types from `packages/core/src/schema.ts`: `Id` for ids, `Flicks` for times (integers of
+  0 or more, rule 6). A signed amount of time, such as an offset, is a plain `z.int()`. The store turns a payload that does not match into an `invalid-payload` failure with
   the path of the problem.
 - **`label`** names the step in the undo history. It may use the payload
   (`"Change opacity on 3 clips"`).
@@ -74,7 +74,8 @@ app never loads the module and dispatching the command fails with `unknown-comma
 
 ## 3. Test it
 
-Tests sit beside the code (`*.test.ts`, Vitest). A command test builds a project, dispatches
+Tests sit beside the code (`*.test.ts`, Vitest): add to the test file of the commands' file if it
+has one, or start a new one. A command test builds a project, dispatches
 through a `ProjectStore` and checks the result, the refusals and undo:
 
 ```ts
@@ -87,8 +88,10 @@ describe("marker.clear", () => {
   it("removes every marker in one undo step", () => {
     const store = new ProjectStore(newProject("Markers"));
     const sequence = store.project.sequences[0]!.id;
-    store.dispatch({ type: "marker.add", payload: { sequence, id: "mk00000000000001", t: 0 } });
-    store.dispatch({ type: "marker.add", payload: { sequence, id: "mk00000000000002", t: 705_600_000 } });
+    const add = (id: string, t: number) =>
+      store.dispatch({ type: "marker.add", payload: { sequence, id, t } });
+    add("mk00000000000001", 0);
+    add("mk00000000000002", 705_600_000);
     const before = JSON.stringify({ ...store.project, revision: 0 });
 
     const result = store.dispatch({ type: "marker.clear", payload: { sequence } });
@@ -103,7 +106,10 @@ describe("marker.clear", () => {
   it("refuses a sequence that is not there, and one without markers", () => {
     const store = new ProjectStore(newProject("Markers"));
     const sequence = store.project.sequences[0]!.id;
-    const missing = store.dispatch({ type: "marker.clear", payload: { sequence: "zz00000000000000" } });
+    const missing = store.dispatch({
+      type: "marker.clear",
+      payload: { sequence: "zz00000000000000" },
+    });
     expect(!missing.ok && missing.error.code).toBe("not-found");
     const empty = store.dispatch({ type: "marker.clear", payload: { sequence } });
     expect(!empty.ok && empty.error.code).toBe("rejected");
@@ -133,10 +139,12 @@ The interface never dispatches from a click handler of its own. It runs an **act
 actions registry, and the action dispatches the command
 ([AGENTS.md, Interface work](../../AGENTS.md#interface-work)).
 
-Actions are lists in `apps/editor/src/actions/*-actions.ts`. Every list must be registered: the
+Actions are lists in `apps/editor/src/actions/*-actions.ts` (`editor-actions.ts` is only one of
+them). Every list must be registered: the
 lists in `apps/editor/src/actions/all-actions.ts` are registered by the editor, and
 `EDITOR_ACTIONS` (`editor-actions.ts`) includes the smaller lists of its folder. Add an action to
-the list it belongs with (markers are in `editing-actions.ts`):
+the list it belongs with (markers are in `editing-actions.ts`; `sequenceOf` below is a small helper of that file, so copy
+it if you start a new one):
 
 ```ts
 {
@@ -176,6 +184,13 @@ The fields are described on `Action` in `apps/editor/src/actions/registry.ts`:
   `ViewStore`: selection, playhead, selected sequence), and the panels that attached themselves.
   `ctx.notify` shows a message.
 
+**Actions take no values.** A key, a button or the palette runs an action with nothing but the
+context, so an action reads what it needs from it: the selection, the playhead, the sequence. An
+action marked `needsArgs` is run only by code that passes arguments (`actions.run(id, args)`) and is
+left out of the palette and the keymap. When an edit needs a number the person types, the action
+opens a dialog (see `dialogs` on `ActionContext` in `registry.ts`, and
+`apps/editor/src/editor/EditingDialogs.tsx`), and the dialog dispatches the command.
+
 An action with no button is already usable: it is in the command palette (<kbd>Ctrl+K</kbd>) and
 can have keys. To give it a button, render it with `ActionButton`, `ActionTextButton` or
 `ActionSegment` from `apps/editor/src/actions/react.tsx` (`<ActionButton id="marker.clear" />`),
@@ -188,7 +203,8 @@ Other words the interface shows (messages, dialog text) go in the English catalo
 
 ## 5. Test the action
 
-Action tests run without a browser: build an `ActionContext` around a store, register the list,
+Action tests run without a browser. Importing `@renderly/core` loads every command, so they need no
+command imports of their own. Build an `ActionContext` around a store, register the list,
 and run the action by its id. `apps/editor/src/actions/text-actions.test.ts` is a complete example
 of the setup:
 
@@ -213,7 +229,10 @@ expect(actions.run("marker.clear")).toBe(true);
 
 ## 6. Check and finish
 
-- `pnpm test`, `pnpm typecheck`, `pnpm lint` and `pnpm format:check` pass.
+- `pnpm test`, `pnpm typecheck`, `pnpm lint` and `pnpm format:check` pass (`pnpm format` rewrites
+  code that is not formatted).
+- If people can see the change, update the matching page of the [user guide](../guide/README.md);
+  after changing keys, run `pnpm docs:shortcuts`.
 - If you added a button, look at it in the running editor (`pnpm dev:editor`) in the dark and the
   light theme.
 - A command that settles a design question gets a decision record in `docs/decisions/` and a line

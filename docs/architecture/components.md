@@ -27,9 +27,11 @@ registerComponent("tint", {
 - `fields` are Zod schemas, one per field. **Give every field a default** that means "no change":
   a clip without the component behaves as one with it at its defaults, and `componentDefaults`
   (used by the inspector and `component.reset`) needs them.
-- Do not declare `type` or `keys`; they are added. `keys` holds the component's keyframes, so any
-  numeric field (or pair of numbers) can be animated without more work
-  ([keyframe commands](../../packages/core/src/keyframe-commands.ts)).
+- Do not declare `type` or `keys`; they are added. `keys` holds the component's keyframes: the
+  keyframe commands (`packages/core/src/keyframe-commands.ts`) accept any field that holds a number
+  or a pair of numbers. Which fields people can animate is decided by the inspector (step 4). A
+  field that must not animate (a whole-number count, an on/off number) is simply never offered
+  keys there, and the code that uses it reads the stored value.
 - Each type is registered once; a second registration throws.
 - Bigger schemas can live in their own file (as `text-schema.ts` does) and be imported here.
 
@@ -71,24 +73,24 @@ AGENTS.md): an older app must refuse a project that uses it instead of dropping 
 
    An upgrade that does change data (renames a field, converts a value) must never change its
    input, and needs its own test. `mapComponents` in the same file helps with component changes.
-3. **Export the upgrade** from `packages/core/src/index.ts`, in the `export { … } from
-   "./migrate"` list.
-4. **Keep the old fixture.** The current fixture `packages/core/fixtures/holiday-edit.project.json`
+3. **Keep the old fixture.** The current fixture `packages/core/fixtures/holiday-edit.project.json`
    is tested byte for byte. Copy it to `holiday-edit.v18.project.json` (the old version, kept as it
    is), then change `"version": 18` to `"version": 19` in `holiday-edit.project.json`. The fixtures
    are excluded from Prettier, so copy them as they are.
-5. **Extend the migration test.** In `packages/core/src/migrate.test.ts`, read the new old fixture
+4. **Extend the migration test.** In `packages/core/src/migrate.test.ts`, read the new old fixture
    (`const v18 = readFileSync(…"holiday-edit.v18.project.json"…)`, like the others), add `v18` to
    the list in "upgrade version 1 to … projects to exactly the current fixture" (and its title),
-   import `upgrade18to19`, and add a test that it changes nothing and does not touch its input,
+   import `upgrade18to19` from `./migrate` (upgrades are not exported from the package), and add a test that it changes nothing and does not touch its input,
    like the one for `upgrade17to18`.
-6. **Regenerate the JSON Schema** with `pnpm --filter @renderly/core build:schema`. It writes
-   `docs/schema/project.v19.schema.json`; commit it. Never edit it by hand; its test fails when it
-   is stale.
+5. **Regenerate the JSON Schema** with `pnpm --filter @renderly/core build:schema` (it runs the
+   schema's test in write mode). It writes `docs/schema/project.v19.schema.json`; commit it, and
+   keep the older versions' files. Never edit it by hand; its test fails when it is stale.
 
-Tests elsewhere build projects with a literal `version: 18` and pass them to `migrate()`; they keep
-working, because `migrate()` upgrades them. A test that parses with `projectSchema()` directly must
-use `CURRENT_VERSION`.
+Tests that build a project with `projectSchema().parse(…)` use `version: CURRENT_VERSION`, so they
+follow the bump. A test that writes an older version number must pass the document to `migrate()`,
+which upgrades it; `projectSchema()` accepts only the current version. If `pnpm vitest run
+packages/core` fails with "expected 19" after the bump, a test parses a literal older version:
+make it use `CURRENT_VERSION`.
 
 ## 3. Test it
 
@@ -180,10 +182,18 @@ function TintSection({ store, clips, readOnly }: { store: ProjectStore; clips: C
 }
 ```
 
-- Declare the component's shape next to `Crop` near the top of the file
-  (`interface Tint { keys?: …; color: string; amount: number }`).
+- Declare the component's shape next to `Crop` near the top of the file, with its keys typed as
+  `Crop`'s are:
+  `interface Tint { keys?: Partial<Record<"amount", Key[]>>; color: string; amount: number }`.
+  `Fields` (used in `Tint & Fields`) is the file's own type for any component's fields.
+- The fourth argument of `useComponentEditor` lists the fields the inspector offers keys for. For a
+  field that must not animate, leave it out of that list and give its `PropertyRow` no `keyframe`
+  prop (pass `[]` when none animates, and leave out the section's `keyframe` too).
 - Render the section where it belongs, in the `tab === "colour"` or `tab === "video"` branch of
-  `Inspector`. A new tab also needs an entry in `tabs.ts`.
+  `Inspector`, and pass it the clips it applies to. `Inspector` sorts the selection into lists:
+  `pictures` (the selected clips on picture tracks other than adjustment layers, texts included),
+  `sourced` (those of them that are not texts: crop and key apply to these), `texts`,
+  `adjustments` (adjustment layers) and `captions`. A new tab also needs an entry in `tabs.ts`.
 - Every numeric property uses `PropertyRow` (`@renderly/ui/react`), never a plain input
   ([design system](../design-system/README.md)). A colour uses the colour field the other
   sections use (`ChromaKeySection` has one).
@@ -215,6 +225,8 @@ If the component changes what is drawn, check that the frame graph's hash change
 
 ## 6. Check and finish
 
-- `pnpm test`, `pnpm typecheck`, `pnpm lint` and `pnpm format:check` pass.
+- `pnpm test`, `pnpm typecheck`, `pnpm lint` and `pnpm format:check` pass (`pnpm format` rewrites
+  code that is not formatted).
+- If people can see the change, update the matching page of the [user guide](../guide/README.md).
 - A component is a design decision: write a record in `docs/decisions/` (copy `template.md`) and a
   line in `MEMORY.md` that names the new schema version.

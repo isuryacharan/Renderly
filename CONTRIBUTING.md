@@ -15,7 +15,7 @@ pnpm dev        # spike page at http://localhost:5173, cross-origin isolated
 pnpm test       # unit tests
 pnpm typecheck
 pnpm lint
-pnpm format     # rewrite code with Prettier
+pnpm format     # rewrite code with Prettier (pnpm format:check only checks, as CI does)
 ```
 
 Use Chrome or Edge for development. Safari and Firefox are best-effort targets.
