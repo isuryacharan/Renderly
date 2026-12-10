@@ -110,6 +110,7 @@ uniform vec4 uCrop;      // left, top, right, bottom, as a fraction of the pictu
 uniform int uMatte;      // 1: the layer's alpha as grey (the matte view)
 uniform int uProcessed;  // 1: the clip after its effects, in the frame (tProcessed)
 uniform sampler2D tProcessed;
+uniform int uDrawSerial; // a new value on every draw (Compositor.passesFor); never negative
 in vec2 vUv;
 out vec4 fragColor;
 
@@ -122,6 +123,8 @@ const PLAIN_LAYER = /* glsl */ `
  * false outside it.
  */
 bool layerAt(out vec4 color) {
+  color = vec4(0.0);
+  if (uDrawSerial < 0) return false;
   vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
   vec2 q = (d - 0.5 - uOffset) * uSize;               // pixels from the anchor's place
   float c = cos(uRotation);
@@ -169,6 +172,8 @@ const FULL_LAYER = /* glsl */ `
  * false outside it.
  */
 bool layerAt(out vec4 color) {
+  color = vec4(0.0);
+  if (uDrawSerial < 0) return false;
   vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
   vec2 q = (d - 0.5 - uOffset) * uSize;               // pixels from the anchor's place
   float c = cos(uRotation);
@@ -388,6 +393,7 @@ function mappingUniforms(): Record<string, THREE.IUniform> {
     uCrop: { value: new THREE.Vector4() },
     uProcessed: { value: 0 },
     tProcessed: { value: null },
+    uDrawSerial: { value: 0 },
   };
 }
 
@@ -860,10 +866,20 @@ export class Compositor {
    * draw with no mask of its own).
    */
   private passesFor(draw: LayerDraw | null): { normal: Pass; blended: Pass } {
-    if (!needsFullMask(draw?.transform.mask)) return { normal: this.normal, blended: this.blended };
-    this.full ??= { normal: makeNormal(true), blended: makeBlended(true) };
-    return this.full;
+    const passes = needsFullMask(draw?.transform.mask)
+      ? (this.full ??= { normal: makeNormal(true), blended: makeBlended(true) })
+      : { normal: this.normal, blended: this.blended };
+    // A value never used before for every draw (see `matteGlsl`): drawn again and again with
+    // the same uniforms, a clip's program now and then draws nothing on Direct3D 11 (NVIDIA).
+    // Two values taking turns do not stop it.
+    this.drawSerial = (this.drawSerial + 1) % 0x40000000;
+    for (const pass of [passes.normal, passes.blended])
+      (pass.uniforms["uDrawSerial"] as THREE.IUniform).value = this.drawSerial;
+    return passes;
   }
+
+  /** Counts the clip draws (`passesFor`). */
+  private drawSerial = 0;
 
   /** The two pictures a transition's clips are drawn into; null past the memory ceiling. */
   private sideTargets(): [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null {

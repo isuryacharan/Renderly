@@ -53,25 +53,59 @@ dozens of times or killed the tab more than a handful of times.
   (`scripts/startup.mjs`) measures the main bundle, the script home loads, and home and an open
   project ready on a warm cache from a production build.
 
-## Not settled: the picture-background flake
+## The picture-background flake: a driver workaround
 
-The `masks v18` scenario's picture-background check (MEMORY.md, 2026-12-10 log) was looked into
-and is **not fixed**. Instrumented, it is one stretch of about 6 to 10 composites in a row
-(300-600 ms) in which the clip drawn with the full mask program leaves nothing, while its layer
-target holds the right picture, `getError` is 0 and the GL calls made are the same as in a good
-composite; the next composites are right again. Measured as composites that differ from the
-majority picture over 8 runs of the scenario (about 1,200-1,500 composites, 11-16 reads per
-run), none of these changed it clearly: `gl.finish()` after the draw, a priming draw,
-straight-line mask code, a program per mask variant, branch-free mask code, three.js uniform
-caches cleared per draw, no cover drawing, no GPU-drawn 2D canvases or GPU rasterisation
-(`--disable-accelerated-2d-canvas --disable-gpu-rasterization`: 5 soft failures, 47 of 1,368
-composites off, against about 31 of 1,152 before). Earlier: `texelFetch` for the mask words and
-an eager background upload. It is only seen on Direct3D 11 (not with `--use-angle=gl`) and it
-gets more frequent when the machine is busy: three full `pnpm test:timeline` runs passed (43 of
-43 each), but 40 runs of the scenario back to back in one browser (`--repeat 40`, a round every
-4 s) failed 27 times, each time a preview read lacking a masked clip (the picture background,
-the star with stroke and shadow, or "Shadow X changes the picture"). Nothing in the engine was
-changed for it.
+The `masks v18` scenario's picture-background check (MEMORY.md, 2026-12-10 log) failed because,
+for about 6 to 10 composites in a row (300-600 ms), the clip drawn with the full mask program left
+nothing: its layer target held the right picture, `getError` was 0 and the GL calls were the same
+as in a good composite. None of these changed it: `gl.finish()` after the draw, a priming draw,
+straight-line or branch-free mask code, a program per mask variant, three.js uniform caches
+cleared per draw, no cover drawing, no GPU rasterisation, `texelFetch` for the mask words, an
+eager background upload, and turning off Chrome's program and shader caches.
+
+What it is, as far as can be measured from a page:
+
+- **The driver, not ANGLE or our calls.** With `--use-angle=d3d11on12` and `--use-angle=d3d11-warp`
+  (the same ANGLE Direct3D 11 front end over other drivers) the scenario passed 8 of 8 each. The
+  earlier "passes with `--use-angle=gl`" said nothing: in headless Edge that flag gives
+  SwiftShader.
+- **Not reproducible outside the app.** The same shader with the same uniforms in a bare page
+  (up to 6,000 draws, paced or not, with a second busy context) never failed. Every GL call of a
+  failing run, recorded in the render worker (4,462 calls with their pixel reads) and replayed in
+  a fresh context, in a worker, on a presented canvas, paced, three pages at once and beside the
+  real scenario, gave the recorded good pictures every time (11 failures in the recording, none
+  in any replay). A second, bare context inside the app's own render worker, drawing the same
+  program at the same moments, never failed while the app's context did. So no minimal
+  reproduction could be made; the bad state is per context and not visible in the WebGL call
+  stream.
+- **It follows repeated uniform values.** Drawn six times in a row with identical uniforms, one
+  draw returned the picture and the next nothing, in runs. A uniform that takes a new value on
+  every draw (`uDrawSerial`, never negative) stopped it; the same uniform
+  taking turns between 0 and 1 did not (7 of 40 failed, the same numbers as before). This is how
+  a driver that builds shader variants for constant values it keeps seeing would behave; we
+  cannot see inside the driver to confirm it.
+
+Decision: the compositor gives every clip draw (plain and full mask programs alike) a value of
+`uDrawSerial` never used before (`Compositor.passesFor`; read once at the start of `layerAt`).
+With the full mask program alone given one, its empty draws stopped but the clip below it (plain
+program) now and then went missing too (a star-with-stroke-and-shadow read off by a mean of 3.3,
+max 214, 3 times in about 240 rounds); with every clip draw given one, none in 160 rounds.
+Cost: one integer uniform per clip draw.
+
+Measured with `--repeat 40` of the scenario in Edge on Direct3D 11 (RTX 5060, driver 621.01):
+before, 12 of 40 failed (empty draws: picture background, star with stroke and shadow, text
+mask; earlier runs 27 of 40). After: no empty draws; 32 of 40 passed, the 8 failures all the
+one-step difference below. Three full `pnpm test:timeline` runs passed.
+
+Left open: in some rounds (2-9 of 40), one preview read of the star with stroke and shadow
+differs from export by one step on about 50 pixels (mean 0.000006-0.000007), the next read
+matching export. It happens more often the more draws are given a new value (none in 28 good
+rounds without the workaround, 1-2 of 40 with the full program only, 2-9 with every clip draw),
+so it looks like the driver's other shader variant rounding differently. It is not a
+neighbouring frame (those differ by a mean of 2.6-8.3), not the frame upload (converting
+software-decoded frames to RGBA ourselves gave the same) and not a missing uniform upload in
+any other pass (a new value per draw in every pass gave the same). The scenario's
+preview-equals-export check is exact, so these rounds fail.
 
 ## Consequences
 
