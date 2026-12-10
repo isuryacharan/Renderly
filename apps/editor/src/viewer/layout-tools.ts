@@ -74,6 +74,46 @@ export function snapOffset(
   return { dx: bx?.d ?? 0, dy: by?.d ?? 0, x: bx?.target ?? null, y: by?.target ?? null };
 }
 
+/**
+ * Snaps a scale about `anchor` (frame fractions). A side of `box` (the box at the start of the
+ * drag) moves as `anchor + (side - anchor) * factor`, so the factor that puts it on a target is
+ * `(target - anchor) / (side - anchor)`. Per axis, for the dragged side (null: that axis does not
+ * scale), the factor that brings it to the nearest target within `threshold` CSS pixels, and the
+ * target; null when nothing is near, or the side is (nearly) on the anchor.
+ */
+export function snapScale(
+  box: Box,
+  anchor: { x: number; y: number },
+  sides: { x: "left" | "right" | null; y: "top" | "bottom" | null },
+  factor: { x: number; y: number },
+  targets: SnapTargets,
+  picture: { width: number; height: number },
+  threshold = SNAP,
+): {
+  x: { factor: number; target: number; pixels: number } | null;
+  y: { factor: number; target: number; pixels: number } | null;
+} {
+  const axis = (side: number, at: number, f: number, list: readonly number[], pixels: number) => {
+    const span = side - at;
+    if (Math.abs(span) * pixels < 1) return null;
+    const now = at + span * f;
+    let found: { factor: number; target: number; pixels: number } | null = null;
+    for (const target of list) {
+      const d = Math.abs(target - now) * pixels;
+      if (d > threshold || (found && d >= found.pixels)) continue;
+      const next = (target - at) / span;
+      // A target on the anchor's other side would mirror the clip: not a snap.
+      if (next <= 0) continue;
+      found = { factor: next, target, pixels: d };
+    }
+    return found;
+  };
+  return {
+    x: sides.x ? axis(box[sides.x], anchor.x, factor.x, targets.x, picture.width) : null,
+    y: sides.y ? axis(box[sides.y], anchor.y, factor.y, targets.y, picture.height) : null,
+  };
+}
+
 /** Left, centre and right (or top, middle, bottom) of a box. */
 export const boxPoints = (box: Box) => ({
   x: [box.left, (box.left + box.right) / 2, box.right],
@@ -234,6 +274,51 @@ export class LayoutLayer {
           : b;
       }
     this.move = { box, targets: this.targets(sequence, moving) };
+  }
+
+  /** A scale of one clip starts: its box and what its sides snap to, from before any preview. */
+  beginScale(clip: string): void {
+    const sequence = this.host.sequence();
+    const found = sequence?.tracks.flatMap((t) => t.clips).find((c) => c.id === clip);
+    if (!sequence || !found) return;
+    this.move = {
+      box: this.box(sequence, found),
+      targets: this.targets(sequence, new Set([clip])),
+    };
+  }
+
+  /**
+   * Snaps a scale of the clip given to `beginScale`, about `anchor` (CSS pixels of the canvas):
+   * the dragged sides (in the frame's axes) to the nearest target. Returns the snapped factors
+   * (null for an axis that did not snap) and the lines to draw.
+   */
+  snapScale(
+    anchor: Point,
+    sides: { x: "left" | "right" | null; y: "top" | "bottom" | null },
+    factor: { x: number; y: number },
+  ): {
+    x: { factor: number; pixels: number } | null;
+    y: { factor: number; pixels: number } | null;
+    lines: { x: number[]; y: number[] };
+  } {
+    const p = this.host.picture();
+    const box = this.move?.box;
+    if (!p || !box || !this.move) return { x: null, y: null, lines: { x: [], y: [] } };
+    const at = { x: (anchor.x - p.x) / p.width, y: (anchor.y - p.y) / p.height };
+    const snap = snapScale(box, at, sides, factor, this.move.targets, p);
+    return {
+      x: snap.x,
+      y: snap.y,
+      lines: {
+        x: snap.x ? [p.x + snap.x.target * p.width] : [],
+        y: snap.y ? [p.y + snap.y.target * p.height] : [],
+      },
+    };
+  }
+
+  /** The start box of the clip being scaled (frame fractions). */
+  get scaleBox(): Box | null {
+    return this.move?.box ?? null;
   }
 
   endMove(): void {

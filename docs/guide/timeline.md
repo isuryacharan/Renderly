@@ -115,7 +115,9 @@ from a ruler into the picture to make a guide; drag a guide to move it, or back 
 remove it. Guides are saved with the sequence; **Remove all guides** clears them.
 
 While you move a clip in the viewer, its edges and centre snap to guides, the frame's edges and
-centre, and the other clips' edges and centres. Hold <kbd>Alt</kbd> to move it freely.
+centre, and the other clips' edges and centres. The scale handles snap the side you drag the same
+way (a corner keeps the clip's shape), unless the clip is turned. Hold <kbd>Alt</kbd> to move or
+scale freely.
 
 ## Keyframes
 
