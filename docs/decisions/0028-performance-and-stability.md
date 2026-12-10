@@ -53,7 +53,7 @@ dozens of times or killed the tab more than a handful of times.
   (`scripts/startup.mjs`) measures the main bundle, the script home loads, and home and an open
   project ready on a warm cache from a production build.
 
-## Soak: what is judged, and why not process memory (proposed amendment, 2026-12-10)
+## Soak: what is judged, and why not process memory (amendment, accepted by the owner, 2026-12-10)
 
 The first soak judged the private memory of the renderer and GPU processes (64 MB) and failed
 it: +402 MB, almost all from one step of the GPU process at about 1,480 s, while the main heap
@@ -98,8 +98,8 @@ new script passes: main heap +0.4, accounted GPU +3, video memory -9, textures a
 ArrayBuffers +3, objects alive in workers 3.0 → 6.7 MB (DevTools' request records again), with
 private memory +59 MB (reported).
 
-**For the owner to accept:** process memory reported, not judged, in favour of the rows above.
-The alternative, an allowance on private memory wide enough for its noise (about 256 MB), would
+**Accepted by the owner (2026-12-10):** process memory reported, not judged, in favour of the
+rows above, with the allowances given there. The alternative considered, an allowance on private memory wide enough for its noise (about 256 MB), would
 pass a leak of up to about 14 MB a minute (256 MB between windows 18 minutes apart).
 
 ## The picture-background flake: a driver workaround
