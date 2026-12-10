@@ -5,17 +5,14 @@ import { ViewStore, type Project } from "@renderly/core";
 import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/storage";
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AI_ACTIONS } from "../actions/ai-actions";
-import { APP_ACTIONS } from "../actions/app-actions";
-import { STUDIO_ACTIONS } from "../actions/studio-actions";
-import { FONT_ACTIONS } from "../actions/font-actions";
 import type { FontChoice } from "../actions/registry";
 import { faceStates, FontsDialog } from "../fonts/FontsDialog";
 import { pickFontFiles } from "../fonts/pick";
 import { ProjectFonts } from "../fonts/project-fonts";
 import { setTextFontFeed, TextFontFeed } from "../fonts/text-fonts";
 import { studio } from "../studio/studio";
-import { EDITOR_ACTIONS } from "../actions/editor-actions";
+import { ALL_ACTION_LISTS } from "../actions/all-actions";
+import { configuredGuide } from "../help/guide";
 import { ActionButton, ActionsProvider, ActionTextButton, ShortcutsDialog } from "../actions/react";
 import { KeymapDialog } from "../actions/KeymapDialog";
 import { KEYMAP_STORAGE_KEY, KeymapStore, resolveKeymap } from "../actions/keymap";
@@ -322,11 +319,7 @@ function Frame({
       openBrowserFeatures: () => setFeaturesOpen(true),
     });
     created.onRun((id) => diagnostics.countAction(id));
-    created.register(EDITOR_ACTIONS);
-    created.register(APP_ACTIONS);
-    created.register(STUDIO_ACTIONS);
-    created.register(FONT_ACTIONS);
-    created.register(AI_ACTIONS);
+    for (const list of ALL_ACTION_LISTS) created.register(list);
     if (import.meta.env.DEV) window.renderlyActions = created;
     return created;
   }, [session, view]);
@@ -551,6 +544,8 @@ function Frame({
           <ActionButton id="help.palette" />
           <ActionButton id="help.tour" />
           <ActionButton id="help.shortcuts" />
+          {/* Hidden only in a build that turned the guide links off; the palette always lists it. */}
+          {configuredGuide() && <ActionButton id="help.guide" />}
         </header>
         <DiagnosticsBanner onWhat={() => setDiagnosticsOpen(true)} />
         {role === "follower" && (

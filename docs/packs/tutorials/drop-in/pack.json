@@ -1,0 +1,22 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.drop-in",
+  "version": "1.0.0",
+  "name": "Drop in",
+  "description": "Tutorial: an animation preset.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "animation",
+      "path": "animations/drop-in/animation.json"
+    }
+  ]
+}

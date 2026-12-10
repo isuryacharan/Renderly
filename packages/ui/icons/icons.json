@@ -207,6 +207,7 @@
       "usage": "Show or hide the performance overlay on the viewer"
     },
     { "name": "tour", "tabler": "help-circle", "usage": "Show the first-run tour again" },
+    { "name": "guide", "tabler": "book", "usage": "Open the user guide" },
     {
       "name": "pack-studio",
       "tabler": "code",

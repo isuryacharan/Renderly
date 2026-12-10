@@ -6,7 +6,7 @@ import "./timeline-commands";
 import type { Command } from "./commands";
 import { componentDefaults } from "./components";
 import { evaluateSequence, frameAt } from "./evaluate";
-import { projectSchema, type Project } from "./schema";
+import { CURRENT_VERSION, projectSchema, type Project } from "./schema";
 import { ProjectStore } from "./store";
 import { checkTimeline } from "./timeline";
 
@@ -22,7 +22,7 @@ const LUT = id("kt1");
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 18,
+    version: CURRENT_VERSION,
     id: id("pj"),
     name: "Colour",
     revision: 0,

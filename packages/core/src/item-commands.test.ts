@@ -15,7 +15,7 @@ import { serialiseProject } from "./migrate";
 
 /** The project as saved, without its revision (which counts edits, undos included). */
 const saved = (p: Project) => serialiseProject({ ...p, revision: 0 });
-import { projectSchema, type Project } from "./schema";
+import { CURRENT_VERSION, projectSchema, type Project } from "./schema";
 import { ProjectStore } from "./store";
 import { checkTimeline } from "./timeline";
 
@@ -39,7 +39,7 @@ const HEART = { pack: "someone.hearts", item: "heart", version: "1.2.0", hash: H
 function project(): Project {
   return projectSchema().parse({
     format: "renderly",
-    version: 18,
+    version: CURRENT_VERSION,
     id: id("pj"),
     name: "Items",
     revision: 0,

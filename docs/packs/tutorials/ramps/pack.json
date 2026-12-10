@@ -1,0 +1,26 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.ramps",
+  "version": "1.0.0",
+  "name": "Ramps",
+  "description": "Tutorial: a speed curve and an easing curve.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "curve",
+      "path": "curves/speed-up/curve.json"
+    },
+    {
+      "type": "curve",
+      "path": "curves/snap/curve.json"
+    }
+  ]
+}

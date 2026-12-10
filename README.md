@@ -13,6 +13,7 @@
   <a href="https://renderly-web.netlify.app/app/"><strong>Open the editor</strong></a> ·
   <a href="https://renderly-web.netlify.app">Website</a> ·
   <a href="https://isuryacharan.github.io/renderly-packs/">Pack store</a> ·
+  <a href="docs/guide/README.md">User guide</a> ·
   <a href="docs/packs/authoring.md">Make a pack</a>
 </p>
 
@@ -119,7 +120,8 @@ packages/cli/        renderly-pack, the pack tool for authors and the registry
 packages/ui/         the design system: tokens, component styles, React components
 packs/builtin/       the app's own packs: effects, transitions, text, captions, stickers
 registry/            the pack registry, laid out as its own repository
-docs/                decision records, the design system, the pack format, the schema
+docs/                the user guide, architecture notes, decision records, the design
+                     system, the pack format, the schema
 ```
 
 Read [AGENTS.md](AGENTS.md) for the rules every change follows, such as one typed command API
@@ -148,6 +150,8 @@ the project model; Geist fonts and Tabler icons. See [NOTICE](NOTICE) for credit
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) first. Commits are signed off
 under the Developer Certificate of Origin.
+[docs/architecture/](docs/architecture/README.md) explains how the code is put together, with
+step-by-step guides to adding a command and a component.
 
 ## Licence
 
