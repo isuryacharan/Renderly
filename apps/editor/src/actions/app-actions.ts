@@ -3,6 +3,8 @@
 // default key, so none can clash with the keymap.
 
 import { diagnostics } from "../diagnostics";
+import { t } from "../i18n";
+import { updates } from "../update/updates";
 import type { Action, ActionContext } from "./registry";
 
 const hasPreview = (ctx: ActionContext) => !!ctx.preview;
@@ -45,6 +47,27 @@ export const APP_ACTIONS: readonly Action[] = [
     icon: "info",
     enabled: (ctx) => !!ctx.openDiagnostics && diagnostics.available,
     run: (ctx) => ctx.openDiagnostics?.(),
+  },
+  {
+    id: "help.reportProblem",
+    label: "Report a problem",
+    group: "Help",
+    icon: "report-problem",
+    enabled: (ctx) => !!ctx.openReportProblem,
+    run: (ctx) => ctx.openReportProblem?.(),
+  },
+  {
+    // A new version is waiting (update/updates.ts): save, then restart into it. Refused, with
+    // the reason, while another tab has a project open.
+    id: "app.update",
+    label: "Restart to update",
+    group: "Project",
+    icon: "update",
+    enabled: () => updates.ready,
+    run: (ctx) =>
+      void updates.restart().then((result) => {
+        if (result === "blocked") ctx.notify?.(t("app.update.blocked"), "info");
+      }),
   },
   {
     id: "help.browserFeatures",

@@ -2,7 +2,7 @@
 // touched: a linked file stays where it is, and a copied one stays in the project folder until
 // the cache is cleaned.
 
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { Id, Media } from "./schema";
 import { deleteClips } from "./timeline-commands";

@@ -7,7 +7,7 @@
 // clip shorter than one new frame, or read past its media, is refused.
 
 import type { Draft } from "immer";
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { Background, Id, type Project } from "./schema";
 import { clipEnd, sourceDuration } from "./timeline";

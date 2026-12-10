@@ -19,6 +19,8 @@ export const SUITES = [
   "gpu",
   "ai",
   "m4",
+  // The production build under its own headers: the content security policy, updates, problem reports.
+  "release",
   // The timeline suite again as on a slow machine: races in playback and the engine.
   "slow",
   // CI's software-GPU and software-video runs.
@@ -66,7 +68,8 @@ export const RULES = [
   [/^apps\/editor\/src\/(text|fonts)\//, [...UI, "text", "ai"]],
   [/^apps\/editor\/src\/(effects|items|luts|colour|studio|store)\//, [...UI, ...PICTURE]],
   [/^apps\/editor\/src\/(media|bin)\//, [...UI, "media"]],
-  [/^apps\/editor\/(packs|pwa)\//, [...UI, ...PICTURE]],
+  [/^apps\/editor\/(packs|pwa)\//, [...UI, ...PICTURE, "release"]],
+  [/^apps\/editor\/src\/(update|diagnostics)\//, [...UI, "release"]],
   [/^apps\/editor\/src\//, [...UI, "media", "gpu"]],
   [/^apps\/editor\/[^/]+\.html$/, [...UI, "media", "storage"]],
   // The spike holds the golden-frame page and the storage lab.
@@ -87,6 +90,7 @@ export const RULES = [
   [/^scripts\/text-e2e\.mjs$/, ["text", "text-sw"]],
   [/^scripts\/gpu-e2e\.mjs$/, ["gpu"]],
   [/^scripts\/ai-e2e\.mjs$/, ["ai", "m4"]],
+  [/^scripts\/release(-e2e)?(\.test)?\.mjs$/, ["release"]],
   // Helpers shared by several suites: the suites that import them.
   [/^scripts\/tabs\.mjs$/, ["timeline", "app", "ai"]],
   [/^scripts\/fetch-fonts\.mjs$/, ["text", "text-sw"]],

@@ -7,7 +7,7 @@
 // values are keyed through the keyframe commands by path ("style.size").
 
 import type { Draft } from "immer";
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { componentDefaults } from "./components";
 import { dropUnusedPack, pinPack } from "./effect-commands";

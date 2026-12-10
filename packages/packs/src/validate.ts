@@ -2,7 +2,7 @@
 // each problem. The same code runs in the app (sideloading, Pack Studio), in the CLI and in the
 // registry's CI, so they always agree.
 
-import type { z } from "zod";
+import type { z } from "./zod";
 import { type Expr, MAX_EXPRESSION_LENGTH, parseExpression } from "./expr/index";
 import {
   aiInputUniform,

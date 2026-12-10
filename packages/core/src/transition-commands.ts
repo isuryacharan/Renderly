@@ -4,7 +4,7 @@
 // Durations are snapped to whole frames and clamped to the room the clips around the cut leave.
 
 import type { Draft } from "immer";
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { EffectParamValue, TransitionEasing } from "./components";
 import { dropUnusedPack, pinPack } from "./effect-commands";

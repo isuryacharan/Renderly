@@ -108,6 +108,12 @@ for (let i = 1; i <= repeat; i++) {
     { suite: "gpu", name: `gpu${pass}`, command: `pnpm test:gpu --browser ${browser}` },
     // Speech models (consent, download, removal) and, with the fetched models, transcription (S4.7).
     { suite: "ai", name: `ai${pass}`, command: `pnpm test:ai --browser ${browser}` },
+    // The production build under its own _headers: no policy violation, updates, problem reports (R.6).
+    {
+      suite: "release",
+      name: `release${pass}`,
+      command: `pnpm test:release --browser ${browser}`,
+    },
     // The M4 exit needs a 64-bit browser (large-v3 turbo); it skips in a 32-bit one.
     ...(browser === "msedge"
       ? []

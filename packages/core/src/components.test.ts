@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import { z } from "./zod";
 import { componentTypes, registerComponent } from "./components";
 import { migrate } from "./migrate";
 import { createId } from "./ids";

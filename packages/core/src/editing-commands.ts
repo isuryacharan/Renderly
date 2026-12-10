@@ -4,7 +4,7 @@
 // locked tracks and linked clips behave as they do there.
 
 import type { Draft } from "immer";
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand, type CommandDefinition } from "./commands";
 import { insertKey, type Key } from "./keyframes";
 import {
