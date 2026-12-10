@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import "./basic-commands";
+import "./editing-commands";
 import "./keyframe-commands";
 import "./media-commands";
 import "./timeline-commands";
@@ -309,5 +310,245 @@ describe("trims keep the motion", () => {
       expect(v[0]).toBeCloseTo(before[i]?.[0] ?? NaN, 6);
       expect(v[1]).toBeCloseTo(before[i]?.[1] ?? NaN, 6);
     });
+  });
+});
+
+describe("record mode (component.setMany with record)", () => {
+  it("keys an unanimated field at the time, holding the new value, in one step", () => {
+    const { store, clips, run, transform } = setup();
+    const id = clips[0] ?? "";
+    const steps = store.undoLabels.length;
+    run({
+      type: "component.setMany",
+      payload: {
+        clips: [id],
+        component: "transform",
+        field: "rotation",
+        value: 45,
+        time: 2 * SEC,
+        record: true,
+      },
+    });
+    expect(store.undoLabels.length).toBe(steps + 1);
+    expect(transform(id)?.keys?.["rotation"]).toEqual([{ t: 2 * SEC, v: 45, ease: "auto" }]);
+    // A second change at another time adds a key; the first stays.
+    run({
+      type: "component.setMany",
+      payload: {
+        clips: [id],
+        component: "transform",
+        field: "position",
+        index: 0,
+        value: 0.25,
+        time: SEC,
+        record: true,
+      },
+    });
+    expect(transform(id)?.keys?.["position"]?.[0]?.v).toEqual([0.25, 0]);
+    store.undo();
+    store.undo();
+    expect(transform(id)?.keys).toBeUndefined();
+  });
+
+  it("sets fields that cannot animate as plain values, and refuses a time off the clip", () => {
+    const { store, clips, run } = setup();
+    const id = clips[0] ?? "";
+    run({
+      type: "component.setMany",
+      payload: {
+        clips: [id],
+        component: "transform",
+        field: "fit",
+        value: "fill",
+        time: SEC,
+        record: true,
+      },
+    });
+    const transform = store.project.sequences[0]?.tracks[0]?.clips[0]?.components[0] as {
+      fit: string;
+      keys?: unknown;
+    };
+    expect(transform.fit).toBe("fill");
+    expect(transform.keys).toBeUndefined();
+    const result = store.dispatch({
+      type: "component.setMany",
+      payload: {
+        clips: [id],
+        component: "transform",
+        field: "rotation",
+        value: 10,
+        time: 8 * SEC,
+        record: true,
+      },
+    });
+    expect(result.ok).toBe(false);
+    expect(
+      store.dispatch({
+        type: "component.setMany",
+        payload: { clips: [id], component: "transform", field: "rotation", value: 1, record: true },
+      }).ok,
+    ).toBe(false); // record mode needs a time
+  });
+});
+
+describe("keyframe.easeAt", () => {
+  it("eases every key at a time on the selected clips, whatever the property", () => {
+    const { store, clips, run, transform } = setup();
+    const id = clips[0] ?? "";
+    for (const time of [0, 2 * SEC])
+      for (const field of ["rotation", "opacity"])
+        run({
+          type: "component.setMany",
+          payload: {
+            clips: [id],
+            component: "transform",
+            field,
+            value: time === 0 ? 0 : field === "opacity" ? 0.5 : 90,
+            time,
+            record: true,
+          },
+        });
+    const steps = store.undoLabels.length;
+    run({ type: "keyframe.easeAt", payload: { clips: [id], time: 0, preset: "hold" } });
+    expect(store.undoLabels.length).toBe(steps + 1);
+    expect(transform(id)?.keys?.["rotation"]?.[0]?.ease).toBe("hold");
+    expect(transform(id)?.keys?.["opacity"]?.[0]?.ease).toBe("hold");
+    expect(transform(id)?.keys?.["rotation"]?.[1]?.ease).not.toBe("hold");
+    run({
+      type: "keyframe.easeAt",
+      payload: { clips: [id], time: 0, bezier: [0.42, 0, 0.58, 1] },
+    });
+    expect(transform(id)?.keys?.["rotation"]?.[0]?.out).toEqual([0.42 * 2 * SEC, 0]);
+    expect(
+      store.dispatch({
+        type: "keyframe.easeAt",
+        payload: { clips: [id], time: SEC, preset: "linear" },
+      }).ok,
+    ).toBe(false); // no key there
+  });
+});
+
+describe("keyframe.behaviour", () => {
+  function looping() {
+    const env = setup();
+    const id = env.clips[0] ?? "";
+    for (const [time, value] of [
+      [0, 0],
+      [SEC, 90],
+    ] as const)
+      env.run({
+        type: "component.setMany",
+        payload: {
+          clips: [id],
+          component: "transform",
+          field: "rotation",
+          value,
+          time,
+          record: true,
+        },
+      });
+    env.run({
+      type: "keyframe.behaviour",
+      payload: { clips: [id], component: "transform", fields: ["rotation"], after: "loop" },
+    });
+    const clip = () =>
+      env.store.project.sequences[0]?.tracks[0]?.clips.find((c) => c.id === id) as {
+        start: number;
+        duration: number;
+        components: { type: string; keys?: Record<string, Key[]> }[];
+      };
+    const rotation = (timeline: number) => {
+      const c = clip();
+      const keys = c.components.find((x) => x.type === "transform")?.keys?.["rotation"] ?? [];
+      return valueAt(keys, timeline - c.start) as number;
+    };
+    return { ...env, id, clip, rotation };
+  }
+
+  it("sets either side in one step and puts it on the end keys", () => {
+    const { store, id, transform, run, rotation } = looping();
+    expect(transform(id)?.keys?.["rotation"]?.[1]?.after).toBe("loop");
+    expect(Object.is(rotation(1.25 * SEC), rotation(0.25 * SEC))).toBe(true);
+    expect(rotation(2 * SEC)).toBe(90);
+    expect(rotation(3 * SEC)).toBe(90);
+    run({
+      type: "keyframe.behaviour",
+      payload: { clips: [id], component: "transform", fields: ["rotation"], after: "hold" },
+    });
+    expect(transform(id)?.keys?.["rotation"]?.[1]?.after).toBeUndefined();
+    store.undo();
+    expect(transform(id)?.keys?.["rotation"]?.[1]?.after).toBe("loop");
+  });
+
+  it("a key added after the last moves `after` onto it", () => {
+    const { id, transform, run } = looping();
+    run({
+      type: "component.setMany",
+      payload: {
+        clips: [id],
+        component: "transform",
+        field: "rotation",
+        value: 0,
+        time: 2 * SEC,
+        record: true,
+      },
+    });
+    const keys = transform(id)?.keys?.["rotation"] ?? [];
+    expect(keys.map((k) => k.after)).toEqual([undefined, undefined, "loop"]);
+  });
+
+  it("moving or removing an end key keeps the behaviour on the new end", () => {
+    const { id, transform, run } = looping();
+    run({
+      type: "keyframe.move",
+      payload: { clip: id, component: "transform", fields: ["rotation"], from: SEC, to: 0.5 * SEC },
+    });
+    run({
+      type: "component.setMany",
+      payload: {
+        clips: [id],
+        component: "transform",
+        field: "rotation",
+        value: 30,
+        time: 0.25 * SEC,
+        record: true,
+      },
+    });
+    run({
+      type: "keyframe.remove",
+      payload: { clips: [id], component: "transform", fields: ["rotation"], time: 0.5 * SEC },
+    });
+    const keys = transform(id)?.keys?.["rotation"] ?? [];
+    expect(keys.map((k) => k.t)).toEqual([0, 0.25 * SEC]);
+    expect(keys[1]?.after).toBe("loop");
+  });
+
+  it("trims and splits keep a looping motion exactly, and a rejoin gives the list back", () => {
+    const { store, id, run, clip, rotation } = looping();
+    const T = (seconds: number) => Math.round(seconds * SEC);
+    const sample = () => Array.from({ length: 40 }, (_, i) => rotation(T(1.7 + i * 0.05)));
+    const before = sample();
+    const keysBefore = JSON.stringify(clip().components);
+    run({ type: "clip.split", payload: { clips: [id], t: T(2.2) } });
+    run({ type: "clip.trim", payload: { clips: [id], edge: "start", delta: T(1.7) } });
+    const right = store.project.sequences[0]?.tracks[0]?.clips[1] as {
+      id: string;
+      start: number;
+      components: { type: string; keys?: Record<string, Key[]> }[];
+    };
+    const both = (timeline: number) => {
+      const c = timeline < right.start ? clip() : right;
+      const keys = c.components.find((x) => x.type === "transform")?.keys?.["rotation"] ?? [];
+      return valueAt(keys, timeline - c.start) as number;
+    };
+    const after = Array.from({ length: 40 }, (_, i) => both(T(1.7 + i * 0.05)));
+    after.forEach((v, i) => expect(Object.is(v, before[i])).toBe(true));
+    // The left half's keys now start before it.
+    const left = clip().components.find((x) => x.type === "transform")?.keys?.["rotation"];
+    expect(left?.[0]?.t).toBe(-T(1.7));
+    // Undo the trim, then rejoin: the keys are the original list.
+    store.undo();
+    run({ type: "clip.join", payload: { clips: [id] } });
+    expect(JSON.stringify(clip().components)).toBe(keysBefore);
   });
 });

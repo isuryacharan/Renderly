@@ -195,6 +195,11 @@ export function Viewer({
     (listener) => view.select((s) => s.source, listener),
     () => view.get().source,
   );
+  // Record mode (S5.2): shown loudly over the picture, with a word and an icon.
+  const recording = useSyncExternalStore(
+    (listener) => view.select((s) => s.record, listener),
+    () => view.get().record,
+  );
   const sourceItem = source ? project.media.find((m) => m.id === source.media) : undefined;
 
   // The zoom actions reach the viewer through the registry.
@@ -514,6 +519,7 @@ export function Viewer({
         )}
         {sourceItem && <ActionTextButton id="viewer.showSequence" />}
         <span className="r-toolbar__spacer" />
+        <ActionButton id="keyframes.record" />
         <ActionButton id="viewer.matte" />
         <ActionButton id="viewer.safeArea" />
         <ActionButton id="viewer.thirds" />
@@ -546,7 +552,9 @@ export function Viewer({
       </div>
       <div
         ref={stage}
-        className={`viewer__stage${zoom === null ? "" : " viewer__stage--zoomed"}`}
+        className={`viewer__stage${zoom === null ? "" : " viewer__stage--zoomed"}${
+          recording ? " viewer__stage--recording" : ""
+        }`}
         onPointerDown={(event) => {
           if (zoom === null || !link || picking) return;
           const start = { x: event.clientX, y: event.clientY, pan: { ...pan.current } };
@@ -578,6 +586,12 @@ export function Viewer({
           role="img"
           aria-label={t("editor.viewer.picture")}
         />
+        {recording && (
+          <span className="viewer__record text-caption" role="status">
+            <Icon name="record" />
+            {t("editor.viewer.recording")}
+          </span>
+        )}
         {hud && <PerformanceHud feed={feed} scale={scale} auto={quality === "auto"} />}
         <ViewerGpuNotice state={gpu} recent={health.recent} />
         {failed && (

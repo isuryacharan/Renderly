@@ -27,7 +27,13 @@ import {
   type Sequence,
   type Track,
 } from "./schema";
-import { shiftKeys as shiftKeyList, valueAt, type Key } from "./keyframes";
+import {
+  behaviourOf,
+  placeBehaviour,
+  shiftKeys as shiftKeyList,
+  valueAt,
+  type Key,
+} from "./keyframes";
 import {
   clipEnd,
   clipTiming,
@@ -680,6 +686,7 @@ function retimeKeys(clip: DClip, from: ClipTiming, to: ClipTiming): void {
     const keys = component["keys"] as Keyframes | undefined;
     if (!keys) continue;
     for (const list of Object.values(keys)) {
+      const behaviour = behaviourOf(list);
       for (const key of list) {
         const t = move(key.t);
         const before = speedAtTime(from, key.t);
@@ -694,6 +701,7 @@ function retimeKeys(clip: DClip, from: ClipTiming, to: ClipTiming): void {
       // Keys that met at a frame keep one: the later wins.
       for (let i = list.length - 1; i > 0; i--)
         if ((list[i - 1] as Key).t === (list[i] as Key).t) list.splice(i - 1, 1);
+      placeBehaviour(list, behaviour);
     }
   }
 }

@@ -16,15 +16,40 @@ export const Ease = z.enum(["linear", "auto", "bezier", "hold"]);
  * A value at a time (keyframes.ts). Handles are [time offset in flicks, progress offset] from the
  * key: progress is the share of the span's change, so numbers and pairs ease alike.
  */
+/** What a property does before its first key or after its last (version 19); none is "hold". */
+export const KeyBehaviour = z.enum(["loop", "pingPong", "continue"]);
+
+/**
+ * `t` may be before the clip's start (version 19): a looping, ping-ponging or continuing property
+ * keeps the keys a trim or split moved there, since they still shape the motion after it.
+ */
 export const Keyframe = z.strictObject({
-  t: z.int().min(0),
+  t: z.int(),
   v: z.union([z.number(), z.array(z.number()).min(1).max(4)]),
   ease: Ease.default("auto"),
   in: z.tuple([z.int(), z.number()]).optional(),
   out: z.tuple([z.int(), z.number()]).optional(),
+  /** Only on the first key of a list: what happens before it. */
+  before: KeyBehaviour.optional(),
+  /** Only on the last key of a list: what happens after it. */
+  after: KeyBehaviour.optional(),
 });
 
-export const Keys = z.record(z.string(), z.array(Keyframe).min(1));
+export const Keys = z.record(
+  z.string(),
+  z
+    .array(Keyframe)
+    .min(1)
+    .refine(
+      (list) =>
+        list.every(
+          (key, i) =>
+            (key.before === undefined || i === 0) &&
+            (key.after === undefined || i === list.length - 1),
+        ),
+      "`before` belongs on the first key and `after` on the last",
+    ),
+);
 
 type ComponentShape = Record<string, z.ZodType>;
 

@@ -276,6 +276,15 @@ export function upgrade17to18(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 18 → 19 (key behaviours, S5.2): nothing stored changes. A key list's first key may now carry
+ * `before` and its last key `after` (loop, ping-pong or continue), and a key may lie before its
+ * clip's start; older lists have neither and hold their end values exactly as before.
+ */
+export function upgrade18to19(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -294,6 +303,7 @@ const UPGRADES: Record<number, Upgrade> = {
   15: upgrade15to16,
   16: upgrade16to17,
   17: upgrade17to18,
+  18: upgrade18to19,
 };
 
 export function migrate(raw: unknown): MigrateResult {

@@ -10,7 +10,7 @@ import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { EffectParamValue, Keys } from "./components";
 import { effectOn, keyAt } from "./keyframe-commands";
-import { colourToKey, isHexColour, type Key } from "./keyframes";
+import { canAnimate, colourToKey, isHexColour, type Key } from "./keyframes";
 import { Flicks, Id, type Clip, type Project } from "./schema";
 
 type DClip = Draft<Clip>;
@@ -162,6 +162,8 @@ export const SetEffect = defineCommand({
       index: z.int().min(0).max(1).optional(),
       enabled: z.boolean().optional(),
       time: Flicks.optional(),
+      /** Record mode (S5.2): with `time`, a parameter that can animate is keyed there. */
+      record: z.boolean().optional(),
     })
     .refine((p) => (p.param === undefined) === (p.value === undefined), {
       message: "`param` and `value` go together",
@@ -169,7 +171,7 @@ export const SetEffect = defineCommand({
     .refine((p) => p.param !== undefined || p.enabled !== undefined, "changes nothing"),
   label: ({ param, enabled }) =>
     param ? `Change ${param}` : enabled ? "Turn effect on" : "Turn effect off",
-  apply: (project, { clips, id, param, value, index, enabled, time }) => {
+  apply: (project, { clips, id, param, value, index, enabled, time, record }) => {
     for (const clipId of clips) {
       const clip = unlocked(project, clipId);
       const effect = effectOn(clip, id);
@@ -178,15 +180,21 @@ export const SetEffect = defineCommand({
       const params = (effect["params"] ??= {}) as Record<string, unknown>;
       let holder: Record<string, unknown> = params;
       let slot = param;
-      if (time !== undefined && (effect.keys?.[param]?.length ?? 0) > 0) {
+      const recorded = record === true && canAnimate(params[param] ?? value);
+      if (time !== undefined && (recorded || (effect.keys?.[param]?.length ?? 0) > 0)) {
         const local = time - clip.start;
         if (local < 0 || local > clip.duration)
           throw new CommandError(
             "rejected",
-            `${param} is animated: put the playhead on the clip`,
+            recorded
+              ? "Recording keys: put the playhead on the clip"
+              : `${param} is animated: put the playhead on the clip`,
             "time",
           );
-        holder = keyAt(effect, param, local, params[param]) as unknown as Record<string, unknown>;
+        holder = keyAt(effect, param, local, params[param] ?? value) as unknown as Record<
+          string,
+          unknown
+        >;
         slot = "v";
       }
       let next = JSON.parse(JSON.stringify(value)) as unknown;

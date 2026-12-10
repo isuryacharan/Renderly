@@ -6,7 +6,7 @@
 import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand, type CommandDefinition } from "./commands";
-import { insertKey, type Key } from "./keyframes";
+import { behaviourOf, cycles, insertKey, placeBehaviour, type Key } from "./keyframes";
 import {
   Flicks,
   Id,
@@ -302,6 +302,12 @@ function joinKeys(
 ): Key[] | undefined {
   if (!left?.length) return right?.length ? right.map((k) => ({ ...k, t: k.t + at })) : undefined;
   if (!right?.length) return left.map((k) => ({ ...k }));
+  // A split leaves a looping, ping-ponging or continuing list whole on both halves (keyframes.ts
+  // `shiftKeys`): moved back, the right half's is the left's, and the joined clip keeps it.
+  const back = right.map((k) => ({ ...k, t: k.t + at }));
+  if ((cycles(left) || cycles(right)) && JSON.stringify(back) === JSON.stringify(left))
+    return left.map((k) => ({ ...k }));
+  const behaviour = { before: behaviourOf(left).before, after: behaviourOf(right).after };
   // An exact key at the cut keeps the motion before it; the right half's first key (made at its
   // start by the split) gives the motion after it.
   const before = insertKey(left, at).filter((k) => k.t <= at);
@@ -314,7 +320,7 @@ function joinKeys(
     if (join.out) cut.out = join.out;
     else delete cut.out;
   }
-  return [...before, ...after];
+  return placeBehaviour([...before, ...after], behaviour);
 }
 
 /** Makes `left` cover `right` too and removes `right`. */

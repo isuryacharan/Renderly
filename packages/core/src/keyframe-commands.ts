@@ -9,10 +9,12 @@ import { componentDefaults, componentTypes, REPEATABLE_COMPONENTS } from "./comp
 import {
   applyBezier,
   applyEase,
+  behaviourOf,
   colourToKey,
   insertKey,
   isHexColour,
   keyToColour,
+  placeBehaviour,
   type Key,
   type KeyValue,
 } from "./keyframes";
@@ -216,7 +218,9 @@ export const RemoveKeyframes = defineCommand({
         const t = time - clip.start;
         const at = list.findIndex((k) => k.t === t);
         if (at < 0) continue;
+        const behaviour = behaviourOf(list);
         const [key] = list.splice(at, 1);
+        placeBehaviour(list, behaviour);
         removed++;
         // The last key goes: the property keeps its value, so nothing jumps.
         if (list.length === 0 && key) {
@@ -268,8 +272,10 @@ export const MoveKeyframe = defineCommand({
         if (!key) throw new CommandError("not-found", "No keyframe at that time", "from");
         if (target !== source && list.some((k) => k.t === target))
           throw new CommandError("rejected", "There is already a keyframe there", "to");
+        const behaviour = behaviourOf(list);
         key.t = target;
         list.sort((a, b) => a.t - b.t);
+        placeBehaviour(list, behaviour);
       }
   },
 });
@@ -317,5 +323,81 @@ export const EaseKeyframe = defineCommand({
         changed++;
       }
     if (changed === 0) throw new CommandError("not-found", "No keyframe at that time", "time");
+  },
+});
+
+/** Every key list on a clip, with where it sits: each component's (and each effect's) by field. */
+function keyListsOf(clip: DClip): { component: Component; field: string; list: Key[] }[] {
+  const found: { component: Component; field: string; list: Key[] }[] = [];
+  for (const component of clip.components as Component[])
+    for (const [field, list] of Object.entries(component.keys ?? {}))
+      found.push({ component, field, list });
+  return found;
+}
+
+export const EaseKeyframesAt = defineCommand({
+  type: "keyframe.easeAt",
+  payload: z
+    .strictObject({
+      /** Every key of these clips at `time`, on any property (components and effects alike). */
+      clips: z.array(Id).min(1),
+      /** Timeline time. */
+      time: Flicks,
+      preset: z.enum(["linear", "ease-in", "ease-out", "ease-in-out", "auto", "hold"]).optional(),
+      bezier: z
+        .tuple([
+          z.number().min(0).max(1),
+          z.number().min(-2).max(3),
+          z.number().min(0).max(1),
+          z.number().min(-2).max(3),
+        ])
+        .optional(),
+    })
+    .refine((p) => (p.preset === undefined) !== (p.bezier === undefined), {
+      message: "needs either `preset` or `bezier`",
+    }),
+  label: () => "Change the easing of every keyframe there",
+  apply: (project, { clips, time, preset, bezier }) => {
+    let changed = 0;
+    for (const id of clips) {
+      const clip = findClip(project, id);
+      for (const { component, field, list } of keyListsOf(clip)) {
+        const at = list.findIndex((k) => k.t === time - clip.start);
+        // A Bézier shapes the span after a key: the last key of a list has none, so it is left.
+        if (at < 0 || (bezier && at === list.length - 1)) continue;
+        (component.keys as Record<string, Key[]>)[field] = bezier
+          ? applyBezier(list, at, bezier)
+          : applyEase(list, at, preset ?? "auto");
+        changed++;
+      }
+    }
+    if (changed === 0) throw new CommandError("not-found", "No keyframe at that time", "time");
+  },
+});
+
+const Behaviour = z.enum(["hold", "loop", "pingPong", "continue"]);
+
+export const SetKeyBehaviour = defineCommand({
+  type: "keyframe.behaviour",
+  payload: z
+    .strictObject({
+      clips: z.array(Id).min(1),
+      component: z.string().min(1),
+      effect: Id.optional(),
+      fields: z.array(z.string().min(1)).min(1),
+      /** What the property does before its first key. Left out: unchanged. */
+      before: Behaviour.optional(),
+      /** What the property does after its last key. Left out: unchanged. */
+      after: Behaviour.optional(),
+    })
+    .refine((p) => p.before !== undefined || p.after !== undefined, "sets nothing"),
+  label: () => "Change what happens outside the keyframes",
+  apply: (project, { clips, component, effect, fields, before, after }) => {
+    for (const id of clips)
+      for (const field of fields) {
+        const { list } = keysOf(project, id, component, field, effect);
+        const now = behaviourOf(list);
+        placeBehaviour(list, { before: before ?? now.before, after: after ?? now.after });
+      }
   },
 });
