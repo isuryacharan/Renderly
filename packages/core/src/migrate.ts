@@ -325,6 +325,23 @@ export function upgrade22to23(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 23 → 24 (S5.6, motion blur): every sequence gains `motionBlur`, a shutter of 180° and 8 samples.
+ * Clips' transforms gain `motionBlur`, off, so every clip draws exactly as before.
+ */
+export function upgrade23to24(document: Record<string, unknown>): Record<string, unknown> {
+  const sequences = document["sequences"];
+  if (!Array.isArray(sequences)) return { ...document };
+  return {
+    ...document,
+    sequences: sequences.map((sequence: unknown) =>
+      isObject(sequence) && !("motionBlur" in sequence)
+        ? { ...sequence, motionBlur: { shutter: 180, samples: 8 } }
+        : sequence,
+    ),
+  };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -348,6 +365,7 @@ const UPGRADES: Record<number, Upgrade> = {
   20: upgrade20to21,
   21: upgrade21to22,
   22: upgrade22to23,
+  23: upgrade23to24,
 };
 
 export function migrate(raw: unknown): MigrateResult {

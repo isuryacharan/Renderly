@@ -49,3 +49,4 @@ record.
 | [0036](0036-colour-depth.md) | Colour depth: curves, HSL bands and colour wheels, their place in the grade order | Proposed |
 | [0037](0037-graph-editor.md) | Graph editor: a view of the stored curves, and pairs keyed per axis | Proposed |
 | [0038](0038-motion-paths.md) | Motion paths: spatial tangents on pair keys, auto-orient | Proposed |
+| [0039](0039-motion-blur.md) | Motion blur on transforms: sample counts and where samples are averaged | Proposed |

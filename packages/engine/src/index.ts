@@ -6,12 +6,22 @@ export {
   frameDraws,
   stickerDraws,
   textDraws,
+  runDraw,
+  runMotion,
   runTransformAt,
   toTimeline,
   toTransform,
   withOverride,
 } from "./timeline";
-export type { Cut, CutPair, PreviewOverride, Run, Transform, TransformInput } from "./timeline";
+export type {
+  Cut,
+  CutPair,
+  MotionBlurUse,
+  PreviewOverride,
+  Run,
+  Transform,
+  TransformInput,
+} from "./timeline";
 export { heldFrame, heldTime, holdOf, shownHold, FPS_LAG_ITEM, FPS_LAG_PACK } from "./fps-lag";
 export type { Hold } from "./fps-lag";
 export type { LoadResult } from "./protocol";

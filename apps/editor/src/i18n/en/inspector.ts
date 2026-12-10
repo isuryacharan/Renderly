@@ -79,6 +79,10 @@ export const inspector = {
   "inspector.scale.linkFailed": "The scale could not be linked.",
   "inspector.mirrorX": "Mirror left to right",
   "inspector.mirrorY": "Mirror top to bottom",
+  "inspector.motionBlur": "Motion blur",
+  "inspector.motionBlur.off": "Off",
+  "inspector.motionBlur.on": "On",
+  "inspector.motionBlur.note": "Blurs the clip along its keyframed movement.",
 
   // Blending.
   "inspector.blending": "Blending",
@@ -151,6 +155,10 @@ export const inspector = {
   "inspector.canvas.picture.choose": "Choose a picture for the background",
   "inspector.canvas.colour": "Colour",
   "inspector.canvas.blur": "Blur",
+  "inspector.canvas.motionBlur": "Motion blur",
+  "inspector.canvas.shutter": "Shutter",
+  "inspector.canvas.samples": "Samples",
+  "inspector.canvas.samplesValue": "{count} per frame",
 
   // Colour: the LUT, then the adjust controls in groups.
   // Pack effects (S3.2): the effects a clip has, in order, and their parameters.

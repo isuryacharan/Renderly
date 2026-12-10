@@ -11,7 +11,7 @@ import { textComponentProblems } from "./text";
 import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 23;
+export const CURRENT_VERSION = 24;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -201,6 +201,17 @@ export const Background = z.strictObject({
 });
 
 /**
+ * Motion blur on transforms (version 24, decision 0039): how long the shutter stays open, as an
+ * angle in whole degrees (360 is a whole frame; 180, half a frame, is the default), and how many
+ * placements an export averages per frame. Preview at Full quality takes as many; lower preview
+ * qualities take fewer. Clips blur only when their transform's `motionBlur` is on.
+ */
+export const MotionBlur = z.strictObject({
+  shutter: z.int().min(1).max(720).default(180),
+  samples: z.int().min(2).max(16).default(8),
+});
+
+/**
  * A colour lookup table the project uses (version 6): a `.cube` file kept in the project folder
  * at `file`, `size` points along each axis. Clips use it through a `lut` component.
  */
@@ -294,6 +305,7 @@ function sequenceSchema() {
     fps: Rate,
     sampleRate: SampleRate.default(48_000),
     background: Background.default(() => ({ kind: "color" as const, color: "#000000", blur: 0.5 })),
+    motionBlur: MotionBlur.default(() => ({ shutter: 180, samples: 8 })),
     tracks: z.array(trackSchema()).default([]),
     markers: z.array(Marker).default([]),
     /** Guides over the picture (version 20, S5.5), in the order they were added. */
@@ -572,6 +584,7 @@ export type Track = Sequence["tracks"][number];
 export type Clip = Track["clips"][number];
 export type MediaItem = z.infer<typeof Media>;
 export type BackgroundSettings = z.infer<typeof Background>;
+export type MotionBlurSettings = z.infer<typeof MotionBlur>;
 export type ProjectLut = z.infer<typeof Lut>;
 export type ProjectImage = z.infer<typeof ProjectImage>;
 export type ProjectFont = z.infer<typeof ProjectFontFace>;

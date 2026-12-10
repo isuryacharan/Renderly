@@ -33,6 +33,7 @@ export function sourcePreview(
     fps: [fps[0], fps[1]],
     sampleRate: 48_000,
     background: { kind: "color", color: "#000000", blur: 0.5 },
+    motionBlur: { shutter: 180, samples: 8 },
     tracks: [
       {
         id: deriveId(`source-preview-track:${media}`),

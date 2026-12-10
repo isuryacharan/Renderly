@@ -114,6 +114,8 @@ export function componentSchema(): z.ZodType {
  *   than as one list (pairs.ts). Absent: every pair is keyed whole.
  * - `autoOrient` (version 23, S5.4): the layer turns to follow its motion path; the evaluator adds
  *   the path's direction on screen to `rotation`. Absent: off.
+ * - `motionBlur` (version 24, S5.6): blur the clip along its keyframed movement, with the sequence's
+ *   shutter and samples (decision 0039).
  */
 registerComponent("transform", {
   position: z.tuple([z.number(), z.number()]).default([0, 0]),
@@ -130,6 +132,7 @@ registerComponent("transform", {
     .max(3)
     .optional(),
   autoOrient: z.boolean().optional(),
+  motionBlur: z.boolean().default(false),
 });
 
 /**

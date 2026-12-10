@@ -1,8 +1,8 @@
 // From a project's evaluated sequence (core `evaluateSequence`) to the engine's edit list. The
 // editor and the benchmark both go through here, so the benchmark measures what the editor plays.
 
-import type { SequenceGraph } from "@renderly/core";
-import type { Cut } from "./timeline";
+import { flicksPerFrame, type GraphClip, type SequenceGraph } from "@renderly/core";
+import type { Cut, MotionBlurUse } from "./timeline";
 
 /**
  * One cut per clip on every drawing layer; layer numbers are the graph's (0 is the bottom), and
@@ -15,6 +15,9 @@ export function cutsFromGraph(
   source: (media: string) => number | null,
 ): Cut[] {
   const cuts: Cut[] = [];
+  const use: MotionBlurUse = { frame: flicksPerFrame(graph.fps), ...graph.motionBlur };
+  // Motion blur (S5.6): clips that move with it on carry the sequence's shutter and samples.
+  const blur = (clip: GraphClip) => (clip.motionBlur ? { motionBlur: use } : {});
   graph.layers.forEach((layer, index) => {
     for (const clip of layer.clips) {
       if (clip.adjustment) {
@@ -58,6 +61,7 @@ export function cutsFromGraph(
           muted: true,
           sticker: clip.sticker,
           ...(clip.keys ? { keys: clip.keys } : {}),
+          ...blur(clip),
           ...(clip.freeze ? { freeze: true } : {}),
           ...(clip.timing ? { timing: clip.timing } : {}),
         });
@@ -75,6 +79,7 @@ export function cutsFromGraph(
         // A freeze frame is silent.
         muted: layer.muted || clip.freeze === true,
         ...(clip.keys ? { keys: clip.keys } : {}),
+        ...blur(clip),
         ...(clip.freeze ? { freeze: true } : {}),
         ...(clip.timing ? { timing: clip.timing } : {}),
       });
@@ -100,6 +105,7 @@ export function cutsFromGraph(
           transform: clip.transform,
           muted: true,
           ...(clip.keys ? { keys: clip.keys } : {}),
+          ...blur(clip),
           ...(clip.freeze ? { freeze: true } : {}),
           ...(clip.origin !== undefined ? { origin: clip.origin } : {}),
           pair,

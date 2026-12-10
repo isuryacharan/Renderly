@@ -4,6 +4,8 @@
 import type { ProjectLuts } from "../colour/luts";
 import {
   formatTimecode,
+  motionBlurOn,
+  previewSamples,
   sequenceDuration,
   type Project,
   type ProjectStore,
@@ -502,8 +504,15 @@ export function Viewer({
   }, [view, fps]);
 
   const zoomLabel = ZOOMS.find((z) => z.zoom === zoom)?.label ?? t("editor.viewer.fit");
-  const qualityLabel =
+  const baseQualityLabel =
     quality === "auto" ? t("app.quality.autoAt", { scale: scaleName(scale) }) : scaleName(quality);
+  // Motion blur takes fewer samples below full quality (decision 0039); the label says so.
+  const blurTotal = sequence && motionBlurOn(sequence) ? sequence.motionBlur.samples : 0;
+  const blurShown = previewSamples(blurTotal, scale);
+  const blurCut = blurTotal > 0 && blurShown < blurTotal;
+  const qualityLabel = blurCut
+    ? `${baseQualityLabel} · ${t("app.quality.blur", { shown: blurShown, total: blurTotal })}`
+    : baseQualityLabel;
 
   return (
     <section
@@ -536,7 +545,11 @@ export function Viewer({
             </>
           }
           aria-label={t("app.quality.button", { quality: qualityLabel })}
-          tooltip={t("app.quality.menu")}
+          tooltip={
+            blurCut
+              ? t("app.quality.blurNote", { shown: blurShown, total: blurTotal })
+              : t("app.quality.menu")
+          }
           className="r-button r-button--ghost r-button--sm"
           items={QUALITIES.map((option) => actionItem(actions, option.action))}
         />
@@ -596,7 +609,14 @@ export function Viewer({
             {t("editor.viewer.recording")}
           </span>
         )}
-        {hud && <PerformanceHud feed={feed} scale={scale} auto={quality === "auto"} />}
+        {hud && (
+          <PerformanceHud
+            feed={feed}
+            scale={scale}
+            auto={quality === "auto"}
+            blur={blurTotal > 0 ? { shown: blurShown, total: blurTotal } : null}
+          />
+        )}
         <ViewerGpuNotice state={gpu} recent={health.recent} />
         {failed && (
           <p className="viewer__message" role="alert">

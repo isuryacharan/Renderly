@@ -2,7 +2,7 @@
 // clips. Every change is one `sequence.set` command; the blur amount's drag is one gesture.
 // Clips are placed as fractions of the frame from its centre, so a new size keeps them centred.
 // A picture background (version 18) is a file copied into the project's images/ folder first,
-// then named by one `sequence.set`.
+// then named by one `sequence.set`. Motion blur's shutter and samples (S5.6) are set the same way.
 
 import {
   SUPPORTED_RATES,
@@ -34,6 +34,9 @@ const RATIOS: { label: string; ratio: [number, number] }[] = [
   { label: t("inspector.canvas.ratio.43"), ratio: [4, 3] },
   { label: t("inspector.canvas.ratio.wide"), ratio: [21, 9] },
 ];
+
+/** Sample counts offered for motion blur (the schema takes 2 to 16). */
+const SAMPLE_COUNTS = [2, 4, 8, 12, 16];
 
 const even = (n: number) => Math.min(16384, Math.max(16, 2 * Math.round(n / 2)));
 
@@ -73,6 +76,7 @@ export function CanvasSection({
 }) {
   const toast = useToast();
   const gesture = useRef<Gesture | null>(null);
+  const shutterGesture = useRef<Gesture | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const choosePicture = async (file: File) => {
     if (!pictures) return;
@@ -260,6 +264,57 @@ export function CanvasSection({
           }}
         />
       )}
+      <h4 className="text-caption">{t("inspector.canvas.motionBlur")}</h4>
+      <PropertyRow
+        label={t("inspector.canvas.shutter")}
+        value={sequence.motionBlur.shutter}
+        min={1}
+        max={720}
+        step={1}
+        precision={0}
+        unit="°"
+        defaultValue={180}
+        disabled={readOnly}
+        onBegin={() => {
+          try {
+            shutterGesture.current = store.beginGesture("canvas:shutter", "sequence.set");
+          } catch (error) {
+            toast(error instanceof Error ? error.message : String(error), { kind: "danger" });
+          }
+        }}
+        onPreview={(shutter) =>
+          shutterGesture.current?.preview({
+            sequence: sequence.id,
+            motionBlur: { shutter: Math.round(shutter) },
+          })
+        }
+        onCommit={(shutter) => {
+          const running = shutterGesture.current;
+          shutterGesture.current = null;
+          const motionBlur = { shutter: Math.round(shutter) };
+          if (running) running.commit({ sequence: sequence.id, motionBlur });
+          else set({ motionBlur });
+        }}
+        onCancel={() => {
+          shutterGesture.current?.cancel();
+          shutterGesture.current = null;
+        }}
+      />
+      <PropertyChoice label={t("inspector.canvas.samples")} id="canvas-samples">
+        <Select
+          id="canvas-samples"
+          size="sm"
+          value={sequence.motionBlur.samples}
+          disabled={readOnly}
+          options={[...new Set([...SAMPLE_COUNTS, sequence.motionBlur.samples])]
+            .sort((a, b) => a - b)
+            .map((count) => ({
+              value: count,
+              label: t("inspector.canvas.samplesValue", { count }),
+            }))}
+          onChange={(samples) => set({ motionBlur: { samples } })}
+        />
+      </PropertyChoice>
     </PropertySection>
   );
 }

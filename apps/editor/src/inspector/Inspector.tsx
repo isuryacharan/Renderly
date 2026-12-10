@@ -68,6 +68,7 @@ interface Transform {
   flipY: boolean;
   opacity: number;
   fit: "fit" | "fill" | "stretch";
+  motionBlur: boolean;
 }
 
 interface Crop {
@@ -587,6 +588,9 @@ function TransformSection({
       {separated(pair) ? t(`inspector.join.${pair}`) : t(`inspector.separate.${pair}`)}
     </ActionTextButton>
   );
+  const motionBlur = pick((t) => t.motionBlur);
+  // Text is drawn without motion blur (decision 0039), so the switch shows for other pictures only.
+  const blurrable = !clips.some(isText);
 
   return (
     <PropertySection
@@ -797,6 +801,28 @@ function TransformSection({
           onClick={() => setNow("flipY", flipY !== true)}
         />
       </div>
+      {blurrable && (
+        <PropertyChoice label={t("inspector.motionBlur")}>
+          <div
+            className="r-segmented r-segmented--sm"
+            role="group"
+            aria-label={t("inspector.motionBlur")}
+            title={t("inspector.motionBlur.note")}
+          >
+            {([false, true] as const).map((on) => (
+              <button
+                key={String(on)}
+                type="button"
+                aria-pressed={motionBlur === on}
+                disabled={readOnly}
+                onClick={() => setNow("motionBlur", on)}
+              >
+                {on ? t("inspector.motionBlur.on") : t("inspector.motionBlur.off")}
+              </button>
+            ))}
+          </div>
+        </PropertyChoice>
+      )}
     </PropertySection>
   );
 }

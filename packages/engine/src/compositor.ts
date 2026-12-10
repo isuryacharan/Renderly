@@ -73,10 +73,10 @@ import {
 import { EffectRuntime, type EffectStatus, type EffectStep } from "./effect-runtime";
 import type { ScriptedRuntime, ScriptBackend } from "./scripted-runtime";
 import type { ScriptedItemData } from "@renderly/packs/scripted";
-import { effectItemKey } from "@renderly/core";
+import { effectItemKey, MAX_MOTION_SAMPLES, type Placement } from "@renderly/core";
 import type { Size } from "./layout";
 import { applyMatte, matteGlsl, matteUniforms, needsFullMask } from "./matte-shader";
-import { layerCoordinate, layerFromFrame } from "./reference";
+import { layerCoordinate, layerFromFrame, sampleMatrices } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { StickerRuntime, type StickerData } from "./sticker-runtime";
 import { BackgroundImages, coverScale, type BackgroundImageData } from "./background-image";
@@ -107,6 +107,10 @@ uniform int uMatte;      // 1: the layer's alpha as grey (the matte view)
 uniform int uProcessed;  // 1: the clip after its effects, in the frame (tProcessed)
 uniform sampler2D tProcessed;
 uniform int uDrawSerial; // a new value on every draw (Compositor.passesFor); never negative
+// Motion blur (decision 0039): the layer is sampled through each of uSamples placements and the
+// samples averaged; a layer drawn once has one, uLayerFromFrame.
+uniform int uSamples;
+uniform mat3 uSampleFromFrame[${MAX_MOTION_SAMPLES}];
 in vec2 vUv;
 out vec4 fragColor;
 
@@ -115,18 +119,19 @@ out vec4 fragColor;
 /** `layerAt` with the plain mask (`matteGlsl(false)`): the program clips use by default. */
 const PLAIN_LAYER = /* glsl */ `
 /**
- * The layer's colour (premultiplied: keyed, graded, masked, times the opacity) at this pixel;
- * false outside it.
+ * The layer's colour (premultiplied: keyed, graded, masked, averaged over its motion blur
+ * samples, times the opacity) at this pixel; false outside it.
  */
 bool layerAt(out vec4 color) {
   color = vec4(0.0);
   if (uDrawSerial < 0) return false;
   vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
-  vec3 h = uLayerFromFrame * vec3(d * uSize, 1.0);   // layer pixels, from its centre
-  vec2 p = h.xy / (h.z * uSize) + 0.5;               // layer, 0..1 (y down)
-  vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
   if (uProcessed == 1) {
-    // Keyed, graded and through its effects already; effects may reach past the picture's edges.
+    // Keyed, graded, blurred and through its effects already; effects may reach past the
+    // picture's edges. The mask sits where the frame's own placement puts it.
+    vec3 h = uLayerFromFrame * vec3(d * uSize, 1.0);  // layer pixels, from its centre
+    vec2 p = h.xy / (h.z * uSize) + 0.5;              // layer, 0..1 (y down)
+    vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
     color = texture(tProcessed, vUv);
     if (uMaskOn == 1) color *= maskAt(picture, uBox * uSize);
     color *= uOpacity;
@@ -134,18 +139,31 @@ bool layerAt(out vec4 color) {
   }
   vec2 lo = 0.5 - 0.5 * uBox + uCrop.xy * uBox;
   vec2 hi = 0.5 + 0.5 * uBox - uCrop.zw * uBox;
-  if (any(lessThan(p, lo)) || any(greaterThan(p, hi))) return false;
-  vec2 uv = vec2(p.x, 1.0 - p.y);
-  color = sharpenedAt(tLayer, uv);
-  if (uKeyOn == 1) color = keyed(tLayer, uv, color);
-  if (uGradeOn == 1 && color.a > 0.0) {
-    float aspect = (uBox.x * uSize.x) / (uBox.y * uSize.y);
-    // Grain is seeded by the output pixel: an exact integer on every GPU (a position in the
-    // layer, turned or scaled, can round onto its neighbour and get other noise).
-    vec3 graded = gradeColor(color.rgb / color.a, picture, aspect, ivec2(gl_FragCoord.xy));
-    color = vec4(graded * color.a, color.a);
+  vec4 sum = vec4(0.0);
+  bool hit = false;
+  for (int i = 0; i < ${MAX_MOTION_SAMPLES}; i++) {
+    if (i >= uSamples) break;
+    vec3 h = uSampleFromFrame[i] * vec3(d * uSize, 1.0);
+    vec2 p = h.xy / (h.z * uSize) + 0.5;
+    vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
+    if (any(lessThan(p, lo)) || any(greaterThan(p, hi))) continue;
+    hit = true;
+    vec2 uv = vec2(p.x, 1.0 - p.y);
+    vec4 c = sharpenedAt(tLayer, uv);
+    if (uKeyOn == 1) c = keyed(tLayer, uv, c);
+    if (uGradeOn == 1 && c.a > 0.0) {
+      float aspect = (uBox.x * uSize.x) / (uBox.y * uSize.y);
+      // Grain is seeded by the output pixel: an exact integer on every GPU (a position in the
+      // layer, turned or scaled, can round onto its neighbour and get other noise).
+      vec3 graded = gradeColor(c.rgb / c.a, picture, aspect, ivec2(gl_FragCoord.xy));
+      c = vec4(graded * c.a, c.a);
+    }
+    if (uMaskOn == 1) c *= maskAt(picture, uBox * uSize);
+    sum += c;
   }
-  if (uMaskOn == 1) color *= maskAt(picture, uBox * uSize);
+  if (!hit) return false;
+  // One sample divides by 1: exact, so a layer drawn once is unchanged.
+  color = sum / float(uSamples);
   if (uMatte == 1) {
     color = vec4(vec3(color.a), 1.0);
     return true;
@@ -160,45 +178,57 @@ bool layerAt(out vec4 color) {
  */
 const FULL_LAYER = /* glsl */ `
 /**
- * The layer's colour (premultiplied: keyed, graded, masked, times the opacity) at this pixel;
- * false outside it.
+ * The layer's colour (premultiplied: keyed, graded, masked, averaged over its motion blur
+ * samples, times the opacity) at this pixel; false outside it.
  */
 bool layerAt(out vec4 color) {
   color = vec4(0.0);
   if (uDrawSerial < 0) return false;
   vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
-  vec3 h = uLayerFromFrame * vec3(d * uSize, 1.0);   // layer pixels, from its centre
-  vec2 p = h.xy / (h.z * uSize) + 0.5;               // layer, 0..1 (y down)
-  vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
   vec2 px = uBox * uSize;
   bool processed = uProcessed == 1;
   vec2 lo = 0.5 - 0.5 * uBox + uCrop.xy * uBox;
   vec2 hi = 0.5 + 0.5 * uBox - uCrop.zw * uBox;
-  bool inside = !(any(lessThan(p, lo)) || any(greaterThan(p, hi)));
-  color = vec4(0.0);
-  if (processed) {
-    // Keyed, graded and through its effects already; effects may reach past the picture's edges.
-    color = texture(tProcessed, vUv);
-  } else if (inside) {
-    vec2 uv = vec2(p.x, 1.0 - p.y);
-    color = sharpenedAt(tLayer, uv);
-    if (uKeyOn == 1) color = keyed(tLayer, uv, color);
-    if (uGradeOn == 1 && color.a > 0.0) {
-      float aspect = (uBox.x * uSize.x) / (uBox.y * uSize.y);
-      // Grain is seeded by the output pixel: an exact integer on every GPU (a position in the
-      // layer, turned or scaled, can round onto its neighbour and get other noise).
-      vec3 graded = gradeColor(color.rgb / color.a, picture, aspect, ivec2(gl_FragCoord.xy));
-      color = vec4(graded * color.a, color.a);
+  // A processed picture (blurred already) is read once, its mask where the frame's own
+  // placement puts it.
+  int n = processed ? 1 : uSamples;
+  vec4 sum = vec4(0.0);
+  bool hit = false;
+  for (int i = 0; i < ${MAX_MOTION_SAMPLES}; i++) {
+    if (i >= n) break;
+    vec3 h = (processed ? uLayerFromFrame : uSampleFromFrame[i]) * vec3(d * uSize, 1.0);
+    vec2 p = h.xy / (h.z * uSize) + 0.5;               // layer, 0..1 (y down)
+    vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
+    bool inside = !(any(lessThan(p, lo)) || any(greaterThan(p, hi)));
+    vec4 c = vec4(0.0);
+    if (processed) {
+      // Keyed, graded and through its effects already; effects may reach past the picture's edges.
+      c = texture(tProcessed, vUv);
+    } else if (inside) {
+      vec2 uv = vec2(p.x, 1.0 - p.y);
+      c = sharpenedAt(tLayer, uv);
+      if (uKeyOn == 1) c = keyed(tLayer, uv, c);
+      if (uGradeOn == 1 && c.a > 0.0) {
+        float aspect = (uBox.x * uSize.x) / (uBox.y * uSize.y);
+        // Grain is seeded by the output pixel: an exact integer on every GPU (a position in the
+        // layer, turned or scaled, can round onto its neighbour and get other noise).
+        vec3 graded = gradeColor(c.rgb / c.a, picture, aspect, ivec2(gl_FragCoord.xy));
+        c = vec4(graded * c.a, c.a);
+      }
     }
+    // The mask's stroke and shadow may fall outside the picture's box (where the clip is not). One
+    // call for both paths: the shapes are inlined at every call, and each copy adds compile time.
+    if (uMaskOn == 1) c = masked(c, picture, px, uCrop, vUv);
+    if (processed || inside || c.a > 0.0) hit = true;
+    sum += c;
   }
-  // The mask's stroke and shadow may fall outside the picture's box (where the clip is not). One
-  // call for both paths: the shapes are inlined at every call, and each copy adds compile time.
-  if (uMaskOn == 1) color = masked(color, picture, px, uCrop, vUv);
   if (processed) {
-    color *= uOpacity;
+    color = sum * uOpacity;
     return color.a > 0.0;
   }
-  if (!inside && color.a <= 0.0) return false;
+  if (!hit) return false;
+  // One sample divides by 1: exact, so a layer drawn once is unchanged.
+  color = sum / float(n);
   if (uMatte == 1) {
     color = vec4(vec3(color.a), 1.0);
     return true;
@@ -362,6 +392,11 @@ export interface LayerDraw {
   sticker?: { key: string; time: number };
   /** A transition between two clips at timeline time `t` (timeline.ts `frameDraws`). */
   transition?: { from: LayerDraw; to: LayerDraw; pair: CutPair; t: number };
+  /**
+   * Motion blur (S5.6, decision 0039): where the clip sits at each sample of the frame. It is
+   * sampled through each placement and the samples averaged; without it, drawn once.
+   */
+  motion?: readonly Placement[];
 }
 
 function mappingUniforms(): Record<string, THREE.IUniform> {
@@ -378,6 +413,10 @@ function mappingUniforms(): Record<string, THREE.IUniform> {
     uProcessed: { value: 0 },
     tProcessed: { value: null },
     uDrawSerial: { value: 0 },
+    uSamples: { value: 1 },
+    uSampleFromFrame: {
+      value: Array.from({ length: MAX_MOTION_SAMPLES }, () => new THREE.Matrix3()),
+    },
   };
 }
 
@@ -1042,9 +1081,14 @@ export class Compositor {
     const box = this.boxes.get(layer) ?? [1, 1];
     (u["tLayer"] as THREE.IUniform).value = target.texture;
     (u["uSize"]?.value as THREE.Vector2).set(this.size.width, this.size.height);
-    (u["uLayerFromFrame"]?.value as THREE.Matrix3).set(
-      ...layerFromFrame(t, this.size.width, this.size.height),
-    );
+    const own = layerFromFrame(t, this.size.width, this.size.height);
+    (u["uLayerFromFrame"]?.value as THREE.Matrix3).set(...own);
+    const samples = draw.motion
+      ? sampleMatrices(draw.motion, this.size.width, this.size.height)
+      : [own];
+    (u["uSamples"] as THREE.IUniform).value = samples.length;
+    const slots = u["uSampleFromFrame"]?.value as THREE.Matrix3[];
+    samples.forEach((m, i) => slots[i]?.set(...m));
     (u["uOpacity"] as THREE.IUniform).value = t.opacity;
     (u["uBox"]?.value as THREE.Vector2).set(box[0], box[1]);
     (u["uCrop"]?.value as THREE.Vector4).set(t.cropLeft, t.cropTop, t.cropRight, t.cropBottom);

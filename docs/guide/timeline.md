@@ -95,7 +95,8 @@ Select clips to change them in the inspector. The **Video** tab has:
 
 - **Transform:** position, scale (both axes together or apart), rotation, anchor, opacity, and how
   a picture of another shape fills the frame (**Fit**, **Fill** or **Stretch**). With a clip
-  selected the viewer shows handles to move, scale and turn it.
+  selected the viewer shows handles to move, scale and turn it. **Motion blur** smears a clip
+  that moves, scales or turns by keyframes, as a camera's shutter would (not for text).
 - **Blending:** the blend mode, such as Multiply, Screen or Overlay.
 - **Crop:** cuts the picture back from each edge.
 - **Chroma key** and **Mask:** see [Colour and effects](colour.md#masks).
@@ -156,3 +157,8 @@ With nothing selected, the inspector shows the sequence's **Canvas**: its ratio 
 4:5, 4:3 or 21:9), its size and frame rate, and the **Background** behind the clips: a colour, a
 blurred copy of the picture, or a picture you choose. Changing the ratio keeps your clips as they
 are and centred.
+
+Under **Motion blur**, the **Shutter** says how much of each frame the blur covers (180° is half a
+frame, 360° a whole one) and **Samples** how many copies of the clip make each frame: more look
+smoother and cost more. The preview takes every sample at Full quality; at 1/2 and 1/4 it takes
+fewer and the quality button says so ("blur 4/8"). Export always takes them all.

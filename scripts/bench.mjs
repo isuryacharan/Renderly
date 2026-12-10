@@ -367,6 +367,66 @@ const scenarios = {
     };
   },
 
+  /**
+   * Motion blur (S5.6, decision 0039): one full-frame 1080p60 layer sliding left and right every
+   * second, played without blur, with the default 8 samples at 180° and with 16 at 360°. The blur
+   * draws the decoded frame once per sample, so its cost is the GPU's; the row reports fps,
+   * dropped frames and the render worker's time per refresh for each.
+   */
+  async motionBlur(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 8 : 20;
+    const passes = [
+      ["off", null],
+      ["8 samples", { shutter: 180, samples: 8 }],
+      ["16 samples", { shutter: 360, samples: 16 }],
+    ];
+    const out = {};
+    for (const [name, blur] of passes) {
+      out[name] = await page.evaluate(
+        async ({ seconds, blur, F }) => {
+          const R = window.previewResults;
+          const SECOND = 705_600_000;
+          const frames = 60 * (seconds + 4);
+          // Keys every second from -0.15 to 0.15 of the frame and back, in the cut's own time.
+          const position = Array.from({ length: seconds + 5 }, (_, k) => ({
+            t: k * SECOND,
+            v: [k % 2 ? 0.15 : -0.15, 0],
+            ease: "linear",
+          }));
+          const cuts = R.layerList([{ source: 0, inFrame: 600, frames }]).map((cut) => ({
+            ...cut,
+            keys: { position },
+            ...(blur ? { motionBlur: { frame: F / 60, ...blur } } : {}),
+          }));
+          await window.preview.load([{ url: "/__test-media/file/b_1080p60_h264_1min.mp4" }], cuts);
+          window.preview.setPreviewScale(1);
+          await new Promise((r) => setTimeout(r, 1000));
+          R.history.length = 0;
+          window.preview.play(0);
+          await new Promise((r) => setTimeout(r, seconds * 1000));
+          const h = R.history;
+          const l = h.at(-1);
+          await R.pause();
+          const playing = h.slice(2).filter((x) => x.playing);
+          const ticks = playing.map((x) => x.tickMeanMs).sort((a, b) => a - b);
+          return {
+            fpsMin: Math.min(...playing.map((x) => x.fps)),
+            presented: l.presented,
+            dropped: l.dropped,
+            late: l.late,
+            outOfSync: l.sync.outOfSync,
+            tickMedianMs: ticks[Math.floor(ticks.length / 2)] ?? null,
+          };
+        },
+        { seconds, blur, F },
+      );
+      log(`motion blur ${name}: ${JSON.stringify(out[name])}`);
+    }
+    await page.close();
+    return { seconds, ...out };
+  },
+
   /** The seeded cut stress list over H.264 and HEVC 4K60 files. */
   async cuts(context) {
     const page = await openPage(context, PREVIEW);
@@ -1012,6 +1072,21 @@ function compare(r) {
       `${r.effects.stackMedianMs} ms median, ${r.effects.stackP95Ms} ms 95th percentile (${r.effects.stack.length} effects)`,
       r.effects.stackP95Ms !== null && r.effects.stackP95Ms < 4,
     ),
+    ...(r.motionBlur
+      ? [
+          row(
+            "1080p60 layer with motion blur (S5.6)",
+            "60 fps, as without blur",
+            ["off", "8 samples", "16 samples"]
+              .map(
+                (n) =>
+                  `${n}: ${r.motionBlur[n].fpsMin} fps min, ${r.motionBlur[n].dropped} of ${r.motionBlur[n].presented} dropped, render ${r.motionBlur[n].tickMedianMs} ms`,
+              )
+              .join("; "),
+            r.motionBlur["16 samples"].fpsMin >= 59,
+          ),
+        ]
+      : []),
     na(
       "Timeline redraw, 500 clips",
       "< 2 ms",
