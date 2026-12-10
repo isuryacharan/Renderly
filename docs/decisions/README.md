@@ -55,3 +55,5 @@ record.
 | [0042](0042-clip-references.md) | Clip references: parents, nulls and track mattes over clip lifetimes | Proposed |
 | [0043](0043-camera-layer.md) | Camera layer: a view matrix folded into the layers below | Proposed |
 | [0044](0044-property-links.md) | Property links: expressions over bound variables, evaluated in core | Proposed |
+| [0045](0045-many-layer-compositor.md) | Many layers: drawing only what a layer covers | Proposed |
+| [0046](0046-loudness.md) | Loudness: measurement, normalisation as stored gain, the live readout | Proposed |

@@ -173,6 +173,8 @@ export {
   withLinked,
 } from "./timeline-commands";
 export { Crossfade, DetachAudio, LinkClips, UnlinkClips } from "./audio-commands";
+export * from "./loudness";
+export { LoudnessNormalisation } from "./loudness-schema";
 export {
   audioGraphHash,
   audioSourcesHash,

@@ -235,7 +235,8 @@ body {
   border-top: 1px solid var(--border);
 }
 .viewer__timecode,
-.viewer__duration {
+.viewer__duration,
+.viewer__loudness {
   min-width: 96px;
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -246,6 +247,49 @@ body {
 }
 .viewer__duration {
   text-align: right;
+}
+/* Live loudness beside the master meter (S8.1). */
+.viewer__loudness {
+  min-width: 0;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The Loudness dialog. */
+.loudness__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin-top: var(--space-16);
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--border);
+}
+.loudness__readings {
+  margin: 0;
+}
+.loudness__readings dd {
+  margin: 0;
+  font-family: var(--font-mono);
+}
+.loudness__hint {
+  color: var(--text-secondary);
+}
+.loudness__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.loudness__clips {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+}
+.loudness__clips:empty {
+  display: none;
+}
+.loudness__clip-name {
+  color: var(--text);
 }
 
 /* --- timeline --- */

@@ -8,6 +8,7 @@ import type { ThemeId } from "@renderly/ui/tokens";
 import { colors } from "@renderly/ui/tokens";
 import { cssZoom } from "@renderly/ui/react";
 import { onCanvasRestored } from "../gpu/canvas-loss";
+import { LOUDNESS_AT } from "@renderly/engine";
 
 /** The meters' scale: from silence at FLOOR_DB to CEILING_DB. */
 export const FLOOR_DB = -60;
@@ -31,6 +32,17 @@ export class MeterState {
     { db: FLOOR_DB, clip: 0 },
   ];
   private readonly tracks = new Map<string, Level>();
+  /**
+   * Loudness of what has played since playback started (S8.1), as the worklet publishes it:
+   * LUFS, LU and dBTP, -Infinity until there is enough sound to measure.
+   */
+  readonly loudness = {
+    momentary: -Infinity,
+    shortTerm: -Infinity,
+    integrated: -Infinity,
+    range: -Infinity,
+    truePeak: -Infinity,
+  };
   /** Bumped when anything shown changed, so meters redraw only then. */
   version = 0;
 
@@ -59,7 +71,21 @@ export class MeterState {
         step(level, 0);
         if (level.db === FLOOR_DB && level.clip === 0) this.tracks.delete(id);
       }
-    levels.fill(0);
+    // The peaks are zeroed once read; the loudness slots are values the worklet keeps.
+    levels.fill(0, 0, LOUDNESS_AT);
+    const l = this.loudness;
+    const next = {
+      momentary: levels[LOUDNESS_AT] ?? -Infinity,
+      shortTerm: levels[LOUDNESS_AT + 1] ?? -Infinity,
+      integrated: levels[LOUDNESS_AT + 2] ?? -Infinity,
+      range: levels[LOUDNESS_AT + 3] ?? -Infinity,
+      truePeak: levels[LOUDNESS_AT + 4] ?? -Infinity,
+    };
+    for (const key of Object.keys(next) as (keyof typeof next)[])
+      if (Math.round(l[key] * 10) !== Math.round(next[key] * 10)) {
+        l[key] = next[key];
+        changed = true;
+      }
     if (changed) this.version++;
   }
 

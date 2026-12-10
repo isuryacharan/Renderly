@@ -3,6 +3,7 @@
 
 import type { MixPlan } from "@renderly/audio";
 import { startDecodeWorker, superviseWorker, type MediaInput } from "@renderly/media";
+import type { LoudnessResult } from "@renderly/audio";
 import type { ExportResult, ExportSettings, FromExporter, ToExporter } from "./exporter";
 import type { Cut } from "./timeline";
 
@@ -48,6 +49,17 @@ export interface Exporter {
     from: number,
     frames: number,
   ): Promise<{ left: Float32Array; right: Float32Array }>;
+  /**
+   * Loudness (S8.1): measures the mix of timeline [from, to) as export mixes it. `done` resolves
+   * with null when cancelled and rejects when the sound cannot be read.
+   */
+  measureLoudness(options: {
+    sources: MediaInput[];
+    mix: MixPlan;
+    from: number;
+    to: number;
+    onProgress?: (seconds: number, total: number) => void;
+  }): { done: Promise<LoudnessResult | null>; cancel(): void };
   /** Parity test: one frame composited by the export path, as 8-bit RGBA (rows bottom first). */
   renderFrame(
     sources: MediaInput[],
@@ -146,6 +158,24 @@ export function createExporter(): Exporter {
         });
         send({ type: "render-frame", id, sources, cuts, settings, time });
       });
+    },
+    measureLoudness({ sources, mix, from, to, onProgress }) {
+      const id = nextId++;
+      const done = new Promise<LoudnessResult | null>((resolve, reject) => {
+        handlers.set(id, (message) => {
+          if (message.type === "progress") onProgress?.(message.frames, message.total);
+          else if (message.type === "loudness") {
+            handlers.delete(id);
+            resolve(message.result);
+          } else if (message.type === "error") {
+            handlers.delete(id);
+            reject(new Error(message.message));
+          }
+        });
+        if (failure !== null) reject(new Error(failure));
+      });
+      send({ type: "measure-loudness", id, sources, mix, from, to });
+      return { done, cancel: () => send({ type: "cancel", id }) };
     },
     renderAudio(sources, mix, from, frames) {
       const id = nextId++;

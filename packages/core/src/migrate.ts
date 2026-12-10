@@ -342,6 +342,15 @@ export function upgrade23to24(document: Record<string, unknown>): Record<string,
   };
 }
 
+/**
+ * 24 → 25 (loudness, S8.1): nothing stored changes. A clip may now hold a `loudness` component and
+ * a sequence a `loudness` normalisation of its master; older projects have neither, so every mix
+ * plays exactly as before.
+ */
+export function upgrade24to25(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -366,6 +375,7 @@ const UPGRADES: Record<number, Upgrade> = {
   21: upgrade21to22,
   22: upgrade22to23,
   23: upgrade23to24,
+  24: upgrade24to25,
 };
 
 export function migrate(raw: unknown): MigrateResult {

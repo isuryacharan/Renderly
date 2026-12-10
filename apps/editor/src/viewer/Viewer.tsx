@@ -20,6 +20,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MediaStatus } from "../editor/media-status";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { LevelMeter } from "./LevelMeter";
+import { LoudnessReadout } from "./LoudnessReadout";
 import type { MeterState } from "./meters";
 import { EngineLink } from "./link";
 import { ViewerOverlay } from "./overlay";
@@ -707,6 +708,8 @@ export function Viewer({
           className="viewer__meter"
           label={t("editor.viewer.masterLevel")}
         />
+        <LoudnessReadout link={meterLink} />
+        <ActionButton id="loudness.open" />
         <span
           className="viewer__duration r-tabular"
           role="note"

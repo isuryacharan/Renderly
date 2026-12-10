@@ -146,6 +146,11 @@
     { "name": "parade", "tabler": "columns-3", "usage": "The RGB parade scope" },
     { "name": "vectorscope", "tabler": "target", "usage": "The vectorscope" },
     {
+      "name": "loudness",
+      "tabler": "volume-2",
+      "usage": "Loudness: measure a mix or clips and normalise them to a target"
+    },
+    {
       "name": "magnifier",
       "tabler": "zoom-scan",
       "usage": "The viewer's magnifier: the picture's own pixels, enlarged, under the pointer"

@@ -9,9 +9,10 @@ import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
 import { textComponentProblems } from "./text";
 import { TEXT_ANIMATION_SLOTS } from "./text-schema";
+import { LoudnessNormalisation } from "./loudness-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 
-export const CURRENT_VERSION = 24;
+export const CURRENT_VERSION = 25;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -306,6 +307,8 @@ function sequenceSchema() {
     sampleRate: SampleRate.default(48_000),
     background: Background.default(() => ({ kind: "color" as const, color: "#000000", blur: 0.5 })),
     motionBlur: MotionBlur.default(() => ({ shutter: 180, samples: 8 })),
+    /** The master's loudness normalisation (version 25, S8.1), set by `loudness.normalizeMaster`. */
+    loudness: LoudnessNormalisation.optional(),
     tracks: z.array(trackSchema()).default([]),
     markers: z.array(Marker).default([]),
     /** Guides over the picture (version 20, S5.5), in the order they were added. */

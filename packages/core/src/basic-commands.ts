@@ -5,7 +5,12 @@ import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { getPath, hasPath, pathParts, setPath } from "./paths";
-import { componentDefaults, componentTypes, REPEATABLE_COMPONENTS } from "./components";
+import {
+  componentDefaults,
+  componentTypes,
+  MEASURED_COMPONENTS,
+  REPEATABLE_COMPONENTS,
+} from "./components";
 import { keyAt } from "./keyframe-commands";
 import { canAnimate, colourToKey, isHexColour, type Key } from "./keyframes";
 import { axisField, isSeparable, isSeparated } from "./pairs";
@@ -174,6 +179,12 @@ export const SetComponentFieldMany = defineCommand({
       throw new CommandError("not-found", `No component type ${component}`, "component");
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
+    if (MEASURED_COMPONENTS.includes(component))
+      throw new CommandError(
+        "rejected",
+        "Loudness changes through the loudness commands",
+        "component",
+      );
     // A field may be a path into the component ("style.size" of a text, paths.ts).
     if (!((pathParts(field)[0] as string) in componentDefaults(component)))
       throw new CommandError(
@@ -258,6 +269,12 @@ export const ResetComponent = defineCommand({
       throw new CommandError("not-found", `No component type ${component}`, "component");
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
+    if (MEASURED_COMPONENTS.includes(component))
+      throw new CommandError(
+        "rejected",
+        "Loudness changes through the loudness commands",
+        "component",
+      );
     for (const id of clips) {
       const components = findClip(project, id).components as Record<string, unknown>[];
       const at = components.findIndex((c) => c["type"] === component);
@@ -285,6 +302,12 @@ export const SetComponentField = defineCommand({
   apply: (project, { clip, component, field, value }) => {
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
+    if (MEASURED_COMPONENTS.includes(component))
+      throw new CommandError(
+        "rejected",
+        "Loudness changes through the loudness commands",
+        "component",
+      );
     const components = findClip(project, clip).components as Record<string, unknown>[];
     const target = components.find((c) => c["type"] === component);
     if (!target)

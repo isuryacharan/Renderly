@@ -156,7 +156,11 @@ export const PasteAttributes = defineCommand({
         const types = c.map((x) => x.type).filter((type) => type !== "effect");
         return new Set(types).size === types.length;
       }, "lists a component twice")
-      .refine((c) => c.every((x) => x.type !== "link"), "cannot paste a link"),
+      .refine((c) => c.every((x) => x.type !== "link"), "cannot paste a link")
+      .refine(
+        (c) => c.every((x) => x.type !== "loudness"),
+        "cannot paste loudness: it is measured per clip",
+      ),
     /** The source's speed (average), used when a `speed` component is pasted. */
     speed: z.number().min(0).optional(),
   }),
