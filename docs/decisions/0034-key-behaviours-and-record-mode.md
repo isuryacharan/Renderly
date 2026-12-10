@@ -55,8 +55,10 @@ after the cut changes.
 - Inserting a key outside the keys of a cycling list takes the value shown there and makes the
   cycle longer: outside the old keys the motion becomes the one the new key asks for. Inside the
   keys insertion keeps the motion, as before.
-- A speed change still clamps key times into the clip (as before version 19); for a cycling list
-  that changes the cycle when keys lay outside the clip.
+- A speed change moves keys to the clip times that show the same source moments. Keys of a list
+  that holds on both sides are clamped into the clip, as before version 19; a cycling list's keys
+  are not, and move by the end speeds beyond the clip's ends, so its cycle stays on the same
+  source moments (back to the old speed, the keys are where they were).
 - Record mode is view state (`ViewState.record`, off whenever a project opens). With it on,
   inspector and viewer changes dispatch their usual command with `time` at the playhead and
   `record: true`; `component.setMany` and `effect.set` then give a field that can animate
