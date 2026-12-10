@@ -31,7 +31,7 @@ import {
   useToast,
 } from "@renderly/ui/react";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { COVER_EVENT } from "../export/cover";
+import { COVER_EVENT } from "../export/cover-event";
 import { formatBytes, formatDate, formatDuration } from "../format";
 import { diagnostics } from "../diagnostics";
 import { DiagnosticsBanner, DiagnosticsDialog } from "../diagnostics/Diagnostics";

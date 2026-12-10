@@ -7,6 +7,7 @@
 import { flicksPerFrame, type ProjectStore, type ViewStore } from "@renderly/core";
 import { createExporter, type Cut } from "@renderly/engine";
 import { readMeta, writeCover, type Dir } from "@renderly/storage";
+import { COVER_EVENT } from "./cover-event";
 import { encodeImage, frameSettings, type Exports } from "./exports";
 import type { ExportSnapshot } from "./snapshot";
 
@@ -14,8 +15,7 @@ import type { ExportSnapshot } from "./snapshot";
 export const COVER_BOX = { width: 320, height: 180 };
 /** How long after the last edit the cover is drawn again (ms). */
 export const COVER_DELAY = 4000;
-/** Sent on `window` when a project's cover was written, with the project folder's name. */
-export const COVER_EVENT = "renderly:cover";
+export { COVER_EVENT };
 
 /** The sequence's size fitted inside the cover's box, in even pixels (encoders like them). */
 export function coverSize(width: number, height: number): { width: number; height: number } {

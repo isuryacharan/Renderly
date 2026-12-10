@@ -34,7 +34,10 @@
     "verify": "node scripts/verify.mjs",
     "pack:cli": "node packages/cli/bin/renderly-pack.mjs",
     "test:text": "node scripts/text-e2e.mjs",
-    "test:lowspec": "node scripts/lowspec-e2e.mjs"
+    "test:lowspec": "node scripts/lowspec-e2e.mjs",
+    "test:stability": "node scripts/stability-e2e.mjs",
+    "test:soak": "node scripts/soak-e2e.mjs",
+    "bench:startup": "node scripts/startup.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

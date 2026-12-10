@@ -2,8 +2,10 @@
 // machine's GPU and writes one JSON file of results next to the spec §6.4 targets.
 //
 //   node scripts/bench.mjs [--browser msedge|chrome] [--out bench-results/<file>.json] [--quick]
-//                          [--fail-on-miss] [--project] [--only <scenario>]
+//                          [--fail-on-miss] [--project] [--only <scenario>] [--media <dir>]
 //
+// --media (or RENDERLY_TEST_MEDIA) reads the test media from another folder, such as the main
+// checkout's from a worktree; they are never copied.
 // Needs the test media (node scripts/make-test-media.mjs) and a GPU. Starts its own dev server.
 // --quick shortens the long runs (for trying the runner, not for recorded results).
 // --fail-on-miss exits with 1 when a scenario fails or a target is missed (for CI).
@@ -36,6 +38,8 @@ const out = arg("out", join(root, "bench-results", `${stamp}.json`));
 const PORT = Number(process.env.PORT ?? 5199);
 const BASE = `http://localhost:${PORT}`;
 const F = 705_600_000;
+const mediaDir = arg("media", process.env.RENDERLY_TEST_MEDIA ?? null);
+if (mediaDir) process.env.RENDERLY_TEST_MEDIA = mediaDir;
 
 const log = (...parts) => console.log(new Date().toISOString().slice(11, 19), ...parts);
 
@@ -278,6 +282,89 @@ const scenarios = {
     );
     await page.close();
     return { seconds, ...result };
+  },
+
+  /**
+   * Effects (spec §6.4, R.2): three 1080p60 layers, each with a stack of the app's own effects
+   * (a look, film grain, a vignette, light leaks, an RGB glitch), the target "1080p, 3 video
+   * layers with effects, 60 fps"; and the stack's own time per frame from the renderer's GPU
+   * timer queries (CPU time without them), the target "non-AI effect stack < 4 ms at 720p",
+   * measured here at 1080p, 2.25 times the pixels of 720p.
+   */
+  async effects(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 10 : 30;
+    const result = await page.evaluate(
+      async ({ seconds }) => {
+        const R = window.previewResults;
+        const stack = await window.benchEffects([
+          "teal-orange",
+          "film-grain",
+          "vignette",
+          "light-leaks",
+          "rgb-glitch",
+        ]);
+        const effects = stack.map((s) => s.use);
+        const small = { x: 0.25, y: 0.25, scale: 0.45, opacity: 0.85 };
+        await window.preview.load(
+          ["e_1080p60_h264_12min.mp4", "b_1080p60_h264_1min.mp4"].map((f) => ({
+            url: "/__test-media/file/" + f,
+          })),
+          R.layerList([
+            { source: 0, inFrame: 6000, frames: 2700, transform: { effects } },
+            {
+              source: 1,
+              inFrame: 300,
+              frames: 2700,
+              transform: { ...small, x: -0.25, y: -0.25, opacity: 1, effects },
+            },
+            { source: 0, inFrame: 20000, frames: 2700, transform: { ...small, effects } },
+          ]),
+        );
+        window.preview.setPreviewScale(1);
+        await new Promise((r) => setTimeout(r, 1000));
+        R.history.length = 0;
+        window.preview.play(0);
+        await new Promise((r) => setTimeout(r, seconds * 1000));
+        const h = R.history;
+        const l = h.at(-1);
+        await R.pause();
+        const playing = h.slice(2).filter((x) => x.playing);
+        // Each report gives every effect's running mean (ms per use); a layer runs the whole stack.
+        const stackMs = playing
+          .map((x) => (x.effects ?? []).reduce((sum, e) => sum + (e.ms ?? 0), 0))
+          .filter((ms) => ms > 0)
+          .sort((a, b) => a - b);
+        const at = (q) =>
+          stackMs.length
+            ? Math.round(
+                stackMs[Math.min(stackMs.length - 1, Math.floor(stackMs.length * q))] * 100,
+              ) / 100
+            : null;
+        const errors = [
+          ...new Set(h.flatMap((x) => (x.effects ?? []).filter((e) => e.error).map((e) => e.key))),
+        ];
+        return {
+          fpsMin: Math.min(...playing.map((x) => x.fps)),
+          presented: l.presented,
+          dropped: l.dropped,
+          late: l.late,
+          outOfSync: l.sync.outOfSync,
+          gpuPeakMB: l.memory.peakMB,
+          stack: stack.map((s) => s.id),
+          stackMedianMs: at(0.5),
+          stackP95Ms: at(0.95),
+          errors,
+        };
+      },
+      { seconds },
+    );
+    await page.close();
+    return {
+      seconds,
+      ...result,
+      droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+    };
   },
 
   /** The seeded cut stress list over H.264 and HEVC 4K60 files. */
@@ -877,6 +964,18 @@ function compare(r) {
       "≥ 30 per second",
       `${r.scrub.updatesPerSecond}/s, worst UI frame ${r.scrub.maxUiFrameMs} ms`,
       r.scrub.updatesPerSecond >= 30,
+    ),
+    row(
+      "1080p, 3 video layers with effects",
+      "60 fps",
+      `${r.effects.fpsMin} fps min, ${r.effects.droppedPercent}% dropped; each layer: ${r.effects.stack.join(", ")}`,
+      r.effects.fpsMin >= 59 && r.effects.errors.length === 0,
+    ),
+    row(
+      "Non-AI effect stack per frame",
+      "< 4 ms at 720p (measured at 1080p)",
+      `${r.effects.stackMedianMs} ms median, ${r.effects.stackP95Ms} ms 95th percentile (${r.effects.stack.length} effects)`,
+      r.effects.stackP95Ms !== null && r.effects.stackP95Ms < 4,
     ),
     na(
       "Timeline redraw, 500 clips",
