@@ -101,10 +101,17 @@ function transformComponent(t: Transform, cut: Cut) {
     : { type: "transform", ...fields, ...extra };
 }
 
-/** The colour components (S2.6) for a cut's grade and LUT. */
+/**
+ * The colour components for a cut's grade and LUT: `adjust` (S2.6), and the curves, HSL bands
+ * and colour wheels (S6.1-S6.3), each its own component as the inspector writes them.
+ */
 function colourComponents(t: Transform) {
+  const { curves, hsl, wheels, ...adjust } = t.grade;
   return [
-    ...(isGraded(t.grade) ? [{ type: "adjust", ...t.grade }] : []),
+    ...(isGraded(adjust) ? [{ type: "adjust", ...adjust }] : []),
+    ...(curves ? [{ type: "curves", ...curves }] : []),
+    ...(hsl ? [{ type: "hsl", ...hsl }] : []),
+    ...(wheels ? [{ type: "wheels", ...wheels }] : []),
     ...(t.lut ? [{ type: "lut", lut: t.lut, intensity: t.lutIntensity }] : []),
   ];
 }
