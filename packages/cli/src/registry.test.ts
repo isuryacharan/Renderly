@@ -106,6 +106,23 @@ describe("static checks", () => {
     ]);
   });
 
+  it("refuses a builtin. id unless the app's own packs are checked", async () => {
+    const pack = await files("warm-pulse");
+    const manifest = JSON.parse(new TextDecoder().decode(pack["pack.json"])) as { id: string };
+    const reserved = {
+      ...pack,
+      "pack.json": new TextEncoder().encode(
+        JSON.stringify({ ...manifest, id: "builtin.warm-pulse" }),
+      ),
+    };
+    const community = await staticChecks("builtin.warm-pulse", reserved, config, null);
+    expect(community.valid).toBe(false);
+    expect(status(community.report.checks, "Schema")).toBe("fail");
+    const own = await staticChecks("builtin.warm-pulse", reserved, config, null, true);
+    expect(own.valid).toBe(true);
+    expect(own.report.ok).toBe(true);
+  });
+
   it("refuses a pack with external URLs, naming each file and line", async () => {
     const pack = await files("remote-grain");
     expect(findUrls(pack)).toEqual([

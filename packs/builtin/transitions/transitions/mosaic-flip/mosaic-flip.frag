@@ -76,12 +76,17 @@ void main() {
       float start = length(rel) / maxDist * 0.5 + rand(x, y, 1u) * 0.06;
       float t = clamp((p - start) / 0.42, 0.0, 1.0);
       float act = sin(rl_PI * t);
-      float axAng = floor((atan(rel.y, rel.x) + rl_PI * 0.5) / 0.785398 + 0.5) * 0.785398;
-      vec3 axis = vec3(cos(axAng), sin(axAng), 0.0);
-      float ang = rl_PI * easeOutBack(t);
       float gap = mix(1.0, 0.9, act);
       vec3 ext = vec3(cell * gap * 0.5, cell * gap * 0.5, depth * 0.5);
       vec3 pos = vec3(centre, -depth * 0.5 + act * (0.07 + rand(x, y, 2u) * 0.06));
+      // A ray that misses the tile's bounding sphere (the same however it turns) misses the tile:
+      // skip the turn and the box test for it.
+      vec3 oc = o - pos;
+      float along = dot(oc, dir);
+      if (dot(oc, oc) - along * along > dot(ext, ext)) continue;
+      float axAng = floor((atan(rel.y, rel.x) + rl_PI * 0.5) / 0.785398 + 0.5) * 0.785398;
+      vec3 axis = vec3(cos(axAng), sin(axAng), 0.0);
+      float ang = rl_PI * easeOutBack(t);
       // The ray in the tile's own frame.
       vec3 to = rotAxis(o - pos, axis, -ang);
       vec3 td = rotAxis(dir, axis, -ang);

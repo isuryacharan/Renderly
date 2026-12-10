@@ -111,7 +111,7 @@ describe("the scripted pack", () => {
     const feathers = setupOf(item("feathers"), sandboxOf(item("feathers")));
     expect(feathers.geometries.get("feather")?.vertices).toBe(26);
     expect(feathers.geometries.get("feather")?.instances).toBe(48 * 27);
-    // Pixel sort at 1080p sorts 512 rows: init, 9 scan steps and 45 bitonic steps per sorted
+    // Pixel sort at 1080p sorts 256 rows: init, 8 scan steps and 36 bitonic steps per sorted
     // clip, both clips mid-way, and the picture.
     const sort = sandboxOf(item("pixel-sort"));
     const sortSetup = setupOf(item("pixel-sort"), sort);
@@ -121,7 +121,7 @@ describe("the scripted pack", () => {
         sortSetup,
         "frame()",
       ).passes.length;
-    expect([passesAt(0.2), passesAt(0.5), passesAt(0.8)]).toEqual([56, 111, 56]);
+    expect([passesAt(0.2), passesAt(0.5), passesAt(0.8)]).toEqual([46, 91, 46]);
     const smoke = sandboxOf(item("smoke"));
     const smokeSetup = setupOf(item("smoke"), smoke);
     expect([...smokeSetup.targets].filter(([, t]) => t.state).map(([n]) => n)).toEqual([

@@ -8,9 +8,9 @@
 // The span index rides in alpha, where a half-float target holds whole numbers exactly up to
 // 2048; brightness is worked out again from the colour in each compare, so no key loses precision.
 // The sort runs on a smaller picture: half the output's width (drawn back with linear filtering)
-// and, since the streaks run down the columns, the largest power of two of rows no more than half
-// the height (512 at 1080p, 1024 at 2160p), which the bitonic network needs. At 1080p that keeps a
-// frame within the 4 ms budget on a mid-range GPU even while both clips are sorted.
+// and, since the streaks run down the columns, the largest power of two of rows no more than a
+// quarter of the height (256 at 1080p, 512 at 2160p), which the bitonic network needs. At 1080p that
+// keeps a frame within the 4 ms budget on a mid-range GPU even while both clips are sorted.
 //
 // The threshold falls for the outgoing clip until each column is one sorted gradient, the two
 // sorted pictures cross-fade, and it rises again so the incoming clip un-sorts. Near an untouched
@@ -18,7 +18,7 @@
 
 function size(ctx) {
   var rows = 2;
-  while (rows * 2 <= ctx.height / 2) rows *= 2;
+  while (rows * 2 <= ctx.height / 4) rows *= 2;
   return { width: Math.max(1, Math.round(ctx.width / 2)), height: rows };
 }
 

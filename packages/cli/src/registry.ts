@@ -212,18 +212,23 @@ const mb = (bytes: number) =>
     ? `${(bytes / 1024).toFixed(1)} KB`
     : `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 
-/** The checks that need no browser. */
+/**
+ * The checks that need no browser. `builtin` accepts the app's reserved `builtin.` ids, for
+ * checking the app's own packs (R.5); a registry run never sets it, so a community pack with a
+ * `builtin.` id is still refused.
+ */
 export async function staticChecks(
   folder: string,
   files: Readonly<Record<string, Uint8Array>>,
   config: RegistryConfig,
   published: PackCatalogue | null,
+  builtin = false,
 ): Promise<{ report: PackReport; valid: boolean }> {
   const report: PackReport = { folder, ok: false, checks: [], issues: [], items: [] };
   const line = (check: string, status: Status, detail: string) =>
     report.checks.push({ check, status, detail });
 
-  const result = await validatePack(fileMapSource(files), {});
+  const result = await validatePack(fileMapSource(files), builtin ? { allowBuiltin: true } : {});
   report.issues = result.issues;
   const errors = result.issues.filter((i) => i.severity === "error");
   line(
@@ -356,6 +361,11 @@ export interface CheckOptions {
   out: string;
   /** "auto": time on a GPU, else "skipped: no GPU"; "skip": leave it to the GPU job; "only": only frame time. */
   frameTime?: "auto" | "skip" | "only";
+  /**
+   * Check the app's own packs (`renderly-pack check --builtin`): their reserved `builtin.` ids are
+   * accepted. Never for a registry's pull requests.
+   */
+  builtin?: boolean;
   /** Run no browser at all (the browser checks report "skipped"). */
   browser?: boolean;
   channel?: string;
@@ -397,7 +407,13 @@ export async function checkRegistry(options: CheckOptions): Promise<RegistryRepo
   for (const folder of present) {
     log(`checking packs/${folder}`);
     const files = await readFiles(join(options.root, "packs", folder));
-    const { report: pack, valid } = await staticChecks(folder, files, config, published.index);
+    const { report: pack, valid } = await staticChecks(
+      folder,
+      files,
+      config,
+      published.index,
+      options.builtin === true,
+    );
     prepared.push({ report: pack, files, browse: valid && pack.ok && !pack.unchanged });
     report.packs.push(pack);
   }
@@ -429,7 +445,16 @@ export async function checkRegistry(options: CheckOptions): Promise<RegistryRepo
         });
         continue;
       }
-      await browserChecks(session, p.report, p.files, config, frameTime, options.out, report);
+      await browserChecks(
+        session,
+        p.report,
+        p.files,
+        config,
+        frameTime,
+        options.out,
+        report,
+        options.builtin === true,
+      );
       p.report.ok = p.report.checks.every((c) => c.status !== "fail");
     }
   } finally {
@@ -448,8 +473,9 @@ async function browserChecks(
   frameTime: "auto" | "skip" | "only",
   out: string,
   report: RegistryReport,
+  builtin = false,
 ): Promise<void> {
-  const keys = await session.add(files);
+  const keys = await session.add(files, builtin);
   const results: ItemCheck[] = [];
   for (const key of keys) results.push(await session.check(key, frameTime !== "skip"));
   const add = (check: string, status: Status, detail: string) =>
