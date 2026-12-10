@@ -31,7 +31,11 @@ registerComponent("tint", {
   keyframe commands (`packages/core/src/keyframe-commands.ts`) accept any field that holds a number
   or a pair of numbers. Which fields people can animate is decided by the inspector (step 4). A
   field that must not animate (a whole-number count, an on/off number) is simply never offered
-  keys there, and the code that uses it reads the stored value.
+  keys there, and the code that uses it reads the stored value. This holds only in the interface:
+  `keyframe.add` dispatched directly would still key such a field, so the code that uses it must
+  read the stored value and never evaluate keys for it.
+- A whole number is `z.int().min(0).max(3)`. In the inspector give its `PropertyRow` `step={1}`
+  and `precision={0}` (drags round to the step).
 - Each type is registered once; a second registration throws.
 - Bigger schemas can live in their own file (as `text-schema.ts` does) and be imported here.
 
@@ -114,12 +118,17 @@ describe("tint", () => {
     const store = new ProjectStore(newProject("Tint"));
     const sequence = store.project.sequences[0]!.id;
     const track = "tr".padEnd(16, "0");
-    const clip = "cl".padEnd(16, "0");
-    store.dispatch({ type: "track.add", payload: { sequence, id: track, kind: "effect" } });
-    store.dispatch({
+    const clip = "ck".padEnd(16, "0"); // ids leave out i, l, o and u
+    const added = store.dispatch({
+      type: "track.add",
+      payload: { sequence, id: track, kind: "effect" },
+    });
+    expect(added.ok).toBe(true);
+    const placed = store.dispatch({
       type: "clip.add",
       payload: { track, clips: [{ id: clip, start: 0, duration: 705_600_000 }] },
     });
+    expect(placed.ok).toBe(true); // a failed setup would show up later as a confusing error
     const set = (value: number) =>
       store.dispatch({
         type: "component.setMany",
@@ -193,7 +202,11 @@ function TintSection({ store, clips, readOnly }: { store: ProjectStore; clips: C
   `Inspector`, and pass it the clips it applies to. `Inspector` sorts the selection into lists:
   `pictures` (the selected clips on picture tracks other than adjustment layers, texts included),
   `sourced` (those of them that are not texts: crop and key apply to these), `texts`,
-  `adjustments` (adjustment layers) and `captions`. A new tab also needs an entry in `tabs.ts`.
+  `adjustments` (adjustment layers) and `captions`. The colour tab passes its own list,
+  `clips.filter((clip) => !isText(clip))` (pictures and adjustment layers); a section beside
+  `ColourSection` takes the same list, and the branch then needs a fragment (`<>…</>`) around the
+  two. Render a section only when its list is not empty (`pictures.length > 0 && …`, as the video
+  tab does). A new tab also needs an entry in `tabs.ts`.
 - Every numeric property uses `PropertyRow` (`@renderly/ui/react`), never a plain input
   ([design system](../design-system/README.md)). A colour uses the colour field the other
   sections use (`ChromaKeySection` has one).

@@ -55,6 +55,15 @@ command creates things, their ids are fields of the payload, made by the caller.
 valid: after `apply` the store validates the whole project against its schema and refuses the
 command (`invalid-result`) if it is not.
 
+A command that edits the timeline keeps the timeline's rules, listed at the top of
+`packages/core/src/timeline-commands.ts`: times snap to the sequence's frame grid, clips on a
+magnetic track stay packed from 0 (an edit there ripples, or is refused when it cannot), and clips
+on a locked track are refused. Put such a command in that file and use its private helpers:
+`locateTrack` (find a track and its sequence), `snap` (to the frame grid; the frame length comes
+from the sequence's rate, as the other commands there show) and `unlocked` (refuse a locked
+track). `unlocked` reports the payload path `"tracks"`; when your payload's field has another name,
+throw your own `CommandError` with that path.
+
 ## 2. Register it
 
 A command exists once its module has been loaded. Export it from `packages/core/src/index.ts`,
@@ -131,7 +140,9 @@ Notes:
 
 Commands that touch the timeline should also join the timeline fuzz test in
 `packages/core/src/timeline.test.ts`, which runs random edits and checks the timeline's rules after
-each one.
+each one. That takes three edits in that file: a generator for the command in `editArb`, a case in
+`toCommand` that turns it into the command, and its type in the list of edits that must succeed
+more than 20 times.
 
 ## 4. Give it to the interface: an action
 
@@ -197,6 +208,10 @@ can have keys. To give it a button, render it with `ActionButton`, `ActionTextBu
 or put it in a menu with `actionItem(actions, "marker.clear")`. Never write a button with its own
 `onClick` that dispatches.
 
+An action that dispatches **several commands** wraps them in `ctx.store.transaction(label, () =>
+{ … })`, so they make one undo step; return `false` from the function to undo the steps already
+taken. `paste()` in `editing-actions.ts` is an example.
+
 Other words the interface shows (messages, dialog text) go in the English catalogue,
 `apps/editor/src/i18n/en/<area>.ts`, with keys that start with the area's name, and are read with
 `t("area.key")`.
@@ -226,6 +241,10 @@ actions.register(EDITING_ACTIONS);
 // … add markers, then:
 expect(actions.run("marker.clear")).toBe(true);
 ```
+
+To check that an action is offered in the command palette, rank the registered actions as the
+palette does: `rankActions(list, query, isEnabled)` from `apps/editor/src/actions/Palette.tsx`
+returns them for a search, leaving out actions marked `needsArgs`.
 
 ## 6. Check and finish
 
