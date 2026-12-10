@@ -161,8 +161,12 @@ body {
   text-align: center;
 }
 /* Record mode (S5.2): a frame round the picture and a badge, so changes are never keyed unseen. */
-.viewer__stage--recording {
-  box-shadow: inset 0 0 0 2px var(--danger);
+.viewer__stage--recording::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--danger);
+  pointer-events: none;
 }
 .viewer__record {
   position: absolute;
