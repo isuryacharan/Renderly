@@ -2,7 +2,7 @@
 // to the project folder by the importer before `lut.add`; removing a LUT leaves the file (the
 // cache clean-up deletes unreferenced files), so undo brings it back intact.
 
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { Id, Lut } from "./schema";
 

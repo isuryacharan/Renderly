@@ -39,3 +39,7 @@ record.
 | [0026](0026-browser-coverage.md) | Browser coverage: probe each feature, gate it with what happens instead | Accepted |
 | [0027](0027-user-guide.md) | User guide: Markdown in the repository, linked on GitHub by default | Accepted |
 | [0028](0028-performance-and-stability.md) | Performance and stability checks: benchmark alerts, soak, leak and crash-recovery tests | Accepted |
+| [0029](0029-hosting-headers.md) | Hosting headers: a strict content security policy written by the build | Accepted |
+| [0030](0030-releases-and-updates.md) | Releases and updates: SemVer tags, a release workflow with rollback, updates that wait | Accepted |
+| [0031](0031-project-format-1.0.md) | Project format 1.0 is schema version 18 | Accepted |
+| [0032](0032-launch-content.md) | Launch content: generated filters, the remaining POC transitions, built-in items never changed in place | Accepted |

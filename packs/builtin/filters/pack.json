@@ -1,0 +1,46 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "builtin.filters",
+  "version": "1.0.0",
+  "name": "Filters",
+  "description": "The colour looks that ship with Renderly: warm, cool, film, black and white and creative.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "Apache-2.0",
+  "items": [
+    {
+      "type": "filter",
+      "path": "filters/golden-hour/filter.json"
+    },
+    {
+      "type": "filter",
+      "path": "filters/overcast/filter.json"
+    },
+    {
+      "type": "filter",
+      "path": "filters/slide-film/filter.json"
+    },
+    {
+      "type": "filter",
+      "path": "filters/bleach-bypass/filter.json"
+    },
+    {
+      "type": "filter",
+      "path": "filters/dusk/filter.json"
+    },
+    {
+      "type": "filter",
+      "path": "filters/black-and-white/filter.json"
+    },
+    {
+      "type": "filter",
+      "path": "filters/pastel/filter.json"
+    },
+    {
+      "type": "filter",
+      "path": "filters/moonlight/filter.json"
+    }
+  ]
+}

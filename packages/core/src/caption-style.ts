@@ -19,7 +19,7 @@
 // `evaluateSequence` resolves the item to a `CaptionStyleValue` (the editor from the item's pack,
 // the golden page from its cases). Durations are integer flicks here; pack items say seconds.
 
-import { z } from "zod";
+import { z } from "./zod";
 import { registerComponent } from "./components";
 import { mergeStyle } from "./text";
 import {

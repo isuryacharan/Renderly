@@ -1,5 +1,0 @@
-# Static hosting (Netlify and others that read _headers): cross-origin isolation, as the Vite
-# dev and preview servers send it. SharedArrayBuffer (the audio clock) needs both headers.
-/*
-  Cross-Origin-Opener-Policy: same-origin
-  Cross-Origin-Embedder-Policy: require-corp

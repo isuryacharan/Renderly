@@ -76,7 +76,7 @@ describe("buildCatalogue", () => {
       "example.teal-orange@1.0.0",
     ]);
     expect(index.items.filter((i) => i.pack === "builtin.effects")).toHaveLength(15);
-    expect(index.items.filter((i) => i.pack === "builtin.transitions")).toHaveLength(12);
+    expect(index.items.filter((i) => i.pack === "builtin.transitions")).toHaveLength(15);
     const crossfade = index.items.find((i) => i.key === "builtin.transitions/crossfade@1.0.0");
     expect(crossfade?.kind).toBe("transition");
     expect(crossfade?.transition?.overlap).toBe(true);

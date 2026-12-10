@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { colors } from "@renderly/ui/tokens";
 import type { Plugin } from "vite";
+import { contentSecurityPolicy, headersFile, type HostingConfig } from "./headers";
 
 const dark = colors.dark;
 
@@ -54,11 +55,48 @@ function speechRuntime(item: { fileName: string } | undefined): boolean {
   );
 }
 
+/** The speech-model hosts the app downloads from (packages/ai/models.json). */
+function modelSources(): string[] {
+  const models = JSON.parse(
+    readFileSync(new URL("../../../packages/ai/models.json", import.meta.url), "utf8"),
+  ) as { source?: string };
+  return models.source ? [models.source] : [];
+}
+
+/**
+ * Refuses a build whose pack store would be read without checking the index's signature: a store
+ * address and no registry key (security review, finding M2). `RENDERLY_ALLOW_UNSIGNED_STORE=1`
+ * allows it, for a test store.
+ */
+export function checkStoreKeys(env: Record<string, string | undefined>): string | null {
+  if (!env["VITE_RENDERLY_STORE_URL"]) return null;
+  if ((env["VITE_RENDERLY_STORE_KEYS"] ?? "").trim()) return null;
+  if (env["RENDERLY_ALLOW_UNSIGNED_STORE"] === "1") return null;
+  return (
+    "VITE_RENDERLY_STORE_URL is set but VITE_RENDERLY_STORE_KEYS is not: the store's index would " +
+    "not be checked. Give the registry's public key, or set RENDERLY_ALLOW_UNSIGNED_STORE=1 for a test store."
+  );
+}
+
 export function pwa(): Plugin {
+  let hosting: HostingConfig | null = null;
   return {
     name: "renderly-pwa",
     apply: "build",
     enforce: "post",
+    configResolved(config) {
+      const env = { ...process.env, ...config.env } as Record<string, string | undefined>;
+      const problem = checkStoreKeys(env);
+      if (problem) throw new Error(problem);
+      hosting = {
+        base: config.base,
+        storeUrl: env["VITE_RENDERLY_STORE_URL"],
+        fontMirror: env["VITE_RENDERLY_FONT_MIRROR"],
+        diagnosticsUrl: env["VITE_RENDERLY_DIAGNOSTICS_URL"],
+        modelSources: modelSources(),
+        extraConnect: (env["RENDERLY_CSP_CONNECT"] ?? "").split(/\s+/).filter(Boolean),
+      };
+    },
     transformIndexHtml() {
       return [
         { tag: "link", attrs: { rel: "manifest", href: "manifest.webmanifest" }, injectTo: "head" },
@@ -71,7 +109,11 @@ export function pwa(): Plugin {
       ];
     },
     generateBundle(_options, bundle) {
+      if (!hosting) throw new Error("the hosting settings were not read");
       this.emitFile({ type: "asset", fileName: "manifest.webmanifest", source: manifest() });
+      // The headers a host must send (pwa/headers.ts); the policy also goes into the service
+      // worker, which adds it to responses that come without one.
+      this.emitFile({ type: "asset", fileName: "_headers", source: headersFile(hosting) });
       this.emitFile({ type: "asset", fileName: "icon.svg", source: iconSvg() });
       const files = [
         ...new Set([
@@ -85,6 +127,8 @@ export function pwa(): Plugin {
           ...Object.keys(bundle).filter(
             (name) =>
               !name.endsWith(".map") &&
+              // The host reads `_headers`; it is not served (Netlify answers 404 for it).
+              name !== "_headers" &&
               (!name.startsWith("packs/") || name === "packs/index.json") &&
               !speechRuntime(bundle[name]),
           ),
@@ -100,7 +144,8 @@ export function pwa(): Plugin {
       const template = readFileSync(new URL("./sw.js", import.meta.url), "utf8");
       const source = template
         .replace('"__RENDERLY_VERSION__"', JSON.stringify(hash.digest("hex").slice(0, 16)))
-        .replace('"__RENDERLY_FILES__"', JSON.stringify(files));
+        .replace('"__RENDERLY_FILES__"', JSON.stringify(files))
+        .replace('"__RENDERLY_CSP__"', JSON.stringify(contentSecurityPolicy(hosting)));
       this.emitFile({ type: "asset", fileName: "sw.js", source });
     },
   };

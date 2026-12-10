@@ -5,6 +5,12 @@
 // names are absolute, contain "..", backslashes or a drive letter, and repeated names. Each entry
 // is checked against its CRC-32 and declared size when read. When the archive has no pack.json at
 // its root but exactly one top folder holding one, that folder is the pack root.
+//
+// Limits (docs/release/security-review.md, finding M1): an archive may hold at most
+// `ZIP_LIMITS.entries` entries, and the sizes its directory declares may add up to at most
+// `ZIP_LIMITS.unpackedBytes`, checked before anything is inflated. Each entry is inflated only up
+// to its declared size, so together the reader never holds more than that, however small the
+// archive (a "zip bomb" is refused by its directory, not found out by running out of memory).
 
 import type { BlobLike, PackSource } from "./source";
 
@@ -12,6 +18,15 @@ import type { BlobLike, PackSource } from "./source";
 export type ArchiveBytes = Uint8Array | BlobLike;
 
 export class ArchiveError extends Error {}
+
+/**
+ * The most an archive may hold. Packs are at most 2,000 files and 100 MB (validate.ts `LIMITS`);
+ * these are a little wider so the validator, not the reader, names a pack that is too big.
+ */
+export const ZIP_LIMITS = {
+  entries: 4096,
+  unpackedBytes: 128 * 1024 * 1024,
+};
 
 interface Entry {
   name: string;
@@ -65,10 +80,16 @@ export async function zipSource(archive: ArchiveBytes): Promise<PackSource> {
   if (cdOffset + cdSize > total)
     throw new ArchiveError("is damaged (central directory past the end)");
 
+  if (count > ZIP_LIMITS.entries)
+    throw new ArchiveError(
+      `has ${count} entries; a pack archive may have at most ${ZIP_LIMITS.entries}`,
+    );
+
   const cd = await readBytes(archive, cdOffset, cdOffset + cdSize);
   const cdv = new DataView(cd.buffer, cd.byteOffset, cd.byteLength);
   const decoder = new TextDecoder();
   const entries = new Map<string, Entry>();
+  let unpacked = 0;
   let p = 0;
   for (let i = 0; i < count; i++) {
     if (p + 46 > cd.byteLength || cdv.getUint32(p, true) !== CENTRAL)
@@ -99,6 +120,11 @@ export async function zipSource(archive: ArchiveBytes): Promise<PackSource> {
     )
       throw new ArchiveError(`has an unsafe entry name "${name}"`);
     if (entries.has(name)) throw new ArchiveError(`has the entry "${name}" twice`);
+    unpacked += size;
+    if (unpacked > ZIP_LIMITS.unpackedBytes)
+      throw new ArchiveError(
+        `unpacks to more than ${ZIP_LIMITS.unpackedBytes / 1048576} MB, more than a pack may hold`,
+      );
     entries.set(name, { name, method, crc, compressedSize, size, localOffset });
   }
 

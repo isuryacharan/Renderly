@@ -11,7 +11,7 @@
 // - `letterSpacing` is a share of the font size (em); `lineSpacing` multiplies the font size.
 // - Colours are "#rrggbb" or "#rrggbbaa" (lowercase).
 
-import { z } from "zod";
+import { z } from "./zod";
 
 export const TEXT_COLOUR = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/;
 export const Colour = z.string().regex(TEXT_COLOUR, "must be a colour like #1a2b3c or #1a2b3c80");

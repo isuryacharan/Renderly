@@ -2,7 +2,7 @@
 // ripple, trim, ...) arrive in S1.3 on the same registry.
 
 import type { Draft } from "immer";
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { getPath, hasPath, pathParts, setPath } from "./paths";
 import { componentDefaults, componentTypes, REPEATABLE_COMPONENTS } from "./components";

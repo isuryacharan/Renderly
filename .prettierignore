@@ -17,6 +17,9 @@ docs/packs/schema/
 # Canonical project fixtures: their exact bytes are tested
 packages/core/fixtures/
 
+# A release's build and archive (scripts/release.mjs)
+release-out/
+
 # Agent worktrees are checkouts of their own
 .claude/
 

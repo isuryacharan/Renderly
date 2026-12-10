@@ -1,5 +1,6 @@
 {
   "name": "renderly",
+  "version": "0.9.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -39,7 +40,8 @@
     "matrix": "node scripts/browser-matrix.mjs",
     "test:stability": "node scripts/stability-e2e.mjs",
     "test:soak": "node scripts/soak-e2e.mjs",
-    "bench:startup": "node scripts/startup.mjs"
+    "bench:startup": "node scripts/startup.mjs",
+    "test:release": "node scripts/release-e2e.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

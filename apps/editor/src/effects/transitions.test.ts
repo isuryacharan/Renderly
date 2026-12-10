@@ -29,6 +29,9 @@ const NAMES = [
   "hyperspace",
   "ascii-decode",
   "fire-burn",
+  "cube",
+  "page-curl",
+  "mosaic-flip",
 ];
 
 describe("builtin.transitions", () => {

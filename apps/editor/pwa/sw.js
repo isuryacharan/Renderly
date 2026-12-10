@@ -13,11 +13,15 @@
 // - Every response it serves carries the cross-origin isolation headers. The app needs
 //   SharedArrayBuffer (the audio clock), which needs COOP and COEP on the page and its workers;
 //   a cached response must not lose them, and hosting that cannot send headers gets them here.
-// - A new version waits until every tab of the old one is closed (no skipWaiting), so a page
-//   never asks for chunks of a build whose cache was just deleted.
+// - Every response it serves also carries the build's content security policy (pwa/headers.ts)
+//   when the host sent none, so the policy holds offline and on hosting that cannot send headers.
+// - A new version waits until every tab of the old one is closed, so a page never asks for chunks
+//   of a build whose cache was just deleted. The app may end the wait itself ("apply-update"),
+//   only when no tab has a project open or the person chose to restart (src/update/).
 
 const VERSION = "__RENDERLY_VERSION__";
 const FILES = "__RENDERLY_FILES__";
+const CSP = "__RENDERLY_CSP__";
 const CACHE = `renderly-app-${VERSION}`;
 const ISOLATION = {
   "Cross-Origin-Opener-Policy": "same-origin",
@@ -52,6 +56,7 @@ function isolated(response) {
   if (response.type === "opaque" || response.status === 0) return response;
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(ISOLATION)) headers.set(name, value);
+  if (!headers.has("Content-Security-Policy")) headers.set("Content-Security-Policy", CSP);
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -85,6 +90,11 @@ async function asset(request) {
   }
   return isolated(response);
 }
+
+// The app asks a waiting version to take over (src/update/).
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "renderly:apply-update") void self.skipWaiting();
+});
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
