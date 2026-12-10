@@ -29,6 +29,14 @@ import type { FontProvider } from "@renderly/text";
 import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { TextEditor } from "./text-edit/editor";
+import {
+  drawMotionPath,
+  motionPathOf,
+  tangentAt,
+  tangentPayload,
+  type MotionPath,
+  type TangentHit,
+} from "./motion-path";
 import { onCanvasRestored } from "../gpu/canvas-loss";
 
 type Point = { x: number; y: number };
@@ -98,6 +106,14 @@ interface Drag {
   payload: unknown;
 }
 
+/** A drag of a motion path's tangent handle (S5.4). */
+interface PathDrag {
+  hit: TangentHit;
+  path: MotionPath;
+  gesture: Gesture;
+  payload: Record<string, unknown> | null;
+}
+
 export class ViewerOverlay {
   readonly canvas = document.createElement("canvas");
   private readonly ctx: CanvasRenderingContext2D;
@@ -108,6 +124,7 @@ export class ViewerOverlay {
   private frameId = 0;
   private drag: Drag | null = null;
   private maskDrag: MaskDrag | null = null;
+  private pathDrag: PathDrag | null = null;
   /** The eyedropper is on: the next click on the picture picks a point. */
   picking = false;
   private guides: { x: number[]; y: number[] } = { x: [], y: [] };
@@ -176,10 +193,11 @@ export class ViewerOverlay {
       if (problem) this.options.onError(problem);
     });
     const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !(this.drag || this.maskDrag || this.picking)) return;
+      if (e.key !== "Escape" || !(this.drag || this.maskDrag || this.pathDrag || this.picking))
+        return;
       e.preventDefault();
       e.stopPropagation();
-      if (this.picking && !this.drag && !this.maskDrag) {
+      if (this.picking && !this.drag && !this.maskDrag && !this.pathDrag) {
         this.picking = false;
         this.options.onPickCancel?.();
         this.invalidate();
@@ -370,6 +388,13 @@ export class ViewerOverlay {
     return inside;
   }
 
+  /** The motion path of the one selected clip, when its position moves as a pair (S5.4). */
+  private motionPath(selected: FrameLayer[]): MotionPath | null {
+    const sequence = this.sequence;
+    const only = selected.length === 1 ? selected[0] : undefined;
+    return sequence && only ? motionPathOf(sequence, only.clip) : null;
+  }
+
   private local(e: { clientX: number; clientY: number }): Point {
     return localPoint(this.canvas, e);
   }
@@ -403,6 +428,7 @@ export class ViewerOverlay {
     if (this.text.active && this.text.pointerDown(e, point)) return;
     const layers = this.layers();
     let selected = this.selectedLayers(layers);
+    if (this.startPathDrag(e, point, selected)) return;
     if (selected.length === 1 && selected[0] && this.startMaskDrag(e, point, selected[0])) return;
     let handle: Handle | null = null;
     if (selected.length === 1 && selected[0]) {
@@ -449,11 +475,40 @@ export class ViewerOverlay {
     };
   }
 
+  /** Starts dragging a motion path's tangent handle under `point`, if there is one (S5.4). */
+  private startPathDrag(e: PointerEvent, point: Point, selected: FrameLayer[]): boolean {
+    const path = this.motionPath(selected);
+    const p = this.picture();
+    const hit = path && p ? tangentAt(path, p, point, HIT) : null;
+    if (!path || !hit) return false;
+    let gesture: Gesture;
+    try {
+      gesture = this.options.store.beginGesture("viewer:path", "keyframe.set");
+    } catch (error) {
+      this.options.onError(error instanceof Error ? error.message : String(error));
+      return true;
+    }
+    e.stopPropagation();
+    e.preventDefault();
+    if (this.options.view.get().playing) this.options.pause();
+    this.canvas.setPointerCapture(e.pointerId);
+    this.pathDrag = { hit, path, gesture, payload: null };
+    return true;
+  }
+
   private onMove(e: PointerEvent): void {
     const point = this.local(e);
     if (this.text.active && this.text.pointerMove(point)) return;
     if (this.maskDrag) {
       this.moveMask(e, point, this.maskDrag);
+      return;
+    }
+    const pathDrag = this.pathDrag;
+    if (pathDrag) {
+      const p = this.picture();
+      const payload = p && tangentPayload(pathDrag.path, pathDrag.hit, point, p, e.altKey);
+      if (payload && pathDrag.gesture.preview(payload).ok) pathDrag.payload = payload;
+      this.invalidate();
       return;
     }
     const drag = this.drag;
@@ -566,6 +621,17 @@ export class ViewerOverlay {
 
   private onUp(): void {
     if (this.text.active && this.text.pointerUp()) return;
+    const turning = this.pathDrag;
+    this.pathDrag = null;
+    if (turning) {
+      if (turning.payload === null) turning.gesture.cancel();
+      else {
+        const result = turning.gesture.commit(turning.payload);
+        if (!result.ok) this.options.onError(result.error.message);
+      }
+      this.invalidate();
+      return;
+    }
     const masking = this.maskDrag;
     this.maskDrag = null;
     if (masking) {
@@ -591,6 +657,8 @@ export class ViewerOverlay {
 
   /** Puts the clips back as they were before the drag. */
   cancel(): void {
+    this.pathDrag?.gesture.cancel();
+    this.pathDrag = null;
     this.maskDrag?.gesture.cancel();
     this.maskDrag = null;
     const drag = this.drag;
@@ -679,6 +747,9 @@ export class ViewerOverlay {
       ctx.strokeStyle = c.selection;
       ctx.stroke();
     }
+    // The motion path under the handles (S5.4).
+    const path = this.motionPath(selected);
+    if (path) drawMotionPath(ctx, path, p, c, this.options.view.get().playhead);
     if (selected.length === 1 && selected[0]) {
       const t = selected[0].transform;
       const handles = this.handles(t);

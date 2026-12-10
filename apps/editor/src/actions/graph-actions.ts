@@ -1,7 +1,8 @@
 // The graph editor's actions (S5.3): show it, choose the value or speed graph, show curves on
 // clips, and key a pair's X and Y separately (or together again) on the selected clips.
 
-import { isSeparated, type Clip } from "@renderly/core";
+import { hasCurvedPath, isSeparated, type Clip, type Key } from "@renderly/core";
+import type { IconName } from "@renderly/ui/react";
 import { graphState } from "../graph/state";
 import type { Action, ActionContext } from "./registry";
 
@@ -22,7 +23,37 @@ function pictureSelection(ctx: ActionContext): Clip[] {
 const transformOf = (clip: Clip) =>
   (clip.components.find((c) => (c as { type: string }).type === "transform") ?? {}) as {
     separated?: string[];
+    autoOrient?: boolean;
+    keys?: Record<string, Key[]>;
   };
+
+/** Selected picture clips whose position is keyed as a pair at two or more times (S5.4). */
+const pathClips = (ctx: ActionContext): Clip[] =>
+  pictureSelection(ctx).filter((clip) => {
+    const transform = transformOf(clip);
+    return !isSeparated(transform, "position") && (transform.keys?.["position"]?.length ?? 0) > 1;
+  });
+
+const shapePath = (shape: "smooth" | "straight", label: string, icon: IconName): Action => ({
+  id: shape === "smooth" ? "keyframes.smoothPath" : "keyframes.straightPath",
+  label,
+  group: "Edit",
+  icon,
+  enabled: (ctx) =>
+    !ctx.readOnly &&
+    (shape === "smooth"
+      ? pathClips(ctx).length > 0
+      : pathClips(ctx).some((clip) => hasCurvedPath(transformOf(clip).keys?.["position"] ?? []))),
+  run: (ctx) => {
+    const clips = pathClips(ctx).map((c) => c.id);
+    if (clips.length === 0) return;
+    const result = ctx.store.dispatch({
+      type: "keyframe.path",
+      payload: { clips, component: "transform", field: "position", shape },
+    });
+    if (!result.ok) ctx.notify?.(result.error.message, "danger");
+  },
+});
 
 /** Whether every selected picture clip keys `pair` per axis. */
 export const pairSeparated = (ctx: ActionContext, pair: string): boolean => {
@@ -30,12 +61,18 @@ export const pairSeparated = (ctx: ActionContext, pair: string): boolean => {
   return clips.length > 0 && clips.every((clip) => isSeparated(transformOf(clip), pair));
 };
 
+/** A selected clip's pair follows a curved motion path, so it cannot be separated (S5.4). */
+const onCurvedPath = (ctx: ActionContext, pair: string) =>
+  pictureSelection(ctx).some((clip) => hasCurvedPath(transformOf(clip).keys?.[pair] ?? []));
+
 const separation = (pair: "position" | "scale" | "anchor", label: string): Action => ({
   id: `keyframes.separate${pair[0]?.toUpperCase()}${pair.slice(1)}`,
   label,
   group: "Edit",
   icon: "separate",
-  enabled: (ctx) => !ctx.readOnly && pictureSelection(ctx).length > 0,
+  enabled: (ctx) => !ctx.readOnly && pictureSelection(ctx).length > 0 && !onCurvedPath(ctx, pair),
+  reason: (ctx) =>
+    onCurvedPath(ctx, pair) ? "Its motion path is curved: make the path straight first" : null,
   pressed: (ctx) => pairSeparated(ctx, pair),
   run: (ctx) => {
     const clips = pictureSelection(ctx).map((c) => c.id);
@@ -88,6 +125,29 @@ export const GRAPH_ACTIONS: readonly Action[] = [
     run: (ctx) => {
       graphState.set({ lane: !graphState.get().lane });
       ctx.timeline?.invalidate();
+    },
+  },
+  shapePath("smooth", "Make the motion path smooth", "smooth-path"),
+  shapePath("straight", "Make the motion path straight", "straight-path"),
+  {
+    id: "transform.autoOrient",
+    label: "Orient along the motion path",
+    group: "Edit",
+    icon: "auto-orient",
+    enabled: (ctx) => !ctx.readOnly && pictureSelection(ctx).length > 0,
+    pressed: (ctx) => {
+      const clips = pictureSelection(ctx);
+      return clips.length > 0 && clips.every((clip) => transformOf(clip).autoOrient === true);
+    },
+    run: (ctx) => {
+      const clips = pictureSelection(ctx);
+      if (clips.length === 0) return;
+      const on = !clips.every((clip) => transformOf(clip).autoOrient === true);
+      const result = ctx.store.dispatch({
+        type: "transform.autoOrient",
+        payload: { clips: clips.map((c) => c.id), on },
+      });
+      if (!result.ok) ctx.notify?.(result.error.message, "danger");
     },
   },
   separation("position", "Key position X and Y separately"),

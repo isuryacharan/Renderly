@@ -37,7 +37,7 @@ import {
   type KeyframeState,
 } from "@renderly/ui/react";
 import { useRef, useState, useSyncExternalStore } from "react";
-import { ActionTextButton, useActions } from "../actions/react";
+import { ActionButton, ActionTextButton, useActions } from "../actions/react";
 import { t } from "../i18n";
 import { AudioSection } from "./AudioSection";
 import { CanvasSection } from "./CanvasSection";
@@ -687,6 +687,15 @@ function TransformSection({
           {separation("position")}
           {separation("scale")}
           {separation("anchor")}
+        </div>
+      )}
+      {!readOnly && (
+        <div className="inspector__toggles" role="group" aria-label={t("inspector.motionPath")}>
+          <ActionTextButton id="keyframes.smoothPath">{t("inspector.smoothPath")}</ActionTextButton>
+          <ActionTextButton id="keyframes.straightPath">
+            {t("inspector.straightPath")}
+          </ActionTextButton>
+          <ActionButton id="transform.autoOrient" />
         </div>
       )}
       <PropertyRow
