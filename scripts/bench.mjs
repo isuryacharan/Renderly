@@ -598,7 +598,7 @@ const scenarios = {
               const o = ((b * size + g) * size + r) * 3;
               data.set([r / (size - 1), (g / (size - 1)) ** 0.9, (b / (size - 1)) ** 1.1], o);
             }
-        window.preview.setLut("benchlut00000000", { size, data });
+        window.preview.setLut("benchc0be0000000", { size, data });
         const grade = {
           temperature: 0.3,
           tint: -0.2,
@@ -658,7 +658,7 @@ const scenarios = {
             out: 100 * F + duration,
             start: 0,
             layer: 0,
-            transform: { grade, lut: "benchlut00000000", lutIntensity: 0.7 },
+            transform: { grade, lut: "benchc0be0000000", lutIntensity: 0.7 },
           },
           {
             source: -1,
@@ -731,7 +731,16 @@ const scenarios = {
           lineSpacing: 1.2,
           align: "center",
           case: "none",
-          fill: { kind: "solid", color, stops: [], angle: 90 },
+          // A solid fill ignores its stops; a stored style always has two (the default ones).
+          fill: {
+            kind: "solid",
+            color,
+            stops: [
+              { at: 0, color: "#ffffff" },
+              { at: 1, color: "#9a9a9a" },
+            ],
+            angle: 90,
+          },
           strokes: [{ color: "#000000", width: 8, join: "round", position: "outside" }],
           shadow: { enabled: true, color: "#000000b3", offset: [6, 6], blur: 16 },
           glow: { enabled: true, color: "#ffd060", radius: 24, strength: 0.6 },
