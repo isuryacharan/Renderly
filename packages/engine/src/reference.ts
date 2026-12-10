@@ -24,12 +24,16 @@
 // (crossfade, dip, wipe, slide), written from their definitions, not from their shaders.
 
 import {
+  applyMatrix,
+  invertMatrix,
+  layerMatrix,
   transitionClock,
   type BackgroundSettings,
   type BlendMode,
   type EffectUse,
   type GraphText,
   type KeyValues,
+  type Mat3,
   type MaskValues,
   type TransitionUse,
 } from "@renderly/core";
@@ -97,6 +101,27 @@ export function layerCoordinate(
   return [u, v];
 }
 
+/** Where a layer whose matrix cannot be inverted (a scale of 0) samples: far outside it. */
+const NOWHERE: Mat3 = [0, 0, 1e9, 0, 0, 1e9, 0, 0, 1];
+
+/**
+ * Frame pixels (from the top-left, y down) to layer pixels (from the layer's centre): the inverse
+ * of core's `layerMatrix` (decision 0033), the one mapping the compositor's shader and this
+ * reference both sample through.
+ */
+export function layerFromFrame(t: Transform, width: number, height: number): Mat3 {
+  // The reference asks once or twice per pixel for the same layer: keep the last answer.
+  if (last.t !== t || last.width !== width || last.height !== height)
+    last = { t, width, height, m: invertMatrix(layerMatrix(t, width, height)) ?? NOWHERE };
+  return last.m;
+}
+let last: { t: Transform | null; width: number; height: number; m: Mat3 } = {
+  t: null,
+  width: 0,
+  height: 0,
+  m: NOWHERE,
+};
+
 /** Where output pixel (px, py) falls in layer `t`, as layer texture coordinates, anywhere. */
 export function layerPosition(
   t: Transform,
@@ -105,19 +130,8 @@ export function layerPosition(
   px: number,
   py: number,
 ): [number, number] {
-  // Pixels from the place the anchor is put.
-  const dx = (px + 0.5) / width - 0.5 - t.x;
-  const dy = (py + 0.5) / height - 0.5 - t.y;
-  let qx = dx * width;
-  let qy = dy * height;
-  // Undo a clockwise rotation (y down).
-  const a = (t.rotation * Math.PI) / 180;
-  const rx = Math.cos(a) * qx + Math.sin(a) * qy;
-  const ry = -Math.sin(a) * qx + Math.cos(a) * qy;
-  // Undo the scale, add the anchor, mirror.
-  qx = (rx / (t.scaleX * width) + t.anchorX) * (t.flipX ? -1 : 1);
-  qy = (ry / (t.scaleY * height) + t.anchorY) * (t.flipY ? -1 : 1);
-  return [qx + 0.5, qy + 0.5];
+  const [lx, ly] = applyMatrix(layerFromFrame(t, width, height), px + 0.5, py + 0.5);
+  return [lx / width + 0.5, ly / height + 0.5];
 }
 
 type RGB = [number, number, number];

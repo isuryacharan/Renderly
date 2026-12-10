@@ -10,7 +10,13 @@
 // clip scaled unevenly the mask's own turn is only approximate (the words are drawn with the
 // clip's scale after their turn).
 
-import { TextStyle, type GraphText, type MaskValues } from "@renderly/core";
+import {
+  applyMatrix,
+  layerMatrix,
+  TextStyle,
+  type GraphText,
+  type MaskValues,
+} from "@renderly/core";
 import type { Size } from "./layout";
 import type { Timeline, Transform } from "./timeline";
 
@@ -31,15 +37,11 @@ export function textMaskDraw(
 ): { text: GraphText; transform: Transform } | null {
   if (mask.shape !== "text" || mask.text.trim() === "") return null;
   const { width: W, height: H } = size;
-  // The centre in the layer (from its centre, fractions), mirrored, less the anchor, scaled into
-  // pixels, then turned clockwise (y down) and moved: the compositor's mapping run forwards.
+  // The mask's centre in the layer (pixels from its centre) taken into the frame by the layer's
+  // matrix: the text is drawn there with the clip's turn, scale and mirroring, anchored at it.
   const fx = t.flipX ? -1 : 1;
   const fy = t.flipY ? -1 : 1;
-  const qx = (mask.x * box[0] * fx - t.anchorX) * t.scaleX * W;
-  const qy = (mask.y * box[1] * fy - t.anchorY) * t.scaleY * H;
-  const a = (t.rotation * Math.PI) / 180;
-  const rx = Math.cos(a) * qx - Math.sin(a) * qy;
-  const ry = Math.sin(a) * qx + Math.cos(a) * qy;
+  const [cx, cy] = applyMatrix(layerMatrix(t, W, H), mask.x * box[0] * W, mask.y * box[1] * H);
   const em = mask.height * box[1] * H;
   const style = TextStyle.parse({
     font: { family: mask.font.family, weight: mask.font.weight, italic: mask.font.italic },
@@ -57,8 +59,8 @@ export function textMaskDraw(
     },
     transform: {
       ...t,
-      x: t.x + rx / W,
-      y: t.y + ry / H,
+      x: cx / W - 0.5,
+      y: cy / H - 0.5,
       anchorX: 0,
       anchorY: 0,
       rotation: t.rotation + fx * fy * mask.rotation,

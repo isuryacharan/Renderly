@@ -28,6 +28,9 @@
 // block's centre is the layer's centre. Crop does not apply to text.
 
 import {
+  layerMatrix,
+  multiplyMatrices,
+  translationMatrix,
   captionPlacement,
   frameTextAt,
   type CaptionStyleResolver,
@@ -339,33 +342,19 @@ const multiply = (m: Matrix, n: Matrix): Matrix => [
 export const matrixScale = (m: Matrix) => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
 
 /**
- * Layout pixels → output pixels: the text block's centre at the layer's centre, then the clip's
- * transform as the compositor maps a layer (reference.ts `layerPosition`, run forwards).
+ * Layout pixels → output pixels: the text block's centre at the layer's centre, then the layer's
+ * matrix (core `layerMatrix`, the one the compositor samples layers through).
  */
 export function textView(
   layout: { width: number; height: number },
   t: Transform,
   size: Size,
 ): Matrix {
-  const { width: W, height: H } = size;
-  const fx = t.flipX ? -1 : 1;
-  const fy = t.flipY ? -1 : 1;
-  const a = (t.rotation * Math.PI) / 180;
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  // m = (flip * (p - centre) - anchor px) * scale; output = R m + ((0.5 + x) W, (0.5 + y) H).
-  const sx = fx * t.scaleX;
-  const sy = fy * t.scaleY;
-  const mx = -(layout.width / 2) * sx - t.anchorX * W * t.scaleX;
-  const my = -(layout.height / 2) * sy - t.anchorY * H * t.scaleY;
-  return [
-    c * sx,
-    s * sx,
-    -s * sy,
-    c * sy,
-    c * mx - s * my + (0.5 + t.x) * W,
-    s * mx + c * my + (0.5 + t.y) * H,
-  ];
+  const m = multiplyMatrices(
+    layerMatrix(t, size.width, size.height),
+    translationMatrix(-layout.width / 2, -layout.height / 2),
+  );
+  return [m[0], m[3], m[1], m[4], m[2], m[5]];
 }
 
 // ---------------------------------------------------------------------------------------------

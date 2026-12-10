@@ -10,6 +10,9 @@
 // eyedropper is on, a click on the picture picks a point instead (`onPick`, frame fractions).
 
 import {
+  applyMatrix,
+  invertMatrix,
+  layerMatrix,
   evaluateSequence,
   frameAt,
   isCaptionTrack,
@@ -269,30 +272,26 @@ export class ViewerOverlay {
   private toScreen(t: LayerTransform, lx: number, ly: number): Point | null {
     const p = this.picture();
     if (!p) return null;
-    const a = (t.rotation * Math.PI) / 180;
-    // Inverse of the compositor's mapping: layer → pixels from the anchor's place.
-    const sx = (lx - t.anchorX) * t.scaleX * p.width;
-    const sy = (ly - t.anchorY) * t.scaleY * p.height;
-    const qx = Math.cos(a) * sx - Math.sin(a) * sy;
-    const qy = Math.sin(a) * sx + Math.cos(a) * sy;
-    return {
-      x: p.x + (0.5 + t.x) * p.width + qx,
-      y: p.y + (0.5 + t.y) * p.height + qy,
-    };
+    // The layer's matrix (core `layerMatrix`, as the compositor places it) mirrors first: give it
+    // the mirrored point so the point itself comes out.
+    const [x, y] = applyMatrix(
+      layerMatrix(t, p.width, p.height),
+      lx * p.width * (t.flipX ? -1 : 1),
+      ly * p.height * (t.flipY ? -1 : 1),
+    );
+    return { x: p.x + x, y: p.y + y };
   }
 
   /** The inverse of `toScreen`: a screen point as a point of the layer. */
   private fromScreen(t: LayerTransform, point: Point): Point | null {
     const p = this.picture();
-    if (!p || t.scaleX === 0 || t.scaleY === 0) return null;
-    const a = (t.rotation * Math.PI) / 180;
-    const qx = point.x - p.x - (0.5 + t.x) * p.width;
-    const qy = point.y - p.y - (0.5 + t.y) * p.height;
-    const sx = Math.cos(a) * qx + Math.sin(a) * qy;
-    const sy = -Math.sin(a) * qx + Math.cos(a) * qy;
+    if (!p) return null;
+    const inverse = invertMatrix(layerMatrix(t, p.width, p.height));
+    if (!inverse) return null;
+    const [x, y] = applyMatrix(inverse, point.x - p.x, point.y - p.y);
     return {
-      x: sx / (t.scaleX * p.width) + t.anchorX,
-      y: sy / (t.scaleY * p.height) + t.anchorY,
+      x: (x / p.width) * (t.flipX ? -1 : 1),
+      y: (y / p.height) * (t.flipY ? -1 : 1),
     };
   }
 
@@ -771,15 +770,10 @@ export class ViewerOverlay {
         (0.5 - 0.5 * box[1] + (y / size[1]) * box[1] - 0.5) * flipY,
       );
     const fromScreen = (point: Point): Point | null => {
-      const p = this.picture();
-      if (!p) return null;
-      const qx = point.x - (p.x + (0.5 + t.x) * p.width);
-      const qy = point.y - (p.y + (0.5 + t.y) * p.height);
-      const a = (t.rotation * Math.PI) / 180;
-      const sx = Math.cos(a) * qx + Math.sin(a) * qy;
-      const sy = -Math.sin(a) * qx + Math.cos(a) * qy;
-      const lx = (sx / (t.scaleX * p.width) + t.anchorX) * flipX + 0.5;
-      const ly = (sy / (t.scaleY * p.height) + t.anchorY) * flipY + 0.5;
+      const l = this.fromScreen(t, point);
+      if (!l) return null;
+      const lx = l.x * flipX + 0.5;
+      const ly = l.y * flipY + 0.5;
       return {
         x: ((lx - (0.5 - 0.5 * box[0])) / box[0]) * size[0],
         y: ((ly - (0.5 - 0.5 * box[1])) / box[1]) * size[1],
