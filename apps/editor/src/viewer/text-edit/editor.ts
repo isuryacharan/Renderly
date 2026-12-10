@@ -229,6 +229,23 @@ export class TextEditor {
     return null;
   }
 
+  /**
+   * The share of the frame (width, height) a text clip's laid-out block covers at the playhead,
+   * centred on its layer, or null when it is not showing or not laid out yet (S5.5: aligning and
+   * snapping texts by what they show).
+   */
+  blockShare(clip: string): [number, number] | null {
+    const sequence = this.sequence;
+    const layer = this.textLayers().find((l) => l.clip === clip);
+    const placed = layer ? this.place(layer) : null;
+    if (!sequence || !placed) return null;
+    const unit = placed.text.unit;
+    return [
+      (placed.layout.width * unit) / sequence.width,
+      (placed.layout.height * unit) / sequence.height,
+    ];
+  }
+
   // --- starting and ending ---
 
   /** Why a clip cannot be edited now, or null. */

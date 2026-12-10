@@ -449,16 +449,19 @@ const scenarios = {
     await until(page, (id) => window.renderlyExports.jobs.get(id)?.state === "running", second);
     await row.getByRole("button", { name: "Pause" }).click();
     await until(page, (id) => window.renderlyExports.jobs.get(id)?.state === "paused", second);
-    // The worker sees the pause between frames (a 4K frame in software takes a while) and then
-    // reports its count at once; progress otherwise comes every 500 ms. So the count has settled
-    // once it stays put for longer than that; then paused means paused: nothing more.
-    let held = -1;
-    for (let tries = 0; tries < 30; tries++) {
-      const now = (await jobOf(page, second)).progress?.done ?? 0;
-      if (now === held) break;
-      held = now;
-      await page.waitForTimeout(1000);
-    }
+    // The worker sees the pause between frames (a 4K frame in software, waiting on the encoder,
+    // can take seconds) and then reports its count at once, saying it holds there. Waiting for
+    // a count to stay put for a second was not enough on a software GPU; then paused means
+    // paused: nothing more.
+    await until(
+      page,
+      (id) => window.renderlyExports.jobs.get(id)?.progress?.held === true,
+      second,
+      {
+        timeout: 60_000,
+      },
+    );
+    const held = (await jobOf(page, second)).progress?.done ?? 0;
     await page.waitForTimeout(1500);
     const after = (await jobOf(page, second)).progress?.done ?? 0;
     check(after === held, `a paused export went on from ${held} to ${after} frames`);

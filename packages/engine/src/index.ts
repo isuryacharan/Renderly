@@ -6,12 +6,22 @@ export {
   frameDraws,
   stickerDraws,
   textDraws,
+  runDraw,
+  runMotion,
   runTransformAt,
   toTimeline,
   toTransform,
   withOverride,
 } from "./timeline";
-export type { Cut, CutPair, PreviewOverride, Run, Transform, TransformInput } from "./timeline";
+export type {
+  Cut,
+  CutPair,
+  MotionBlurUse,
+  PreviewOverride,
+  Run,
+  Transform,
+  TransformInput,
+} from "./timeline";
 export { heldFrame, heldTime, holdOf, shownHold, FPS_LAG_ITEM, FPS_LAG_PACK } from "./fps-lag";
 export type { Hold } from "./fps-lag";
 export type { LoadResult } from "./protocol";
@@ -133,3 +143,42 @@ export {
   type AudioOpenResult,
   type MixPlan,
 } from "@renderly/audio";
+export {
+  CB_SCALE,
+  CR_SCALE,
+  LEVELS,
+  LUMA,
+  COLUMNS_MAX,
+  ROWS_MAX,
+  SCOPE_KINDS,
+  SKIN_TONE_ANGLE,
+  VECTOR_SIZE,
+  VECTOR_TARGETS,
+  chroma,
+  level,
+  luma,
+  paradeBand,
+  sampleGrid,
+  sampleTexel,
+  colourScope,
+  scopeStrengths,
+  scopeTargets,
+  scopesReference,
+  traceGain,
+  vectorBin,
+  vectorHue,
+  type SampleGrid,
+  type ScopeColours,
+  type ScopeCounts,
+  type ScopeFrame,
+  type ScopeImage,
+  type ScopeKind,
+  type ScopeSettings,
+} from "./scopes";
+export { LOUPE_CELL, LOUPE_PIXELS, type LoupeColours, type ScopeTiming } from "./scopes-gpu";
+export {
+  compareScopes,
+  scopeTestPictures,
+  type ScopeComparison,
+  type ScopePicture,
+} from "./scopes-golden";

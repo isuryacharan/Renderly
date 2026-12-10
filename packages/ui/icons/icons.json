@@ -77,6 +77,16 @@
     { "name": "magnetic", "tabler": "magnet", "usage": "A magnetic track; snapping" },
     { "name": "keyframe", "tabler": "keyframe", "usage": "Keyframes" },
     {
+      "name": "record",
+      "tabler": "player-record",
+      "usage": "Record mode: changes key the property at the playhead (drawn filled while on)"
+    },
+    {
+      "name": "ease",
+      "tabler": "ease-in-out",
+      "usage": "Easing of keyframes; ease every keyframe at a time"
+    },
+    {
       "name": "reset",
       "tabler": "rotate",
       "usage": "Reset a property or a section to its default"
@@ -125,6 +135,20 @@
       "name": "fullscreen-exit",
       "tabler": "minimize",
       "usage": "Leave full screen (the viewer back in its panel)"
+    },
+    { "name": "scopes", "tabler": "chart-area-line", "usage": "Show or hide the scopes panel" },
+    { "name": "histogram", "tabler": "chart-histogram", "usage": "The histogram scope" },
+    {
+      "name": "waveform-scope",
+      "tabler": "chart-line",
+      "usage": "The waveform scope (brightness across the picture)"
+    },
+    { "name": "parade", "tabler": "columns-3", "usage": "The RGB parade scope" },
+    { "name": "vectorscope", "tabler": "target", "usage": "The vectorscope" },
+    {
+      "name": "magnifier",
+      "tabler": "zoom-scan",
+      "usage": "The viewer's magnifier: the picture's own pixels, enlarged, under the pointer"
     },
     { "name": "zoom-in", "tabler": "zoom-in", "usage": "Zoom the timeline in" },
     { "name": "zoom-out", "tabler": "zoom-out", "usage": "Zoom the timeline out" },
@@ -265,6 +289,64 @@
       "name": "update",
       "tabler": "rotate-clockwise",
       "usage": "A new version of the app: restart to use it"
+    },
+    { "name": "rulers", "tabler": "ruler-2", "usage": "Show rulers and guides over the picture" },
+    { "name": "align-left", "tabler": "layout-align-left", "usage": "Line up left edges" },
+    {
+      "name": "align-centre-x",
+      "tabler": "layout-align-center",
+      "usage": "Line up centres across (on one vertical line)"
+    },
+    { "name": "align-right", "tabler": "layout-align-right", "usage": "Line up right edges" },
+    { "name": "align-top", "tabler": "layout-align-top", "usage": "Line up top edges" },
+    {
+      "name": "align-centre-y",
+      "tabler": "layout-align-middle",
+      "usage": "Line up centres down (on one horizontal line)"
+    },
+    { "name": "align-bottom", "tabler": "layout-align-bottom", "usage": "Line up bottom edges" },
+    {
+      "name": "distribute-x",
+      "tabler": "layout-distribute-vertical",
+      "usage": "Space clips evenly across the picture"
+    },
+    {
+      "name": "distribute-y",
+      "tabler": "layout-distribute-horizontal",
+      "usage": "Space clips evenly down the picture"
+    },
+    {
+      "name": "clip-marker",
+      "tabler": "bookmark-plus",
+      "usage": "Add a marker on a clip (it moves with the clip)"
+    },
+    {
+      "name": "graph-editor",
+      "tabler": "vector-spline",
+      "usage": "Show or hide the graph editor (S5.3)"
+    },
+    { "name": "value-graph", "tabler": "chart-line", "usage": "The graph editor's value graph" },
+    { "name": "speed-graph", "tabler": "gauge", "usage": "The graph editor's speed graph" },
+    {
+      "name": "curve-lane",
+      "tabler": "wave-sine",
+      "usage": "Show a property's curve on timeline clips"
+    },
+    { "name": "separate", "tabler": "arrows-split-2", "usage": "Key a pair's X and Y separately" },
+    {
+      "name": "smooth-path",
+      "tabler": "vector-bezier-2",
+      "usage": "Make a motion path smooth through its keys (S5.4)"
+    },
+    {
+      "name": "straight-path",
+      "tabler": "line",
+      "usage": "Make a motion path straight between its keys"
+    },
+    {
+      "name": "auto-orient",
+      "tabler": "navigation",
+      "usage": "Turn a clip to follow its motion path"
     }
   ]
 }

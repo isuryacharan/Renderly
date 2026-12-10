@@ -4,6 +4,8 @@
 import type { ProjectLuts } from "../colour/luts";
 import {
   formatTimecode,
+  motionBlurOn,
+  previewSamples,
   sequenceDuration,
   type Project,
   type ProjectStore,
@@ -21,6 +23,7 @@ import { LevelMeter } from "./LevelMeter";
 import type { MeterState } from "./meters";
 import { EngineLink } from "./link";
 import { ViewerOverlay } from "./overlay";
+import { AlignMenu, useLayoutTools } from "./LayoutTools";
 import type { TextEditor } from "./text-edit/editor";
 import { t } from "../i18n";
 import { diagnostics } from "../diagnostics";
@@ -159,8 +162,12 @@ export function Viewer({
   const linkNow = useRef<EngineLink | null>(null);
   const [meterLink] = useState(() => () => linkNow.current);
   const [overlays, setOverlays] = useState({ safeArea: false, thirds: false });
+  useLayoutTools(overlay);
   const [matte, setMatte] = useState(false);
   const [picking, setPicking] = useState(false);
+  // The magnifier (S6.4): the frame's own pixels under the pointer, and the centre one's value.
+  const [magnifier, setMagnifier] = useState(false);
+  const [magnified, setMagnified] = useState<MagnifiedPixel | null>(null);
   // Full screen (spec §9.2): the whole panel, so the transport stays usable; Escape leaves.
   const panel = useRef<HTMLElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -195,6 +202,11 @@ export function Viewer({
     (listener) => view.select((s) => s.source, listener),
     () => view.get().source,
   );
+  // Record mode (S5.2): shown loudly over the picture, with a word and an icon.
+  const recording = useSyncExternalStore(
+    (listener) => view.select((s) => s.record, listener),
+    () => view.get().record,
+  );
   const sourceItem = source ? project.media.find((m) => m.id === source.media) : undefined;
 
   // The zoom actions reach the viewer through the registry.
@@ -223,6 +235,8 @@ export function Viewer({
           }
         },
         fullscreenUnavailable: fullscreenWhyNot,
+        magnifier,
+        setMagnifier,
       },
     });
     if (overlay.current) {
@@ -231,7 +245,7 @@ export function Viewer({
       overlay.current.picking = picking;
       overlay.current.invalidate();
     }
-  }, [actions, zoom, overlays, matte, picking, fullscreen, fullscreenWhyNot]);
+  }, [actions, zoom, overlays, matte, picking, fullscreen, fullscreenWhyNot, magnifier]);
 
   // The browser decides when full screen starts and ends (Escape leaves it): follow it.
   useEffect(() => {
@@ -313,6 +327,33 @@ export function Viewer({
       if (window.renderlyGpu === health) delete window.renderlyGpu;
     };
   }, [health]);
+
+  // The magnifier follows the pointer over the picture; the renderer draws it and reads the pixel.
+  useEffect(() => {
+    const element = stage.current;
+    if (!link || !element || !magnifier) {
+      setMagnified(null);
+      return;
+    }
+    const c = colors[resolvedTheme()];
+    const loupe = {
+      grid: hexRgb(c.scopeGraticule),
+      edge: hexRgb(c.selection),
+      outside: hexRgb(c.viewer),
+    };
+    const stop = link.preview.onMagnifierValue((value) => setMagnified(value));
+    const move = (e: PointerEvent) =>
+      link.preview.setMagnifier(overlay.current?.framePointOf(e) ?? null, loupe);
+    const leave = () => link.preview.setMagnifier(null, loupe);
+    element.addEventListener("pointermove", move);
+    element.addEventListener("pointerleave", leave);
+    return () => {
+      stop();
+      element.removeEventListener("pointermove", move);
+      element.removeEventListener("pointerleave", leave);
+      link.preview.setMagnifier(null, loupe);
+    };
+  }, [link, magnifier]);
 
   // The matte view goes through the engine: the selected clip's layer drawn as its alpha.
   useEffect(() => {
@@ -495,8 +536,15 @@ export function Viewer({
   }, [view, fps]);
 
   const zoomLabel = ZOOMS.find((z) => z.zoom === zoom)?.label ?? t("editor.viewer.fit");
-  const qualityLabel =
+  const baseQualityLabel =
     quality === "auto" ? t("app.quality.autoAt", { scale: scaleName(scale) }) : scaleName(quality);
+  // Motion blur takes fewer samples below full quality (decision 0039); the label says so.
+  const blurTotal = sequence && motionBlurOn(sequence) ? sequence.motionBlur.samples : 0;
+  const blurShown = previewSamples(blurTotal, scale);
+  const blurCut = blurTotal > 0 && blurShown < blurTotal;
+  const qualityLabel = blurCut
+    ? `${baseQualityLabel} · ${t("app.quality.blur", { shown: blurShown, total: blurTotal })}`
+    : baseQualityLabel;
 
   return (
     <section
@@ -514,9 +562,13 @@ export function Viewer({
         )}
         {sourceItem && <ActionTextButton id="viewer.showSequence" />}
         <span className="r-toolbar__spacer" />
+        <ActionButton id="keyframes.record" />
+        <ActionButton id="viewer.magnifier" />
         <ActionButton id="viewer.matte" />
         <ActionButton id="viewer.safeArea" />
         <ActionButton id="viewer.thirds" />
+        <ActionButton id="viewer.rulers" />
+        <AlignMenu view={view} />
         <ActionButton id="viewer.hud" />
         <MenuButton
           label={
@@ -526,7 +578,11 @@ export function Viewer({
             </>
           }
           aria-label={t("app.quality.button", { quality: qualityLabel })}
-          tooltip={t("app.quality.menu")}
+          tooltip={
+            blurCut
+              ? t("app.quality.blurNote", { shown: blurShown, total: blurTotal })
+              : t("app.quality.menu")
+          }
           className="r-button r-button--ghost r-button--sm"
           items={QUALITIES.map((option) => actionItem(actions, option.action))}
         />
@@ -546,7 +602,9 @@ export function Viewer({
       </div>
       <div
         ref={stage}
-        className={`viewer__stage${zoom === null ? "" : " viewer__stage--zoomed"}`}
+        className={`viewer__stage${zoom === null ? "" : " viewer__stage--zoomed"}${
+          recording ? " viewer__stage--recording" : ""
+        }`}
         onPointerDown={(event) => {
           if (zoom === null || !link || picking) return;
           const start = { x: event.clientX, y: event.clientY, pan: { ...pan.current } };
@@ -578,7 +636,30 @@ export function Viewer({
           role="img"
           aria-label={t("editor.viewer.picture")}
         />
-        {hud && <PerformanceHud feed={feed} scale={scale} auto={quality === "auto"} />}
+        {recording && (
+          <span className="viewer__record text-caption" role="status">
+            <Icon name="record" />
+            {t("editor.viewer.recording")}
+          </span>
+        )}
+        {hud && (
+          <PerformanceHud
+            feed={feed}
+            scale={scale}
+            auto={quality === "auto"}
+            blur={blurTotal > 0 ? { shown: blurShown, total: blurTotal } : null}
+          />
+        )}
+        {magnifier && magnified && (
+          <div
+            className="viewer__magnifier text-caption"
+            role="status"
+            aria-label={t("scopes.magnifier.label")}
+          >
+            <p>{magnifiedWords(magnified)}</p>
+            <p>{t("scopes.magnifier.pixel", { x: magnified.texel[0], y: magnified.texel[1] })}</p>
+          </div>
+        )}
         <ViewerGpuNotice state={gpu} recent={health.recent} />
         {failed && (
           <p className="viewer__message" role="alert">
@@ -638,4 +719,22 @@ export function Viewer({
       </div>
     </section>
   );
+}
+
+interface MagnifiedPixel {
+  rgb: [number, number, number];
+  texel: [number, number];
+}
+
+const hexRgb = (hex: string): [number, number, number] => [
+  parseInt(hex.slice(1, 3), 16),
+  parseInt(hex.slice(3, 5), 16),
+  parseInt(hex.slice(5, 7), 16),
+];
+
+/** The pixel's value as 8-bit code values (as the frame holds it: may pass 0 or 255) and its luma. */
+function magnifiedWords({ rgb }: MagnifiedPixel): string {
+  const [r, g, b] = rgb.map((v) => Math.round(v * 255)) as [number, number, number];
+  const y = Math.round((0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) * 255);
+  return t("scopes.magnifier.value", { r, g, b, y });
 }

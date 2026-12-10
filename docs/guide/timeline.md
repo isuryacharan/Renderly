@@ -85,6 +85,9 @@ one to go back or forward to it. <kbd>Esc</kbd> during a drag cancels it.
 - <kbd>I</kbd> and <kbd>O</kbd> mark the in and out points of the part you want to export;
   <kbd>Shift+I</kbd> and <kbd>Shift+O</kbd> go to them and <kbd>Alt+X</kbd> clears them. Export
   offers this range as **In to out**.
+- <kbd>Alt+Shift+M</kbd> adds a marker to the selected clip at the playhead. A clip marker stays on
+  the same moment of the clip's picture when you move, trim, split or speed up the clip, shows on
+  the clip as a small flag, and is a snap point while dragging.
 
 ## The inspector's Video tab
 
@@ -92,13 +95,30 @@ Select clips to change them in the inspector. The **Video** tab has:
 
 - **Transform:** position, scale (both axes together or apart), rotation, anchor, opacity, and how
   a picture of another shape fills the frame (**Fit**, **Fill** or **Stretch**). With a clip
-  selected the viewer shows handles to move, scale and turn it.
+  selected the viewer shows handles to move, scale and turn it. **Motion blur** smears a clip
+  that moves, scales or turns by keyframes, as a camera's shutter would (not for text).
 - **Blending:** the blend mode, such as Multiply, Screen or Overlay.
 - **Crop:** cuts the picture back from each edge.
 - **Chroma key** and **Mask:** see [Colour and effects](colour.md#masks).
 
 Every number is a property row: drag its label to scrub it, type a value, or use the slider. A
 change made to several selected clips at once is one undo step.
+
+## Placing clips in the picture
+
+The viewer's **Align and guides** menu lines up the selected pictures, texts and stickers: their
+left edges, centres or right edges, and their top edges, centres or bottom edges, to the frame or,
+with **Align to the frame** off and two or more selected, to each other. **Space evenly across**
+and **Space evenly down** make equal gaps between them. Each is one undo step.
+
+<kbd>Alt+Shift+R</kbd> shows rulers in sequence pixels along the viewer's top and left edges. Drag
+from a ruler into the picture to make a guide; drag a guide to move it, or back onto a ruler to
+remove it. Guides are saved with the sequence; **Remove all guides** clears them.
+
+While you move a clip in the viewer, its edges and centre snap to guides, the frame's edges and
+centre, and the other clips' edges and centres. The scale handles snap the side you drag the same
+way (a corner keeps the clip's shape), unless the clip is turned. Hold <kbd>Alt</kbd> to move or
+scale freely.
 
 ## Keyframes
 
@@ -137,3 +157,8 @@ With nothing selected, the inspector shows the sequence's **Canvas**: its ratio 
 4:5, 4:3 or 21:9), its size and frame rate, and the **Background** behind the clips: a colour, a
 blurred copy of the picture, or a picture you choose. Changing the ratio keeps your clips as they
 are and centred.
+
+Under **Motion blur**, the **Shutter** says how much of each frame the blur covers (180° is half a
+frame, 360° a whole one) and **Samples** how many copies of the clip make each frame: more look
+smoother and cost more. The preview takes every sample at Full quality; at 1/2 and 1/4 it takes
+fewer and the quality button says so ("blur 4/8"). Export always takes them all.

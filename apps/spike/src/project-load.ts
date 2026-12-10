@@ -52,6 +52,7 @@ const normalise = (cuts: readonly Cut[]) =>
         out: cut.out,
         start: cut.start,
         layer: cut.layer ?? 0,
+        motionBlur: cut.motionBlur !== undefined,
         adjustment: cut.adjustment === true,
         text: cut.text ?? null,
         transform: {
@@ -68,8 +69,11 @@ const ZERO = 1e-12;
 const isGraded = (grade: Partial<Record<string, number>>) =>
   Object.values(grade).some((v) => Math.abs(v ?? 0) > ZERO);
 
-/** The transform component for a cut's transform, or null when it is the identity. */
-function transformComponent(t: Transform) {
+/**
+ * The transform component for a cut's transform, or null when it is the identity and the cut has
+ * no keys or motion blur (S5.6), which go into the transform as the inspector writes them.
+ */
+function transformComponent(t: Transform, cut: Cut) {
   const fields = {
     position: [t.x, t.y],
     scale: [t.scaleX, t.scaleY],
@@ -88,13 +92,26 @@ function transformComponent(t: Transform) {
     flipY: IDENTITY.flipY,
     opacity: IDENTITY.opacity,
   };
-  return canonical(fields) === canonical(identity) ? null : { type: "transform", ...fields };
+  const extra = {
+    ...(cut.keys ? { keys: cut.keys } : {}),
+    ...(cut.motionBlur ? { motionBlur: true } : {}),
+  };
+  return canonical(fields) === canonical(identity) && !cut.keys && !cut.motionBlur
+    ? null
+    : { type: "transform", ...fields, ...extra };
 }
 
-/** The colour components (S2.6) for a cut's grade and LUT. */
+/**
+ * The colour components for a cut's grade and LUT: `adjust` (S2.6), and the curves, HSL bands
+ * and colour wheels (S6.1-S6.3), each its own component as the inspector writes them.
+ */
 function colourComponents(t: Transform) {
+  const { curves, hsl, wheels, ...adjust } = t.grade;
   return [
-    ...(isGraded(t.grade) ? [{ type: "adjust", ...t.grade }] : []),
+    ...(isGraded(adjust) ? [{ type: "adjust", ...adjust }] : []),
+    ...(curves ? [{ type: "curves", ...curves }] : []),
+    ...(hsl ? [{ type: "hsl", ...hsl }] : []),
+    ...(wheels ? [{ type: "wheels", ...wheels }] : []),
     ...(t.lut ? [{ type: "lut", lut: t.lut, intensity: t.lutIntensity }] : []),
   ];
 }
@@ -183,7 +200,7 @@ function buildProject(
           run({ type: "text.setAnimation", payload: { clips: [id], slot, animation: use } });
         continue;
       }
-      const transform = transformComponent(t);
+      const transform = transformComponent(t, cut);
       const components = [...(transform ? [transform] : []), ...colourComponents(t)];
       clips.push(
         cut.adjustment

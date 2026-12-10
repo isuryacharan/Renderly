@@ -33,6 +33,8 @@ import {
 import type { PreviewScale, Size, ViewerView } from "./layout";
 import type { FromRenderer, LoadResult, RenderStats, ToRenderer } from "./protocol";
 import type { Cut, PreviewOverride } from "./timeline";
+import type { ScopeFrame, ScopeSettings } from "./scopes";
+import type { LoupeColours } from "./scopes-gpu";
 
 export interface OpenedMedia {
   video: OpenResult;
@@ -95,6 +97,22 @@ export interface Preview {
   setLut(id: string, lut: LutData | null): void;
   /** Shows `layer`'s matte (its alpha as grey) instead of the picture; null shows the picture. */
   setMatte(layer: number | null): void;
+  /**
+   * Scopes (S6.4): the scopes on screen, computed on the GPU from each frame presented; null (or
+   * no kinds) turns them off and the renderer does no scope work.
+   */
+  setScopes(settings: ScopeSettings | null): void;
+  /** Each presented frame's scopes, while some are on. Returns a function that stops listening. */
+  onScopes(listener: (frame: ScopeFrame) => void): () => void;
+  /**
+   * The magnifier (S6.4) centred on the point (x, y) of the frame, 0..1 from the top left, drawn
+   * over the picture on screen only; null hides it.
+   */
+  setMagnifier(point: { x: number; y: number } | null, colours: LoupeColours): void;
+  /** The magnifier's centre pixel: RGB as the frame holds it (0..1), and which pixel. */
+  onMagnifierValue(
+    listener: (value: { rgb: [number, number, number]; texel: [number, number] }) => void,
+  ): () => void;
   /** Gives the renderer a pack effect clips name by `key` (pack/item@version), or takes it away. */
   setEffectItem(key: string, item: PackItemData | null): void;
   /** A sticker item sticker clips name by `key`, or null to forget it (S3.10). */
@@ -240,6 +258,11 @@ export async function createPreview(
   const playheadView = new Float64Array(playheadBuffer);
   const pending = new Map<number, { resolve: (m: Reply) => void; reject: (e: Error) => void }>();
   const statsListeners: ((stats: RenderStats) => void)[] = [];
+  const scopeListeners: ((frame: ScopeFrame) => void)[] = [];
+  const magnifierListeners: ((value: {
+    rgb: [number, number, number];
+    texel: [number, number];
+  }) => void)[] = [];
   const errorListeners: ((message: string) => void)[] = [];
   const effectErrorListeners: ((key: string, message: string) => void)[] = [];
   const contextListeners: ((lost: boolean) => void)[] = [];
@@ -255,6 +278,13 @@ export async function createPreview(
     switch (message.type) {
       case "stats":
         for (const listener of statsListeners) listener(message.stats);
+        return;
+      case "scopes":
+        for (const listener of scopeListeners) listener(message.frame);
+        return;
+      case "magnifier-value":
+        for (const listener of magnifierListeners)
+          listener({ rgb: message.rgb, texel: message.texel });
         return;
       case "effect-error":
         for (const listener of effectErrorListeners) listener(message.key, message.message);
@@ -437,6 +467,16 @@ export async function createPreview(
     setView: (view, background) => send({ type: "view", view, background }),
     setLut: (id, lut) => send({ type: "lut", id, lut }),
     setMatte: (layer) => send({ type: "matte", layer }),
+    setScopes: (settings) => send({ type: "scopes", settings }),
+    onScopes: (listener) => {
+      scopeListeners.push(listener);
+      return () => void scopeListeners.splice(scopeListeners.indexOf(listener) >>> 0, 1);
+    },
+    setMagnifier: (point, colours) => send({ type: "magnifier", point, colours }),
+    onMagnifierValue: (listener) => {
+      magnifierListeners.push(listener);
+      return () => void magnifierListeners.splice(magnifierListeners.indexOf(listener) >>> 0, 1);
+    },
     setEffectItem: (key, item) => send({ type: "effect-item", key, item }),
     setSticker: (key, item) => send({ type: "sticker-item", key, item }),
     setBackgroundImage: (file, image) => send({ type: "background-image", file, image }),

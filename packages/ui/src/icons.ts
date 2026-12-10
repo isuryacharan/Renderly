@@ -111,6 +111,10 @@ export const ICONS = {
   "magnetic": [["path",{"d":"M4 13v-8a2 2 0 0 1 2 -2h1a2 2 0 0 1 2 2v8a2 2 0 0 0 6 0v-8a2 2 0 0 1 2 -2h1a2 2 0 0 1 2 2v8a8 8 0 0 1 -16 0"}],["path",{"d":"M4 8l5 0"}],["path",{"d":"M15 8l4 0"}]],
   /** Keyframes. Tabler: keyframe. */
   "keyframe": [["path",{"d":"M13.225 18.412a1.595 1.595 0 0 1 -1.225 .588c-.468 0 -.914 -.214 -1.225 -.588l-4.361 -5.248a1.844 1.844 0 0 1 0 -2.328l4.361 -5.248a1.595 1.595 0 0 1 1.225 -.588c.468 0 .914 .214 1.225 .588l4.361 5.248a1.844 1.844 0 0 1 0 2.328l-4.361 5.248"}]],
+  /** Record mode: changes key the property at the playhead (drawn filled while on). Tabler: player-record. */
+  "record": [["path",{"d":"M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"}]],
+  /** Easing of keyframes; ease every keyframe at a time. Tabler: ease-in-out. */
+  "ease": [["path",{"d":"M3 20c8 0 10 -16 18 -16"}]],
   /** Reset a property or a section to its default. Tabler: rotate. */
   "reset": [["path",{"d":"M19.95 11a8 8 0 1 0 -.5 4m.5 5v-5h-5"}]],
   /** Values kept together, such as scale X and Y. Tabler: link. */
@@ -147,6 +151,18 @@ export const ICONS = {
   "fullscreen": [["path",{"d":"M4 8v-2a2 2 0 0 1 2 -2h2"}],["path",{"d":"M4 16v2a2 2 0 0 0 2 2h2"}],["path",{"d":"M16 4h2a2 2 0 0 1 2 2v2"}],["path",{"d":"M16 20h2a2 2 0 0 0 2 -2v-2"}]],
   /** Leave full screen (the viewer back in its panel). Tabler: minimize. */
   "fullscreen-exit": [["path",{"d":"M15 19v-2a2 2 0 0 1 2 -2h2"}],["path",{"d":"M15 5v2a2 2 0 0 0 2 2h2"}],["path",{"d":"M5 15h2a2 2 0 0 1 2 2v2"}],["path",{"d":"M5 9h2a2 2 0 0 0 2 -2v-2"}]],
+  /** Show or hide the scopes panel. Tabler: chart-area-line. */
+  "scopes": [["path",{"d":"M4 19l4 -6l4 2l4 -5l4 4l0 5l-16 0"}],["path",{"d":"M4 12l3 -4l4 2l5 -6l4 4"}]],
+  /** The histogram scope. Tabler: chart-histogram. */
+  "histogram": [["path",{"d":"M3 3v18h18"}],["path",{"d":"M20 18v3"}],["path",{"d":"M16 16v5"}],["path",{"d":"M12 13v8"}],["path",{"d":"M8 16v5"}],["path",{"d":"M3 11c6 0 5 -5 9 -5s3 5 9 5"}]],
+  /** The waveform scope (brightness across the picture). Tabler: chart-line. */
+  "waveform-scope": [["path",{"d":"M4 19l16 0"}],["path",{"d":"M4 15l4 -6l4 2l4 -5l4 4"}]],
+  /** The RGB parade scope. Tabler: columns-3. */
+  "parade": [["path",{"d":"M3 4a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1v-16"}],["path",{"d":"M9 3v18"}],["path",{"d":"M15 3v18"}]],
+  /** The vectorscope. Tabler: target. */
+  "vectorscope": [["path",{"d":"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M7 12a5 5 0 1 0 10 0a5 5 0 1 0 -10 0"}],["path",{"d":"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"}]],
+  /** The viewer's magnifier: the picture's own pixels, enlarged, under the pointer. Tabler: zoom-scan. */
+  "magnifier": [["path",{"d":"M8 11a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"}],["path",{"d":"M16 16l-2.5 -2.5"}],["path",{"d":"M3 7v-2a2 2 0 0 1 2 -2h2"}],["path",{"d":"M3 17v2a2 2 0 0 0 2 2h2"}],["path",{"d":"M17 3h2a2 2 0 0 1 2 2v2"}],["path",{"d":"M17 21h2a2 2 0 0 0 2 -2v-2"}]],
   /** Zoom the timeline in. Tabler: zoom-in. */
   "zoom-in": [["path",{"d":"M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"}],["path",{"d":"M7 10l6 0"}],["path",{"d":"M10 7l0 6"}],["path",{"d":"M21 21l-6 -6"}]],
   /** Zoom the timeline out. Tabler: zoom-out. */
@@ -245,6 +261,42 @@ export const ICONS = {
   "report-problem": [["path",{"d":"M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12"}],["path",{"d":"M12 8v3"}],["path",{"d":"M12 14v.01"}]],
   /** A new version of the app: restart to use it. Tabler: rotate-clockwise. */
   "update": [["path",{"d":"M4.05 11a8 8 0 1 1 .5 4m-.5 5v-5h5"}]],
+  /** Show rulers and guides over the picture. Tabler: ruler-2. */
+  "rulers": [["path",{"d":"M17 3l4 4l-14 14l-4 -4l14 -14"}],["path",{"d":"M16 7l-1.5 -1.5"}],["path",{"d":"M13 10l-1.5 -1.5"}],["path",{"d":"M10 13l-1.5 -1.5"}],["path",{"d":"M7 16l-1.5 -1.5"}]],
+  /** Line up left edges. Tabler: layout-align-left. */
+  "align-left": [["path",{"d":"M4 4l0 16"}],["path",{"d":"M8 11a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -2"}]],
+  /** Line up centres across (on one vertical line). Tabler: layout-align-center. */
+  "align-centre-x": [["path",{"d":"M12 4l0 5"}],["path",{"d":"M12 15l0 5"}],["path",{"d":"M6 11a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -2"}]],
+  /** Line up right edges. Tabler: layout-align-right. */
+  "align-right": [["path",{"d":"M20 4l0 16"}],["path",{"d":"M4 11a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -2"}]],
+  /** Line up top edges. Tabler: layout-align-top. */
+  "align-top": [["path",{"d":"M4 4l16 0"}],["path",{"d":"M9 10a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2l0 -8"}]],
+  /** Line up centres down (on one horizontal line). Tabler: layout-align-middle. */
+  "align-centre-y": [["path",{"d":"M4 12l5 0"}],["path",{"d":"M15 12l5 0"}],["path",{"d":"M9 8a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2l0 -8"}]],
+  /** Line up bottom edges. Tabler: layout-align-bottom. */
+  "align-bottom": [["path",{"d":"M4 20l16 0"}],["path",{"d":"M9 6a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2l0 -8"}]],
+  /** Space clips evenly across the picture. Tabler: layout-distribute-vertical. */
+  "distribute-x": [["path",{"d":"M4 4l0 16"}],["path",{"d":"M20 4l0 16"}],["path",{"d":"M9 8a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2l0 -8"}]],
+  /** Space clips evenly down the picture. Tabler: layout-distribute-horizontal. */
+  "distribute-y": [["path",{"d":"M4 4l16 0"}],["path",{"d":"M4 20l16 0"}],["path",{"d":"M6 11a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -2"}]],
+  /** Add a marker on a clip (it moves with the clip). Tabler: bookmark-plus. */
+  "clip-marker": [["path",{"d":"M12 17l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v5"}],["path",{"d":"M16 19h6"}],["path",{"d":"M19 16v6"}]],
+  /** Show or hide the graph editor (S5.3). Tabler: vector-spline. */
+  "graph-editor": [["path",{"d":"M17 4a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2"}],["path",{"d":"M3 18a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2"}],["path",{"d":"M17 5c-6.627 0 -12 5.373 -12 12"}]],
+  /** The graph editor's value graph. Tabler: chart-line. */
+  "value-graph": [["path",{"d":"M4 19l16 0"}],["path",{"d":"M4 15l4 -6l4 2l4 -5l4 4"}]],
+  /** The graph editor's speed graph. Tabler: gauge. */
+  "speed-graph": [["path",{"d":"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"}],["path",{"d":"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M13.41 10.59l2.59 -2.59"}],["path",{"d":"M7 12a5 5 0 0 1 5 -5"}]],
+  /** Show a property's curve on timeline clips. Tabler: wave-sine. */
+  "curve-lane": [["path",{"d":"M21 12h-2c-.894 0 -1.662 -.857 -1.761 -2c-.296 -3.45 -.749 -6 -2.749 -6s-2.5 3.582 -2.5 8s-.5 8 -2.5 8s-2.452 -2.547 -2.749 -6c-.1 -1.147 -.867 -2 -1.763 -2h-2"}]],
+  /** Key a pair's X and Y separately. Tabler: arrows-split-2. */
+  "separate": [["path",{"d":"M21 17h-5.397a5 5 0 0 1 -4.096 -2.133l-.514 -.734a5 5 0 0 0 -4.096 -2.133h-3.897"}],["path",{"d":"M21 7h-5.395a5 5 0 0 0 -4.098 2.135l-.51 .73a5 5 0 0 1 -4.097 2.135h-3.9"}],["path",{"d":"M18 10l3 -3l-3 -3"}],["path",{"d":"M18 20l3 -3l-3 -3"}]],
+  /** Make a motion path smooth through its keys (S5.4). Tabler: vector-bezier-2. */
+  "smooth-path": [["path",{"d":"M3 4a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2"}],["path",{"d":"M17 18a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2"}],["path",{"d":"M7 5l7 0"}],["path",{"d":"M10 19l7 0"}],["path",{"d":"M8 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M14 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M7 5.5a5 6.5 0 0 1 5 6.5a5 6.5 0 0 0 5 6.5"}]],
+  /** Make a motion path straight between its keys. Tabler: line. */
+  "straight-path": [["path",{"d":"M4 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"}],["path",{"d":"M16 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"}],["path",{"d":"M7.5 16.5l9 -9"}]],
+  /** Turn a clip to follow its motion path. Tabler: navigation. */
+  "auto-orient": [["path",{"d":"M12 18.5l7.265 2.463c.196 .077 .42 .032 .57 -.116a.548 .548 0 0 0 .134 -.572l-7.969 -17.275l-7.97 17.275c-.07 .2 -.017 .424 .135 .572c.15 .148 .374 .193 .57 .116l7.265 -2.463"}]],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

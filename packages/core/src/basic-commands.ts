@@ -7,7 +7,8 @@ import { CommandError, defineCommand } from "./commands";
 import { getPath, hasPath, pathParts, setPath } from "./paths";
 import { componentDefaults, componentTypes, REPEATABLE_COMPONENTS } from "./components";
 import { keyAt } from "./keyframe-commands";
-import type { Key } from "./keyframes";
+import { canAnimate, colourToKey, isHexColour, type Key } from "./keyframes";
+import { axisField, isSeparable, isSeparated } from "./pairs";
 import { Flicks, Id, MARKER_COLORS, type Project } from "./schema";
 
 function findSequence(project: Draft<Project>, id: string) {
@@ -149,9 +150,18 @@ export const SetComponentFieldMany = defineCommand({
        * that time (added without changing the motion, if there is none); elsewhere it is the value.
        */
       time: Flicks.optional(),
+      /**
+       * Record mode (S5.2): with `time`, a field that is not animated gets a key list too, its
+       * first key at that time holding the new value.
+       */
+      record: z.boolean().optional(),
     })
     .refine((p) => (p.value === undefined) !== (p.values === undefined), {
       message: "needs exactly one of `value` or `values`",
+    })
+    .refine((p) => !p.record || p.time !== undefined, {
+      message: "record mode needs a `time`",
+      path: ["record"],
     })
     .refine((p) => p.values === undefined || p.values.length === p.clips.length, {
       message: "`values` needs one value per clip",
@@ -159,7 +169,7 @@ export const SetComponentFieldMany = defineCommand({
     }),
   label: ({ field, clips }) =>
     `Change ${field}${clips.length > 1 ? ` on ${clips.length} clips` : ""}`,
-  apply: (project, { clips, component, field, index, value, values, time }) => {
+  apply: (project, { clips, component, field, index, value, values, time, record }) => {
     if (!componentTypes().includes(component))
       throw new CommandError("not-found", `No component type ${component}`, "component");
     if (REPEATABLE_COMPONENTS.includes(component))
@@ -183,22 +193,51 @@ export const SetComponentFieldMany = defineCommand({
           `The ${component} component has no field ${field}`,
           "field",
         );
+      // A separated pair (S5.3): each axis is its own field, animated or not.
+      if (isSeparable(component, field) && isSeparated(target, field)) {
+        const pair = target[field] as number[];
+        const axes = index === undefined ? [0, 1] : [index];
+        for (const i of axes) {
+          const v = index === undefined ? (Array.isArray(next) ? next[i] : undefined) : next;
+          if (typeof v !== "number" || i > 1)
+            throw new CommandError("rejected", `${field} has no element ${i}`, "index");
+          const axis = axisField(field, i);
+          if (time !== undefined && (target.keys?.[axis]?.length ?? 0) > 0) {
+            const local = time - clip.start;
+            if (local < 0 || local > clip.duration)
+              throw new CommandError(
+                "rejected",
+                `${axis} is animated: put the playhead on the clip`,
+                "time",
+              );
+            keyAt(target, axis, local, pair[i]).v = v;
+          } else pair[i] = v;
+        }
+        return;
+      }
       // An animated field: edit the key at the time (a plain value would be ignored).
       let holder: Record<string, unknown> = target;
       let slot = field;
-      if (time !== undefined && (target.keys?.[field]?.length ?? 0) > 0) {
+      const recorded = record === true && canAnimate(getPath(target, field));
+      if (time !== undefined && (recorded || (target.keys?.[field]?.length ?? 0) > 0)) {
         const local = time - clip.start;
         if (local < 0 || local > clip.duration)
           throw new CommandError(
             "rejected",
-            `${field} is animated: put the playhead on the clip`,
+            recorded
+              ? "Recording keys: put the playhead on the clip"
+              : `${field} is animated: put the playhead on the clip`,
             "time",
           );
-        holder = keyAt(target, field, local) as unknown as Record<string, unknown>;
+        holder = keyAt(target, field, local, getPath(target, field)) as unknown as Record<
+          string,
+          unknown
+        >;
         slot = "v";
       }
       if (index === undefined) {
-        setPath(holder, slot, next);
+        // A colour's keys hold its components (keyframes.ts).
+        setPath(holder, slot, slot === "v" && isHexColour(next) ? colourToKey(next) : next);
         return;
       }
       const current = getPath(holder, slot);

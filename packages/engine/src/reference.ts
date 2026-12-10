@@ -27,6 +27,8 @@ import {
   applyMatrix,
   invertMatrix,
   layerMatrix,
+  MAX_MOTION_SAMPLES,
+  motionMatrices,
   transitionClock,
   type BackgroundSettings,
   type BlendMode,
@@ -35,11 +37,13 @@ import {
   type KeyValues,
   type Mat3,
   type MaskValues,
+  type Placement,
   type TransitionUse,
 } from "@renderly/core";
 import { BLACK_BACKGROUND, BLUR_TAPS, blurPlan, fillZoom, hexColor } from "./blend";
 import type { CutPair, Transform } from "./timeline";
 import { LUMA, grainNoise, isNoGrade, planGrade, toEncoded, toLinear, type Grade } from "./grade";
+import { applyCdl, bandArray, cdlFromWheels, curvesReference, hslReference } from "./grade-depth";
 import type { LutData } from "./grade-shader";
 import { gaussianWeights, invert, quadAt, type TextScene } from "./text-scene";
 import { coverScale } from "./background-image";
@@ -121,6 +125,20 @@ let last: { t: Transform | null; width: number; height: number; m: Mat3 } = {
   height: 0,
   m: NOWHERE,
 };
+
+/**
+ * Motion blur (decision 0039): frame pixels to layer pixels for each placement of a frame's
+ * samples (core `motionMatrices`, inverted), as the compositor uploads them (`uSampleFromFrame`).
+ */
+export function sampleMatrices(
+  placements: readonly Placement[],
+  width: number,
+  height: number,
+): Mat3[] {
+  return motionMatrices(placements.slice(0, MAX_MOTION_SAMPLES), width, height).map(
+    (m) => invertMatrix(m) ?? NOWHERE,
+  );
+}
 
 /** Where output pixel (px, py) falls in layer `t`, as layer texture coordinates, anywhere. */
 export function layerPosition(
@@ -231,6 +249,8 @@ export interface ReferenceLayer {
    * `to`'s own `transition` is ignored.
    */
   transition?: { to: ReferenceLayer; pair: CutPair; t: number };
+  /** Motion blur (decision 0039): the placements of the frame's samples, averaged. */
+  motion?: readonly Placement[];
 }
 
 /**
@@ -348,6 +368,14 @@ function curveAt(curve: Float32Array, x: number): number {
   return a + (b - a) * (f - i);
 }
 
+/** Plans by grade object: a frame grades every pixel with the same one (the plan bakes curves). */
+const plans = new WeakMap<Grade, ReturnType<typeof planGrade>>();
+const planOf = (grade: Grade) => {
+  let plan = plans.get(grade);
+  if (!plan) plans.set(grade, (plan = planGrade(grade)));
+  return plan;
+};
+
 /** Every stage of the grade after sharpening, on straight colour (grade-shader.ts `gradeColor`). */
 export function gradeReference(
   c: RGB,
@@ -359,7 +387,7 @@ export function gradeReference(
   pixel: [number, number],
   seed: number,
 ): RGB {
-  const plan = planGrade(grade);
+  const plan = planOf(grade);
   let v = c.map(clamp01) as RGB;
   if (lut && lutIntensity > 0) {
     const l = lutAt(lut, v);
@@ -373,10 +401,15 @@ export function gradeReference(
     const out = [row(0), row(1), row(2)];
     v = out.map((x) => clamp01(toEncoded(Math.max(0, x)))) as RGB;
   }
+  // Colour depth from the exact maths (grade-depth.ts): the wheels as the ASC CDL, the curves
+  // evaluated on their points (not the baked table the shader reads), HSL by band.
+  if (grade.wheels) v = applyCdl(v, cdlFromWheels(grade.wheels));
   if (plan.curve) {
     const curve = plan.curve;
     v = v.map((x) => curveAt(curve, x)) as RGB;
   }
+  if (grade.curves) v = curvesReference(v, grade.curves);
+  if (grade.hsl) v = hslReference(v, plan.hsl ?? bandArray(grade.hsl));
   if (grade.saturation !== 0 || grade.vibrance !== 0) {
     const luma = v[0] * LUMA[0] + v[1] * LUMA[1] + v[2] * LUMA[2];
     const s = Math.max(...v) - Math.min(...v);
@@ -898,15 +931,19 @@ function drawLayer(
     : effect !== undefined && transform.effects.length > 0
       ? withEffects(layer, placedPicture(width, height, layer), effect)
       : null;
+  // Motion blur: one inverse matrix per sample (one, the frame's own placement, without blur).
+  const samples = layer.motion
+    ? sampleMatrices(layer.motion, width, height)
+    : [layerFromFrame(transform, width, height)];
   for (let py = 0; py < height; py++)
     for (let px = 0; px < width; px++) {
       const o = (py * width + px) * 4;
-      const at = layerPosition(transform, width, height, px, py);
-      const pos: [number, number] = [
-        (at[0] - (0.5 - 0.5 * share[0])) / share[0],
-        (at[1] - (0.5 - 0.5 * share[1])) / share[1],
-      ];
       if (processed) {
+        const at = layerPosition(transform, width, height, px, py);
+        const pos: [number, number] = [
+          (at[0] - (0.5 - 0.5 * share[0])) / share[0],
+          (at[1] - (0.5 - 0.5 * share[1])) / share[1],
+        ];
         const sampled = mask(Array.from(processed.data.subarray(o, o + 4)), pos, o);
         combine(
           data,
@@ -916,34 +953,72 @@ function drawLayer(
         );
         continue;
       }
-      const uv = layerCoordinate(transform, width, height, px, py, box);
-      // Outside the picture only a mask's stroke and shadow can draw.
-      if (!uv && !transform.mask) continue;
-      let sampled: number[] = [0, 0, 0, 0];
-      if (uv) {
-        sampled = grading
-          ? sharpenedSample(image, uv[0], uv[1], transform.grade.sharpen)
-          : sampleBilinear(image, uv[0], uv[1]);
-        if (transform.key) sampled = keyedSample(image, uv[0], uv[1], sampled, transform.key);
-        if (grading)
-          sampled = gradePremultiplied(
-            sampled,
-            layer,
-            pos,
-            (share[0] * width) / (share[1] * height),
-            // The output pixel, rows from the bottom as gl_FragCoord counts them.
-            [px, height - 1 - py],
-          );
+      const sum = [0, 0, 0, 0];
+      let hit = false;
+      for (const m of samples) {
+        const at = throughMatrix(m, width, height, px, py);
+        const pos: [number, number] = [
+          (at[0] - (0.5 - 0.5 * share[0])) / share[0],
+          (at[1] - (0.5 - 0.5 * share[1])) / share[1],
+        ];
+        const uv = insideCrop(at, transform, share);
+        // Outside the picture only a mask's stroke and shadow can draw.
+        if (!uv && !transform.mask) continue;
+        let sampled: number[] = [0, 0, 0, 0];
+        if (uv) {
+          sampled = grading
+            ? sharpenedSample(image, uv[0], uv[1], transform.grade.sharpen)
+            : sampleBilinear(image, uv[0], uv[1]);
+          if (transform.key) sampled = keyedSample(image, uv[0], uv[1], sampled, transform.key);
+          if (grading)
+            sampled = gradePremultiplied(
+              sampled,
+              layer,
+              pos,
+              (share[0] * width) / (share[1] * height),
+              // The output pixel, rows from the bottom as gl_FragCoord counts them.
+              [px, height - 1 - py],
+            );
+        }
+        sampled = mask(sampled, pos, o);
+        if (!uv && (sampled[3] ?? 0) <= 0) continue;
+        hit = true;
+        for (let c = 0; c < 4; c++) sum[c] = (sum[c] ?? 0) + (sampled[c] ?? 0);
       }
-      sampled = mask(sampled, pos, o);
-      if (!uv && (sampled[3] ?? 0) <= 0) continue;
+      if (!hit) continue;
       combine(
         data,
         o,
-        sampled.map((v) => v * transform.opacity),
+        sum.map((v) => (v / samples.length) * transform.opacity),
         transform.blend,
       );
     }
+}
+
+/** Where output pixel (px, py) falls through `m` (frame to layer pixels), as layer coordinates. */
+function throughMatrix(
+  m: Mat3,
+  width: number,
+  height: number,
+  px: number,
+  py: number,
+): [number, number] {
+  const [lx, ly] = applyMatrix(m, px + 0.5, py + 0.5);
+  return [lx / width + 0.5, ly / height + 0.5];
+}
+
+/** Layer coordinates `at` when inside the picture's box less the crop, else null. */
+function insideCrop(
+  at: [number, number],
+  t: Transform,
+  [bx, by]: readonly [number, number],
+): [number, number] | null {
+  const [u, v] = at;
+  const left = 0.5 - bx / 2 + t.cropLeft * bx;
+  const right = 0.5 + bx / 2 - t.cropRight * bx;
+  const top = 0.5 - by / 2 + t.cropTop * by;
+  const bottom = 0.5 + by / 2 - t.cropBottom * by;
+  return u < left || u > right || v < top || v > bottom ? null : at;
 }
 
 /** Puts premultiplied `s` over the composite at offset `o` with `mode`. */
@@ -964,33 +1039,49 @@ function combine(data: Float32Array, o: number, s: number[], mode: BlendMode): v
   data[o + 3] = sa + ba * (1 - sa);
 }
 
-/** A clip as it sits in the frame, keyed and graded, transparent elsewhere: what effects read. */
+/**
+ * A clip as it sits in the frame, keyed and graded (and averaged over its motion blur samples),
+ * transparent elsewhere: what effects read.
+ */
 function placedPicture(width: number, height: number, layer: ReferenceLayer): Image {
   const { image, transform, box } = layer;
   const share = box ?? [1, 1];
   const grading = graded(layer);
   const data = new Float32Array(width * height * 4);
+  const samples = layer.motion
+    ? sampleMatrices(layer.motion, width, height)
+    : [layerFromFrame(transform, width, height)];
   for (let py = 0; py < height; py++)
     for (let px = 0; px < width; px++) {
-      const uv = layerCoordinate(transform, width, height, px, py, box);
-      if (!uv) continue;
-      let sampled = grading
-        ? sharpenedSample(image, uv[0], uv[1], transform.grade.sharpen)
-        : sampleBilinear(image, uv[0], uv[1]);
-      if (transform.key) sampled = keyedSample(image, uv[0], uv[1], sampled, transform.key);
-      const pos: [number, number] = [
-        (uv[0] - (0.5 - 0.5 * share[0])) / share[0],
-        (uv[1] - (0.5 - 0.5 * share[1])) / share[1],
-      ];
-      if (grading)
-        sampled = gradePremultiplied(
-          sampled,
-          layer,
-          pos,
-          (share[0] * width) / (share[1] * height),
-          [px, height - 1 - py],
+      const sum = [0, 0, 0, 0];
+      let hit = false;
+      for (const m of samples) {
+        const uv = insideCrop(throughMatrix(m, width, height, px, py), transform, share);
+        if (!uv) continue;
+        hit = true;
+        let sampled = grading
+          ? sharpenedSample(image, uv[0], uv[1], transform.grade.sharpen)
+          : sampleBilinear(image, uv[0], uv[1]);
+        if (transform.key) sampled = keyedSample(image, uv[0], uv[1], sampled, transform.key);
+        const pos: [number, number] = [
+          (uv[0] - (0.5 - 0.5 * share[0])) / share[0],
+          (uv[1] - (0.5 - 0.5 * share[1])) / share[1],
+        ];
+        if (grading)
+          sampled = gradePremultiplied(
+            sampled,
+            layer,
+            pos,
+            (share[0] * width) / (share[1] * height),
+            [px, height - 1 - py],
+          );
+        for (let c = 0; c < 4; c++) sum[c] = (sum[c] ?? 0) + (sampled[c] ?? 0);
+      }
+      if (hit)
+        data.set(
+          sum.map((v) => v / samples.length),
+          (py * width + px) * 4,
         );
-      data.set(sampled.slice(0, 4), (py * width + px) * 4);
     }
   return { width, height, data };
 }

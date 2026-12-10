@@ -45,6 +45,7 @@ export const editor = {
   "editor.viewer.pickKeyColour": "Pick key colour",
   "editor.viewer.keyColourFailed": "The key colour could not be set.",
   "editor.viewer.source": "Source: {name}",
+  "editor.viewer.recording": "Recording keyframes",
   "editor.viewer.zoomIs": "Zoom: {zoom}",
   "editor.viewer.zoom": "Zoom",
   "editor.viewer.picture": "Picture",

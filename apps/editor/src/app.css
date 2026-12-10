@@ -160,6 +160,33 @@ body {
   color: var(--text-secondary);
   text-align: center;
 }
+/* Record mode (S5.2): a frame round the picture and a badge, so changes are never keyed unseen. */
+.viewer__stage--recording::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--danger);
+  pointer-events: none;
+}
+.viewer__record {
+  position: absolute;
+  top: var(--space-8);
+  left: var(--space-8);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-8);
+  background: var(--surface-raised);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  color: var(--danger);
+  font-weight: 600;
+  pointer-events: none;
+}
+.viewer__record .r-icon {
+  fill: currentColor;
+}
 /* The GPU context's notices (decision record 0021): over the top of the picture. */
 .viewer__gpu {
   position: absolute;
@@ -225,6 +252,14 @@ body {
 
 .timeline {
   flex: 1;
+}
+.editor__timeline-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.editor__timeline-body[hidden] {
+  display: none;
 }
 .timeline__toolbar {
   padding-right: var(--space-8);
@@ -1312,4 +1347,141 @@ body {
 }
 .browser-features__no {
   color: var(--text-secondary);
+}
+
+/* --- graph editor (S5.3) --- */
+
+.graph {
+  flex: 1;
+  min-width: 0;
+}
+.graph__toolbar {
+  gap: var(--space-4);
+  padding-right: var(--space-8);
+}
+.graph__title {
+  margin: 0 var(--space-8) 0 0;
+}
+.graph__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.graph__list {
+  flex: none;
+  width: 160px;
+  margin: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+  list-style: none;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+.graph__property {
+  display: block;
+  width: 100%;
+  padding: var(--space-4) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+.graph__property:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.graph__property[aria-pressed="true"] {
+  background: var(--surface-hover);
+  color: var(--accent-text);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.graph__property:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.graph__canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+}
+.graph__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.graph__canvas:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.graph__empty {
+  margin: 0;
+  padding: var(--space-16);
+  color: var(--text-secondary);
+}
+.graph__note {
+  position: absolute;
+  right: var(--space-8);
+  top: var(--space-4);
+  margin: 0;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+/* --- scopes (S6.4) --- */
+
+.scopes__choice {
+  display: flex;
+  gap: var(--space-2);
+}
+.scopes__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-8);
+}
+/* The scopes share the panel's height; below their minimum the panel scrolls. */
+.scopes__scope {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 120px;
+  margin: 0;
+}
+/* The vectorscope is round: it gets more of the height and draws the largest circle that fits. */
+.scopes__scope--vectorscope {
+  flex: 1.6;
+  min-height: 180px;
+}
+.scopes__name {
+  color: var(--text-secondary);
+}
+.scopes__canvas {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border-radius: var(--radius-sm);
+  background: var(--scope-bg);
+}
+
+/* The magnifier's reading of the pixel under the pointer, in the viewer's corner. */
+.viewer__magnifier {
+  position: absolute;
+  right: var(--space-8);
+  bottom: var(--space-8);
+  padding: var(--space-4) var(--space-8);
+  color: var(--text);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  pointer-events: none;
+  font-family: var(--font-mono);
+}
+.viewer__magnifier p {
+  margin: 0;
 }

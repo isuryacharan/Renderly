@@ -20,17 +20,28 @@ import {
   type MaskShape,
   MASK_TEXT_FONT,
 } from "./components";
-import { isHexColour, keyToColour, valueAt, type Key } from "./keyframes";
+import { behaviourOf, isHexColour, keyToColour, progressAt, valueAt, type Key } from "./keyframes";
+import {
+  clampBand,
+  clampWheel,
+  depthValues,
+  HSL_BANDS,
+  WHEELS,
+  type DepthValues,
+  type HslBand,
+  type Wheel,
+} from "./colour-depth";
+import { pathDirection } from "./motion-path";
 import { clipEnd, clipTiming, sequenceDuration, sourceSpan } from "./timeline";
 import { sourceOffset, type ClipTiming } from "./timemap";
-import { flicksPerFrame } from "./time";
+import { FLICKS_PER_SECOND, flicksPerFrame } from "./time";
 import {
   trackTransitions,
   transitionClock,
   type TransitionUse,
   type TransitionWindow,
 } from "./transitions";
-import type { BackgroundSettings, Clip, Project, Sequence } from "./schema";
+import type { BackgroundSettings, Clip, MotionBlurSettings, Project, Sequence } from "./schema";
 import {
   captionFrameAt,
   captionGraphOf,
@@ -90,6 +101,54 @@ export interface LayerTransform {
    * slot order, keeping this order within a slot.
    */
   effects: EffectUse[];
+  /**
+   * Auto-orient (S5.4): present when the transform turns with its motion path, holding the
+   * frame's aspect (width over height) so the path's direction is measured on screen. Keys add
+   * that direction to `rotation`; without position keys nothing changes.
+   */
+  orient?: number;
+}
+
+/**
+ * Auto-orient's turn at clip time `t` (S5.4): the direction of the position's motion on screen,
+ * in degrees clockwise (y runs down), or 0 when the transform does not orient or nothing moves.
+ * A pair keyed whole follows its path's direction; one keyed per axis takes the axes' velocity
+ * over a thousandth of a second, centred on `t`.
+ */
+function orientation(transform: LayerTransform, keys: TransformKeys, t: number): number {
+  const aspect = transform.orient;
+  if (aspect === undefined) return 0;
+  let d: readonly number[] | null = null;
+  const whole = keys.position;
+  const h = FLICKS_PER_SECOND / 2000;
+  const first = whole?.[0];
+  const last = whole?.[whole.length - 1];
+  const outside =
+    whole && first && last
+      ? t < first.t
+        ? behaviourOf(whole).before
+        : t > last.t
+          ? behaviourOf(whole).after
+          : "hold"
+      : "hold";
+  if (whole && whole.length > 1 && outside !== "hold") {
+    // Past the keys a looping, ping-ponging or continuing position (S5.2) keeps moving: its
+    // direction is the motion's own, measured over a thousandth of a second like the axes below.
+    const a = valueAt(whole, t - h) as number[];
+    const b = valueAt(whole, t + h) as number[];
+    d = [(b[0] ?? 0) - (a[0] ?? 0), (b[1] ?? 0) - (a[1] ?? 0)];
+  } else if (whole && whole.length > 1) {
+    const { i, p } = progressAt(whole, t);
+    d = pathDirection(whole, i, p);
+  } else if (keys.positionX || keys.positionY) {
+    const axis = (list: Key[] | undefined) =>
+      list && list.length > 1
+        ? (valueAt(list, t + h) as number) - (valueAt(list, t - h) as number)
+        : 0;
+    d = [axis(keys.positionX), axis(keys.positionY)];
+  }
+  if (!d || (d[0] === 0 && d[1] === 0)) return 0;
+  return (Math.atan2(d[1] as number, (d[0] as number) * aspect) * 180) / Math.PI;
 }
 
 /** One pack effect on a clip, as the engine runs it. */
@@ -185,11 +244,15 @@ export const DEFAULT_MASK_VALUES: Omit<MaskValues, "shape"> = {
   shadowBlur: 0,
 };
 
-export type GradeValues = Record<AdjustField, number>;
+/**
+ * The grade of a layer: the `adjust` values, and (version 21) the curves, HSL bands and colour
+ * wheels when they change anything (left out otherwise, so older pictures hash as before).
+ */
+export type GradeValues = Record<AdjustField, number> & DepthValues;
 
 export const NO_GRADE_VALUES: GradeValues = Object.fromEntries(
   ADJUST_FIELDS.map((f) => [f, 0]),
-) as GradeValues;
+) as unknown as GradeValues;
 
 export const IDENTITY_TRANSFORM: LayerTransform = {
   x: 0,
@@ -222,7 +285,13 @@ export type TransformKeys = Partial<
     | AdjustField
     | "lutIntensity"
     | "position"
+    | "positionX"
+    | "positionY"
     | "scale"
+    | "scaleX"
+    | "scaleY"
+    | "anchorX"
+    | "anchorY"
     | "rotation"
     | "anchor"
     | "opacity"
@@ -244,7 +313,9 @@ export type TransformKeys = Partial<
     | "maskStrokeWidth"
     | "maskShadowOpacity"
     | "maskShadowOffset"
-    | "maskShadowBlur",
+    | "maskShadowBlur"
+    | `hsl.${HslBand}`
+    | `wheels.${Wheel}`,
     Key[]
   >
 >;
@@ -279,6 +350,11 @@ export interface GraphClip {
   /** Keyframes of the transform's fields, when it is animated. */
   keys?: TransformKeys;
   /**
+   * Motion blur is on and the clip has keys that move it (version 24, decision 0039): it is drawn
+   * at the sequence's sub-frame placements (`motionPlacements`), averaged.
+   */
+  motionBlur?: true;
+  /**
    * Where the clip's own time starts, when this piece of it plays elsewhere (a transition reads
    * a clip before its start or past its end): its keys and effects count clip time from here.
    */
@@ -297,6 +373,11 @@ export interface GraphTransition extends TransitionWindow {
   pieces: GraphClip[];
 }
 
+const zeroBands = () =>
+  Object.fromEntries(HSL_BANDS.map((b) => [b, [0, 0, 0]])) as NonNullable<DepthValues["hsl"]>;
+const zeroWheels = () =>
+  Object.fromEntries(WHEELS.map((w) => [w, [0, 0, 0]])) as NonNullable<DepthValues["wheels"]>;
+
 /** A transform at clip time `t`: each keyed field from its keys, the rest as set. */
 export function transformAt(
   transform: LayerTransform,
@@ -310,10 +391,7 @@ export function transformAt(
   };
   const pair = (value: number | number[] | undefined, fallback: [number, number]) =>
     Array.isArray(value) ? [value[0] ?? fallback[0], value[1] ?? fallback[1]] : fallback;
-  const position = pair(at("position"), [transform.x, transform.y]);
-  const scale = pair(at("scale"), [transform.scaleX, transform.scaleY]);
-  const anchor = pair(at("anchor"), [transform.anchorX, transform.anchorY]);
-  const rotation = at("rotation");
+  const placement = placementAt(transform, keys, t);
   const opacity = at("opacity");
   let grade = transform.grade;
   for (const field of ADJUST_FIELDS) {
@@ -321,6 +399,18 @@ export function transformAt(
     if (typeof value !== "number") continue;
     const low = (ADJUST_POSITIVE as readonly string[]).includes(field) ? 0 : -1;
     grade = { ...grade, [field]: Math.min(1, Math.max(low, value)) };
+  }
+  for (const band of HSL_BANDS) {
+    const value = at(`hsl.${band}`);
+    if (!Array.isArray(value)) continue;
+    const hsl = grade.hsl ?? zeroBands();
+    grade = { ...grade, hsl: { ...hsl, [band]: clampBand(value) } };
+  }
+  for (const name of WHEELS) {
+    const value = at(`wheels.${name}`);
+    if (!Array.isArray(value)) continue;
+    const wheels = grade.wheels ?? zeroWheels();
+    grade = { ...grade, wheels: { ...wheels, [name]: clampWheel(value) } };
   }
   const lutIntensity = at("lutIntensity");
   const edge = (field: keyof TransformKeys, fallback: number, low = 0, high = 1) => {
@@ -364,13 +454,7 @@ export function transformAt(
   }
   return {
     ...transform,
-    x: position[0] ?? transform.x,
-    y: position[1] ?? transform.y,
-    scaleX: Math.max(1e-6, scale[0] ?? transform.scaleX),
-    scaleY: Math.max(1e-6, scale[1] ?? transform.scaleY),
-    anchorX: anchor[0] ?? transform.anchorX,
-    anchorY: anchor[1] ?? transform.anchorY,
-    rotation: typeof rotation === "number" ? rotation : transform.rotation,
+    ...placement,
     opacity: typeof opacity === "number" ? Math.min(1, Math.max(0, opacity)) : transform.opacity,
     cropLeft: edge("cropLeft", transform.cropLeft),
     cropTop: edge("cropTop", transform.cropTop),
@@ -384,6 +468,72 @@ export function transformAt(
     key,
     mask,
     effects: hasEffectKeys(transform) ? effectsAt(transform, t).effects : transform.effects,
+  };
+}
+
+/** The fields that place a layer in the frame (core `layerMatrix` reads these). */
+export type Placement = Pick<
+  LayerTransform,
+  "x" | "y" | "scaleX" | "scaleY" | "rotation" | "anchorX" | "anchorY" | "flipX" | "flipY"
+>;
+
+/** The keyed fields that move a layer: what motion blur follows (decision 0039). */
+export const PLACEMENT_KEYS = [
+  "position",
+  "positionX",
+  "positionY",
+  "scale",
+  "scaleX",
+  "scaleY",
+  "rotation",
+  "anchor",
+  "anchorX",
+  "anchorY",
+] as const;
+
+/** Where a layer sits at clip time `t`: its placement fields with their keys evaluated. */
+export function placementAt(
+  transform: LayerTransform,
+  keys: TransformKeys | undefined,
+  t: number,
+): Placement {
+  const at = (field: keyof TransformKeys): number | number[] | undefined => {
+    const list = keys?.[field];
+    return list && list.length > 0 ? valueAt(list, t) : undefined;
+  };
+  const pair = (value: number | number[] | undefined, fallback: [number, number]) =>
+    Array.isArray(value) ? [value[0] ?? fallback[0], value[1] ?? fallback[1]] : fallback;
+  // A separated pair (S5.3) has a key list per axis; an axis without one keeps its value.
+  const axis = (field: keyof TransformKeys, value: number) => {
+    const v = at(field);
+    return typeof v === "number" ? v : value;
+  };
+  const position = pair(at("position"), [
+    axis("positionX", transform.x),
+    axis("positionY", transform.y),
+  ]);
+  const scale = pair(at("scale"), [
+    axis("scaleX", transform.scaleX),
+    axis("scaleY", transform.scaleY),
+  ]);
+  const anchor = pair(at("anchor"), [
+    axis("anchorX", transform.anchorX),
+    axis("anchorY", transform.anchorY),
+  ]);
+  const rotation = at("rotation");
+  return {
+    x: position[0] ?? transform.x,
+    y: position[1] ?? transform.y,
+    scaleX: Math.max(1e-6, scale[0] ?? transform.scaleX),
+    scaleY: Math.max(1e-6, scale[1] ?? transform.scaleY),
+    anchorX: anchor[0] ?? transform.anchorX,
+    anchorY: anchor[1] ?? transform.anchorY,
+    // Auto-orient (S5.4) turns the layer with its motion, so motion blur's samples turn too.
+    rotation:
+      (typeof rotation === "number" ? rotation : transform.rotation) +
+      orientation(transform, keys ?? {}, t),
+    flipX: transform.flipX,
+    flipY: transform.flipY,
   };
 }
 
@@ -521,6 +671,8 @@ export interface SequenceGraph {
   height: number;
   fps: Rate;
   background: BackgroundSettings;
+  /** The shutter and the export sample count of clips with motion blur on (version 24). */
+  motionBlur: MotionBlurSettings;
   /** Bottom first. Only tracks that draw something. */
   layers: GraphLayer[];
   /** The sequence's length, including tracks that draw nothing (audio). */
@@ -544,6 +696,9 @@ interface TransformComponent {
   flipY?: boolean;
   opacity?: number;
   fit?: Fit;
+  separated?: ("position" | "scale" | "anchor")[];
+  autoOrient?: boolean;
+  motionBlur?: boolean;
 }
 
 interface CropComponent {
@@ -651,6 +806,7 @@ function piece(
     ...(fits ? {} : { freeze: true as const }),
     transform: own.transform,
     ...(own.keys ? { keys: own.keys } : {}),
+    ...(own.motionBlur ? { motionBlur: true as const } : {}),
     origin: clip.start,
   };
 }
@@ -742,7 +898,8 @@ function textOf(clip: Clip, project: Project): GraphText | undefined {
   };
 }
 
-function transformOf(clip: Clip, effects: EffectUse[] = []): LayerTransform {
+/** `aspect` is the frame's width over its height (for auto-orient). */
+function transformOf(clip: Clip, effects: EffectUse[], aspect: number): LayerTransform {
   const c = componentOf<TransformComponent>(clip, "transform");
   const crop = componentOf<CropComponent>(clip, "crop");
   const blend = componentOf<{ mode?: BlendMode }>(clip, "blend")?.mode ?? "normal";
@@ -767,7 +924,22 @@ function transformOf(clip: Clip, effects: EffectUse[] = []): LayerTransform {
     cropRight: crop?.right ?? 0,
     cropBottom: crop?.bottom ?? 0,
     blend,
-    grade: Object.fromEntries(ADJUST_FIELDS.map((f) => [f, adjust?.[f] ?? 0])) as GradeValues,
+    grade: {
+      ...(Object.fromEntries(
+        ADJUST_FIELDS.map((f) => [f, adjust?.[f] ?? 0]),
+      ) as unknown as GradeValues),
+      ...depthValues({
+        curves: componentOf<NonNullable<Parameters<typeof depthValues>[0]["curves"]>>(
+          clip,
+          "curves",
+        ),
+        hsl: componentOf<NonNullable<Parameters<typeof depthValues>[0]["hsl"]>>(clip, "hsl"),
+        wheels: componentOf<NonNullable<Parameters<typeof depthValues>[0]["wheels"]>>(
+          clip,
+          "wheels",
+        ),
+      }),
+    },
     lut: lut?.lut ?? "",
     lutIntensity: lut?.intensity ?? 1,
     key: key?.enabled
@@ -810,6 +982,7 @@ function transformOf(clip: Clip, effects: EffectUse[] = []): LayerTransform {
           }
         : null,
     effects,
+    ...(c?.autoOrient ? { orient: aspect } : {}),
   };
 }
 
@@ -845,10 +1018,21 @@ const MASK_KEYS = [
 function keysOf(clip: Clip): TransformKeys | undefined {
   const keys: TransformKeys = {};
   const transform = componentOf<TransformComponent>(clip, "transform")?.keys;
+  const separated = componentOf<TransformComponent>(clip, "transform")?.separated ?? [];
   for (const field of ANIMATABLE) {
+    if ((separated as readonly string[]).includes(field)) continue;
     const list = transform?.[field];
     if (list && list.length > 0) keys[field] = list;
   }
+  // Separated pairs (S5.3): one key list per axis.
+  for (const pair of separated)
+    for (const [axis, suffix] of [
+      ["x", "X"],
+      ["y", "Y"],
+    ] as const) {
+      const list = transform?.[`${pair}.${axis}`];
+      if (list && list.length > 0) keys[`${pair}${suffix}` as keyof TransformKeys] = list;
+    }
   const crop = componentOf<CropComponent>(clip, "crop")?.keys;
   for (const [field, name] of CROP_EDGES) {
     const list = crop?.[field];
@@ -858,6 +1042,16 @@ function keysOf(clip: Clip): TransformKeys | undefined {
   for (const field of ADJUST_FIELDS) {
     const list = adjust?.[field];
     if (list && list.length > 0) keys[field] = list;
+  }
+  const hsl = componentOf<{ keys?: Record<string, Key[]> }>(clip, "hsl")?.keys;
+  for (const band of HSL_BANDS) {
+    const list = hsl?.[band];
+    if (list && list.length > 0) keys[`hsl.${band}`] = list;
+  }
+  const wheels = componentOf<{ keys?: Record<string, Key[]> }>(clip, "wheels")?.keys;
+  for (const name of WHEELS) {
+    const list = wheels?.[name];
+    if (list && list.length > 0) keys[`wheels.${name}`] = list;
   }
   const intensity = componentOf<{ keys?: Record<string, Key[]> }>(clip, "lut")?.keys?.["intensity"];
   if (intensity && intensity.length > 0) keys.lutIntensity = intensity;
@@ -872,6 +1066,14 @@ function keysOf(clip: Clip): TransformKeys | undefined {
     }
   }
   return Object.keys(keys).length > 0 ? keys : undefined;
+}
+
+/** True when a clip's motion blur is on and keys move it (text clips are not blurred: 0039). */
+function blurs(clip: Clip, keys: TransformKeys | undefined): boolean {
+  return (
+    componentOf<TransformComponent>(clip, "transform")?.motionBlur === true &&
+    PLACEMENT_KEYS.some((field) => (keys?.[field]?.length ?? 0) > 0)
+  );
 }
 
 export function evaluateSequence(
@@ -901,7 +1103,11 @@ export function evaluateSequence(
           start: clip.start,
           duration: clip.duration,
           text,
-          transform: transformOf(clip, effectsOf(clip, project, sequence.fps)),
+          transform: transformOf(
+            clip,
+            effectsOf(clip, project, sequence.fps),
+            sequence.width / sequence.height,
+          ),
           ...(keys ? { keys } : {}),
         });
         continue;
@@ -916,7 +1122,11 @@ export function evaluateSequence(
           start: clip.start,
           duration: clip.duration,
           adjustment: true,
-          transform: transformOf(clip, effectsOf(clip, project, sequence.fps)),
+          transform: transformOf(
+            clip,
+            effectsOf(clip, project, sequence.fps),
+            sequence.width / sequence.height,
+          ),
           ...(keys ? { keys } : {}),
         });
         continue;
@@ -942,9 +1152,14 @@ export function evaluateSequence(
         start: clip.start,
         duration: clip.duration,
         ...(timed ? { timing } : {}),
-        transform: transformOf(clip, effectsOf(clip, project, sequence.fps)),
+        transform: transformOf(
+          clip,
+          effectsOf(clip, project, sequence.fps),
+          sequence.width / sequence.height,
+        ),
         ...(clip.speed === 0 ? { freeze: true as const } : {}),
         ...(keys ? { keys } : {}),
+        ...(blurs(clip, keys) ? { motionBlur: true as const } : {}),
       });
     }
     const transitions =
@@ -963,6 +1178,7 @@ export function evaluateSequence(
     height: sequence.height,
     fps: sequence.fps,
     background: { ...sequence.background },
+    motionBlur: { ...sequence.motionBlur },
     layers,
     duration: sequenceDuration(sequence as Sequence),
     skipped,
@@ -975,6 +1191,8 @@ export interface FrameLayer {
   track: string;
   clip: string;
   media: string;
+  /** The clip (or the transition's other piece) is drawn with motion blur (S5.6). */
+  motionBlur?: true;
   /** A sticker clip's item (`media` is ""): it shows the sticker at `sourceTime`. */
   sticker?: string;
   /** A text clip's text at this time (`media` is ""). */
@@ -1065,6 +1283,7 @@ export function frameAt(
       track: layer.track,
       clip: clip.clip,
       media: clip.media,
+      ...(clip.motionBlur || other?.motionBlur ? { motionBlur: true as const } : {}),
       ...(clip.sticker ? { sticker: clip.sticker } : {}),
       ...(clip.text
         ? { text: frameTextAt(clip.text, t - clip.start, graph.width, graph.height, captionStyle) }
@@ -1094,6 +1313,8 @@ export function frameAt(
       l.sourceTime,
       l.transform,
       l.transform.effects.length > 0 ? l.clipTime : null,
+      // Motion blur samples the keys around the time, under the sequence's shutter.
+      l.motionBlur ? [l.clipTime, graph.motionBlur] : null,
       l.transition
         ? [
             l.transition.item,
@@ -1118,6 +1339,7 @@ export function graphHash(graph: SequenceGraph): string {
     graph.fps,
     graph.duration,
     graph.background,
+    graph.motionBlur,
     graph.layers.map((l) => [
       l.kind,
       l.muted,
@@ -1133,13 +1355,22 @@ export function graphHash(graph: SequenceGraph): string {
         c.timing ?? null,
         c.transform,
         c.keys ?? null,
+        c.motionBlur ?? false,
       ]),
       (l.transitions ?? []).map((w) => [
         w.start,
         w.at,
         w.end,
         w.use,
-        w.pieces.map((p) => [p.media, p.in, p.out, p.start, p.freeze ?? false, p.origin ?? null]),
+        w.pieces.map((p) => [
+          p.media,
+          p.in,
+          p.out,
+          p.start,
+          p.freeze ?? false,
+          p.origin ?? null,
+          p.motionBlur ?? false,
+        ]),
       ]),
     ]),
   ]);

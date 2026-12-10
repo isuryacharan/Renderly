@@ -34,6 +34,8 @@ export {
 } from "./components";
 export {
   Background,
+  MotionBlur,
+  type MotionBlurSettings,
   ProjectImage,
   CURRENT_VERSION,
   formatPath,
@@ -45,6 +47,8 @@ export {
   type LabelColor,
   type MarkerColor,
   type SequenceMarker,
+  type SequenceGuide,
+  Guide,
   type SequenceRange,
   type ProjectLut,
   FONT_CATEGORIES,
@@ -180,7 +184,44 @@ export {
 } from "./evaluate-audio";
 export { SetSequence } from "./sequence-commands";
 export { newProject, type NewProjectOptions } from "./new-project";
-export { AddKeyframes, EaseKeyframe, MoveKeyframe, RemoveKeyframes } from "./keyframe-commands";
+export {
+  AddKeyframes,
+  EaseKeyframe,
+  EaseKeyframesAt,
+  MoveKeyframe,
+  RemoveKeyframes,
+  SeparateKeyframes,
+  SetAutoOrient,
+  SetKeyBehaviour,
+  SetKeyframe,
+  ShapeKeyframePath,
+} from "./keyframe-commands";
+export {
+  bezierPoint,
+  bezierTangent,
+  hasCurvedPath,
+  isCurvedSpan,
+  parameterAt,
+  PATH_STEPS,
+  pathDirection,
+  pathPoint,
+  smoothPath,
+  spanControls,
+  splitPath,
+  type Tangent,
+} from "./motion-path";
+export {
+  AXES,
+  axisField,
+  axisOf,
+  isSeparable,
+  isSeparated,
+  joinKeys,
+  keyFields,
+  pairAt,
+  SEPARABLE,
+  separateKeys,
+} from "./pairs";
 export {
   AddSticker,
   AnimationPreset,
@@ -190,7 +231,8 @@ export {
   type AnimationPresetValue,
 } from "./item-commands";
 export { ImportMedia, RemoveMedia } from "./media-commands";
-export { AddLut, RemoveLuts } from "./colour-commands";
+export { AddLut, RemoveLuts, SetCurve } from "./colour-commands";
+export * from "./colour-depth";
 export {
   AddFont,
   AddFontFiles,
@@ -231,6 +273,9 @@ export {
   DEFAULT_MASK_VALUES,
   stableHash,
   transformAt,
+  placementAt,
+  PLACEMENT_KEYS,
+  type Placement,
   type EffectUse,
   type EvaluateOptions,
   type FrameGraph,
@@ -248,10 +293,17 @@ export {
   type TransformKeys,
 } from "./evaluate";
 export * from "./matrix";
+export * from "./motion";
 export {
   applyBezier,
   applyEase,
+  behaviourOf,
+  canAnimate,
+  curveProgress,
   NAMED_EASINGS,
+  solveTime,
+  spanCurve,
+  type Curve,
   type BezierCurve,
   colourToKey,
   insertKey,
@@ -259,7 +311,9 @@ export {
   keyToColour,
   shiftKeys as shiftKeyframes,
   valueAt,
+  type Behaviour,
   type EasePreset,
+  type Extend,
   type Key,
   type KeyValue,
 } from "./keyframes";
@@ -426,3 +480,19 @@ export {
   type CueWord,
   type SubtitleFormat,
 } from "./subtitles";
+export {
+  ALIGN_EDGES,
+  AddClipMarker,
+  AddGuide,
+  AlignClips,
+  DistributeClips,
+  MoveGuide,
+  RemoveClipMarkers,
+  RemoveGuides,
+  SetClipMarker,
+  clipBox,
+  clipMarkerTimes,
+  contentShare,
+  type AlignEdge,
+  type Box,
+} from "./layout";

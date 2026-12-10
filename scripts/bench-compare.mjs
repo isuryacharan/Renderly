@@ -88,6 +88,14 @@ export const MEASURES = [
     amount: 0.3,
   },
   {
+    key: "scopes.gpuMeanMs",
+    label: "Four scopes per frame (4K60), GPU mean",
+    unit: "ms",
+    better: "lower",
+    share: 0.3,
+    amount: 0.3,
+  },
+  {
     key: "scrub.updatesPerSecond",
     label: "Scrub picture updates",
     unit: "/s",

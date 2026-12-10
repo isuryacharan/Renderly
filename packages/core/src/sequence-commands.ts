@@ -1,4 +1,4 @@
-// Sequence (canvas) settings: size, frame rate and background (S2.3).
+// Sequence (canvas) settings: size, frame rate and background (S2.3); motion blur (S5.6).
 //
 // Positions are fractions of the frame from its centre and scale 1 fits a clip to the frame, so
 // a new size or aspect ratio keeps every clip centred and fitted without touching it. A new frame
@@ -9,7 +9,7 @@
 import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
-import { Background, Id, type Project } from "./schema";
+import { Background, Id, MotionBlur, type Project } from "./schema";
 import { clipEnd, sourceDuration } from "./timeline";
 import { flicksPerFrame, isSupportedRate, type Rate } from "./time";
 
@@ -32,17 +32,26 @@ export const SetSequence = defineCommand({
         .optional(),
       /** Fields left out keep their value. */
       background: Background.partial().optional(),
+      /** Motion blur's shutter and samples (version 24); fields left out keep their value. */
+      motionBlur: z
+        .strictObject({
+          shutter: MotionBlur.shape.shutter.unwrap().optional(),
+          samples: MotionBlur.shape.samples.unwrap().optional(),
+        })
+        .optional(),
     })
     .refine((p) => Object.keys(p).length > 1, "sets nothing"),
-  label: ({ fps, background, width, height }) =>
+  label: ({ fps, background, width, height, motionBlur }) =>
     fps
       ? "Change frame rate"
       : width !== undefined || height !== undefined
         ? "Change canvas size"
         : background
           ? "Change background"
-          : "Change sequence",
-  apply: (project, { sequence: id, width, height, fps, background }) => {
+          : motionBlur
+            ? "Change motion blur"
+            : "Change sequence",
+  apply: (project, { sequence: id, width, height, fps, background, motionBlur }) => {
     const sequence = project.sequences.find((s) => s.id === id);
     if (!sequence) throw new CommandError("not-found", `No sequence ${id}`, "sequence");
     if (width !== undefined) sequence.width = width;
@@ -53,6 +62,7 @@ export const SetSequence = defineCommand({
       if (sequence.background.kind === "image" && !sequence.background.image)
         throw new CommandError("rejected", "Choose a picture for the background first", "image");
     }
+    if (motionBlur) Object.assign(sequence.motionBlur, motionBlur);
     if (fps && (fps[0] !== sequence.fps[0] || fps[1] !== sequence.fps[1])) {
       regrid(project, sequence, fps);
       sequence.fps = fps;

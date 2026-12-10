@@ -9,6 +9,7 @@ import { z } from "./zod";
 import { ID_PATTERN } from "./ids";
 import { textAnimationFields, textFields } from "./text-schema";
 import { curveProblem } from "./timemap";
+import { curvesFields, hslFields, wheelsFields } from "./colour-depth";
 
 export const Ease = z.enum(["linear", "auto", "bezier", "hold"]);
 
@@ -16,15 +17,43 @@ export const Ease = z.enum(["linear", "auto", "bezier", "hold"]);
  * A value at a time (keyframes.ts). Handles are [time offset in flicks, progress offset] from the
  * key: progress is the share of the span's change, so numbers and pairs ease alike.
  */
+/** What a property does before its first key or after its last (version 19); none is "hold". */
+export const KeyBehaviour = z.enum(["loop", "pingPong", "continue"]);
+
+/**
+ * `t` may be before the clip's start (version 19): a looping, ping-ponging or continuing property
+ * keeps the keys a trim or split moved there, since they still shape the motion after it.
+ */
 export const Keyframe = z.strictObject({
-  t: z.int().min(0),
+  t: z.int(),
   v: z.union([z.number(), z.array(z.number()).min(1).max(4)]),
   ease: Ease.default("auto"),
   in: z.tuple([z.int(), z.number()]).optional(),
   out: z.tuple([z.int(), z.number()]).optional(),
+  /** Only on the first key of a list: what happens before it. */
+  before: KeyBehaviour.optional(),
+  /** Only on the last key of a list: what happens after it. */
+  after: KeyBehaviour.optional(),
+  // Spatial tangents of a pair's key (version 23, S5.4): offsets in value units (motion-path.ts).
+  pathIn: z.tuple([z.number(), z.number()]).optional(),
+  pathOut: z.tuple([z.number(), z.number()]).optional(),
 });
 
-export const Keys = z.record(z.string(), z.array(Keyframe).min(1));
+export const Keys = z.record(
+  z.string(),
+  z
+    .array(Keyframe)
+    .min(1)
+    .refine(
+      (list) =>
+        list.every(
+          (key, i) =>
+            (key.before === undefined || i === 0) &&
+            (key.after === undefined || i === list.length - 1),
+        ),
+      "`before` belongs on the first key and `after` on the last",
+    ),
+);
 
 type ComponentShape = Record<string, z.ZodType>;
 
@@ -81,6 +110,12 @@ export function componentSchema(): z.ZodType {
  * - `fit` (version 3): how a picture of another shape fills the frame at scale 1: `fit` shows
  *   all of it (letterboxed), `fill` covers the frame (cutting off the overflow), `stretch` covers
  *   it exactly (distorting).
+ * - `separated` (version 22, S5.3): the pairs keyed per axis ("position.x", "position.y") rather
+ *   than as one list (pairs.ts). Absent: every pair is keyed whole.
+ * - `autoOrient` (version 23, S5.4): the layer turns to follow its motion path; the evaluator adds
+ *   the path's direction on screen to `rotation`. Absent: off.
+ * - `motionBlur` (version 24, S5.6): blur the clip along its keyframed movement, with the sequence's
+ *   shutter and samples (decision 0039).
  */
 registerComponent("transform", {
   position: z.tuple([z.number(), z.number()]).default([0, 0]),
@@ -92,6 +127,12 @@ registerComponent("transform", {
   flipY: z.boolean().default(false),
   opacity: z.number().min(0).max(1).default(1),
   fit: z.enum(["fit", "fill", "stretch"]).default("fit"),
+  separated: z
+    .array(z.enum(["position", "scale", "anchor"]))
+    .max(3)
+    .optional(),
+  autoOrient: z.boolean().optional(),
+  motionBlur: z.boolean().default(false),
 });
 
 /**
@@ -216,6 +257,25 @@ registerComponent("lut", {
     .default(""),
   intensity: z.number().min(0).max(1).default(1),
 });
+
+/**
+ * Curves (version 21, S6.1): luma, red, green and blue, each a list of points [x, y] from x 0 to
+ * x 1 (colour-depth.ts). After the adjust tone curve. Not keyframed.
+ */
+registerComponent("curves", curvesFields);
+
+/**
+ * HSL by eight hue bands (version 21, S6.2): each band [hue, saturation, lightness] from -1 to 1,
+ * weighted smoothly between neighbouring bands. Keyframable.
+ */
+registerComponent("hsl", hslFields);
+
+/**
+ * Colour wheels (version 21, S6.3): lift, gamma, gain and offset, each [x, y, luminance], the
+ * point inside the unit disc. Worked out as one ASC CDL (slope, offset, power) per channel.
+ * Keyframable.
+ */
+registerComponent("wheels", wheelsFields);
 
 /**
  * How a clip's speed plays (version 5); the clip's `speed` is its average speed.

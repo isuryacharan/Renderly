@@ -7,6 +7,8 @@ export interface JobProgress {
   done: number;
   total: number;
   detail?: string;
+  /** A paused job says so once it has stopped at `done`: nothing more until it resumes. */
+  held?: boolean;
 }
 
 /** How a job ended. */

@@ -36,6 +36,7 @@ import { CurveEditor, GradientEditor, type ValueGesture } from "./ParamEditors";
 import { ActionButton, ActionTextButton, useActions } from "../actions/react";
 import { effectLibrary } from "../effects/library";
 import { t } from "../i18n";
+import { behaviourState } from "./key-behaviour";
 
 interface EffectComponent {
   type: "effect";
@@ -166,6 +167,8 @@ function EffectBlock({
     param,
     value,
     time: playhead,
+    // Record mode (S5.2): a parameter that can animate is keyed at the playhead.
+    ...(actions.ctx.view.get().record ? { record: true } : {}),
   });
 
   /** The value a parameter shows at the playhead (its keys there, when it has keys). */
@@ -238,7 +241,7 @@ function EffectBlock({
   /** A parameter's keyframe control: keys through the keyframe commands, named by the effect. */
   const keyframe = (param: string): KeyframeState => {
     const keys = effect.keys?.[param] ?? [];
-    const times = keys.map((k) => clip.start + k.t);
+    const times = keys.filter((k) => k.t >= 0).map((k) => clip.start + k.t);
     const on = keys.some((k) => k.t === local);
     const earlier = times.filter((time) => time < playhead);
     const later = times.filter((time) => time > playhead);
@@ -284,6 +287,9 @@ function EffectBlock({
             payload: { ...payload, time: playhead, preset },
           }),
         ),
+      behaviour: behaviourState(keys.length ? [clip.id] : [], keys, (_, change) =>
+        report(store.dispatch({ type: "keyframe.behaviour", payload: { ...payload, ...change } })),
+      ),
     };
   };
 

@@ -206,6 +206,8 @@ export type FromExporter =
       total: number;
       heapMB: number | null;
       gpuMB: number;
+      /** Sent once the job is holding at `frames` (paused): nothing more until it resumes. */
+      held?: true;
     }
   | { type: "done"; id: number; result: ExportResult }
   | { type: "frame"; id: number; pixels: Uint8Array; width: number; height: number }
@@ -716,6 +718,7 @@ export function serveExporter(endpoint: Endpoint): void {
             total,
             heapMB: heapMB(),
             gpuMB: Math.round(job.budget.used / 1048576),
+            held: true,
           });
           while (paused.has(id) && !isCancelled()) await new Promise((r) => setTimeout(r, 50));
         }

@@ -883,6 +883,56 @@ const scenarios = {
     done(`editor ${e.controls}`);
     check(e.problems.length === 0, `editor:\n  ${e.problems.join("\n  ")}`);
 
+    // The Colour tab (S2.6, S6.1-S6.3): adjust, colour wheels, curves and HSL.
+    await inspectorTab(page, "Colour");
+    await until(page, () => document.querySelectorAll(".r-colour-wheel").length === 4);
+    const c = await accessibility(page);
+    done(`Colour tab ${c.controls}`);
+    check(c.problems.length === 0, `Colour tab:\n  ${c.problems.join("\n  ")}`);
+    await inspectorTab(page, "Video");
+    // The scopes panel (S6.4) in the Colour layout, every scope on, and the magnifier's reading.
+    await page.evaluate(() => window.renderlyActions.run("layout.colour"));
+    for (const kind of ["histogram", "parade"])
+      await page.evaluate((id) => window.renderlyActions.run(id), `scopes.${kind}`);
+    await until(page, () => document.querySelectorAll(".scopes__canvas").length === 4);
+    await page.evaluate(() => window.renderlyActions.run("viewer.magnifier"));
+    const stage = await page.locator(".viewer__stage").boundingBox();
+    await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+    await until(page, () => document.querySelector(".viewer__magnifier") !== null);
+    const sc = await accessibility(page);
+    done(`scopes ${sc.controls}`);
+    check(sc.problems.length === 0, `scopes:\n  ${sc.problems.join("\n  ")}`);
+    await page.evaluate(() => window.renderlyActions.run("viewer.magnifier"));
+    await page.evaluate(() => window.renderlyActions.run("layout.edit"));
+    // The graph editor (S5.3) in the timeline's place, on a clip with position keys.
+    const keyedSteps = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const id = t.sequence.tracks[0].clips[0].id;
+      const steps = store.undoLabels.length;
+      for (const time of [0, 705_600_000]) {
+        const result = store.dispatch({
+          type: "keyframe.add",
+          payload: { clips: [id], component: "transform", fields: ["position"], time },
+        });
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+      }
+      window.renderlyActions.run("graph.toggle");
+      return store.undoLabels.length - steps;
+    });
+    await until(page, () => window.renderlyGraph?.pointAt(0) != null);
+    const gr = await accessibility(page);
+    done(`graph editor ${gr.controls}`);
+    check(
+      gr.problems.length === 0,
+      `graph editor:
+  ${gr.problems.join("\n  ")}`,
+    );
+    await page.evaluate((n) => {
+      window.renderlyActions.run("graph.toggle");
+      for (let i = 0; i < n; i++) window.renderlyTimeline["options"].store.undo();
+    }, keyedSteps);
+
     // The effects library (S3.4): its tab, tiles and their buttons; and an effect in the
     // inspector with its generated controls.
     await page
@@ -1059,6 +1109,449 @@ const scenarios = {
     const toast = await page.getByText("Playback did not start.").count();
     check(toast === 0, "the editor said playback did not start");
     return `played the ${seconds.toFixed(2)} s text alone and stopped at its end`;
+  },
+
+  async "motion blur: the switch and the canvas settings are one undo step each; preview at full samples equals export; fewer at 1/2, said"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Motion blur", [["spin.webm", 3, "spin", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    const T = Math.round(1.2 * SECOND);
+    // A clip turning a full turn over two seconds (keys through the commands, as the inspector
+    // makes them); the edits under test below go through the interface.
+    const clip = await page.evaluate(
+      ({ SECOND, T }) => {
+        const t = window.renderlyTimeline;
+        t.addMedia(t["project"].media[0], 0, null);
+        const id = t.sequence.tracks[0].clips[0].id;
+        const store = t["options"].store;
+        for (const command of [
+          {
+            type: "keyframe.add",
+            payload: { clips: [id], component: "transform", fields: ["rotation"], time: 0 },
+          },
+          {
+            type: "keyframe.add",
+            payload: {
+              clips: [id],
+              component: "transform",
+              fields: ["rotation"],
+              time: 2 * SECOND,
+            },
+          },
+          {
+            type: "component.setMany",
+            payload: {
+              clips: [id],
+              component: "transform",
+              field: "rotation",
+              value: 360,
+              time: 2 * SECOND,
+            },
+          },
+        ]) {
+          const result = store.dispatch(command);
+          if (!result.ok) throw new Error(JSON.stringify(result.error));
+        }
+        t["options"].view.set({ selection: [id], playhead: T });
+        return id;
+      },
+      { SECOND, T },
+    );
+    // The preview's frame at T once two reads in a row agree.
+    const frame = () =>
+      page.evaluate(async (T) => {
+        let last = null;
+        const started = performance.now();
+        while (performance.now() - started < 30_000) {
+          await window.renderlyViewer.settled();
+          const bytes = await window.renderlyViewer.preview.readFrame(T);
+          if (last && last.length === bytes.length && last.every((b, i) => b === bytes[i])) {
+            window.blurFrame = bytes;
+            return bytes.length;
+          }
+          last = bytes;
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        throw new Error("the preview never settled");
+      }, T);
+    const keep = (name) => page.evaluate((name) => (window[name] = window.blurFrame), name);
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const oneMore = (n) =>
+      until(page, (n) => window.renderlyTimeline["options"].store.undoLabels.length === n + 1, n);
+    const differs = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          let max = 0;
+          for (let i = 0; i < window[a].length; i++)
+            max = Math.max(max, Math.abs(window[a][i] - window[b][i]));
+          return max;
+        },
+        { a, b },
+      );
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await frame();
+    await keep("sharp");
+
+    // The switch: one undo step, and the picture changes.
+    await inspectorTab(page, "Video");
+    let before = await steps();
+    await page
+      .getByRole("group", { name: "Motion blur" })
+      .getByRole("button", { name: "On" })
+      .click();
+    await oneMore(before);
+    await frame();
+    await keep("blurred");
+    const blurDiff = await differs("sharp", "blurred");
+    check(blurDiff > 20, `motion blur changed the frame by only ${blurDiff} steps`);
+
+    // The canvas settings, with nothing selected: shutter typed, samples chosen; one step each.
+    await page.evaluate(() => window.renderlyTimeline["options"].view.set({ selection: [] }));
+    before = await steps();
+    const shutter = page.getByRole("textbox", { name: "Shutter value" });
+    await shutter.fill("270");
+    await shutter.press("Enter");
+    await oneMore(before);
+    before = await steps();
+    await page.getByRole("combobox", { name: "Samples" }).click();
+    await page.getByRole("option", { name: "16 per frame" }).click();
+    await oneMore(before);
+    const settings = await page.evaluate(() => window.renderlyTimeline.sequence.motionBlur);
+    check(
+      settings.shutter === 270 && settings.samples === 16,
+      `settings ${JSON.stringify(settings)}`,
+    );
+    await frame();
+    await keep("wide");
+    check((await differs("blurred", "wide")) > 0, "a wider shutter did not change the frame");
+
+    // Preview at full quality equals export.
+    const versus = await page.evaluate(async (T) => {
+      const exported = await window.renderlyExports.exportPixels(T);
+      const shown = window.wide;
+      let max = 0;
+      for (let i = 0; i < shown.length; i++) max = Math.max(max, Math.abs(shown[i] - exported[i]));
+      return { max, sizes: [shown.length, exported.length] };
+    }, T);
+    check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+    check(versus.max === 0, `export differs from the preview by up to ${versus.max} steps`);
+
+    // At 1/2 the preview takes 8 of the 16 samples and says so.
+    await page.getByRole("button", { name: /^Quality: / }).click();
+    await page.getByRole("menuitem", { name: "Preview quality: 1/2" }).click();
+    await until(page, () =>
+      [...document.querySelectorAll("button")].some((b) =>
+        b.getAttribute("aria-label")?.includes("blur 8/16"),
+      ),
+    );
+    await page.getByRole("button", { name: /^Quality: / }).click();
+    await page.getByRole("menuitem", { name: "Preview quality: Full" }).click();
+    await until(
+      page,
+      () =>
+        ![...document.querySelectorAll("button")].some((b) =>
+          b.getAttribute("aria-label")?.includes("blur"),
+        ),
+    );
+    // Undo all three steps: the sharp frame again, byte for byte.
+    await page.evaluate(() => {
+      const store = window.renderlyTimeline["options"].store;
+      store.undo();
+      store.undo();
+      store.undo();
+    });
+    await frame();
+    await keep("undone");
+    check((await differs("sharp", "undone")) === 0, `undo did not restore the frame (${clip})`);
+    return `motion blur on changed the frame by up to ${blurDiff} steps; switch, shutter 270° and 16 samples one undo step each; preview at full samples equals export (max 0); 1/2 quality says blur 8/16; undo restores the sharp frame byte for byte`;
+  },
+
+  async "M5 exit: a curved path with an overshoot from the graph editor, blurred; one step a gesture, preview equals export, cold equals played"({
+    context,
+  }) {
+    const folder = await projectWith(context, "M5 exit", [["spin.webm", 3, "spin", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    // The core as the editor runs it (Vite serves the workspace's sources), to read the motion.
+    const core = `/@fs/${fileURLToPath(new URL("../packages/core/src/keyframes.ts", import.meta.url)).replace(/\\/g, "/")}`;
+    const id = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      const id = t.sequence.tracks[0].clips[0].id;
+      t["options"].view.set({ selection: [id], playhead: 0 });
+      return id;
+    });
+    const view = (change) =>
+      page.evaluate((c) => window.renderlyTimeline["options"].view.set(c), change);
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const oneMore = async (n, what) => {
+      const now = await steps();
+      check(now === n + 1, `${what}: ${now - n} undo steps, not one`);
+    };
+    const position = () =>
+      page.evaluate((id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip.components.find((c) => c.type === "transform").keys?.position ?? [];
+      }, id);
+    const drag = async (from, dx, dy, { alt = false } = {}) => {
+      await page.mouse.move(from.x, from.y);
+      if (alt) await page.keyboard.down("Alt");
+      await page.mouse.down();
+      for (let i = 1; i <= 12; i++)
+        await page.mouse.move(from.x + (dx * i) / 12, from.y + (dy * i) / 12);
+      await page.mouse.up();
+      if (alt) await page.keyboard.up("Alt");
+    };
+    await until(page, () => window.renderlyViewer.updates > 0);
+
+    // A smaller picture (record mode off: a plain value, no key), so it has room to move.
+    await inspectorTab(page, "Video");
+    const scaleField = page.locator('input[aria-label="Scale value"]');
+    await scaleField.click();
+    await scaleField.fill("35");
+    await page.keyboard.press("Enter");
+    const T = Math.round(0.5 * SECOND);
+    // The preview's frame at T once two reads in a row agree, kept in the page as window[name].
+    const frame = (name) =>
+      page.evaluate(
+        async ({ T, name }) => {
+          let last = null;
+          const started = performance.now();
+          while (performance.now() - started < 30_000) {
+            await window.renderlyViewer.settled();
+            const bytes = await window.renderlyViewer.preview.readFrame(T);
+            if (last && last.length === bytes.length && last.every((b, i) => b === bytes[i])) {
+              window[name] = bytes;
+              return bytes.length;
+            }
+            last = bytes;
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          throw new Error("the preview never settled");
+        },
+        { T, name },
+      );
+    const largest = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => window[a].reduce((m, x, i) => Math.max(m, Math.abs(x - window[b][i])), 0),
+        { a, b },
+      );
+    await view({ playhead: T });
+    await frame("m5Still");
+    const first = await steps();
+
+    // Record mode (S5.2): three drags of the picture key its position at 0, 1 and 2 s, one undo
+    // step each (Alt: a free drag, no snapping).
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("Shift+R");
+    await until(page, () => window.renderlyTimeline["options"].view.get().record === true);
+    const moves = [
+      [0, -220, 90],
+      [SECOND, 320, -170],
+      [2 * SECOND, -60, 200],
+    ];
+    for (const [time, dx, dy] of moves) {
+      await view({ playhead: time });
+      await until(page, () => window.renderlyOverlay.handleAt("move") !== null);
+      const from = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+      const before = await steps();
+      await drag(from, dx, dy, { alt: true });
+      await oneMore(before, `the record-mode drag at ${time / SECOND} s`);
+    }
+    const keyed = await position();
+    check(
+      keyed.length === 3 && keyed.map((k) => k.t).join() === [0, SECOND, 2 * SECOND].join(),
+      `record mode keyed position at 0, 1 and 2 s: ${JSON.stringify(keyed.map((k) => k.t))}`,
+    );
+    await page.keyboard.press("Shift+R");
+    await until(page, () => window.renderlyTimeline["options"].view.get().record === false);
+
+    // A smooth path through the keys (S5.4), then the middle key's out tangent dragged in the
+    // viewer: one undo step each.
+    let before = await steps();
+    await page.evaluate(() => window.renderlyActions.run("keyframes.smoothPath"));
+    await oneMore(before, "smoothing the path");
+    await view({ playhead: SECOND });
+    await until(page, () => window.renderlyOverlay.pathHandleAt(1, "pathOut") !== null);
+    const tangent = await page.evaluate(() => window.renderlyOverlay.pathHandleAt(1, "pathOut"));
+    const tangentBefore = (await position())[1].pathOut;
+    before = await steps();
+    await drag(tangent, 60, 70);
+    await oneMore(before, "the tangent drag");
+    const tangentAfter = (await position())[1].pathOut;
+    check(
+      JSON.stringify(tangentAfter) !== JSON.stringify(tangentBefore),
+      `the tangent drag changed the path: ${JSON.stringify([tangentBefore, tangentAfter])}`,
+    );
+
+    // The graph editor (S5.3), speed graph: the first key's out handle dragged far up gives the
+    // motion such speed that its ease carries it past the second key and back (an overshoot).
+    await page.evaluate(() => window.renderlyActions.run("graph.toggle"));
+    await page.getByRole("button", { name: "Position", exact: true }).click();
+    await page.evaluate(() => window.renderlyActions.run("graph.speedGraph"));
+    await until(page, () => window.renderlyGraph?.pointAt(0, "out") != null);
+    const handle = await page.evaluate(() => window.renderlyGraph.pointAt(0, "out"));
+    before = await steps();
+    await drag(handle, 0, 24 - handle.y);
+    await oneMore(before, "the graph handle drag");
+    const progress = await page.evaluate(
+      async ({ core, keys }) => {
+        const { progressAt } = await import(core);
+        let most = 0;
+        for (let n = 0; n <= 30; n++)
+          most = Math.max(most, progressAt(keys, (n * 705_600_000) / 30).p);
+        return most;
+      },
+      { core, keys: await position() },
+    );
+    check(
+      progress > 1.05,
+      `the ease overshoots: progress reaches ${progress.toFixed(3)}; keys ${JSON.stringify((await position()).map((k) => [k.t, k.ease, k.out, k.in]))}`,
+    );
+    await page.evaluate(() => window.renderlyActions.run("graph.toggle"));
+
+    // Motion blur on (S5.6): one undo step, and the frame changes.
+    await view({ playhead: T });
+    await inspectorTab(page, "Video");
+    before = await steps();
+    await page
+      .getByRole("group", { name: "Motion blur" })
+      .getByRole("button", { name: "On" })
+      .click();
+    await oneMore(before, "the motion blur switch");
+    await frame("m5Cold");
+
+    // Preview equals export.
+    const versus = await page.evaluate(async (T) => {
+      const shown = window.m5Cold;
+      const exported = await window.renderlyExports.exportPixels(T);
+      let max = 0;
+      for (let i = 0; i < shown.length; i++) max = Math.max(max, Math.abs(shown[i] - exported[i]));
+      return { max, sizes: [shown.length, exported.length] };
+    }, T);
+    check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+    check(versus.max === 0, `export differs from the preview by up to ${versus.max} steps`);
+
+    // Frame N cold equals frame N after playing from 0 through it.
+    await view({ playhead: 0 });
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    await until(
+      page,
+      (T) => window.renderlyTimeline["options"].view.get().playhead > T + 705_600_000 / 2,
+      T,
+      {
+        timeout: 15_000,
+      },
+    );
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    await until(page, () => window.renderlyTimeline["options"].view.get().playing === false);
+    await view({ playhead: T });
+    await frame("m5Played");
+    const playedDiff = await largest("m5Cold", "m5Played");
+    check(playedDiff === 0, `frame N after playing differs by ${playedDiff}`);
+    check((await largest("m5Still", "m5Cold")) > 20, "the motion did not change the frame");
+
+    // Every step undone: the frame before any of them, byte for byte.
+    const made = (await steps()) - first;
+    await page.evaluate((n) => {
+      const store = window.renderlyTimeline["options"].store;
+      for (let i = 0; i < n; i++) store.undo();
+    }, made);
+    await frame("m5Undone");
+    const undoneDiff = await largest("m5Still", "m5Undone");
+    check(undoneDiff === 0, `undo did not restore the frame (${undoneDiff})`);
+    return `3 record-mode drags, the smooth path, a tangent drag, a graph handle drag (progress to ${progress.toFixed(2)}) and the blur switch one undo step each (${made}); preview equals export (max 0); frame at 0.5 s cold equals played; undo restores the frame`;
+  },
+
+  async "scopes: four scopes and the magnifier"({ context }) {
+    const folder = await projectWith(context, "Scopes", [["a.webm", 8, "a", true]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      t["options"].view.set({ selection: [], playhead: 705_600_000 });
+    });
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await page.evaluate(() => window.renderlyActions.run("layout.colour"));
+    for (const kind of ["histogram", "parade"])
+      await page.evaluate((id) => window.renderlyActions.run(id), `scopes.${kind}`);
+    await until(page, () => (window.renderlyScopes?.received ?? 0) > 0, null, { timeout: 10_000 });
+    await page.evaluate(() => window.renderlyActions.run("viewer.magnifier"));
+    const stage = await page.locator(".viewer__stage").boundingBox();
+    await page.mouse.move(stage.x + stage.width * 0.4, stage.y + stage.height * 0.45);
+    await until(page, () => document.querySelector(".viewer__magnifier") !== null);
+    await page.waitForTimeout(300);
+    await shots(page, page.locator("body"), "scopes");
+    const reading = await page.locator(".viewer__magnifier").textContent();
+    check(/R \d+ G \d+ B \d+/.test(reading ?? ""), `magnifier reads "${reading}"`);
+    await page.evaluate(() => window.renderlyActions.run("viewer.magnifier"));
+
+    // Playing: every presented frame gets its scopes, each costing under 1 ms (GPU timer queries
+    // where the browser has them, else the worker's CPU time).
+    const play = async () => {
+      await page.evaluate(() => {
+        window.renderlyTimeline["options"].view.set({ playhead: 0 });
+        window.scopeReports = [];
+        window.scopeTimer = setInterval(() => {
+          const stats = window.renderlyViewer.stats;
+          if (stats && stats !== window.scopeReports.at(-1)?.stats)
+            window.scopeReports.push({ stats, received: window.renderlyScopes?.received ?? 0 });
+        }, 50);
+      });
+      await page.getByRole("button", { name: "Play", exact: true }).click();
+      await until(page, () => window.renderlyTimeline["options"].view.get().playhead > 0);
+      await until(page, () => !window.renderlyTimeline["options"].view.get().playing, null, {
+        timeout: 20_000,
+      });
+      return page.evaluate(() => {
+        clearInterval(window.scopeTimer);
+        return window.scopeReports;
+      });
+    };
+    await play(); // warm-up: decoders and shaders start
+    const reports = await play();
+    // Reports a whole second inside playback: the first and last cover its start and end.
+    const inner = reports.slice(2, -1);
+    check(inner.length >= 3, `only ${inner.length} reports while playing`);
+    const rates = inner.map((r) => ({ fps: r.stats.fps, scopes: r.stats.scopes.frames }));
+    const s = inner.map((r) => r.stats.scopes);
+    const mean = (k) => s.reduce((a, x) => a + (x[k] ?? 0), 0) / s.length;
+    const max = (k) => Math.max(...s.map((x) => x[k] ?? 0));
+    const gpu = s.every((x) => x.gpuMeanMs !== null);
+    for (const r of rates)
+      check(
+        r.scopes >= Math.floor(r.fps * 0.9),
+        `scopes ran ${r.scopes} times in a second showing ${r.fps} fps`,
+      );
+    const cost = gpu ? mean("gpuMeanMs") : mean("cpuMeanMs");
+    check(cost < 1, `scopes cost ${cost.toFixed(3)} ms a frame`);
+    const received = inner.at(-1).received - inner[0].received;
+
+    // Hidden: no scope work at all.
+    await page.evaluate(() => window.renderlyActions.run("layout.scopes"));
+    await until(page, () => window.renderlyScopes === undefined);
+    const hidden = (await play()).slice(1);
+    check(
+      hidden.every((r) => r.stats.scopes.frames === 0),
+      `hidden scopes still ran: ${hidden.map((r) => r.stats.scopes.frames)}`,
+    );
+    const memory = hidden.at(-1).stats.memory.usedMB;
+    return (
+      `${rates.map((r) => `${r.scopes}/${r.fps}`).join(" ")} scopes/fps a second, ` +
+      `${received} frames received; GPU ${
+        gpu
+          ? `${mean("gpuMeanMs").toFixed(3)} ms mean, ` + `${max("gpuMaxMs").toFixed(3)} max`
+          : "timer queries unavailable"
+      }; CPU ` +
+      `${mean("cpuMeanMs").toFixed(3)} ms mean, ${max("cpuMaxMs").toFixed(3)} max; ` +
+      `${s.reduce((a, x) => a + x.skipped, 0)} skipped, exact ${s[0].exact}; ` +
+      `hidden: 0 scope frames, GPU memory ${memory} MB`
+    );
   },
 
   async "HUD while playing; preview quality 1/2 and 1/4, export still full size"({ context }) {
@@ -3827,6 +4320,250 @@ const scenarios = {
     check(a.problems.length === 0, `editor at 150%:\n  ${a.problems.join("\n  ")}`);
     await page.evaluate(() => window.renderlyActions.run("interface.scale100"));
     return `${results.join("; ")}; reload kept 150%; accessibility at 150%: ${a.controls} controls, no problems`;
+  },
+
+  async "layout tools: align, guides, snapping, scale handles and clip markers"({ context }) {
+    const folder = await projectWith(context, "Layout", [["a.webm", 3, "a", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyTimeline["project"].media.length === 1);
+    const ids = await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      t["options"].view.set({ playhead: S, selection: [] });
+      return { sequence: t.sequence.id, video: t.sequence.tracks[0].clips[0].id };
+    }, SECOND);
+    await page.evaluate(() => window.renderlyActions.run("text.add"));
+    const text = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const clip = t.sequence.tracks.find((x) => x.kind === "text").clips[0].id;
+      t["options"].view.set({ selection: [clip], playhead: 705_600_000 * 1.5 });
+      return clip;
+    });
+    // Align and snapping use the text's laid-out block, measured once its font is loaded.
+    await until(page, (clip) => window.renderlyOverlay.shares([clip])[clip] !== undefined, text, {
+      timeout: 20_000,
+    });
+    const undoCount = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const lastUndo = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels[0]);
+    const undo = () => page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    const clipOf = (id) =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks.flatMap((x) => x.clips).find((c) => c.id === id),
+        id,
+      );
+    const position = async (id) =>
+      (await clipOf(id)).components.find((c) => c.type === "transform")?.position ?? [0, 0];
+    const results = [];
+
+    // Each tool is one undo step, and undo puts the clip back.
+    const tool = async (action, label) => {
+      const before = await undoCount();
+      const was = await position(text);
+      await page.evaluate((a) => window.renderlyActions.run(a), action);
+      await until(
+        page,
+        (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+        before + 1,
+      );
+      check((await lastUndo()) === label, `${action}: undo step "${await lastUndo()}"`);
+      const moved = await position(text);
+      check(moved.join() !== was.join(), `${action} did not move the text: ${moved}`);
+      await undo();
+      check(
+        (await position(text)).join() === was.join(),
+        `${action}: undo left ${await position(text)}`,
+      );
+      return moved;
+    };
+    const left = await tool("layout.alignLeft", "Align left edges to the frame");
+    const bottom = await tool("layout.alignBottom", "Align bottom edges to the frame");
+    check(left[0] < 0 && left[1] === 0 && bottom[1] > 0, `align: ${left} and ${bottom}`);
+    results.push(`align left ${left[0].toFixed(3)}, bottom ${bottom[1].toFixed(3)}, one step each`);
+
+    // Clip markers: one step, kept on the clip's picture when the clip moves later.
+    await page.evaluate(
+      ({ clip, S }) => {
+        window.renderlyTimeline["options"].view.set({ selection: [clip], playhead: S });
+        window.renderlyActions.run("timeline.addClipMarker");
+      },
+      { clip: ids.video, S: SECOND },
+    );
+    await until(
+      page,
+      () => window.renderlyTimeline["options"].store.undoLabels[0] === "Add clip marker",
+    );
+    const marker = (await clipOf(ids.video)).markers;
+    check(marker?.length === 1 && marker[0].t === SECOND, `clip marker: ${JSON.stringify(marker)}`);
+    await undo();
+    check((await clipOf(ids.video)).markers === undefined, "undo kept the clip marker");
+    results.push("clip marker at 1 s, one step");
+
+    // Rulers on; the text selected again.
+    await page.evaluate((clip) => {
+      if (!window.renderlyOverlay.layout.rulers) window.renderlyActions.run("viewer.rulers");
+      window.renderlyTimeline["options"].view.set({ selection: [clip] });
+    }, text);
+    await until(page, () => window.renderlyOverlay.layout.rulers === true);
+
+    // A page point for a point of the frame (fractions from its top left).
+    const at = (fx, fy, dx = 0, dy = 0) =>
+      page.evaluate(
+        ({ fx, fy, dx, dy }) => {
+          const r = window.renderlyOverlay.pictureRect();
+          return window.renderlyOverlay.canvasPointAt(
+            r.x + r.width * fx + dx,
+            r.y + r.height * fy + dy,
+          );
+        },
+        { fx, fy, dx, dy },
+      );
+    const drag = async (from, to) => {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 8 });
+      await page.mouse.up();
+    };
+    const setZoom = async (zoom) => {
+      await page.evaluate((z) => window.renderlyActions.run(z), zoom);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+    };
+    const setScale = async (percent) => {
+      await page.evaluate((p) => window.renderlyActions.run(`interface.scale${p}`), percent);
+      await until(
+        page,
+        (z) => Math.abs(document.documentElement.currentCSSZoom - z) < 1e-6,
+        percent / 100,
+      );
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+    };
+
+    // A guide dragged out of the top ruler: one step, then a guide at 0.45 across for snapping.
+    {
+      const before = await undoCount();
+      const top = await page.evaluate(() => {
+        const r = window.renderlyOverlay.pictureRect();
+        return window.renderlyOverlay.canvasPointAt(r.x + r.width * 0.3, 9);
+      });
+      await drag(top, await at(0.3, 0.3));
+      await until(page, () => window.renderlyTimeline.sequence.guides.length === 1);
+      const [guide] = await page.evaluate(() => window.renderlyTimeline.sequence.guides);
+      check(
+        guide.axis === "y" && Math.abs(guide.at - 0.3) < 0.01,
+        `ruler guide: ${JSON.stringify(guide)}`,
+      );
+      check(
+        (await undoCount()) === before + 1 && (await lastUndo()) === "Add guide",
+        "guide: not one step",
+      );
+      await undo();
+      check(
+        (await page.evaluate(() => window.renderlyTimeline.sequence.guides.length)) === 0,
+        "guide undo",
+      );
+      results.push(`guide from the ruler at ${guide.at.toFixed(4)}, one step`);
+    }
+    await page.evaluate((sequence) => {
+      window.renderlyTimeline["options"].store.dispatch({
+        type: "guide.add",
+        payload: { sequence, id: "g100000000000000", axis: "x", at: 0.45 },
+      });
+    }, ids.sequence);
+
+    // Snapping: the text's centre (the frame's centre) dragged to 3 screen pixels right of the
+    // guide snaps onto it; 20 pixels right does not. At every viewer zoom and interface scale.
+    const cases = [
+      [100, "viewer.zoom25"],
+      [100, "viewer.zoom50"],
+      [100, "viewer.zoom100"],
+      [100, "viewer.zoom200"],
+      [100, "viewer.fit"],
+      [90, "viewer.fit"],
+      [150, "viewer.fit"],
+      [150, "viewer.zoom200"],
+    ];
+    for (const [scale, zoom] of cases) {
+      await setScale(scale);
+      await setZoom(zoom);
+      for (const [off, snaps] of [
+        [3, true],
+        [20, false],
+      ]) {
+        const before = await undoCount();
+        await drag(await at(0.5, 0.5, 1, 1), await at(0.45, 0.5, off, 0));
+        await until(
+          page,
+          (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+          before + 1,
+        );
+        const [x, y] = await position(text);
+        const onGuide = Math.abs(x - -0.05) < 1e-9;
+        check(
+          onGuide === snaps && Math.abs(y) < 1e-9,
+          `${scale}% ${zoom}, ${off} px off the guide: position ${x}, ${y}`,
+        );
+        await undo();
+      }
+      results.push(`${scale}% ${zoom.replace("viewer.", "")} snaps`);
+    }
+
+    // Scale handles: the video at half size (0.25 to 0.75 across), a guide at 0.85 across. Its
+    // right side dragged to 2 px from the guide lands on it (scale 0.7 about the centre); 19 px
+    // away it does not; a corner keeps the ratio. At two viewer zooms and interface scales.
+    await page.evaluate(({ sequence, video }) => {
+      const o = window.renderlyTimeline["options"];
+      o.store.dispatch({
+        type: "component.setMany",
+        payload: { clips: [video], component: "transform", field: "scale", values: [[0.5, 0.5]] },
+      });
+      o.store.dispatch({
+        type: "guide.add",
+        payload: { sequence, id: "g200000000000000", axis: "x", at: 0.85 },
+      });
+      o.view.set({ selection: [video] });
+    }, ids);
+    const scaleOf = async () =>
+      (await clipOf(ids.video)).components.find((c) => c.type === "transform").scale;
+    for (const [scale, zoom] of [
+      [100, "viewer.fit"],
+      [100, "viewer.zoom50"],
+      [150, "viewer.fit"],
+    ]) {
+      await setScale(scale);
+      await setZoom(zoom);
+      for (const [handle, off, snaps] of [
+        ["scale-e", 3, true],
+        ["scale-e", 20, false],
+        ["scale-se", 3, true],
+      ]) {
+        const from = await page.evaluate((h) => window.renderlyOverlay.handleAt(h), handle);
+        check(from !== null, `no ${handle} handle`);
+        const before = await undoCount();
+        // From 1 px inside the handle, so the side lands off - 1 px from the guide.
+        const start = { x: from.x - 1, y: from.y };
+        const to = await at(0.85, handle === "scale-se" ? 0.7 : 0.5, off, 0);
+        await drag(start, { x: to.x, y: handle === "scale-se" ? to.y : start.y });
+        await until(
+          page,
+          (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+          before + 1,
+        );
+        const [sx, sy] = await scaleOf();
+        const onGuide = Math.abs(sx - 0.7) < 1e-9;
+        const ratio = handle === "scale-se" ? Math.abs(sx - sy) < 1e-9 : sy === 0.5;
+        check(
+          onGuide === snaps && ratio,
+          `${scale}% ${zoom}, ${handle} ${off} px off the guide: scale ${sx}, ${sy}`,
+        );
+        await undo();
+      }
+      results.push(`${scale}% ${zoom.replace("viewer.", "")} scale handles snap`);
+    }
+    await setScale(100);
+    await setZoom("viewer.fit");
+    return results.join("; ");
   },
 };
 

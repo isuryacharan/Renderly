@@ -7,6 +7,9 @@
 import {
   BLEND_MODES,
   componentDefaults,
+  isSeparated,
+  keyFields,
+  pairAt,
   valueAt,
   type BlendMode,
   isAdjustment,
@@ -34,8 +37,9 @@ import {
   type KeyframeState,
 } from "@renderly/ui/react";
 import { useRef, useState, useSyncExternalStore } from "react";
-import { useActions } from "../actions/react";
+import { ActionButton, ActionTextButton, useActions } from "../actions/react";
 import { t } from "../i18n";
+import { behaviourState } from "./key-behaviour";
 import { AudioSection } from "./AudioSection";
 import { CanvasSection } from "./CanvasSection";
 import { SpeedSection } from "./SpeedSection";
@@ -64,6 +68,7 @@ interface Transform {
   flipY: boolean;
   opacity: number;
   fit: "fit" | "fill" | "stretch";
+  motionBlur: boolean;
 }
 
 interface Crop {
@@ -93,6 +98,8 @@ function atTime<T extends Fields>(component: T, fields: readonly string[], t: nu
   for (const field of fields) {
     const keys = component.keys[field];
     if (keys && keys.length > 0) shown[field] = valueAt(keys, t) as KeyValue;
+    // A pair keyed per axis (S5.3) reads each axis from its own keys.
+    else if (isSeparated(component, field)) shown[field] = pairAt(component, field, t);
   }
   return shown as T;
 }
@@ -401,8 +408,10 @@ export function useComponentEditor<T extends Fields>(
     field,
     ...(index === undefined ? {} : { index }),
     value,
-    // Animated fields take the value into the key at the playhead.
+    // Animated fields take the value into the key at the playhead; in record mode every field
+    // that can animate does (S5.2).
     time: playhead,
+    ...(view.get().record ? { record: true } : {}),
   });
   const report = (result: { ok: boolean; error?: { message: string } }) => {
     if (!result.ok && result.error) toast(result.error.message, { kind: "danger" });
@@ -444,12 +453,17 @@ export function useComponentEditor<T extends Fields>(
   /** The keyframe control of one or more animatable fields (a pair is one field). */
   const keyframe = (fields: readonly string[]): KeyframeState => {
     const local = (clip: Clip) => playhead - clip.start;
+    // A pair keyed per axis (S5.3) is its two axes' key lists.
+    const listsOf = (i: number) =>
+      fields.flatMap((field) => (stored[i] ? keyFields(stored[i], field) : [field]));
     const keyTimes = clips.flatMap((clip, i) =>
-      fields.flatMap((field) => (stored[i]?.keys?.[field] ?? []).map((k) => clip.start + k.t)),
+      listsOf(i).flatMap((field) =>
+        (stored[i]?.keys?.[field] ?? []).filter((k) => k.t >= 0).map((k) => clip.start + k.t),
+      ),
     );
     const animated = keyTimes.length > 0;
     const on = clips.some((clip, i) =>
-      fields.some((field) => stored[i]?.keys?.[field]?.some((k) => k.t === local(clip))),
+      listsOf(i).some((field) => stored[i]?.keys?.[field]?.some((k) => k.t === local(clip))),
     );
     const inside = clips.filter((clip) => local(clip) >= 0 && local(clip) <= clip.duration);
     const earlier = keyTimes.filter((t) => t < playhead);
@@ -484,6 +498,20 @@ export function useComponentEditor<T extends Fields>(
             payload: { clips: ids, component, fields, time: playhead, preset },
           }),
         ),
+      // Before the first key and after the last (S5.2): the first keyed clip's, set on all.
+      behaviour: behaviourState(
+        clips.flatMap((clip, i) =>
+          fields.some((field) => stored[i]?.keys?.[field]?.length) ? [clip.id] : [],
+        ),
+        stored.flatMap((c) => fields.map((field) => c?.keys?.[field] ?? [])).find((l) => l.length),
+        (keyed, change) =>
+          report(
+            store.dispatch({
+              type: "keyframe.behaviour",
+              payload: { clips: keyed, component, fields, ...change },
+            }),
+          ),
+      ),
       // Easing curve presets from packs (S3.10).
       curves: itemLibrary.curves("easing").map((curve) => ({
         label: curve.def.name,
@@ -544,6 +572,25 @@ function TransformSection({
   const flipX = pick((t) => t.flipX);
   const flipY = pick((t) => t.flipY);
   const fit = pick((t) => t.fit);
+  // A pair every selected clip keys per axis gets a key control per axis (S5.3).
+  const separated = (pair: string) =>
+    clips.length > 0 &&
+    clips.every((clip) => isSeparated(componentOf<Transform & Fields>(clip, "transform"), pair));
+  const axisKeys = (pair: string, index: 0 | 1) =>
+    keyframe([separated(pair) ? `${pair}.${index === 0 ? "x" : "y"}` : pair]);
+  const SEPARATE = {
+    position: "keyframes.separatePosition",
+    scale: "keyframes.separateScale",
+    anchor: "keyframes.separateAnchor",
+  } as const;
+  const separation = (pair: "position" | "scale" | "anchor") => (
+    <ActionTextButton id={SEPARATE[pair]}>
+      {separated(pair) ? t(`inspector.join.${pair}`) : t(`inspector.separate.${pair}`)}
+    </ActionTextButton>
+  );
+  const motionBlur = pick((t) => t.motionBlur);
+  // Text is drawn without motion blur (decision 0039), so the switch shows for other pictures only.
+  const blurrable = !clips.some(isText);
 
   return (
     <PropertySection
@@ -554,7 +601,7 @@ function TransformSection({
     >
       <PropertyRow
         label={t("inspector.positionX")}
-        keyframe={keyframe(["position"])}
+        keyframe={axisKeys("position", 0)}
         value={pick((t) => t.position[0])}
         min={-2}
         max={2}
@@ -566,7 +613,7 @@ function TransformSection({
       />
       <PropertyRow
         label={t("inspector.positionY")}
-        keyframe={keyframe(["position"])}
+        keyframe={axisKeys("position", 1)}
         value={pick((t) => t.position[1])}
         min={-2}
         max={2}
@@ -594,7 +641,7 @@ function TransformSection({
         <>
           <PropertyRow
             label={t("inspector.scaleX")}
-            keyframe={keyframe(["scale"])}
+            keyframe={axisKeys("scale", 0)}
             value={scaleX}
             min={0.01}
             max={4}
@@ -607,7 +654,7 @@ function TransformSection({
           />
           <PropertyRow
             label={t("inspector.scaleY")}
-            keyframe={keyframe(["scale"])}
+            keyframe={axisKeys("scale", 1)}
             value={scaleY}
             min={0.01}
             max={4}
@@ -634,7 +681,7 @@ function TransformSection({
       />
       <PropertyRow
         label={t("inspector.anchorX")}
-        keyframe={keyframe(["anchor"])}
+        keyframe={axisKeys("anchor", 0)}
         value={pick((t) => t.anchor[0])}
         min={-1}
         max={1}
@@ -647,7 +694,7 @@ function TransformSection({
       />
       <PropertyRow
         label={t("inspector.anchorY")}
-        keyframe={keyframe(["anchor"])}
+        keyframe={axisKeys("anchor", 1)}
         value={pick((t) => t.anchor[1])}
         min={-1}
         max={1}
@@ -658,6 +705,22 @@ function TransformSection({
         defaultValue={0}
         {...handlers("anchor", 1)}
       />
+      {!readOnly && (
+        <div className="inspector__toggles" role="group" aria-label={t("inspector.separateGroup")}>
+          {separation("position")}
+          {separation("scale")}
+          {separation("anchor")}
+        </div>
+      )}
+      {!readOnly && (
+        <div className="inspector__toggles" role="group" aria-label={t("inspector.motionPath")}>
+          <ActionTextButton id="keyframes.smoothPath">{t("inspector.smoothPath")}</ActionTextButton>
+          <ActionTextButton id="keyframes.straightPath">
+            {t("inspector.straightPath")}
+          </ActionTextButton>
+          <ActionButton id="transform.autoOrient" />
+        </div>
+      )}
       <PropertyRow
         label={t("inspector.opacity")}
         keyframe={keyframe(["opacity"])}
@@ -738,6 +801,28 @@ function TransformSection({
           onClick={() => setNow("flipY", flipY !== true)}
         />
       </div>
+      {blurrable && (
+        <PropertyChoice label={t("inspector.motionBlur")}>
+          <div
+            className="r-segmented r-segmented--sm"
+            role="group"
+            aria-label={t("inspector.motionBlur")}
+            title={t("inspector.motionBlur.note")}
+          >
+            {([false, true] as const).map((on) => (
+              <button
+                key={String(on)}
+                type="button"
+                aria-pressed={motionBlur === on}
+                disabled={readOnly}
+                onClick={() => setNow("motionBlur", on)}
+              >
+                {on ? t("inspector.motionBlur.on") : t("inspector.motionBlur.off")}
+              </button>
+            ))}
+          </div>
+        </PropertyChoice>
+      )}
     </PropertySection>
   );
 }

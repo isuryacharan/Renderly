@@ -45,6 +45,8 @@ function compute(clip: Clip): Marks {
     const effect = c.type === "effect" && typeof c.id === "string" ? c.id : undefined;
     for (const [field, list] of Object.entries(c.keys))
       for (const key of list) {
+        // A looping list keeps keys from before a trim (schema 19): they are not on the clip.
+        if (key.t < 0) continue;
         let groups = byTime.get(key.t);
         if (!groups) byTime.set(key.t, (groups = []));
         let group = groups.find((g) => g.component === c.type && g.effect === effect);

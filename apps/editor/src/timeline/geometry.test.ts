@@ -65,8 +65,10 @@ function sequence(tracks: Track[]): Sequence {
     fps: [30, 1],
     sampleRate: 48_000,
     background: { kind: "color", color: "#000000", blur: 0.5 },
+    motionBlur: { shutter: 180, samples: 8 },
     tracks,
     markers: [],
+    guides: [],
   };
 }
 

@@ -5,8 +5,11 @@ import { AI_ACTIONS } from "./ai-actions";
 import { APP_ACTIONS } from "./app-actions";
 import { EDITOR_ACTIONS } from "./editor-actions";
 import { FONT_ACTIONS } from "./font-actions";
+import { GRAPH_ACTIONS } from "./graph-actions";
 import { HELP_ACTIONS } from "./help-actions";
+import { LAYOUT_TOOL_ACTIONS } from "./layout-tool-actions";
 import type { Action } from "./registry";
+import { SCOPE_ACTIONS } from "./scope-actions";
 import { STUDIO_ACTIONS } from "./studio-actions";
 
 export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
@@ -14,6 +17,9 @@ export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   APP_ACTIONS,
   STUDIO_ACTIONS,
   FONT_ACTIONS,
+  GRAPH_ACTIONS,
   AI_ACTIONS,
   HELP_ACTIONS,
+  LAYOUT_TOOL_ACTIONS,
+  SCOPE_ACTIONS,
 ];

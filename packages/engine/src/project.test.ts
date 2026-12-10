@@ -10,6 +10,7 @@ const graph: SequenceGraph = {
   height: 1080,
   fps: [30, 1],
   background: { kind: "color", color: "#000000", blur: 0.5 },
+  motionBlur: { shutter: 180, samples: 8 },
   duration: 300,
   skipped: [],
   layers: [

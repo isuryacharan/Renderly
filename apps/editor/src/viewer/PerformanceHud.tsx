@@ -63,10 +63,13 @@ export function PerformanceHud({
   feed,
   scale,
   auto,
+  blur = null,
 }: {
   feed: StatsFeed;
   scale: PreviewScale;
   auto: boolean;
+  /** Motion blur samples drawn against the export's, when any clip blurs. */
+  blur?: { shown: number; total: number } | null;
 }) {
   const stats = useSyncExternalStore(feed.subscribe, feed.get);
   const heap = heapMB();
@@ -99,6 +102,15 @@ export function PerformanceHud({
           ? []
           : [
               ["heap", t("app.hud.label.heap"), t("app.hud.mb", { mb: heap })] as [
+                string,
+                string,
+                string,
+              ],
+            ]),
+        ...(blur === null
+          ? []
+          : [
+              ["blur", t("app.hud.label.blur"), t("app.hud.blur", blur)] as [
                 string,
                 string,
                 string,

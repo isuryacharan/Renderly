@@ -32,6 +32,16 @@ import type { FontProvider } from "@renderly/text";
 import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { TextEditor } from "./text-edit/editor";
+import { LayoutLayer, rulersSetting } from "./layout-tools";
+import {
+  drawMotionPath,
+  motionPathOf,
+  tangentAt,
+  tangentHandles,
+  tangentPayload,
+  type MotionPath,
+  type TangentHit,
+} from "./motion-path";
 import { onCanvasRestored } from "../gpu/canvas-loss";
 
 type Point = { x: number; y: number };
@@ -46,8 +56,6 @@ const ROTATE_OFFSET = 28;
 /** A circle mask's radius in picture pixels: its diameter is `width` of the shorter side. */
 const circleRadius = (mask: MaskValues, size: [number, number]) =>
   (mask.width * Math.min(size[0], size[1])) / 2;
-/** CSS pixels within which a moved clip snaps to the frame's centre or edges. */
-const SNAP = 6;
 
 export interface OverlayOptions {
   store: ProjectStore;
@@ -101,6 +109,14 @@ interface Drag {
   payload: unknown;
 }
 
+/** A drag of a motion path's tangent handle (S5.4). */
+interface PathDrag {
+  hit: TangentHit;
+  path: MotionPath;
+  gesture: Gesture;
+  payload: Record<string, unknown> | null;
+}
+
 export class ViewerOverlay {
   readonly canvas = document.createElement("canvas");
   private readonly ctx: CanvasRenderingContext2D;
@@ -111,6 +127,7 @@ export class ViewerOverlay {
   private frameId = 0;
   private drag: Drag | null = null;
   private maskDrag: MaskDrag | null = null;
+  private pathDrag: PathDrag | null = null;
   /** The eyedropper is on: the next click on the picture picks a point. */
   picking = false;
   private guides: { x: number[]; y: number[] } = { x: [], y: [] };
@@ -119,6 +136,8 @@ export class ViewerOverlay {
   thirds = false;
   /** The text tool: typing on a text clip in the picture (S4.4). */
   readonly text: TextEditor;
+  /** Rulers, guides and snapping (S5.5). */
+  readonly layout: LayoutLayer;
 
   constructor(
     private readonly host: HTMLElement,
@@ -164,6 +183,19 @@ export class ViewerOverlay {
         onChange: options.onTextEditChange,
       },
     );
+    this.layout = new LayoutLayer({
+      canvas: this.canvas,
+      store: options.store,
+      view: options.view,
+      sequence: () => this.sequence,
+      picture: () => this.picture(),
+      share: (clip) => this.text.blockShare(clip) ?? undefined,
+      readOnly: options.readOnly,
+      onError: options.onError,
+      pause: options.pause,
+      invalidate: () => this.invalidate(),
+    });
+    this.cleanup.push(rulersSetting.subscribe(() => this.invalidate()));
     on("pointerdown", (e) => this.onDown(e));
     on("pointermove", (e) => this.onMove(e));
     on("pointerup", () => this.onUp());
@@ -179,10 +211,14 @@ export class ViewerOverlay {
       if (problem) this.options.onError(problem);
     });
     const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !(this.drag || this.maskDrag || this.picking)) return;
+      if (
+        e.key !== "Escape" ||
+        !(this.drag || this.maskDrag || this.pathDrag || this.picking || this.layout.dragging)
+      )
+        return;
       e.preventDefault();
       e.stopPropagation();
-      if (this.picking && !this.drag && !this.maskDrag) {
+      if (this.picking && !this.drag && !this.maskDrag && !this.pathDrag && !this.layout.dragging) {
         this.picking = false;
         this.options.onPickCancel?.();
         this.invalidate();
@@ -369,6 +405,13 @@ export class ViewerOverlay {
     return inside;
   }
 
+  /** The motion path of the one selected clip, when its position moves as a pair (S5.4). */
+  private motionPath(selected: FrameLayer[]): MotionPath | null {
+    const sequence = this.sequence;
+    const only = selected.length === 1 ? selected[0] : undefined;
+    return sequence && only ? motionPathOf(sequence, only.clip) : null;
+  }
+
   private local(e: { clientX: number; clientY: number }): Point {
     return localPoint(this.canvas, e);
   }
@@ -398,10 +441,13 @@ export class ViewerOverlay {
       this.options.onPick?.(at);
       return;
     }
+    // A press on a ruler or a guide makes or moves a guide (S5.5).
+    if (this.layout.pointerDown(e, point)) return;
     // While a text is being edited, a press on it places the caret; elsewhere it ends the edit.
     if (this.text.active && this.text.pointerDown(e, point)) return;
     const layers = this.layers();
     let selected = this.selectedLayers(layers);
+    if (this.startPathDrag(e, point, selected)) return;
     if (selected.length === 1 && selected[0] && this.startMaskDrag(e, point, selected[0])) return;
     let handle: Handle | null = null;
     if (selected.length === 1 && selected[0]) {
@@ -446,13 +492,46 @@ export class ViewerOverlay {
         point,
       payload: null,
     };
+    // What the move snaps to is worked out from where everything is before it starts.
+    if (handle === "move") this.layout.beginMove(this.drag.clips);
+    else if (handle.startsWith("scale-")) this.layout.beginScale(primary.clip);
+  }
+
+  /** Starts dragging a motion path's tangent handle under `point`, if there is one (S5.4). */
+  private startPathDrag(e: PointerEvent, point: Point, selected: FrameLayer[]): boolean {
+    const path = this.motionPath(selected);
+    const p = this.picture();
+    const hit = path && p ? tangentAt(path, p, point, HIT) : null;
+    if (!path || !hit) return false;
+    let gesture: Gesture;
+    try {
+      gesture = this.options.store.beginGesture("viewer:path", "keyframe.set");
+    } catch (error) {
+      this.options.onError(error instanceof Error ? error.message : String(error));
+      return true;
+    }
+    e.stopPropagation();
+    e.preventDefault();
+    if (this.options.view.get().playing) this.options.pause();
+    this.canvas.setPointerCapture(e.pointerId);
+    this.pathDrag = { hit, path, gesture, payload: null };
+    return true;
   }
 
   private onMove(e: PointerEvent): void {
     const point = this.local(e);
+    if (this.layout.pointerMove(e, point)) return;
     if (this.text.active && this.text.pointerMove(point)) return;
     if (this.maskDrag) {
       this.moveMask(e, point, this.maskDrag);
+      return;
+    }
+    const pathDrag = this.pathDrag;
+    if (pathDrag) {
+      const p = this.picture();
+      const payload = p && tangentPayload(pathDrag.path, pathDrag.hit, point, p, e.altKey);
+      if (payload && pathDrag.gesture.preview(payload).ok) pathDrag.payload = payload;
+      this.invalidate();
       return;
     }
     const drag = this.drag;
@@ -470,16 +549,19 @@ export class ViewerOverlay {
       let dx = (point.x - drag.start.x) / p.width;
       let dy = (point.y - drag.start.y) / p.height;
       if (!e.altKey) {
-        // Snap the primary clip's centre to the frame's centre, and its box to the frame's edges.
-        const snapped = this.snapMove(primary, dx, dy);
+        // Snap the moved clips' box (edges and centre) to the frame, the guides and the other
+        // clips' edges and centres (S5.5).
+        const snapped = this.layout.snapMove(dx, dy);
         dx = snapped.dx;
         dy = snapped.dy;
+        this.guides = snapped.lines;
       }
       payload = {
         clips: drag.clips,
         component: "transform",
-        // Animated fields take the value into the key at the playhead.
+        // Animated fields take the value into the key at the playhead (all of them in record mode).
         time: this.options.view.get().playhead,
+        ...this.recording(),
         field: "position",
         values: drag.from.map((t) => [t.x + dx, t.y + dy]),
       };
@@ -492,8 +574,9 @@ export class ViewerOverlay {
       payload = {
         clips: drag.clips,
         component: "transform",
-        // Animated fields take the value into the key at the playhead.
+        // Animated fields take the value into the key at the playhead (all of them in record mode).
         time: this.options.view.get().playhead,
+        ...this.recording(),
         field: "rotation",
         values: drag.from.map((t) => Math.round((t.rotation + delta) * 10) / 10),
       };
@@ -516,55 +599,95 @@ export class ViewerOverlay {
         fx = f;
         fy = f;
       }
+      // Snap the dragged sides to the frame, the guides and the other clips (S5.5), while the
+      // clip's axes are the frame's (turned by a multiple of 180°: its box scales about the
+      // anchor along the frame's axes). Corners keep the ratio: the nearer side wins.
+      let snapped = false;
+      const turn = ((primary.rotation % 360) + 360) % 360;
+      if (!e.altKey && (turn === 0 || turn === 180)) {
+        const flip = turn === 180;
+        const sides = {
+          x: side.includes("e")
+            ? flip
+              ? ("left" as const)
+              : ("right" as const)
+            : side.includes("w")
+              ? flip
+                ? ("right" as const)
+                : ("left" as const)
+              : null,
+          y: side.includes("s")
+            ? flip
+              ? ("top" as const)
+              : ("bottom" as const)
+            : side.includes("n")
+              ? flip
+                ? ("bottom" as const)
+                : ("top" as const)
+              : null,
+        };
+        const snap = this.layout.snapScale(drag.anchor, sides, { x: fx, y: fy });
+        const pick =
+          snap.x && snap.y
+            ? snap.x.pixels <= snap.y.pixels
+              ? "x"
+              : "y"
+            : snap.x
+              ? "x"
+              : snap.y
+                ? "y"
+                : null;
+        if (pick) {
+          const f = (pick === "x" ? snap.x : snap.y)?.factor ?? 1;
+          if (side.length === 2) {
+            fx = f;
+            fy = f;
+          } else if (pick === "x") fx = f;
+          else fy = f;
+          snapped = true;
+          this.guides = {
+            x: pick === "x" ? snap.lines.x : [],
+            y: pick === "y" ? snap.lines.y : [],
+          };
+        }
+      }
       const clampScale = (v: number) => Math.min(20, Math.max(0.01, Math.abs(v)));
+      // Rounded to a thousandth, unless snapped: the snapped side lands exactly on its target.
+      const tidy = (v: number) =>
+        snapped ? clampScale(v) : Math.round(clampScale(v) * 1000) / 1000;
       payload = {
         clips: drag.clips,
         component: "transform",
-        // Animated fields take the value into the key at the playhead.
+        // Animated fields take the value into the key at the playhead (all of them in record mode).
         time: this.options.view.get().playhead,
+        ...this.recording(),
         field: "scale",
-        values: drag.from.map((t) => [
-          Math.round(clampScale(t.scaleX * fx) * 1000) / 1000,
-          Math.round(clampScale(t.scaleY * fy) * 1000) / 1000,
-        ]),
+        values: drag.from.map((t) => [tidy(t.scaleX * fx), tidy(t.scaleY * fy)]),
       };
     }
     if (drag.gesture.preview(payload).ok) drag.payload = payload;
     this.invalidate();
   }
 
-  private snapMove(t: LayerTransform, dx: number, dy: number): { dx: number; dy: number } {
-    const p = this.picture();
-    if (!p) return { dx, dy };
-    const moved = { ...t, x: t.x + dx, y: t.y + dy };
-    const box = this.corners(moved);
-    const xs = box.map((c) => c.x);
-    const ys = box.map((c) => c.y);
-    const anchor = this.toScreen(moved, t.anchorX, t.anchorY);
-    const candidatesX = [
-      ...(anchor ? [{ at: anchor.x, target: p.x + p.width / 2 }] : []),
-      { at: Math.min(...xs), target: p.x },
-      { at: Math.max(...xs), target: p.x + p.width },
-    ];
-    const candidatesY = [
-      ...(anchor ? [{ at: anchor.y, target: p.y + p.height / 2 }] : []),
-      { at: Math.min(...ys), target: p.y },
-      { at: Math.max(...ys), target: p.y + p.height },
-    ];
-    const best = (list: { at: number; target: number }[]) =>
-      list
-        .map((c) => ({ ...c, d: c.target - c.at }))
-        .filter((c) => Math.abs(c.d) <= SNAP)
-        .sort((a, b) => Math.abs(a.d) - Math.abs(b.d))[0];
-    const bx = best(candidatesX);
-    const by = best(candidatesY);
-    if (bx) this.guides.x.push(bx.target);
-    if (by) this.guides.y.push(by.target);
-    return { dx: dx + (bx ? bx.d / p.width : 0), dy: dy + (by ? by.d / p.height : 0) };
+  /** Record mode (S5.2): handle drags key every field they change at the playhead. */
+  private recording(): { record?: true } {
+    return this.options.view.get().record ? { record: true } : {};
   }
 
   private onUp(): void {
+    if (this.layout.pointerUp()) return;
     if (this.text.active && this.text.pointerUp()) return;
+    const turning = this.pathDrag;
+    this.pathDrag = null;
+    if (turning) {
+      if (turning.payload === null) turning.gesture.cancel();
+      else {
+        const result = turning.gesture.commit(turning.payload);
+        if (!result.ok) this.options.onError(result.error.message);
+      }
+      this.invalidate();
+      return;
+    }
     const masking = this.maskDrag;
     this.maskDrag = null;
     if (masking) {
@@ -579,6 +702,7 @@ export class ViewerOverlay {
     const drag = this.drag;
     this.drag = null;
     this.guides = { x: [], y: [] };
+    this.layout.endMove();
     if (!drag) return;
     if (drag.payload === null) drag.gesture.cancel();
     else {
@@ -590,6 +714,9 @@ export class ViewerOverlay {
 
   /** Puts the clips back as they were before the drag. */
   cancel(): void {
+    this.layout.cancel();
+    this.pathDrag?.gesture.cancel();
+    this.pathDrag = null;
     this.maskDrag?.gesture.cancel();
     this.maskDrag = null;
     const drag = this.drag;
@@ -602,6 +729,11 @@ export class ViewerOverlay {
   private hover(point: Point): void {
     if (this.picking) {
       this.canvas.style.cursor = "crosshair";
+      return;
+    }
+    const layoutCursor = this.layout.cursor(point);
+    if (layoutCursor) {
+      this.canvas.style.cursor = layoutCursor;
       return;
     }
     const selected = this.selectedLayers();
@@ -662,6 +794,9 @@ export class ViewerOverlay {
       ctx.setLineDash([]);
     }
 
+    const area = { width: this.width, height: this.height };
+    this.layout.drawGuides(ctx, c, p, area);
+
     // While a text is being edited, its caret and selection replace the clips' handles.
     const selected = this.text.active ? [] : this.selectedLayers();
     this.text.draw(ctx, c);
@@ -678,6 +813,9 @@ export class ViewerOverlay {
       ctx.strokeStyle = c.selection;
       ctx.stroke();
     }
+    // The motion path under the handles (S5.4).
+    const path = this.motionPath(selected);
+    if (path) drawMotionPath(ctx, path, p, c, this.options.view.get().playhead);
     if (selected.length === 1 && selected[0]) {
       const t = selected[0].transform;
       const handles = this.handles(t);
@@ -735,6 +873,9 @@ export class ViewerOverlay {
     }
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // The rulers go over everything (S5.5).
+    this.layout.drawRulers(ctx, c, p, area);
   }
 
   // --- masks ---
@@ -917,8 +1058,9 @@ export class ViewerOverlay {
       component: "mask",
       field,
       value,
-      // Animated fields take the value into the key at the playhead.
+      // Animated fields take the value into the key at the playhead (all of them in record mode).
       time: this.options.view.get().playhead,
+      ...this.recording(),
     };
     if (drag.gesture.preview(payload).ok) drag.payload = payload;
     this.invalidate();
@@ -1050,6 +1192,32 @@ export class ViewerOverlay {
     }
   }
 
+  /** Measured shares of the frame for the texts among `clips` (S5.5: align by what shows). */
+  shares(clips: readonly string[]): Record<string, [number, number]> {
+    const out: Record<string, [number, number]> = {};
+    for (const clip of clips) {
+      const share = this.text.blockShare(clip);
+      if (share) out[clip] = share;
+    }
+    return out;
+  }
+
+  /** Test hook: where a guide is, in page pixels (S5.5). */
+  guideAt(id: string): Point | null {
+    const at = this.layout.guideScreen(id);
+    return at ? windowPoint(this.canvas, at.x, at.y) : null;
+  }
+
+  /** Test hook: a point on the viewer (CSS pixels of the canvas from its top left), in page pixels. */
+  canvasPointAt(x: number, y: number): Point {
+    return windowPoint(this.canvas, x, y);
+  }
+
+  /** Test hook: where the picture is on the canvas (CSS pixels). */
+  pictureRect(): { x: number; y: number; width: number; height: number } | null {
+    return this.picture();
+  }
+
   /** Test hook: where a mask handle of the one selected clip is, in page pixels. */
   maskHandleAt(handle: MaskHandle): Point | null {
     const [layer] = this.selectedLayers();
@@ -1057,6 +1225,15 @@ export class ViewerOverlay {
     const found = frame && this.maskHandles(frame).find((h) => h.handle === handle);
     if (!found) return null;
     return windowPoint(this.canvas, found.at.x, found.at.y);
+  }
+
+  /** The frame point under a pointer (fractions from the top left), or null off the picture. */
+  framePointOf(e: { clientX: number; clientY: number }): Point | null {
+    const p = this.picture();
+    if (!p) return null;
+    const point = this.local(e);
+    const at = { x: (point.x - p.x) / p.width, y: (point.y - p.y) / p.height };
+    return at.x < 0 || at.x >= 1 || at.y < 0 || at.y >= 1 ? null : at;
   }
 
   /** Test hook: where the frame point (fractions from the top left) is, in page pixels. */
@@ -1067,6 +1244,15 @@ export class ViewerOverlay {
   }
 
   /** Test hook: where a handle of the one selected clip is, in page pixels. */
+  /** Dev checks: where a motion path's tangent handle is, in window pixels (S5.4). */
+  pathHandleAt(index: number, side: "pathIn" | "pathOut"): Point | null {
+    const path = this.motionPath(this.selectedLayers());
+    const p = this.picture();
+    if (!path || !p) return null;
+    const found = tangentHandles(path, p).find((h) => h.hit.index === index && h.hit.side === side);
+    return found ? windowPoint(this.canvas, found.at.x, found.at.y) : null;
+  }
+
   handleAt(handle: Handle): Point | null {
     const [layer] = this.selectedLayers();
     if (!layer) return null;

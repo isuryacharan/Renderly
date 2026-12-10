@@ -68,6 +68,7 @@ you use now, and its **Print the shortcuts** button prints them. To change a key
 | Go to the out mark | <kbd>Shift+O</kbd> |
 | Insert mode: drops and moves push later clips along (Ctrl while dragging: the other) | <kbd>Shift+V</kbd> |
 | Add text at the playhead | <kbd>T</kbd> |
+| Add a clip marker | <kbd>Alt+Shift+M</kbd> |
 
 ## Viewer
 
@@ -78,6 +79,7 @@ you use now, and its **Print the shortcuts** button prints them. To change a key
 | Show a rule-of-thirds grid | <kbd>Shift+'</kbd> |
 | Show the selected clip's matte | <kbd>Alt+M</kbd> |
 | Full screen viewer | <kbd>F</kbd> |
+| Show rulers and guides | <kbd>Alt+Shift+R</kbd> |
 
 ## Edit
 
@@ -91,6 +93,7 @@ you use now, and its **Print the shortcuts** button prints them. To change a key
 | Duplicate the selected clips after themselves | <kbd>Ctrl+D</kbd> |
 | Paste attributes: choose settings of the copied clip to paste | <kbd>Ctrl+Alt+V</kbd> |
 | Undo history | <kbd>Ctrl+Shift+H</kbd> |
+| Record mode: changes key the property at the playhead | <kbd>Shift+R</kbd> |
 | Add a transition at the end of the selected clips | <kbd>Shift+T</kbd> |
 | Edit the caption's text (in the caption list) | <kbd>Enter</kbd> |
 | Delete the caption (in the caption list) | <kbd>Delete</kbd> |
@@ -119,6 +122,7 @@ you use now, and its **Print the shortcuts** button prints them. To change a key
 | Layout for colour | <kbd>Alt+2</kbd> |
 | Layout for vertical video | <kbd>Alt+3</kbd> |
 | Layout for captions | <kbd>Alt+4</kbd> |
+| Graph editor | <kbd>Shift+G</kbd> |
 
 ## Project
 

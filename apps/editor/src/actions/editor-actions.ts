@@ -15,6 +15,7 @@ import {
   markedRange,
 } from "@renderly/core";
 import { EDITING_ACTIONS } from "./editing-actions";
+import { KEYFRAME_ACTIONS } from "./keyframe-actions";
 import { EFFECT_ACTIONS } from "./effect-actions";
 import { LAYOUT_ACTIONS } from "./layout-actions";
 import { LIBRARY_ACTIONS } from "./library-actions";
@@ -567,6 +568,7 @@ export const EDITOR_ACTIONS: Action[] = [
           field: "rotation",
           values,
           time: t,
+          ...(ctx.view.get().record ? { record: true } : {}),
         },
       });
     },
@@ -1013,6 +1015,7 @@ export const EDITOR_ACTIONS: Action[] = [
   },
 
   ...EDITING_ACTIONS,
+  ...KEYFRAME_ACTIONS,
   ...EFFECT_ACTIONS,
   ...LAYOUT_ACTIONS,
   ...LIBRARY_ACTIONS,

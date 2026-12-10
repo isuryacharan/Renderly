@@ -30,7 +30,7 @@ const older = new Map(
 );
 
 describe("project format 1.0", () => {
-  it("is schema version 18, the version this build writes", () => {
+  it("is schema version 18; this build writes a later version through upgrades", () => {
     expect(frozen.formatVersion).toBe("1.0");
     expect(frozen.schemaVersion).toBe(18);
     expect(JSON.parse(current).version).toBe(CURRENT_VERSION);

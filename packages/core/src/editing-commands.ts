@@ -6,7 +6,7 @@
 import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand, type CommandDefinition } from "./commands";
-import { insertKey, type Key } from "./keyframes";
+import { behaviourOf, cycles, insertKey, placeBehaviour, type Key } from "./keyframes";
 import {
   Flicks,
   Id,
@@ -302,6 +302,12 @@ function joinKeys(
 ): Key[] | undefined {
   if (!left?.length) return right?.length ? right.map((k) => ({ ...k, t: k.t + at })) : undefined;
   if (!right?.length) return left.map((k) => ({ ...k }));
+  // A split leaves a looping, ping-ponging or continuing list whole on both halves (keyframes.ts
+  // `shiftKeys`): moved back, the right half's is the left's, and the joined clip keeps it.
+  const back = right.map((k) => ({ ...k, t: k.t + at }));
+  if ((cycles(left) || cycles(right)) && JSON.stringify(back) === JSON.stringify(left))
+    return left.map((k) => ({ ...k }));
+  const behaviour = { before: behaviourOf(left).before, after: behaviourOf(right).after };
   // An exact key at the cut keeps the motion before it; the right half's first key (made at its
   // start by the split) gives the motion after it.
   const before = insertKey(left, at).filter((k) => k.t <= at);
@@ -314,7 +320,7 @@ function joinKeys(
     if (join.out) cut.out = join.out;
     else delete cut.out;
   }
-  return [...before, ...after];
+  return placeBehaviour([...before, ...after], behaviour);
 }
 
 /** Makes `left` cover `right` too and removes `right`. */
@@ -348,6 +354,17 @@ function join(
   const rightTransition = rightList.find((c) => c["type"] === "transitionOut");
   if (rightTransition)
     leftList.push(JSON.parse(JSON.stringify(rightTransition)) as Record<string, unknown>);
+  // Clip markers (S5.5): both halves of a split hold the same list; a marker changed or added on
+  // the right half since wins inside the right half's source.
+  if (right.markers?.length) {
+    const markers = (left.markers ??= []);
+    for (const marker of right.markers) {
+      const own = markers.findIndex((m) => m.id === marker.id);
+      if (own < 0) markers.push({ ...marker });
+      else if (marker.t >= right.in) markers[own] = { ...marker };
+    }
+    markers.sort((a, b) => a.t - b.t);
+  }
   left.duration += right.duration;
   track.clips.splice(track.clips.indexOf(right), 1);
 }

@@ -23,6 +23,11 @@ import {
   upgrade15to16,
   upgrade16to17,
   upgrade17to18,
+  upgrade18to19,
+  upgrade19to20,
+  upgrade20to21,
+  upgrade21to22,
+  upgrade22to23,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
@@ -159,7 +164,32 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 17 projects to exactly the current fixture", () => {
+  const v23 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v23.project.json"),
+    "utf8",
+  );
+  const v22 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v22.project.json"),
+    "utf8",
+  );
+  const v21 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v21.project.json"),
+    "utf8",
+  );
+  const v20 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v20.project.json"),
+    "utf8",
+  );
+  const v19 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v19.project.json"),
+    "utf8",
+  );
+  const v18 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v18.project.json"),
+    "utf8",
+  );
+
+  it("upgrade version 1 to 23 projects to exactly the current fixture", () => {
     for (const old of [
       v1,
       v2,
@@ -178,6 +208,12 @@ describe("upgrades", () => {
       v15,
       v16,
       v17,
+      v18,
+      v19,
+      v20,
+      v21,
+      v22,
+      v23,
     ]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
@@ -197,6 +233,45 @@ describe("upgrades", () => {
     const before = JSON.stringify(document);
     expect(upgrade17to18(document)).toEqual(document);
     expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("18 → 19 changes nothing stored, without touching the input; old key lists hold", () => {
+    const document = JSON.parse(v18) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade18to19(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+    // No key list of version 18 carries a behaviour: every one still holds its end values.
+    expect(before).not.toMatch(/"(before|after)":/);
+  });
+
+  it("19 → 20 gives every sequence an empty list of guides, without touching the input", () => {
+    const document = JSON.parse(v19) as { sequences: Record<string, unknown>[] };
+    const before = JSON.stringify(document);
+    const upgraded = upgrade19to20(document) as { sequences: Record<string, unknown>[] };
+    expect(upgraded.sequences.map((s) => s["guides"])).toEqual(document.sequences.map(() => []));
+    expect(JSON.stringify(document)).toBe(before);
+    // Nothing else changes.
+    for (const s of upgraded.sequences) delete s["guides"];
+    expect(upgraded.sequences).toEqual(document.sequences);
+  });
+
+  it("20 → 21 changes nothing stored, without touching the input", () => {
+    const document = JSON.parse(v20) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade20to21(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+    // No clip of version 20 holds curves, HSL bands or colour wheels.
+    expect(before).not.toMatch(/"type": "(curves|hsl|wheels)"/);
+  });
+
+  it("21 → 22 and 22 → 23 change nothing stored, without touching the input", () => {
+    const document = JSON.parse(v21) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade21to22(document)).toEqual(document);
+    expect(upgrade22to23(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+    // No transform of version 21 is keyed per axis, follows a curved path or turns with it.
+    expect(before).not.toMatch(/"(separated|pathIn|pathOut|autoOrient)":/);
   });
 
   it("a version 17 mask upgrades with no stroke, no shadow and its shape unchanged", () => {

@@ -16,6 +16,8 @@ export interface ExportProgress {
   heapMB: number | null;
   /** GPU memory the export accounts for. */
   gpuMB: number;
+  /** The export is paused and holding at `frames`. */
+  held?: boolean;
 }
 
 export interface ExportJob {
@@ -114,6 +116,7 @@ export function createExporter(): Exporter {
               total: message.total,
               heapMB: message.heapMB,
               gpuMB: message.gpuMB,
+              ...(message.held ? { held: true } : {}),
             });
           } else if (message.type === "done") {
             handlers.delete(id);

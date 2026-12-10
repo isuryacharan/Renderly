@@ -14,6 +14,7 @@ import type { ExportKind, ExportRange } from "../export/options";
 import { actionLabel } from "../i18n";
 import type { TimelineView } from "../timeline/view";
 import type { EngineLink } from "../viewer/link";
+import type { ScopeKind } from "@renderly/engine";
 
 /** What the media bin offers to actions. */
 export interface BinApi {
@@ -48,6 +49,15 @@ export interface ViewerApi {
   setFullscreen(on: boolean): void;
   /** Why this page cannot go full screen, or null when it can. */
   fullscreenUnavailable: string | null;
+  /** The magnifier (S6.4): the picture's own pixels, enlarged, under the pointer. */
+  magnifier: boolean;
+  setMagnifier(on: boolean): void;
+}
+
+/** Which scopes the scopes panel shows (S6.4); attached by the editor frame. */
+export interface ScopesApi {
+  shows(kind: ScopeKind): boolean;
+  toggle(kind: ScopeKind): void;
 }
 
 /** What exporting offers to actions (S2.8). */
@@ -85,8 +95,8 @@ export interface LayoutApi {
   /** The preset the panels match now, if any. */
   matching(): string | null;
   /** Whether a panel is shown. */
-  shown(panel: "library" | "inspector"): boolean;
-  toggle(panel: "library" | "inspector"): void;
+  shown(panel: "library" | "inspector" | "scopes"): boolean;
+  toggle(panel: "library" | "inspector" | "scopes"): void;
   /** Opens the dialog that names and saves the current layout. */
   saveAs(): void;
   remove(name: string): void;
@@ -164,8 +174,24 @@ export interface ActionContext {
   speech?: SpeechUiApi | null;
   /** Typing on a text clip in the viewer (S4.4); attached by the viewer. */
   textEditing?: TextEditingApi | null;
+  /** Which scopes the scopes panel shows (S6.4); attached by the editor frame. */
+  scopes?: ScopesApi | null;
   /** Shows a tab of the library panel ("media", "captions", …); attached by the layout. */
   libraryTab?: ((tab: string) => void) | null;
+  /** The viewer's rulers, guides and what align measures (S5.5); attached by the viewer. */
+  layoutTools?: LayoutToolsApi | null;
+}
+
+/** The viewer's layout tools (S5.5). */
+export interface LayoutToolsApi {
+  /** Rulers and guides are shown over the picture (and guides snap). */
+  rulers: boolean;
+  setRulers(on: boolean): void;
+  /** Align and distribute go to the frame even with several clips selected. */
+  toFrame: boolean;
+  setToFrame(on: boolean): void;
+  /** Shares of the frame for clips core cannot measure (texts' laid-out blocks), by clip. */
+  shares(clips: readonly string[]): Record<string, [number, number]>;
 }
 
 /**

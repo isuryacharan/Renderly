@@ -367,6 +367,122 @@ const scenarios = {
     };
   },
 
+  /**
+   * Motion blur (S5.6, decision 0039): one full-frame 1080p60 layer sliding left and right every
+   * second, played without blur, with the default 8 samples at 180° and with 16 at 360°. The blur
+   * draws the decoded frame once per sample, so its cost is the GPU's; the row reports fps,
+   * dropped frames and the render worker's time per refresh for each.
+   */
+  async motionBlur(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 8 : 20;
+    const passes = [
+      ["off", null],
+      ["8 samples", { shutter: 180, samples: 8 }],
+      ["16 samples", { shutter: 360, samples: 16 }],
+    ];
+    const out = {};
+    for (const [name, blur] of passes) {
+      out[name] = await page.evaluate(
+        async ({ seconds, blur, F }) => {
+          const R = window.previewResults;
+          const SECOND = 705_600_000;
+          const frames = 60 * (seconds + 4);
+          // Keys every second from -0.15 to 0.15 of the frame and back, in the cut's own time.
+          const position = Array.from({ length: seconds + 5 }, (_, k) => ({
+            t: k * SECOND,
+            v: [k % 2 ? 0.15 : -0.15, 0],
+            ease: "linear",
+          }));
+          const cuts = R.layerList([{ source: 0, inFrame: 600, frames }]).map((cut) => ({
+            ...cut,
+            keys: { position },
+            ...(blur ? { motionBlur: { frame: F / 60, ...blur } } : {}),
+          }));
+          await window.preview.load([{ url: "/__test-media/file/b_1080p60_h264_1min.mp4" }], cuts);
+          window.preview.setPreviewScale(1);
+          await new Promise((r) => setTimeout(r, 1000));
+          R.history.length = 0;
+          window.preview.play(0);
+          await new Promise((r) => setTimeout(r, seconds * 1000));
+          const h = R.history;
+          const l = h.at(-1);
+          await R.pause();
+          const playing = h.slice(2).filter((x) => x.playing);
+          const ticks = playing.map((x) => x.tickMeanMs).sort((a, b) => a - b);
+          return {
+            fpsMin: Math.min(...playing.map((x) => x.fps)),
+            presented: l.presented,
+            dropped: l.dropped,
+            late: l.late,
+            outOfSync: l.sync.outOfSync,
+            tickMedianMs: ticks[Math.floor(ticks.length / 2)] ?? null,
+          };
+        },
+        { seconds, blur, F },
+      );
+      log(`motion blur ${name}: ${JSON.stringify(out[name])}`);
+    }
+    await page.close();
+    return { seconds, ...out };
+  },
+
+  /**
+   * Scopes (S6.4): 4K60 playback with all four scopes on. Every presented frame should get its
+   * scopes (frames counted by the renderer against its fps, and received by the page), each
+   * costing under 1 ms: GPU time from timer queries, and the worker's CPU time.
+   */
+  async scopes(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 10 : 30;
+    const result = await page.evaluate(
+      async ({ seconds, F }) => {
+        const R = window.previewResults;
+        await window.preview.open({ url: "/__test-media/file/a_4k60_h264_120mbps_7min.mp4" });
+        let received = 0;
+        window.preview.onScopes(() => received++);
+        window.preview.setScopes({ kinds: ["histogram", "waveform", "parade", "vectorscope"] });
+        R.history.length = 0;
+        window.preview.play(100 * F);
+        await new Promise((r) => setTimeout(r, seconds * 1000));
+        const h = R.history;
+        const l = h.at(-1);
+        await R.pause();
+        window.preview.setScopes(null);
+        // Reports a whole second inside playback.
+        const playing = h.slice(2, -1).filter((x) => x.playing);
+        const s = playing.map((x) => x.scopes);
+        const mean = (k) =>
+          Math.round((s.reduce((a, x) => a + (x[k] ?? 0), 0) / Math.max(1, s.length)) * 1000) /
+          1000;
+        const max = (k) => Math.max(...s.map((x) => x[k] ?? 0));
+        return {
+          fpsMin: Math.min(...playing.map((x) => x.fps)),
+          presented: l.presented,
+          dropped: l.dropped,
+          // The lowest share of a second's presented frames that got scopes.
+          coveredMin: Math.min(...playing.map((x) => x.scopes.frames / Math.max(1, x.fps))),
+          scopeFrames: s.reduce((a, x) => a + x.frames, 0),
+          received,
+          skipped: s.reduce((a, x) => a + x.skipped, 0),
+          timerQueries: s.every((x) => x.gpuMeanMs !== null),
+          gpuMeanMs: mean("gpuMeanMs"),
+          gpuMaxMs: max("gpuMaxMs"),
+          cpuMeanMs: mean("cpuMeanMs"),
+          cpuMaxMs: max("cpuMaxMs"),
+          exact: s.every((x) => x.exact),
+        };
+      },
+      { seconds, F },
+    );
+    await page.close();
+    return {
+      seconds,
+      ...result,
+      droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+    };
+  },
+
   /** The seeded cut stress list over H.264 and HEVC 4K60 files. */
   async cuts(context) {
     const page = await openPage(context, PREVIEW);
@@ -464,9 +580,9 @@ const scenarios = {
   },
 
   /**
-   * Colour (S2.6): 4K60 played with every stage of the grade on (all fourteen adjust values and a
-   * 33-point LUT) and an adjustment layer over it grading again: the heaviest per-pixel colour work
-   * a clip can ask for, at four times 1080p.
+   * Colour (S2.6, S6.1-S6.3): 4K60 played with every stage of the grade on (all fourteen adjust
+   * values, a 33-point LUT, curves, HSL bands and colour wheels) and an adjustment layer over it
+   * grading again: the heaviest per-pixel colour work a clip can ask for, at four times 1080p.
    */
   async graded(context) {
     const page = await openPage(context, PREVIEW);
@@ -498,6 +614,41 @@ const scenarios = {
           vignette: 0.5,
           fade: 0.2,
           grain: 0.3,
+          // Colour depth (S6.1-S6.3): curves on every channel, every HSL band and every wheel.
+          curves: {
+            luma: [
+              [0, 0],
+              [0.25, 0.2],
+              [0.75, 0.82],
+              [1, 1],
+            ],
+            red: [
+              [0, 0.02],
+              [0.5, 0.52],
+              [1, 1],
+            ],
+            green: [
+              [0, 0],
+              [0.5, 0.48],
+              [1, 0.98],
+            ],
+            blue: [
+              [0, 0.05],
+              [0.5, 0.5],
+              [1, 0.95],
+            ],
+          },
+          hsl: Object.fromEntries(
+            ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"].map(
+              (band, i) => [band, [0.1 * ((i % 3) - 1), 0.2, -0.05]],
+            ),
+          ),
+          wheels: {
+            lift: [-0.2, -0.2, 0.05],
+            gamma: [0.1, 0, 0],
+            gain: [0.2, 0.15, -0.05],
+            offset: [0, 0.05, 0],
+          },
         };
         const duration = (seconds + 2) * F;
         const cuts = [
@@ -985,6 +1136,31 @@ function compare(r) {
       "< 4 ms at 720p (measured at 1080p)",
       `${r.effects.stackMedianMs} ms median, ${r.effects.stackP95Ms} ms 95th percentile (${r.effects.stack.length} effects)`,
       r.effects.stackP95Ms !== null && r.effects.stackP95Ms < 4,
+    ),
+    ...(r.motionBlur
+      ? [
+          row(
+            "1080p60 layer with motion blur (S5.6)",
+            "60 fps, as without blur",
+            ["off", "8 samples", "16 samples"]
+              .map(
+                (n) =>
+                  `${n}: ${r.motionBlur[n].fpsMin} fps min, ${r.motionBlur[n].dropped} of ${r.motionBlur[n].presented} dropped, render ${r.motionBlur[n].tickMedianMs} ms`,
+              )
+              .join("; "),
+            r.motionBlur["16 samples"].fpsMin >= 59,
+          ),
+        ]
+      : []),
+    row(
+      "Scopes while playing 4K60 (S6.4)",
+      "every frame, < 1 ms per frame",
+      `${Math.round(r.scopes.coveredMin * 100)}% of frames at least, ${r.scopes.fpsMin} fps min, ` +
+        `${r.scopes.droppedPercent}% dropped; GPU ${r.scopes.gpuMeanMs} ms mean ` +
+        `(${r.scopes.gpuMaxMs} max), worker CPU ${r.scopes.cpuMeanMs} ms mean`,
+      r.scopes.coveredMin >= 0.95 &&
+        r.scopes.fpsMin >= 59 &&
+        (r.scopes.timerQueries ? r.scopes.gpuMeanMs : r.scopes.cpuMeanMs) < 1,
     ),
     na(
       "Timeline redraw, 500 clips",

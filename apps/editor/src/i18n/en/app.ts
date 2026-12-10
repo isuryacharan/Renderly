@@ -72,6 +72,8 @@ export const app = {
   "app.hud.label.heap": "JS heap",
   "app.hud.label.size": "Preview",
   "app.hud.label.text": "Text",
+  "app.hud.label.blur": "Motion blur",
+  "app.hud.blur": "{shown} of {total} samples",
   "app.hud.label.device": "Device",
   "app.hud.tier.high": "Full budgets",
   "app.hud.tier.medium": "Reduced budgets",
@@ -98,6 +100,9 @@ export const app = {
   "app.quality.full": "Full",
   "app.quality.half": "1/2",
   "app.quality.quarter": "1/4",
+  "app.quality.blur": "blur {shown}/{total}",
+  "app.quality.blurNote":
+    "Motion blur takes {shown} of {total} samples at this quality; export takes all {total}.",
 
   // The first-run tour.
   "app.tour.title": "Welcome to Renderly",

@@ -1,0 +1,44 @@
+/* Colour wheel (docs/design-system/components/colour-wheel.md): lift, gamma, gain and offset in
+   the inspector's Colour tab. The canvas draws the hues, the point and the cross hairs. */
+
+.r-colour-wheel {
+  display: block;
+  border-radius: 50%;
+  cursor: grab;
+  touch-action: none;
+}
+.r-colour-wheel:active {
+  cursor: grabbing;
+}
+.r-colour-wheel[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+.r-colour-wheel:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Wheels side by side, each with its name over it. */
+.r-colour-wheels {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(calc(var(--colour-wheel) + var(--space-16)), 1fr)
+  );
+  gap: var(--space-12) var(--space-8);
+  margin-block: var(--space-4);
+}
+.r-colour-wheels__item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.r-colour-wheels__head {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: var(--space-4);
+}

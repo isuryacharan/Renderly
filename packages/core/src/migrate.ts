@@ -276,6 +276,72 @@ export function upgrade17to18(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 18 → 19 (key behaviours, S5.2): nothing stored changes. A key list's first key may now carry
+ * `before` and its last key `after` (loop, ping-pong or continue), and a key may lie before its
+ * clip's start; older lists have neither and hold their end values exactly as before.
+ */
+export function upgrade18to19(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
+/**
+ * 19 → 20 (layout tools, S5.5): every sequence gains an empty list of guides. Clips may now hold
+ * markers on their own source time; older clips have none (the field is left out).
+ */
+export function upgrade19to20(document: Record<string, unknown>): Record<string, unknown> {
+  const list = (value: unknown) => (Array.isArray(value) ? value : []);
+  return {
+    ...document,
+    sequences: list(document["sequences"]).map((sequence: unknown) =>
+      isObject(sequence) && !("guides" in sequence) ? { ...sequence, guides: [] } : sequence,
+    ),
+  };
+}
+
+/**
+ * 20 → 21 (curves, HSL and colour wheels, S6.1-S6.3): nothing stored changes. A picture clip or
+ * an adjustment layer may now hold `curves`, `hsl` and `wheels` components; older clips have none
+ * and grade exactly as before.
+ */
+export function upgrade20to21(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
+/**
+ * 21 → 22 (separated pairs, S5.3): nothing stored changes. A transform may now name pairs keyed
+ * per axis in `separated`; older transforms have none, so every pair stays keyed whole.
+ */
+export function upgrade21to22(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
+/**
+ * 22 → 23 (motion paths, S5.4): nothing stored changes. Keys may now carry spatial tangents
+ * (`pathIn`, `pathOut`) and a transform `autoOrient`; older projects have neither, so every path
+ * stays straight and no layer turns with its motion.
+ */
+export function upgrade22to23(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
+/**
+ * 23 → 24 (S5.6, motion blur): every sequence gains `motionBlur`, a shutter of 180° and 8 samples.
+ * Clips' transforms gain `motionBlur`, off, so every clip draws exactly as before.
+ */
+export function upgrade23to24(document: Record<string, unknown>): Record<string, unknown> {
+  const sequences = document["sequences"];
+  if (!Array.isArray(sequences)) return { ...document };
+  return {
+    ...document,
+    sequences: sequences.map((sequence: unknown) =>
+      isObject(sequence) && !("motionBlur" in sequence)
+        ? { ...sequence, motionBlur: { shutter: 180, samples: 8 } }
+        : sequence,
+    ),
+  };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -294,6 +360,12 @@ const UPGRADES: Record<number, Upgrade> = {
   15: upgrade15to16,
   16: upgrade16to17,
   17: upgrade17to18,
+  18: upgrade18to19,
+  19: upgrade19to20,
+  20: upgrade20to21,
+  21: upgrade21to22,
+  22: upgrade22to23,
+  23: upgrade23to24,
 };
 
 export function migrate(raw: unknown): MigrateResult {
