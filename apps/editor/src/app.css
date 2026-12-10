@@ -1366,9 +1366,9 @@ body {
   color: var(--text);
 }
 .graph__property[aria-pressed="true"] {
-  background: var(--selection);
-  color: var(--text);
-  box-shadow: inset 2px 0 0 var(--selection-edge);
+  background: var(--surface-hover);
+  color: var(--accent-text);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .graph__property:focus-visible {
   outline: 2px solid var(--focus);
@@ -1398,7 +1398,7 @@ body {
 .graph__note {
   position: absolute;
   right: var(--space-8);
-  bottom: var(--space-4);
+  top: var(--space-4);
   margin: 0;
   color: var(--text-secondary);
   pointer-events: none;

@@ -75,6 +75,8 @@ export const propertyId = (component: string, effect: string | undefined, field:
   `${component}|${effect ?? ""}|${field}`;
 
 /** Every key list of a clip, transform first, in the order its components hold them. */
+const TRANSFORM_ORDER = ["position", "scale", "rotation", "anchor", "opacity"];
+
 export function graphProperties(
   clip: Clip,
   size: { width: number; height: number },
@@ -86,7 +88,14 @@ export function graphProperties(
   for (const c of components) {
     if (!c.keys) continue;
     const effect = c.type === "effect" && typeof c.id === "string" ? c.id : undefined;
-    for (const [field, keys] of Object.entries(c.keys)) {
+    // Transform fields in the inspector's order (a pair's axes where the pair sits).
+    const rank = (field: string) => {
+      const i = TRANSFORM_ORDER.indexOf(axisOf(field)?.pair ?? field);
+      return i < 0 ? TRANSFORM_ORDER.length : i;
+    };
+    const entries = Object.entries(c.keys);
+    if (c.type === "transform") entries.sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : 1));
+    for (const [field, keys] of entries) {
       if (keys.length === 0) continue;
       const dims = Array.isArray(keys[0]?.v) ? (keys[0]?.v as number[]).length : 1;
       const known = c.type === "transform" ? transformField(field, size) : null;

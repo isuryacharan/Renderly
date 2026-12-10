@@ -6,7 +6,9 @@
 // one undo step; Escape cancels. A click elsewhere moves the playhead.
 
 import {
+  axisOf,
   flicksPerFrame,
+  isSeparated,
   snapToFrame,
   type Clip,
   type Gesture,
@@ -19,7 +21,7 @@ import {
 import { cssZoom, localPoint, useToast } from "@renderly/ui/react";
 import { colors, fonts } from "@renderly/ui/tokens";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ActionButton, ActionSegment, useActions } from "../actions/react";
+import { ActionButton, ActionSegment, ActionTextButton, useActions } from "../actions/react";
 import { onCanvasRestored } from "../gpu/canvas-loss";
 import { t } from "../i18n";
 import { useUiScale } from "../scale";
@@ -57,6 +59,18 @@ export function graphClip(
     null
   );
 }
+
+/** The action that keys each pair per axis. */
+const SEPARATE = {
+  position: "keyframes.separatePosition",
+  scale: "keyframes.separateScale",
+  anchor: "keyframes.separateAnchor",
+} as const;
+
+const transformOf = (clip: Clip) =>
+  (clip.components.find((c) => (c as { type: string }).type === "transform") ?? {}) as {
+    separated?: string[];
+  };
 
 const PAD = { left: 56, right: 16, top: 12, bottom: 22 };
 const HIT = 8;
@@ -100,6 +114,10 @@ export function GraphEditor({
   const clip = graphClip(sequence, selection);
   const properties = clip && sequence ? graphProperties(clip, sequence) : [];
   const property = chosenProperty(properties, state.property);
+  // The chosen property's pair, when it is one that can be keyed per axis.
+  const named =
+    property?.component === "transform" ? (axisOf(property.field)?.pair ?? property.field) : null;
+  const pair = named === "position" || named === "scale" || named === "anchor" ? named : null;
 
   return (
     <section className="r-panel graph" aria-label={t("graph.title")}>
@@ -107,9 +125,13 @@ export function GraphEditor({
         <h2 className="text-body-strong graph__title">{t("graph.title")}</h2>
         <ActionSegment ids={["graph.valueGraph", "graph.speedGraph"]} label={t("graph.mode")} />
         <ActionButton id="graph.lane" />
-        <ActionButton id="keyframes.separatePosition" />
-        <ActionButton id="keyframes.separateScale" />
-        <ActionButton id="keyframes.separateAnchor" />
+        {pair && (
+          <ActionTextButton id={SEPARATE[pair]}>
+            {clip && isSeparated(transformOf(clip), pair)
+              ? t(`inspector.join.${pair}`)
+              : t(`inspector.separate.${pair}`)}
+          </ActionTextButton>
+        )}
         <span className="r-toolbar__spacer" />
         <ActionButton id="graph.toggle" />
       </div>
