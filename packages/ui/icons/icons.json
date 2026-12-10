@@ -255,6 +255,16 @@
       "name": "sticker",
       "tabler": "sticker",
       "usage": "Stickers: still and animated pictures placed on the video"
+    },
+    {
+      "name": "report-problem",
+      "tabler": "message-report",
+      "usage": "Report a problem: build a report the person reads before sharing it"
+    },
+    {
+      "name": "update",
+      "tabler": "rotate-clockwise",
+      "usage": "A new version of the app: restart to use it"
     }
   ]
 }

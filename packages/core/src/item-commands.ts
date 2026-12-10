@@ -6,7 +6,7 @@
 // easing through `keyframe.ease` with `bezier`. Adjustment presets go through `component.setMany`.
 
 import type { Draft } from "immer";
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { componentDefaults } from "./components";
 import { pinPack } from "./effect-commands";

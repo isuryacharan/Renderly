@@ -1135,6 +1135,13 @@ const scenarios = {
       return [bitmap.width, bitmap.height];
     });
     check(size[0] === seq.width && size[1] === seq.height, `the PNG is ${size}, not full size`);
+    // The export opened the Jobs list, which may lie over the viewer's buttons since the toolbar
+    // gained Report a problem (R.6). Closed directly: Escape is the editor's, and the Jobs button
+    // reopens a list that light dismiss has just closed on pointerdown.
+    await page.evaluate(() =>
+      document.querySelector('.r-popover[aria-label="Jobs"]:popover-open')?.hidePopover(),
+    );
+    await page.getByRole("dialog", { name: "Jobs" }).waitFor({ state: "hidden", timeout: 5000 });
     await choose("Preview quality: Full");
     await working(seq.width);
     check(

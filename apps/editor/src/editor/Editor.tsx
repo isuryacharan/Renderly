@@ -40,6 +40,9 @@ import { t } from "../i18n";
 import { registerOpenProject } from "../recovery";
 import { diagnostics } from "../diagnostics";
 import { DiagnosticsBanner, DiagnosticsDialog } from "../diagnostics/Diagnostics";
+import { ReportProblemDialog } from "../diagnostics/ReportProblem";
+import { UpdateBanner } from "../update/UpdateBanner";
+import { updates } from "../update/updates";
 import { BrowserFeaturesDialog } from "../capabilities/BrowserFeatures";
 import { Tour, tourPending } from "./Tour";
 import { budgets } from "@renderly/media";
@@ -298,6 +301,17 @@ function Frame({
   const [tourOpen, setTourOpen] = useState(tourPending);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [featuresOpen, setFeaturesOpen] = useState(false);
+  const [problemOpen, setProblemOpen] = useState(false);
+  // While this tab has a project open, a new version is only offered (update/updates.ts); a
+  // restart the person chooses saves the project first.
+  useEffect(() => updates.projectOpen(), []);
+  useEffect(
+    () =>
+      updates.onBeforeRestart(async () => {
+        await session.autosave?.flush();
+      }),
+    [session],
+  );
   const actions = useMemo(() => {
     const created = new Actions({
       store: session.store,
@@ -317,6 +331,7 @@ function Frame({
       openTour: () => setTourOpen(true),
       openDiagnostics: () => setDiagnosticsOpen(true),
       openBrowserFeatures: () => setFeaturesOpen(true),
+      openReportProblem: () => setProblemOpen(true),
     });
     created.onRun((id) => diagnostics.countAction(id));
     for (const list of ALL_ACTION_LISTS) created.register(list);
@@ -543,11 +558,15 @@ function Frame({
           <ActionButton id="studio.toggle" />
           <ActionButton id="help.palette" />
           <ActionButton id="help.tour" />
+          <ActionButton id="help.reportProblem" />
           <ActionButton id="help.shortcuts" />
           {/* Hidden only in a build that turned the guide links off; the palette always lists it. */}
           {configuredGuide() && <ActionButton id="help.guide" />}
         </header>
         <DiagnosticsBanner onWhat={() => setDiagnosticsOpen(true)} />
+        <UpdateBanner project>
+          <ActionTextButton id="app.update" />
+        </UpdateBanner>
         {role === "follower" && (
           <div className="r-banner r-banner--warning" role="status">
             <span className="r-banner__kind">
@@ -606,6 +625,7 @@ function Frame({
         <Tour open={tourOpen} onClose={() => setTourOpen(false)} />
         <DiagnosticsDialog open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
         <BrowserFeaturesDialog open={featuresOpen} onClose={() => setFeaturesOpen(false)} />
+        <ReportProblemDialog open={problemOpen} onClose={() => setProblemOpen(false)} />
         <StoreDialog
           open={storeOpen}
           pack={storePack}

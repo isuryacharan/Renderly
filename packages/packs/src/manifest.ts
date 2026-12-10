@@ -3,7 +3,7 @@
 // from them. Rules that need more than one field or another file (references between passes and
 // targets, expressions, files that must exist) are checked by the validator, not by the schema.
 
-import { z } from "zod";
+import { z } from "./zod";
 import { AI_INPUTS } from "./host";
 import { LICENCES } from "./licences";
 import { paramSchema } from "./params";

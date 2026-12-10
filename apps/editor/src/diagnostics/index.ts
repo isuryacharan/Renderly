@@ -16,6 +16,7 @@ import {
   Session,
   type NewEvent,
   type Report,
+  type ReportEvent,
   type ReportEnvironment,
 } from "./report";
 
@@ -82,17 +83,19 @@ function environment(): ReportEnvironment {
   };
 }
 
+/** The version this build was made as (`VITE_RENDERLY_VERSION`, set by vite.config.ts). */
+export function appVersion(): string | null {
+  return (import.meta.env["VITE_RENDERLY_VERSION"] as string | undefined) || null;
+}
+
 function randomId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 class Diagnostics {
-  private readonly session = new Session(
-    randomId(),
-    (import.meta.env["VITE_RENDERLY_VERSION"] as string | undefined) || null,
-    environment,
-    () => performance.now(),
+  private readonly session = new Session(randomId(), appVersion(), environment, () =>
+    performance.now(),
   );
   private readonly listeners = new Set<() => void>();
   private timer = 0;
@@ -132,6 +135,20 @@ class Diagnostics {
 
   countAction(id: string): void {
     this.session.countAction(id);
+  }
+
+  /**
+   * What a problem report holds (problem.ts): this build's version, the machine in broad classes,
+   * and every event recorded in this tab (scrubbed). Recorded whether or not diagnostics are on;
+   * nothing is sent by asking.
+   */
+  problem(): {
+    app: string | null;
+    env: ReportEnvironment;
+    events: ReportEvent[];
+    dropped: number;
+  } {
+    return { app: appVersion(), env: environment(), ...this.session.history() };
   }
 
   /** What the next report would hold, without sending it. */

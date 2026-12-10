@@ -241,6 +241,10 @@ export const ICONS = {
   "preset": [["path",{"d":"M6 21l15 -15l-3 -3l-15 15l3 3"}],["path",{"d":"M15 6l3 3"}],["path",{"d":"M9 3a2 2 0 0 0 2 2a2 2 0 0 0 -2 2a2 2 0 0 0 -2 -2a2 2 0 0 0 2 -2"}],["path",{"d":"M19 13a2 2 0 0 0 2 2a2 2 0 0 0 -2 2a2 2 0 0 0 -2 -2a2 2 0 0 0 2 -2"}]],
   /** Stickers: still and animated pictures placed on the video. Tabler: sticker. */
   "sticker": [["path",{"d":"M20 12l-2 .5a6 6 0 0 1 -6.5 -6.5l.5 -2l8 8"}],["path",{"d":"M20 12a8 8 0 1 1 -8 -8"}]],
+  /** Report a problem: build a report the person reads before sharing it. Tabler: message-report. */
+  "report-problem": [["path",{"d":"M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12"}],["path",{"d":"M12 8v3"}],["path",{"d":"M12 14v.01"}]],
+  /** A new version of the app: restart to use it. Tabler: rotate-clockwise. */
+  "update": [["path",{"d":"M4.05 11a8 8 0 1 1 .5 4m-.5 5v-5h5"}]],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

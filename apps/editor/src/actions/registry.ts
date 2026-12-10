@@ -146,6 +146,8 @@ export interface ActionContext {
   openDiagnostics?: (() => void) | undefined;
   /** Opens the list of what this browser can and cannot do (decision 0026). */
   openBrowserFeatures?: (() => void) | undefined;
+  /** Opens "Report a problem" (R.6, decision 0030). */
+  openReportProblem?: (() => void) | undefined;
   /** The open project's packs; attached by the editor frame (S3.5). */
   packs?: PacksApi | null;
   /** Applying and importing LUTs; attached by the library's LUTs tab. */

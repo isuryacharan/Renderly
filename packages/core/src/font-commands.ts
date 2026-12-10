@@ -2,7 +2,7 @@
 // fonts/ folder before `font.add` names them; removing a face leaves its files (the cache clean-up
 // deletes unreferenced files), so undo brings it back intact.
 
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { FontFile, Id, ProjectFontFace, type Project } from "./schema";
 import { DEFAULT_CAPTION_TEXT_STYLE } from "./caption-style";

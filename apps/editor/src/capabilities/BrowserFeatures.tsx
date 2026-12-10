@@ -15,7 +15,7 @@ import {
   type Capabilities,
 } from "./measure";
 
-const NAMES: Record<FeatureId, string> = {
+export const FEATURE_NAMES: Record<FeatureId, string> = {
   diskFolders: t("browser.feature.diskFolders"),
   linkFiles: t("browser.feature.linkFiles"),
   chooseSaveLocation: t("browser.feature.chooseSaveLocation"),
@@ -100,7 +100,7 @@ export function BrowserFeaturesDialog({ open, onClose }: { open: boolean; onClos
       <ul className="browser-features" aria-label={t("browser.features")}>
         {list.map((feature) => (
           <li key={feature.id} className="browser-features__row" data-feature={feature.id}>
-            <span className="browser-features__name">{NAMES[feature.id]}</span>
+            <span className="browser-features__name">{FEATURE_NAMES[feature.id]}</span>
             <Status available={feature.available} />
             {feature.available === false && (
               <span className="browser-features__instead">{INSTEAD[feature.id]}</span>

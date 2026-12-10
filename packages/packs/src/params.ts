@@ -4,7 +4,7 @@
 // Stored values are what the control shows (the slider position, degrees, "#rrggbb"), never the
 // shader value: shaping into shader values is the job of the item's `uniforms` expressions.
 
-import { z } from "zod";
+import { z } from "./zod";
 import { nth } from "./util";
 
 export const PARAM_TYPES = [

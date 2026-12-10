@@ -3,7 +3,7 @@
 // selects and restyles, and commits it once: a whole editing session is one undo step, and
 // cancelling it leaves the project as it was.
 
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { Id } from "./schema";
 import { normaliseRuns, runsProblem, splitsPair } from "./text";
