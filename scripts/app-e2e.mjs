@@ -904,6 +904,34 @@ const scenarios = {
     check(sc.problems.length === 0, `scopes:\n  ${sc.problems.join("\n  ")}`);
     await page.evaluate(() => window.renderlyActions.run("viewer.magnifier"));
     await page.evaluate(() => window.renderlyActions.run("layout.edit"));
+    // The graph editor (S5.3) in the timeline's place, on a clip with position keys.
+    const keyedSteps = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const id = t.sequence.tracks[0].clips[0].id;
+      const steps = store.undoLabels.length;
+      for (const time of [0, 705_600_000]) {
+        const result = store.dispatch({
+          type: "keyframe.add",
+          payload: { clips: [id], component: "transform", fields: ["position"], time },
+        });
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+      }
+      window.renderlyActions.run("graph.toggle");
+      return store.undoLabels.length - steps;
+    });
+    await until(page, () => window.renderlyGraph?.pointAt(0) != null);
+    const gr = await accessibility(page);
+    done(`graph editor ${gr.controls}`);
+    check(
+      gr.problems.length === 0,
+      `graph editor:
+  ${gr.problems.join("\n  ")}`,
+    );
+    await page.evaluate((n) => {
+      window.renderlyActions.run("graph.toggle");
+      for (let i = 0; i < n; i++) window.renderlyTimeline["options"].store.undo();
+    }, keyedSteps);
 
     // The effects library (S3.4): its tab, tiles and their buttons; and an effect in the
     // inspector with its generated controls.
@@ -1239,6 +1267,204 @@ const scenarios = {
     await keep("undone");
     check((await differs("sharp", "undone")) === 0, `undo did not restore the frame (${clip})`);
     return `motion blur on changed the frame by up to ${blurDiff} steps; switch, shutter 270° and 16 samples one undo step each; preview at full samples equals export (max 0); 1/2 quality says blur 8/16; undo restores the sharp frame byte for byte`;
+  },
+
+  async "M5 exit: a curved path with an overshoot from the graph editor, blurred; one step a gesture, preview equals export, cold equals played"({
+    context,
+  }) {
+    const folder = await projectWith(context, "M5 exit", [["spin.webm", 3, "spin", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    // The core as the editor runs it (Vite serves the workspace's sources), to read the motion.
+    const core = `/@fs/${fileURLToPath(new URL("../packages/core/src/keyframes.ts", import.meta.url)).replace(/\\/g, "/")}`;
+    const id = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      const id = t.sequence.tracks[0].clips[0].id;
+      t["options"].view.set({ selection: [id], playhead: 0 });
+      return id;
+    });
+    const view = (change) =>
+      page.evaluate((c) => window.renderlyTimeline["options"].view.set(c), change);
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const oneMore = async (n, what) => {
+      const now = await steps();
+      check(now === n + 1, `${what}: ${now - n} undo steps, not one`);
+    };
+    const position = () =>
+      page.evaluate((id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip.components.find((c) => c.type === "transform").keys?.position ?? [];
+      }, id);
+    const drag = async (from, dx, dy, { alt = false } = {}) => {
+      await page.mouse.move(from.x, from.y);
+      if (alt) await page.keyboard.down("Alt");
+      await page.mouse.down();
+      for (let i = 1; i <= 12; i++)
+        await page.mouse.move(from.x + (dx * i) / 12, from.y + (dy * i) / 12);
+      await page.mouse.up();
+      if (alt) await page.keyboard.up("Alt");
+    };
+    await until(page, () => window.renderlyViewer.updates > 0);
+
+    // A smaller picture (record mode off: a plain value, no key), so it has room to move.
+    await inspectorTab(page, "Video");
+    const scaleField = page.locator('input[aria-label="Scale value"]');
+    await scaleField.click();
+    await scaleField.fill("35");
+    await page.keyboard.press("Enter");
+    const T = Math.round(0.5 * SECOND);
+    // The preview's frame at T once two reads in a row agree, kept in the page as window[name].
+    const frame = (name) =>
+      page.evaluate(
+        async ({ T, name }) => {
+          let last = null;
+          const started = performance.now();
+          while (performance.now() - started < 30_000) {
+            await window.renderlyViewer.settled();
+            const bytes = await window.renderlyViewer.preview.readFrame(T);
+            if (last && last.length === bytes.length && last.every((b, i) => b === bytes[i])) {
+              window[name] = bytes;
+              return bytes.length;
+            }
+            last = bytes;
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          throw new Error("the preview never settled");
+        },
+        { T, name },
+      );
+    const largest = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => window[a].reduce((m, x, i) => Math.max(m, Math.abs(x - window[b][i])), 0),
+        { a, b },
+      );
+    await view({ playhead: T });
+    await frame("m5Still");
+    const first = await steps();
+
+    // Record mode (S5.2): three drags of the picture key its position at 0, 1 and 2 s, one undo
+    // step each (Alt: a free drag, no snapping).
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("Shift+R");
+    await until(page, () => window.renderlyTimeline["options"].view.get().record === true);
+    const moves = [
+      [0, -220, 90],
+      [SECOND, 320, -170],
+      [2 * SECOND, -60, 200],
+    ];
+    for (const [time, dx, dy] of moves) {
+      await view({ playhead: time });
+      await until(page, () => window.renderlyOverlay.handleAt("move") !== null);
+      const from = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+      const before = await steps();
+      await drag(from, dx, dy, { alt: true });
+      await oneMore(before, `the record-mode drag at ${time / SECOND} s`);
+    }
+    const keyed = await position();
+    check(
+      keyed.length === 3 && keyed.map((k) => k.t).join() === [0, SECOND, 2 * SECOND].join(),
+      `record mode keyed position at 0, 1 and 2 s: ${JSON.stringify(keyed.map((k) => k.t))}`,
+    );
+    await page.keyboard.press("Shift+R");
+    await until(page, () => window.renderlyTimeline["options"].view.get().record === false);
+
+    // A smooth path through the keys (S5.4), then the middle key's out tangent dragged in the
+    // viewer: one undo step each.
+    let before = await steps();
+    await page.evaluate(() => window.renderlyActions.run("keyframes.smoothPath"));
+    await oneMore(before, "smoothing the path");
+    await view({ playhead: SECOND });
+    await until(page, () => window.renderlyOverlay.pathHandleAt(1, "pathOut") !== null);
+    const tangent = await page.evaluate(() => window.renderlyOverlay.pathHandleAt(1, "pathOut"));
+    const tangentBefore = (await position())[1].pathOut;
+    before = await steps();
+    await drag(tangent, 60, 70);
+    await oneMore(before, "the tangent drag");
+    const tangentAfter = (await position())[1].pathOut;
+    check(
+      JSON.stringify(tangentAfter) !== JSON.stringify(tangentBefore),
+      `the tangent drag changed the path: ${JSON.stringify([tangentBefore, tangentAfter])}`,
+    );
+
+    // The graph editor (S5.3), speed graph: the first key's out handle dragged far up gives the
+    // motion such speed that its ease carries it past the second key and back (an overshoot).
+    await page.evaluate(() => window.renderlyActions.run("graph.toggle"));
+    await page.getByRole("button", { name: "Position", exact: true }).click();
+    await page.evaluate(() => window.renderlyActions.run("graph.speedGraph"));
+    await until(page, () => window.renderlyGraph?.pointAt(0, "out") != null);
+    const handle = await page.evaluate(() => window.renderlyGraph.pointAt(0, "out"));
+    before = await steps();
+    await drag(handle, 0, 24 - handle.y);
+    await oneMore(before, "the graph handle drag");
+    const progress = await page.evaluate(
+      async ({ core, keys }) => {
+        const { progressAt } = await import(core);
+        let most = 0;
+        for (let n = 0; n <= 30; n++)
+          most = Math.max(most, progressAt(keys, (n * 705_600_000) / 30).p);
+        return most;
+      },
+      { core, keys: await position() },
+    );
+    check(
+      progress > 1.05,
+      `the ease overshoots: progress reaches ${progress.toFixed(3)}; keys ${JSON.stringify((await position()).map((k) => [k.t, k.ease, k.out, k.in]))}`,
+    );
+    await page.evaluate(() => window.renderlyActions.run("graph.toggle"));
+
+    // Motion blur on (S5.6): one undo step, and the frame changes.
+    await view({ playhead: T });
+    await inspectorTab(page, "Video");
+    before = await steps();
+    await page
+      .getByRole("group", { name: "Motion blur" })
+      .getByRole("button", { name: "On" })
+      .click();
+    await oneMore(before, "the motion blur switch");
+    await frame("m5Cold");
+
+    // Preview equals export.
+    const versus = await page.evaluate(async (T) => {
+      const shown = window.m5Cold;
+      const exported = await window.renderlyExports.exportPixels(T);
+      let max = 0;
+      for (let i = 0; i < shown.length; i++) max = Math.max(max, Math.abs(shown[i] - exported[i]));
+      return { max, sizes: [shown.length, exported.length] };
+    }, T);
+    check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+    check(versus.max === 0, `export differs from the preview by up to ${versus.max} steps`);
+
+    // Frame N cold equals frame N after playing from 0 through it.
+    await view({ playhead: 0 });
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    await until(
+      page,
+      (T) => window.renderlyTimeline["options"].view.get().playhead > T + 705_600_000 / 2,
+      T,
+      {
+        timeout: 15_000,
+      },
+    );
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    await until(page, () => window.renderlyTimeline["options"].view.get().playing === false);
+    await view({ playhead: T });
+    await frame("m5Played");
+    const playedDiff = await largest("m5Cold", "m5Played");
+    check(playedDiff === 0, `frame N after playing differs by ${playedDiff}`);
+    check((await largest("m5Still", "m5Cold")) > 20, "the motion did not change the frame");
+
+    // Every step undone: the frame before any of them, byte for byte.
+    const made = (await steps()) - first;
+    await page.evaluate((n) => {
+      const store = window.renderlyTimeline["options"].store;
+      for (let i = 0; i < n; i++) store.undo();
+    }, made);
+    await frame("m5Undone");
+    const undoneDiff = await largest("m5Still", "m5Undone");
+    check(undoneDiff === 0, `undo did not restore the frame (${undoneDiff})`);
+    return `3 record-mode drags, the smooth path, a tangent drag, a graph handle drag (progress to ${progress.toFixed(2)}) and the blur switch one undo step each (${made}); preview equals export (max 0); frame at 0.5 s cold equals played; undo restores the frame`;
   },
 
   async "scopes: four scopes and the magnifier"({ context }) {

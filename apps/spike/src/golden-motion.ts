@@ -88,6 +88,39 @@ const spin = (shutter: number, samples: number, extra: TransformInput = {}) =>
     extra,
   );
 
+/**
+ * The M5 exit (phase 1): a clip following a curved motion path (S5.4) whose ease overshoots (its
+ * first key's out handle carries progress to 1.9, as a drag in the graph editor's speed graph
+ * does: S5.3), turning with the path (auto-orient), with motion blur on (S5.6). Half a second in,
+ * the ease has carried it past its end key, where the path runs straight on.
+ */
+const exitRun = (): Run => ({
+  ...moving(
+    {
+      position: [
+        {
+          t: 0,
+          v: [-0.35, 0.2],
+          ease: "bezier",
+          out: [Math.round(0.3 * S), 1.9],
+          pathOut: [0.1, -0.4],
+        },
+        {
+          t: S,
+          v: [0.25, -0.1],
+          ease: "linear",
+          in: [-Math.round(0.3 * S), 0],
+          pathIn: [-0.2, -0.1],
+        },
+      ],
+    },
+    270,
+    12,
+    { scaleX: 0.3, scaleY: 0.3 },
+  ),
+  transform: { ...toTransform({ scaleX: 0.3, scaleY: 0.3 }), orient: 16 / 9 },
+});
+
 const mask = (shape: MaskValues["shape"], fields: Partial<MaskValues> = {}): MaskValues => ({
   ...DEFAULT_MASK_VALUES,
   shape,
@@ -156,6 +189,9 @@ export function motionCases(
     "motion blur: past the last key, still (one sample)": {
       layers: [under, at(slide(180, 8), overlay, 30)],
     },
+    "M5 exit: a curved path, an overshooting ease and auto-orient, blurred (270°, 12 samples)": {
+      layers: [under, at(exitRun(), overlay, 16)],
+    },
   };
 }
 
@@ -164,14 +200,14 @@ export function motionCases(
  * frames 0 to N in turn. `unblurred` is the same frame without its samples.
  */
 export function motionDeterminism(base: Image, overlay: Image) {
-  const run = spin(270, 12);
   const under: ReferenceLayer = { image: base, transform: toTransform({}) };
-  return {
+  const of = (run: Run) => ({
     frame: (n: number): ReferenceLayer[] => [under, at(run, overlay, n)],
     unblurred: (n: number): ReferenceLayer[] => {
       const plain: ReferenceLayer = { ...at(run, overlay, n) };
       delete plain.motion;
       return [under, plain];
     },
-  };
+  });
+  return { "motion blur": of(spin(270, 12)), "M5 exit": of(exitRun()) };
 }

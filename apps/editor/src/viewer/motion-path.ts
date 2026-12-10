@@ -65,7 +65,11 @@ const screenOf = (v: readonly number[], p: Picture): Point => ({
 const positionAt = (path: MotionPath, t: number) => valueAt(path.keys, t) as number[];
 
 /** Where each key's tangent handles are on screen. */
-function handlesOf(path: MotionPath, p: Picture): { hit: TangentHit; key: Point; at: Point }[] {
+/** Every tangent handle drawn for a path, with its key, in canvas pixels. */
+export function tangentHandles(
+  path: MotionPath,
+  p: Picture,
+): { hit: TangentHit; key: Point; at: Point }[] {
   const out: { hit: TangentHit; key: Point; at: Point }[] = [];
   path.keys.forEach((k, index) => {
     const v = k.v as number[];
@@ -127,7 +131,7 @@ export function drawMotionPath(
     ctx.stroke();
   }
   // Tangents: a line from the key to a round handle.
-  for (const { key, at } of handlesOf(path, p)) {
+  for (const { key, at } of tangentHandles(path, p)) {
     ctx.beginPath();
     ctx.moveTo(key.x, key.y);
     ctx.lineTo(at.x, at.y);
@@ -169,7 +173,7 @@ export function tangentAt(
   radius: number,
 ): TangentHit | null {
   let best: { hit: TangentHit; d: number } | null = null;
-  for (const { hit, at } of handlesOf(path, p)) {
+  for (const { hit, at } of tangentHandles(path, p)) {
     const d = Math.hypot(at.x - point.x, at.y - point.y);
     if (d <= radius && (!best || d < best.d)) best = { hit, d };
   }

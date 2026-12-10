@@ -37,6 +37,7 @@ import {
   drawMotionPath,
   motionPathOf,
   tangentAt,
+  tangentHandles,
   tangentPayload,
   type MotionPath,
   type TangentHit,
@@ -1243,6 +1244,17 @@ export class ViewerOverlay {
   }
 
   /** Test hook: where a handle of the one selected clip is, in page pixels. */
+  /** Dev checks: where a motion path's tangent handle is, in window pixels (S5.4). */
+  pathHandleAt(index: number, side: "pathIn" | "pathOut"): Point | null {
+    const path = this.motionPath(this.selectedLayers());
+    const p = this.picture();
+    if (!path || !p) return null;
+    const found = tangentHandles(path, p).find(
+      (h) => h.hit.index === index && h.hit.side === side,
+    );
+    return found ? windowPoint(this.canvas, found.at.x, found.at.y) : null;
+  }
+
   handleAt(handle: Handle): Point | null {
     const [layer] = this.selectedLayers();
     if (!layer) return null;

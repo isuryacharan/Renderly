@@ -18,7 +18,7 @@ import {
   type Sequence,
   type ViewStore,
 } from "@renderly/core";
-import { cssZoom, localPoint, useToast } from "@renderly/ui/react";
+import { cssZoom, localPoint, useToast, windowPoint } from "@renderly/ui/react";
 import { colors, fonts } from "@renderly/ui/tokens";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ActionButton, ActionSegment, ActionTextButton, useActions } from "../actions/react";
@@ -332,6 +332,27 @@ function GraphCanvas({
     height: canvas.current?.clientHeight ?? 0,
   });
 
+  // Dev builds only: where each key and handle is drawn, in window pixels, for the end-to-end
+  // checks (they drag them like a person would).
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const hook = {
+      pointAt: (index: number, side?: Side) => {
+        const element = canvas.current;
+        const p = points(keys)[index];
+        if (!element || !p) return null;
+        const { width, height } = size();
+        const geo = geometry(width, height, rangeOf(keys));
+        const at = side ? p.handles[side] : { t: p.key.t, v: p.at };
+        return at ? windowPoint(element, geo.toX(at.t), geo.toY(at.v)) : null;
+      },
+    };
+    window.renderlyGraph = hook;
+    return () => {
+      if (window.renderlyGraph === hook) delete window.renderlyGraph;
+    };
+  });
+
   /** The key or handle under a pointer position, handles first. */
   const hit = (px: number, py: number, list: readonly Key[], range: [number, number]) => {
     const { width, height } = size();
@@ -490,6 +511,15 @@ function GraphCanvas({
       }}
     />
   );
+}
+
+declare global {
+  interface Window {
+    /** Dev builds only: the graph's keys and handles on screen, for the end-to-end checks. */
+    renderlyGraph?: {
+      pointAt: (index: number, side?: Side) => { x: number; y: number } | null;
+    };
+  }
 }
 
 /** Value lines with labels and time ticks in seconds. */

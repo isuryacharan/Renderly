@@ -1060,8 +1060,7 @@ async function determinism(frames = 12) {
     });
   }
   // Motion blur (S5.6): a blurred clip's frame, cold and after playing, and without its samples.
-  {
-    const blur = motionDeterminism(base, overlay);
+  for (const [name, blur] of Object.entries(motionDeterminism(base, overlay))) {
     const canvas = () => document.createElement("canvas");
     const cold = renderGolden(canvas(), WIDTH, HEIGHT, blur.frame(frames));
     const played = renderGoldenFrames(
@@ -1072,7 +1071,7 @@ async function determinism(frames = 12) {
     );
     const plain = renderGolden(canvas(), WIDTH, HEIGHT, blur.unblurred(frames));
     results.push({
-      name: "motion blur",
+      name,
       identical: same(cold, played[frames]),
       worst: worst(cold, played[frames]),
       animates: !same(played[0], played[frames]),
