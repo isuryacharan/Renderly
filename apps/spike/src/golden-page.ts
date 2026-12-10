@@ -25,11 +25,13 @@ import {
 } from "@renderly/core";
 import {
   compare,
+  compareScopes,
   referenceComposite,
   renderGolden,
   renderGoldenFrames,
   renderGoldenReady,
   runTransformAt,
+  scopeTestPictures,
   testPattern,
   toTransform,
   type BackgroundImageData,
@@ -1154,6 +1156,8 @@ void Promise.all([
             gpuOptions(),
           ),
         effectErrors: () => ({ ...effectErrors }),
+        // Scopes (S6.4): GPU counts of known pictures against the CPU reference.
+        scopes: () => compareScopes(document.createElement("canvas"), scopeTestPictures()),
         textCases: () => textSet !== null,
         keys: () => ({ broken: `${loaded.broken.pack}/${loaded.broken.item.id}@1.0.0` }),
       },

@@ -136,6 +136,20 @@
       "tabler": "minimize",
       "usage": "Leave full screen (the viewer back in its panel)"
     },
+    { "name": "scopes", "tabler": "chart-area-line", "usage": "Show or hide the scopes panel" },
+    { "name": "histogram", "tabler": "chart-histogram", "usage": "The histogram scope" },
+    {
+      "name": "waveform-scope",
+      "tabler": "chart-line",
+      "usage": "The waveform scope (brightness across the picture)"
+    },
+    { "name": "parade", "tabler": "columns-3", "usage": "The RGB parade scope" },
+    { "name": "vectorscope", "tabler": "target", "usage": "The vectorscope" },
+    {
+      "name": "magnifier",
+      "tabler": "zoom-scan",
+      "usage": "The viewer's magnifier: the picture's own pixels, enlarged, under the pointer"
+    },
     { "name": "zoom-in", "tabler": "zoom-in", "usage": "Zoom the timeline in" },
     { "name": "zoom-out", "tabler": "zoom-out", "usage": "Zoom the timeline out" },
     {

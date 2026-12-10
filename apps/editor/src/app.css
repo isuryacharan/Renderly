@@ -1430,3 +1430,58 @@ body {
   color: var(--text-secondary);
   pointer-events: none;
 }
+
+/* --- scopes (S6.4) --- */
+
+.scopes__choice {
+  display: flex;
+  gap: var(--space-2);
+}
+.scopes__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-8);
+}
+/* The scopes share the panel's height; below their minimum the panel scrolls. */
+.scopes__scope {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 120px;
+  margin: 0;
+}
+/* The vectorscope is round: it gets more of the height and draws the largest circle that fits. */
+.scopes__scope--vectorscope {
+  flex: 1.6;
+  min-height: 180px;
+}
+.scopes__name {
+  color: var(--text-secondary);
+}
+.scopes__canvas {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border-radius: var(--radius-sm);
+  background: var(--scope-bg);
+}
+
+/* The magnifier's reading of the pixel under the pointer, in the viewer's corner. */
+.viewer__magnifier {
+  position: absolute;
+  right: var(--space-8);
+  bottom: var(--space-8);
+  padding: var(--space-4) var(--space-8);
+  color: var(--text);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  pointer-events: none;
+  font-family: var(--font-mono);
+}
+.viewer__magnifier p {
+  margin: 0;
+}

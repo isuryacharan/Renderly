@@ -1,5 +1,5 @@
 // Panel layouts (S2.10): the sizes of the library, inspector and timeline and whether the library
-// and inspector are shown. Four presets (Edit, Colour, Vertical, Captions) and layouts the person saves by
+// and inspector are shown, and the scopes panel (S6.4: its width and whether it shows). Four presets (Edit, Colour, Vertical, Captions) and layouts the person saves by
 // name, kept in this browser's localStorage with the current layout. The viewer always fills what
 // is left, and the timeline is always shown (its actions work even while it is small).
 
@@ -10,19 +10,44 @@ export interface PanelLayout {
   timeline: number;
   showLibrary: boolean;
   showInspector: boolean;
+  /** The scopes panel (S6.4), left of the viewer: its width in CSS pixels, and whether it shows. */
+  scopes: number;
+  showScopes: boolean;
 }
 
 export const LIMITS = {
   library: [160, 640],
   inspector: [200, 640],
   timeline: [120, 720],
+  scopes: [200, 640],
 } as const;
+
+/** Scopes as stored layouts from before S6.4 have them: hidden, at the default width. */
+const NO_SCOPES = { scopes: 320, showScopes: false } as const;
 
 export const LAYOUT_PRESETS = {
   /** Cutting: everything at hand. */
-  edit: { library: 280, inspector: 320, timeline: 280, showLibrary: true, showInspector: true },
-  /** Grading: no library, a wide inspector for the colour controls, a big viewer. */
-  colour: { library: 280, inspector: 440, timeline: 200, showLibrary: false, showInspector: true },
+  edit: {
+    library: 280,
+    inspector: 320,
+    timeline: 280,
+    showLibrary: true,
+    showInspector: true,
+    ...NO_SCOPES,
+  },
+  /**
+   * Grading: no library, the scopes beside the viewer (S6.4), a wide inspector for the colour
+   * controls, a big viewer.
+   */
+  colour: {
+    library: 280,
+    inspector: 440,
+    timeline: 200,
+    showLibrary: false,
+    showInspector: true,
+    scopes: 320,
+    showScopes: true,
+  },
   /**
    * Vertical video (9:16): a tall, narrow picture, so the viewer gets height (a short timeline)
    * and the side panels take the width it does not need.
@@ -33,6 +58,7 @@ export const LAYOUT_PRESETS = {
     timeline: 160,
     showLibrary: true,
     showInspector: true,
+    ...NO_SCOPES,
   },
   /**
    * Caption work: a wide library for the caption editor (the layout action also shows its
@@ -45,6 +71,7 @@ export const LAYOUT_PRESETS = {
     timeline: 240,
     showLibrary: true,
     showInspector: false,
+    ...NO_SCOPES,
   },
 } as const satisfies Record<string, PanelLayout>;
 
@@ -80,11 +107,11 @@ const clamp = (n: number, [min, max]: readonly [number, number]) =>
 export function parseLayout(raw: unknown): PanelLayout {
   const value = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const base = LAYOUT_PRESETS.edit;
-  const size = (key: "library" | "inspector" | "timeline") => {
+  const size = (key: "library" | "inspector" | "timeline" | "scopes") => {
     const n = value[key];
     return typeof n === "number" && Number.isFinite(n) ? clamp(n, LIMITS[key]) : base[key];
   };
-  const flag = (key: "showLibrary" | "showInspector") =>
+  const flag = (key: "showLibrary" | "showInspector" | "showScopes") =>
     typeof value[key] === "boolean" ? value[key] : base[key];
   return {
     library: size("library"),
@@ -92,6 +119,8 @@ export function parseLayout(raw: unknown): PanelLayout {
     timeline: size("timeline"),
     showLibrary: flag("showLibrary"),
     showInspector: flag("showInspector"),
+    scopes: size("scopes"),
+    showScopes: flag("showScopes"),
   };
 }
 
@@ -133,7 +162,9 @@ export const sameLayout = (a: PanelLayout, b: PanelLayout) =>
   a.inspector === b.inspector &&
   a.timeline === b.timeline &&
   a.showLibrary === b.showLibrary &&
-  a.showInspector === b.showInspector;
+  a.showInspector === b.showInspector &&
+  a.scopes === b.scopes &&
+  a.showScopes === b.showScopes;
 
 /** The current layout and the saved ones, persisted on every change. */
 export class LayoutStore {

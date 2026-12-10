@@ -168,6 +168,8 @@ describe("the full screen viewer", () => {
         api.fullscreen = on;
       },
       fullscreenUnavailable: unavailable,
+      magnifier: false,
+      setMagnifier: () => {},
     };
     return { api, calls };
   };

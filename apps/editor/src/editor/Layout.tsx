@@ -24,6 +24,8 @@ import { t } from "../i18n";
 import { ActionButton } from "../actions/react";
 import { PackStudio } from "../studio/PackStudio";
 import { CaptionEditor } from "../captions/CaptionEditor";
+import { ScopesSection } from "../scopes/ScopesPanel";
+import { ScopeChoice } from "../scopes/settings";
 
 export function Layout({
   session,
@@ -55,7 +57,7 @@ export function Layout({
     (listener) => graphState.subscribe(listener),
     () => graphState.get().open,
   );
-  const set = (key: "library" | "inspector" | "timeline") => (value: number) =>
+  const set = (key: "library" | "inspector" | "timeline" | "scopes") => (value: number) =>
     layouts.set({ [key]: value });
   // Hidden panels stay mounted (display: none), so the bin and inspector keep their state.
   const shown = (on: boolean) => (on ? {} : { display: "none" });
@@ -79,6 +81,21 @@ export function Layout({
     actions.attach({ libraryTab: setTab });
     return () => actions.attach({ libraryTab: null });
   }, [actions]);
+  // Which scopes the scopes panel shows (S6.4), kept in this browser.
+  const [scopeChoice] = useState(() => new ScopeChoice());
+  useEffect(() => {
+    actions.attach({
+      scopes: {
+        shows: (kind) => scopeChoice.shows(kind),
+        toggle: (kind) => scopeChoice.toggle(kind),
+      },
+    });
+    const stop = scopeChoice.subscribe(() => actions.changed());
+    return () => {
+      stop();
+      actions.attach({ scopes: null });
+    };
+  }, [actions, scopeChoice]);
 
   return (
     <div className="editor">
@@ -176,6 +193,26 @@ export function Layout({
             min={LIMITS.library[0]}
             max={LIMITS.library[1]}
             onChange={set("library")}
+          />
+        )}
+        {/* Scopes (S6.4): beside the viewer, shown by the Colour layout. */}
+        <section
+          className="r-panel"
+          style={{ width: sizes.scopes, ...shown(sizes.showScopes) }}
+          aria-label={t("scopes.title")}
+        >
+          <PanelBoundary name="scopes">
+            <ScopesSection visible={sizes.showScopes} choice={scopeChoice} />
+          </PanelBoundary>
+        </section>
+        {sizes.showScopes && (
+          <Splitter
+            orientation="vertical"
+            label={t("scopes.resize")}
+            value={sizes.scopes}
+            min={LIMITS.scopes[0]}
+            max={LIMITS.scopes[1]}
+            onChange={set("scopes")}
           />
         )}
         <PanelBoundary name="viewer" className="r-panel editor__viewer">

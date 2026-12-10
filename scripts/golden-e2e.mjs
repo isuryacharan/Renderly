@@ -160,6 +160,27 @@ async function main() {
       );
       if (!pass) failed++;
     }
+    // Scopes (S6.4): the GPU's counts of known pictures equal the CPU reference's. A sample may
+    // land in the next bin when its value sits on a bin edge (GPU and CPU round 32-bit floats a
+    // little differently); at most 0.1% of samples may move. The pictures sent to the panel must
+    // match the same pictures worked out on the CPU from the GPU's counts within one step.
+    for (const result of await page.evaluate(() => window.golden.scopes())) {
+      const worst = Math.max(
+        result.moved.histogram / 4,
+        result.moved.waveform / 4,
+        result.moved.vectorscope,
+      );
+      const pass =
+        result.totals &&
+        result.pictures &&
+        result.pictureError <= 1 &&
+        worst <= result.samples * 0.001 &&
+        result.exact;
+      log(
+        `${pass ? "PASS" : "FAIL"} scopes: ${result.name} — ${result.samples} samples; moved: histogram ${result.moved.histogram}, waveform ${result.moved.waveform}, vectorscope ${result.moved.vectorscope}; totals ${result.totals ? "equal" : "differ"}; ${result.exact ? "exact counts" : "no 32-bit float blending"}; pictures ${result.pictures ? "read back" : "missing"}, off by ${result.pictureError} at most`,
+      );
+      if (!pass) failed++;
+    }
     const errors = await page.evaluate(() => window.golden.effectErrors());
     const { broken } = await page.evaluate(() => window.golden.keys());
     const message = errors[broken] ?? "";

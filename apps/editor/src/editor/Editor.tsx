@@ -476,14 +476,8 @@ function Frame({
           } else layouts.applySaved(which.saved);
         },
         matching: () => layouts.matching(),
-        shown: (panel) =>
-          panel === "library" ? layouts.current.showLibrary : layouts.current.showInspector,
-        toggle: (panel) =>
-          layouts.set(
-            panel === "library"
-              ? { showLibrary: !layouts.current.showLibrary }
-              : { showInspector: !layouts.current.showInspector },
-          ),
+        shown: (panel) => layouts.current[SHOW_KEY[panel]],
+        toggle: (panel) => layouts.set({ [SHOW_KEY[panel]]: !layouts.current[SHOW_KEY[panel]] }),
         saveAs: () => setSaveLayoutOpen(true),
         remove: (name) => layouts.remove(name),
         saved: () => layouts.saved.map((s) => s.name),
@@ -690,3 +684,10 @@ function SaveStatus({ role, save }: { role: Role; save: SaveEvent | null }) {
     </span>
   );
 }
+
+/** The layout field that shows or hides each panel. */
+const SHOW_KEY = {
+  library: "showLibrary",
+  inspector: "showInspector",
+  scopes: "showScopes",
+} as const;

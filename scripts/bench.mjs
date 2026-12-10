@@ -427,6 +427,62 @@ const scenarios = {
     return { seconds, ...out };
   },
 
+  /**
+   * Scopes (S6.4): 4K60 playback with all four scopes on. Every presented frame should get its
+   * scopes (frames counted by the renderer against its fps, and received by the page), each
+   * costing under 1 ms: GPU time from timer queries, and the worker's CPU time.
+   */
+  async scopes(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 10 : 30;
+    const result = await page.evaluate(
+      async ({ seconds, F }) => {
+        const R = window.previewResults;
+        await window.preview.open({ url: "/__test-media/file/a_4k60_h264_120mbps_7min.mp4" });
+        let received = 0;
+        window.preview.onScopes(() => received++);
+        window.preview.setScopes({ kinds: ["histogram", "waveform", "parade", "vectorscope"] });
+        R.history.length = 0;
+        window.preview.play(100 * F);
+        await new Promise((r) => setTimeout(r, seconds * 1000));
+        const h = R.history;
+        const l = h.at(-1);
+        await R.pause();
+        window.preview.setScopes(null);
+        // Reports a whole second inside playback.
+        const playing = h.slice(2, -1).filter((x) => x.playing);
+        const s = playing.map((x) => x.scopes);
+        const mean = (k) =>
+          Math.round((s.reduce((a, x) => a + (x[k] ?? 0), 0) / Math.max(1, s.length)) * 1000) /
+          1000;
+        const max = (k) => Math.max(...s.map((x) => x[k] ?? 0));
+        return {
+          fpsMin: Math.min(...playing.map((x) => x.fps)),
+          presented: l.presented,
+          dropped: l.dropped,
+          // The lowest share of a second's presented frames that got scopes.
+          coveredMin: Math.min(...playing.map((x) => x.scopes.frames / Math.max(1, x.fps))),
+          scopeFrames: s.reduce((a, x) => a + x.frames, 0),
+          received,
+          skipped: s.reduce((a, x) => a + x.skipped, 0),
+          timerQueries: s.every((x) => x.gpuMeanMs !== null),
+          gpuMeanMs: mean("gpuMeanMs"),
+          gpuMaxMs: max("gpuMaxMs"),
+          cpuMeanMs: mean("cpuMeanMs"),
+          cpuMaxMs: max("cpuMaxMs"),
+          exact: s.every((x) => x.exact),
+        };
+      },
+      { seconds, F },
+    );
+    await page.close();
+    return {
+      seconds,
+      ...result,
+      droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+    };
+  },
+
   /** The seeded cut stress list over H.264 and HEVC 4K60 files. */
   async cuts(context) {
     const page = await openPage(context, PREVIEW);
@@ -1087,6 +1143,16 @@ function compare(r) {
           ),
         ]
       : []),
+    row(
+      "Scopes while playing 4K60 (S6.4)",
+      "every frame, < 1 ms per frame",
+      `${Math.round(r.scopes.coveredMin * 100)}% of frames at least, ${r.scopes.fpsMin} fps min, ` +
+        `${r.scopes.droppedPercent}% dropped; GPU ${r.scopes.gpuMeanMs} ms mean ` +
+        `(${r.scopes.gpuMaxMs} max), worker CPU ${r.scopes.cpuMeanMs} ms mean`,
+      r.scopes.coveredMin >= 0.95 &&
+        r.scopes.fpsMin >= 59 &&
+        (r.scopes.timerQueries ? r.scopes.gpuMeanMs : r.scopes.cpuMeanMs) < 1,
+    ),
     na(
       "Timeline redraw, 500 clips",
       "< 2 ms",

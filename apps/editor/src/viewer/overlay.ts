@@ -1226,6 +1226,15 @@ export class ViewerOverlay {
     return windowPoint(this.canvas, found.at.x, found.at.y);
   }
 
+  /** The frame point under a pointer (fractions from the top left), or null off the picture. */
+  framePointOf(e: { clientX: number; clientY: number }): Point | null {
+    const p = this.picture();
+    if (!p) return null;
+    const point = this.local(e);
+    const at = { x: (point.x - p.x) / p.width, y: (point.y - p.y) / p.height };
+    return at.x < 0 || at.x >= 1 || at.y < 0 || at.y >= 1 ? null : at;
+  }
+
   /** Test hook: where the frame point (fractions from the top left) is, in page pixels. */
   framePointAt(x: number, y: number): Point | null {
     const p = this.picture();
