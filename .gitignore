@@ -8,6 +8,8 @@ dist/
 .vite/
 coverage/
 *.tsbuildinfo
+# A release's build and archive (scripts/release.mjs)
+release-out/
 
 # Local environment and editor files
 .env

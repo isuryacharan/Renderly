@@ -19,7 +19,7 @@
 // Styling is not here. A caption clip's look will come from the `text` component (S4.3) and a
 // caption style (S4.8, `captionStyle` items bound to the word timing and `emphasis`).
 
-import { z } from "zod";
+import { z } from "./zod";
 import { registerComponent } from "./components";
 import type { Clip, Sequence, Track } from "./schema";
 import { clipEnd, clipTiming, sourceSpan } from "./timeline";

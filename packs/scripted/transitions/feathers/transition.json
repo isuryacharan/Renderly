@@ -1,0 +1,11 @@
+{
+  "id": "feathers",
+  "name": "Feathers",
+  "description": "A gust of wind turns the outgoing clip into hundreds of feathers that flutter and tumble away, revealing the incoming clip.",
+  "category": "cinematic",
+  "tags": ["feathers", "wind", "3d"],
+  "script": "feathers.js",
+  "defaultDuration": 2,
+  "overlap": true,
+  "easing": "linear"
+}

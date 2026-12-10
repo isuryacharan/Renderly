@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { crc32, loadPackFromArchive, zipSource } from "./index";
+import { crc32, loadPackFromArchive, ZIP_LIMITS, zipSource } from "./index";
 import { writeZip, type ZipEntry } from "./test-fixtures";
 
 const PACK = JSON.stringify({ hello: "world" });
@@ -105,6 +105,32 @@ describe("zip reader", () => {
     const cd = bytes.length - 22 - (46 + "pack.json".length);
     new DataView(bytes.buffer).setUint32(cd + 24, 3, true);
     expect(await reason(bytes)).toContain("inflates past its declared size");
+  });
+
+  it("refuses an archive whose entries would unpack past the limit, before inflating any", async () => {
+    // A zip bomb: 4 MB of zeros deflate to a few kilobytes; 33 of them claim 132 MB.
+    const zeros = new Uint8Array(4 * 1024 * 1024);
+    const entries: ZipEntry[] = [{ name: "pack.json", data: PACK }];
+    for (let i = 0; i < 33; i++) entries.push({ name: `z/${i}.bin`, data: zeros });
+    const bytes = writeZip(entries);
+    expect(bytes.length).toBeLessThan(400_000);
+    await expect(zipSource(bytes)).rejects.toThrow(/unpacks to more than 128 MB/);
+    // Under the limit the same entries read as before.
+    expect(await reason(entries.slice(0, 4))).toBe("ok");
+  }, 30_000);
+
+  it("refuses a size declared past the limit even when the data is small", async () => {
+    const bytes = writeZip([{ name: "pack.json", data: PACK }]);
+    const cd = bytes.length - 22 - (46 + "pack.json".length);
+    new DataView(bytes.buffer).setUint32(cd + 24, ZIP_LIMITS.unpackedBytes + 1, true);
+    expect(await reason(bytes)).toMatch(/unpacks to more than/);
+  });
+
+  it("refuses an archive with too many entries", async () => {
+    const entries: ZipEntry[] = [];
+    for (let i = 0; i <= ZIP_LIMITS.entries; i++)
+      entries.push({ name: `f/${i}.txt`, data: "", method: 0 });
+    expect(await reason(entries)).toMatch(/entries; a pack archive may have at most 4096/);
   });
 
   it("refuses ZIP64 archives", async () => {

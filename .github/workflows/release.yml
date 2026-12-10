@@ -1,0 +1,133 @@
+# Releases (R.6, docs/decisions/0030-releases-and-updates.md), started by hand from the Actions tab.
+#
+# - cut: checks and tests the commit, builds the editor stamped with the version, tags it, creates
+#   the GitHub release with the build attached (renderly-<version>.zip, SHA256SUMS, release.json)
+#   and tells the host (RENDERLY_DEPLOY_HOOK, a secret of the "release" environment).
+# - rollback: re-publishes an earlier release's build exactly: its archive, checked against its
+#   SHA256SUMS, becomes the latest release and is sent to the host again. Nothing is rebuilt.
+#
+# Dry run is the default: every check, the build and the packing run, the archive is kept as an
+# artifact, and the commands that would tag, release or deploy are printed instead of run.
+# The workflow's inputs reach the scripts through the environment, never pasted into a command.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "cut a new release, or roll back to an earlier one"
+        type: choice
+        options: [cut, rollback]
+        default: cut
+      version:
+        description: "the version (MAJOR.MINOR.PATCH): the one to cut, or the release to roll back to"
+        type: string
+        required: true
+      dry_run:
+        description: "dry run: check, build and pack, but tag, release and deploy nothing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# One release at a time; a second waits rather than racing the first.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: inputs.action == 'cut'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm format:check
+      - uses: actions/cache@v4
+        with:
+          path: .cache/fonts
+          key: text-fonts-${{ hashFiles('scripts/fetch-fonts.mjs') }}
+      - run: pnpm test
+      - run: pnpm test:golden --browser chrome --software
+      # The production build under its own headers: the content security policy holds, updates
+      # never interrupt a project, the problem report (scripts/release-e2e.mjs).
+      - run: pnpm test:release --browser chrome
+
+  cut:
+    if: inputs.action == 'cut'
+    needs: check
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Cut the release
+        env:
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
+          RENDERLY_DEPLOY_HOOK: ${{ secrets.RENDERLY_DEPLOY_HOOK }}
+          # The hosted build's addresses and the store's public key (decision 0029).
+          VITE_RENDERLY_STORE_URL: ${{ vars.VITE_RENDERLY_STORE_URL }}
+          VITE_RENDERLY_STORE_KEYS: ${{ vars.VITE_RENDERLY_STORE_KEYS }}
+          VITE_RENDERLY_DIAGNOSTICS_URL: ${{ vars.VITE_RENDERLY_DIAGNOSTICS_URL }}
+          VITE_RENDERLY_FONT_MIRROR: ${{ vars.VITE_RENDERLY_FONT_MIRROR }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=(cut "$VERSION" --out release-out)
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          node scripts/release.mjs "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ github.run_id }}
+          path: |
+            release-out/*.zip
+            release-out/SHA256SUMS
+            release-out/release.json
+            release-out/notes.md
+
+  rollback:
+    if: inputs.action == 'rollback'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # The archive check reads zips with the app's own reader (packages/packs).
+      - run: pnpm install --frozen-lockfile
+      - name: Roll back
+        env:
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
+          RENDERLY_DEPLOY_HOOK: ${{ secrets.RENDERLY_DEPLOY_HOOK }}
+        run: |
+          args=(rollback "$VERSION" --out release-out)
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          node scripts/release.mjs "${args[@]}"

@@ -1,0 +1,23 @@
+{
+  "id": "cube",
+  "name": "Cube",
+  "description": "The clips are two faces of a cube that turns a quarter while the camera pulls back, lit by their angle, with a reflection on a dark floor.",
+  "category": "classic",
+  "tags": ["cube", "3d", "rotate"],
+  "shader": "glsl300es",
+  "defaultDuration": 1,
+  "overlap": true,
+  "easing": "linear",
+  "params": [
+    {
+      "key": "direction",
+      "type": "select",
+      "default": "left",
+      "options": [
+        { "value": "left", "label": "Turn left" },
+        { "value": "right", "label": "Turn right" }
+      ]
+    }
+  ],
+  "passes": [{ "frag": "cube.frag", "inputs": ["from", "to"], "target": "out" }]
+}

@@ -6,7 +6,7 @@
 // is in the payload. Use `createId()` when building the command, not inside `apply`.
 
 import type { Draft } from "immer";
-import type { z } from "zod";
+import type { z } from "./zod";
 import type { Project } from "./schema";
 
 export interface Command<T extends string = string, P = unknown> {

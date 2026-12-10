@@ -35,6 +35,9 @@ import { COVER_EVENT } from "../export/cover-event";
 import { formatBytes, formatDate, formatDuration } from "../format";
 import { diagnostics } from "../diagnostics";
 import { DiagnosticsBanner, DiagnosticsDialog } from "../diagnostics/Diagnostics";
+import { ReportProblemDialog } from "../diagnostics/ReportProblem";
+import { UpdateBanner } from "../update/UpdateBanner";
+import { updates } from "../update/updates";
 import { BrowserFeaturesBanner, BrowserFeaturesDialog } from "../capabilities/BrowserFeatures";
 import { webgl2Available } from "../gpu/webgl";
 import { t } from "../i18n";
@@ -70,6 +73,12 @@ export function Home() {
   const [gpu] = useState(webgl2Available);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [featuresOpen, setFeaturesOpen] = useState(false);
+  const [problemOpen, setProblemOpen] = useState(false);
+  // No project is open on the home screen: a waiting version may take over here (updates.ts).
+  useEffect(() => {
+    updates.setHome(true);
+    return () => updates.setHome(false);
+  }, []);
   const [place, setPlace] = useState<Place>(savedPlace);
   const [root, setRoot] = useState<RootState | null>(null);
   const [projects, setProjects] = useState<ProjectEntry[]>([]);
@@ -174,11 +183,32 @@ export function Home() {
             onClick={() => setDiagnosticsOpen(true)}
           />
         )}
+        <IconButton
+          icon="report-problem"
+          size="sm"
+          label={t("app.problem.title")}
+          onClick={() => setProblemOpen(true)}
+        />
         <ScaleSelect />
         <ThemeSwitch />
       </header>
       <DiagnosticsBanner onWhat={() => setDiagnosticsOpen(true)} />
       <DiagnosticsDialog open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
+      <ReportProblemDialog open={problemOpen} onClose={() => setProblemOpen(false)} />
+      <UpdateBanner project={false}>
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={() =>
+            void updates.restart().then((result) => {
+              if (result === "blocked") toast(t("app.update.blocked"));
+            })
+          }
+        >
+          <Icon name="update" />
+          {t("app.update.restart")}
+        </Button>
+      </UpdateBanner>
       <BrowserFeaturesBanner onWhat={() => setFeaturesOpen(true)} />
       <BrowserFeaturesDialog open={featuresOpen} onClose={() => setFeaturesOpen(false)} />
       {!gpu && (

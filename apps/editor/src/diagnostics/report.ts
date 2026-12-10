@@ -122,6 +122,7 @@ export class Session {
   private readonly sentCounts = new Map<ReportEvent, number>();
   private actions = new Map<string, number>();
   private dropped = 0;
+  private droppedTotal = 0;
   private seq = 0;
 
   constructor(
@@ -141,6 +142,7 @@ export class Session {
     }
     if (this.byIdentity.size >= MAX_EVENTS) {
       this.dropped++;
+      this.droppedTotal++;
       return;
     }
     const full = { ...clean, at: Math.round(this.now()), count: 1 } as ReportEvent;
@@ -150,6 +152,17 @@ export class Session {
 
   countAction(id: string): void {
     this.actions.set(id, (this.actions.get(id) ?? 0) + 1);
+  }
+
+  /**
+   * Every event of this session, sent or not, and how many were dropped past `MAX_EVENTS`: what a
+   * problem report (problem.ts) shows. Nothing is marked sent.
+   */
+  history(): { events: ReportEvent[]; dropped: number } {
+    return {
+      events: this.events.map((event) => ({ ...event })),
+      dropped: this.droppedTotal,
+    };
   }
 
   /** Whether anything new would be sent. */

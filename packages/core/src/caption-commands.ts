@@ -7,7 +7,7 @@
 // no edit discards timing, and none touches `original`.
 
 import type { Draft } from "immer";
-import { z } from "zod";
+import { z } from "./zod";
 import { replaceWords, realign, searchPattern } from "./caption-align";
 import {
   CaptionPaging,

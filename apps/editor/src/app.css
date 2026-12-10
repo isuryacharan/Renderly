@@ -1225,6 +1225,43 @@ body {
   white-space: pre;
 }
 
+/* Report a problem (diagnostics/ReportProblem.tsx): the person's words, then the whole report. */
+.problem__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-12);
+}
+.problem__describe {
+  width: 100%;
+  min-height: 0;
+  padding: var(--space-4) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+.problem__describe:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.problem__heading {
+  margin: var(--space-16) 0 0;
+}
+.problem__report {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A new version is ready (update/UpdateBanner.tsx). */
+.update-banner__text {
+  flex: 1;
+  min-width: 0;
+}
+
 /* --- browser features (R.3, decision record 0026) --- */
 
 /* A plain fact about this browser in a dialog or a panel: neutral, with its icon. */

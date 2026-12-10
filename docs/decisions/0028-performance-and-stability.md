@@ -1,6 +1,6 @@
 # 0028. Performance and stability checks
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-10)
 - Date: 2026-12-10
 - Slice: R.2 (performance and stability)
 

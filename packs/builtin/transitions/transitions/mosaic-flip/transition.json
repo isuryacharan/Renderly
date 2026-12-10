@@ -1,0 +1,13 @@
+{
+  "id": "mosaic-flip",
+  "name": "Mosaic Flip",
+  "description": "The outgoing clip becomes a wall of square tiles that lift and flip over in a springy wave while the view swoops past, showing the incoming clip on their backs.",
+  "category": "classic",
+  "tags": ["tiles", "flip", "3d", "mosaic"],
+  "shader": "glsl300es",
+  "defaultDuration": 1.5,
+  "overlap": true,
+  "easing": "linear",
+  "bloom": "progress > 0 ? (progress < 1 ? pow(sin(progress * PI), 2) * 0.25 : 0) : 0",
+  "passes": [{ "frag": "mosaic-flip.frag", "inputs": ["from", "to"], "target": "out" }]
+}

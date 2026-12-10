@@ -14,7 +14,7 @@
 // partners take the same time offset but stay on their tracks; each trims within its own limits.
 
 import type { Draft } from "immer";
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { deriveId } from "./ids";
 import {

@@ -6,7 +6,7 @@
 // moves a clip's effect to another version of its pack, explicitly and as one undo step.
 
 import type { Draft } from "immer";
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { EffectParamValue, Keys } from "./components";
 import { effectOn, keyAt } from "./keyframe-commands";
