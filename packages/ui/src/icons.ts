@@ -147,6 +147,18 @@ export const ICONS = {
   "fullscreen": [["path",{"d":"M4 8v-2a2 2 0 0 1 2 -2h2"}],["path",{"d":"M4 16v2a2 2 0 0 0 2 2h2"}],["path",{"d":"M16 4h2a2 2 0 0 1 2 2v2"}],["path",{"d":"M16 20h2a2 2 0 0 0 2 -2v-2"}]],
   /** Leave full screen (the viewer back in its panel). Tabler: minimize. */
   "fullscreen-exit": [["path",{"d":"M15 19v-2a2 2 0 0 1 2 -2h2"}],["path",{"d":"M15 5v2a2 2 0 0 0 2 2h2"}],["path",{"d":"M5 15h2a2 2 0 0 1 2 2v2"}],["path",{"d":"M5 9h2a2 2 0 0 0 2 -2v-2"}]],
+  /** Show or hide the scopes panel. Tabler: chart-area-line. */
+  "scopes": [["path",{"d":"M4 19l4 -6l4 2l4 -5l4 4l0 5l-16 0"}],["path",{"d":"M4 12l3 -4l4 2l5 -6l4 4"}]],
+  /** The histogram scope. Tabler: chart-histogram. */
+  "histogram": [["path",{"d":"M3 3v18h18"}],["path",{"d":"M20 18v3"}],["path",{"d":"M16 16v5"}],["path",{"d":"M12 13v8"}],["path",{"d":"M8 16v5"}],["path",{"d":"M3 11c6 0 5 -5 9 -5s3 5 9 5"}]],
+  /** The waveform scope (brightness across the picture). Tabler: chart-line. */
+  "waveform-scope": [["path",{"d":"M4 19l16 0"}],["path",{"d":"M4 15l4 -6l4 2l4 -5l4 4"}]],
+  /** The RGB parade scope. Tabler: columns-3. */
+  "parade": [["path",{"d":"M3 4a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1v-16"}],["path",{"d":"M9 3v18"}],["path",{"d":"M15 3v18"}]],
+  /** The vectorscope. Tabler: target. */
+  "vectorscope": [["path",{"d":"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M7 12a5 5 0 1 0 10 0a5 5 0 1 0 -10 0"}],["path",{"d":"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"}]],
+  /** The viewer's magnifier: the picture's own pixels, enlarged, under the pointer. Tabler: zoom-scan. */
+  "magnifier": [["path",{"d":"M8 11a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"}],["path",{"d":"M16 16l-2.5 -2.5"}],["path",{"d":"M3 7v-2a2 2 0 0 1 2 -2h2"}],["path",{"d":"M3 17v2a2 2 0 0 0 2 2h2"}],["path",{"d":"M17 3h2a2 2 0 0 1 2 2v2"}],["path",{"d":"M17 21h2a2 2 0 0 0 2 -2v-2"}]],
   /** Zoom the timeline in. Tabler: zoom-in. */
   "zoom-in": [["path",{"d":"M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"}],["path",{"d":"M7 10l6 0"}],["path",{"d":"M10 7l0 6"}],["path",{"d":"M21 21l-6 -6"}]],
   /** Zoom the timeline out. Tabler: zoom-out. */

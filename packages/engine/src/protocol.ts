@@ -10,6 +10,8 @@ import type { BackgroundSettings } from "@renderly/core";
 import type { DeviceInfo, DeviceTier, Flicks, MediaInput, OpenResult } from "@renderly/media";
 import type { PreviewScale, Size, ViewerView } from "./layout";
 import type { Cut, PreviewOverride } from "./timeline";
+import type { ScopeFrame, ScopeSettings } from "./scopes";
+import type { LoupeColours } from "./scopes-gpu";
 
 export interface LayerStats {
   layer: number;
@@ -111,6 +113,21 @@ export interface RenderStats {
     maxMs: number;
     frameMs: number;
   };
+  /**
+   * Scopes (S6.4), since the last report: frames whose scopes were computed, their GPU time per
+   * frame (timer queries; null where the browser has none) and the worker's CPU time per frame,
+   * and frames skipped because earlier ones were still being read back. All 0 while no scope shows.
+   */
+  scopes: {
+    frames: number;
+    gpuMeanMs: number | null;
+    gpuMaxMs: number | null;
+    cpuMeanMs: number;
+    cpuMaxMs: number;
+    skipped: number;
+    /** False when the GPU cannot blend 32-bit floats: counts above 2048 a bin are approximate. */
+    exact: boolean;
+  };
   /** Since the last scrub started. */
   scrub: {
     requests: number;
@@ -200,6 +217,17 @@ export type ToRenderer =
   /** The matte view (S2.7): shows `layer`'s alpha as grey instead of the picture; null ends it. */
   | { type: "matte"; layer: number | null }
   /**
+   * Scopes (S6.4): the scopes on screen; null (or no kinds) turns them off, and
+   * the renderer then does no scope work. Replies with "scopes" for each frame presented.
+   */
+  | { type: "scopes"; settings: ScopeSettings | null }
+  /**
+   * The magnifier (S6.4): an enlarged square of the frame's pixels centred on the point (x, y) of
+   * the frame (0..1 from the top left), drawn over the picture on screen only; null hides it.
+   * Replies with "magnifier-value" for the centre pixel.
+   */
+  | { type: "magnifier"; point: { x: number; y: number } | null; colours: LoupeColours }
+  /**
    * The eyedropper (S2.7): replies with the colour of `layer`'s own picture (before its key, grade
    * and mask) at the point (x, y) of the frame, 0..1 from the top left, as shown at the playhead.
    */
@@ -234,6 +262,10 @@ export type FromRenderer =
   /** 8-bit straight RGBA, or null where the layer shows nothing. */
   | { type: "picked"; id: number; color: [number, number, number, number] | null }
   | { type: "stats"; stats: RenderStats }
+  /** One presented frame's scopes (S6.4), as asked for with "scopes". */
+  | { type: "scopes"; frame: ScopeFrame }
+  /** The magnifier's centre pixel: its RGB as the frame holds it (0..1) and which pixel it is. */
+  | { type: "magnifier-value"; rgb: [number, number, number]; texel: [number, number] }
   /** A pack effect cannot run (its shader does not compile): it is skipped. Sent once. */
   | { type: "effect-error"; key: string; message: string }
   /**

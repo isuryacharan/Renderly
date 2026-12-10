@@ -13,6 +13,7 @@ import { fonts } from "./fonts";
 import { home } from "./home";
 import { inspector } from "./inspector";
 import { library } from "./library";
+import { scopes } from "./scopes";
 import { studio } from "./studio";
 import { text } from "./text";
 import { store } from "./store";
@@ -31,6 +32,7 @@ export const areas = {
   timeline,
   library,
   studio,
+  scopes,
   store,
   captions,
   fonts,
@@ -51,6 +53,7 @@ export const en = {
   ...timeline,
   ...library,
   ...studio,
+  ...scopes,
   ...store,
   ...captions,
   ...fonts,

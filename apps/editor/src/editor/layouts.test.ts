@@ -33,6 +33,8 @@ describe("layout settings", () => {
         timeline: 312,
         showLibrary: true,
         showInspector: true,
+        scopes: 320,
+        showScopes: false,
       },
       saved: [],
     });
@@ -109,6 +111,26 @@ describe("LayoutStore", () => {
     expect(store.current.showLibrary).toBe(false);
     const presets = Object.values(LAYOUT_PRESETS).map((p) => JSON.stringify(p));
     expect(new Set(presets).size).toBe(presets.length);
+  });
+
+  it("reads layouts stored before the scopes with the scopes hidden; Colour shows them", () => {
+    const old = {
+      library: 300,
+      inspector: 320,
+      timeline: 260,
+      showLibrary: true,
+      showInspector: true,
+    };
+    const store = new LayoutStore(
+      memoryStorage({ [LAYOUT_KEY]: JSON.stringify({ version: 2, current: old, saved: [] }) }),
+    );
+    expect(store.current.showScopes).toBe(false);
+    expect(store.current.scopes).toBe(LAYOUT_PRESETS.edit.scopes);
+    store.applyPreset("colour");
+    expect(store.current.showScopes).toBe(true);
+    expect(store.matching()).toBe("colour");
+    store.set({ scopes: 10_000 });
+    expect(store.current.scopes).toBeLessThanOrEqual(640);
   });
 
   it("has a captions preset: a wide library, no inspector, a medium timeline", () => {

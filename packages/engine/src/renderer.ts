@@ -37,6 +37,8 @@ import { makeTarget } from "./gpu";
 import { viewRect, workingSize, type PreviewScale, type Size, type ViewerView } from "./layout";
 import { decodedFrameBytes, MemoryBudget, mipmappedTextureBytes } from "./memory";
 import { Presenter } from "./present";
+import { Loupe, ScopeRenderer, type LoupeColours } from "./scopes-gpu";
+import type { ScopeSettings } from "./scopes";
 import type { FromRenderer, LayerStats, LoadResult, RenderStats, ToRenderer } from "./protocol";
 import { RefreshMeter } from "./refresh-meter";
 import { LatestWins, SETTLE_MS } from "./scrub";
@@ -293,6 +295,22 @@ export function serveRenderer(scope: RendererScope): void {
   };
   /** The layer whose matte the viewer shows instead of the picture (S2.7), or null. */
   let matte: number | null = null;
+  /** Scopes on screen (S6.4), or null: then nothing below is made and no scope work runs. */
+  let scopeSettings: ScopeSettings | null = null;
+  let scopes: ScopeRenderer | null = null;
+  /** The picture changed since the scopes last ran (a magnifier move alone redraws, not this). */
+  let scopesDue = false;
+  /** The magnifier (S6.4): the frame point it is centred on, or null. */
+  let magnifier: { x: number; y: number; colours: LoupeColours } | null = null;
+  let loupe: Loupe | null = null;
+  /** Scope objects hold raw GL objects (pixel buffers, fences): a lost context ends them. */
+  const dropScopes = () => {
+    scopes?.dispose();
+    scopes = null;
+    loupe?.dispose();
+    loupe = null;
+    budget.set("scopes", 0);
+  };
   /** The hover preview's extra effect on one clip (S3.4), or null. Preview only. */
   let override: PreviewOverride | null = null;
   /** The playhead of the last composite: adjustment layers recomposite when they change. */
@@ -376,6 +394,7 @@ export function serveRenderer(scope: RendererScope): void {
     // three.js prevents the default on loss, so the browser gives the context back when it can.
     canvas.addEventListener("webglcontextlost", () => {
       contextLost = true;
+      dropScopes();
       post({ type: "gpu-context", lost: true });
     });
     canvas.addEventListener("webglcontextrestored", () => {
@@ -486,7 +505,7 @@ export function serveRenderer(scope: RendererScope): void {
   function resize(size: Size): void {
     canvasSize = { width: Math.max(1, size.width), height: Math.max(1, size.height) };
     gpu?.renderer.setSize(canvasSize.width, canvasSize.height, false);
-    dirty = true;
+    dirty = scopesDue = true;
   }
 
   function rebuildTargets(): void {
@@ -706,7 +725,7 @@ export function serveRenderer(scope: RendererScope): void {
     gpu.compositor.composite(withOverride(frameDraws(timeline, draws, at), override, at));
     composedAt = at;
     display = null;
-    dirty = true;
+    dirty = scopesDue = true;
   }
 
   /** Shows the exact frames at timeline time `t`. Resolves with the bottom layer's frame time. */
@@ -871,7 +890,7 @@ export function serveRenderer(scope: RendererScope): void {
         withOverride(frameDraws(timeline, draws, scrubTarget), override, scrubTarget),
       );
       display = gpu.scrubCompositor.texture;
-      dirty = true;
+      dirty = scopesDue = true;
       return true;
     } finally {
       decoded.release();
@@ -895,7 +914,7 @@ export function serveRenderer(scope: RendererScope): void {
     const cached = gpu?.cache.get(frameKey(t));
     if (cached) {
       display = cached;
-      dirty = true;
+      dirty = scopesDue = true;
       scrubStats.updates++;
       scrubStats.cacheHits++;
       for (const job of scrubJobs) job.cancel();
@@ -911,7 +930,7 @@ export function serveRenderer(scope: RendererScope): void {
     const cached = gpu?.cache.get(frameKey(scrubTarget));
     if (cached) {
       display = cached;
-      dirty = true;
+      dirty = scopesDue = true;
       // The cache is half size: still render the full exact frame for the resting picture.
     }
     for (const job of scrubJobs) job.request({ t: scrubTarget, exact: true });
@@ -1053,6 +1072,23 @@ export function serveRenderer(scope: RendererScope): void {
     return any || layers.every((state) => state.currentRun < 0);
   }
 
+  function pollScopes(): void {
+    if (scopes && !contextLost) {
+      const frame = scopes.poll();
+      if (frame) {
+        const transfer: Transferable[] = [];
+        if (frame.histogram) transfer.push(frame.histogram.buffer);
+        for (const image of [frame.waveform, frame.parade, frame.vectorscope])
+          if (image) transfer.push(image.strength.buffer);
+        scope.postMessage({ type: "scopes", frame } satisfies FromRenderer, transfer);
+      }
+    }
+    if (loupe && !contextLost) {
+      const value = loupe.poll();
+      if (value && magnifier) post({ type: "magnifier-value", ...value });
+    }
+  }
+
   function tick(now: number): void {
     // The next refresh is asked for first: an error in this one must not stop the picture.
     scope.requestAnimationFrame(tick);
@@ -1069,6 +1105,9 @@ export function serveRenderer(scope: RendererScope): void {
 
   function refresh(now: number): void {
     const start = performance.now();
+    // Finished scope and magnifier reads first: fetching one waits for the GPU process to reach
+    // it, which is quickest before this refresh queues its own work.
+    pollScopes();
     // Previews or items changed while paused: one composite for the newest (see "preview-effect").
     if (compositeDue) {
       compositeDue = false;
@@ -1095,8 +1134,24 @@ export function serveRenderer(scope: RendererScope): void {
 
     if (dirty && gpu && !contextLost) {
       const texture = display ?? gpu.compositor.texture;
-      if (texture) gpu.presenter.present(texture, viewRect(sequence, canvasSize, view), background);
+      if (texture) {
+        const rect = viewRect(sequence, canvasSize, view);
+        gpu.presenter.present(texture, rect, background);
+        if (magnifier) {
+          loupe ??= new Loupe(gpu.renderer);
+          loupe.draw(texture, rect, magnifier.x, magnifier.y, magnifier.colours, sequence);
+        }
+      }
       dirty = false;
+    }
+    // Scopes of the frame as shown (S6.4): only when it changed, and only those on screen. A frame
+    // skipped while earlier ones are still read back is done on a later refresh.
+    if (scopeSettings && scopesDue && gpu && !contextLost) {
+      const texture = display ?? gpu.compositor.texture;
+      scopes ??= new ScopeRenderer(gpu.renderer);
+      scopes.set(scopeSettings.kinds);
+      if (!texture || scopes.run(texture)) scopesDue = false;
+      budget.set("scopes", scopes.bytes);
     }
     refreshCount++;
     if (playheadOut) {
@@ -1344,6 +1399,17 @@ export function serveRenderer(scope: RendererScope): void {
       tier: budgets.tier,
       effects: gpu?.compositor.effectStatus() ?? [],
       text: textStats(gpu?.compositor.textStats() ?? { times: [], glyphs: 0, frames: 0 }),
+      scopes: {
+        ...(scopes?.timing() ?? {
+          frames: 0,
+          gpuMeanMs: null,
+          gpuMaxMs: null,
+          cpuMeanMs: 0,
+          cpuMaxMs: 0,
+          skipped: 0,
+        }),
+        exact: scopes?.exact ?? true,
+      },
     };
     post({ type: "stats", stats });
     for (const state of layers) state.presentedSinceReport = 0;
@@ -1606,6 +1672,26 @@ export function serveRenderer(scope: RendererScope): void {
         gpu?.cache.clear();
         if (!playing) composite();
         return;
+      case "scopes": {
+        const on = message.settings !== null && message.settings.kinds.length > 0;
+        scopeSettings = on ? message.settings : null;
+        // Off costs nothing: the targets and read buffers go too.
+        if (!on && scopes) {
+          scopes.dispose();
+          scopes = null;
+          budget.set("scopes", 0);
+        }
+        dirty = scopesDue = true;
+        return;
+      }
+      case "magnifier":
+        magnifier = message.point ? { ...message.point, colours: message.colours } : null;
+        if (!magnifier && loupe) {
+          loupe.dispose();
+          loupe = null;
+        }
+        dirty = true;
+        return;
       case "pick": {
         const index = timeline.layers.findIndex(({ layer }) => layer === message.layer);
         const state = layers[index];
@@ -1640,7 +1726,7 @@ export function serveRenderer(scope: RendererScope): void {
       case "view":
         view = message.view;
         background = message.background;
-        dirty = true;
+        dirty = scopesDue = true;
         return;
       case "play":
         play(message.from, message.session);

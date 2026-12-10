@@ -7,6 +7,7 @@ import { EDITOR_ACTIONS } from "./editor-actions";
 import { FONT_ACTIONS } from "./font-actions";
 import { HELP_ACTIONS } from "./help-actions";
 import type { Action } from "./registry";
+import { SCOPE_ACTIONS } from "./scope-actions";
 import { STUDIO_ACTIONS } from "./studio-actions";
 
 export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
@@ -16,4 +17,5 @@ export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   FONT_ACTIONS,
   AI_ACTIONS,
   HELP_ACTIONS,
+  SCOPE_ACTIONS,
 ];

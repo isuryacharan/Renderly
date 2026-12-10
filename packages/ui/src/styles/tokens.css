@@ -29,6 +29,13 @@
   --danger: #ff6b61;
   --warning: #e8d44d;
   --success: #45c4c0;
+  --scope-bg: #0b0b0c;
+  --scope-trace: #e4e7e5;
+  --scope-red: #ff5f57;
+  --scope-green: #54d06e;
+  --scope-blue: #5b8dff;
+  --scope-graticule: #3a3a3f;
+  --scope-label: #a3a3aa;
   --meter: #3fb37f;
   --meter-hot: #d9b84a;
   --clip-video: #2d4f8a;

@@ -883,6 +883,21 @@ const scenarios = {
     done(`editor ${e.controls}`);
     check(e.problems.length === 0, `editor:\n  ${e.problems.join("\n  ")}`);
 
+    // The scopes panel (S6.4) in the Colour layout, every scope on, and the magnifier's reading.
+    await page.evaluate(() => window.renderlyActions.run("layout.colour"));
+    for (const kind of ["histogram", "parade"])
+      await page.evaluate((id) => window.renderlyActions.run(id), `scopes.${kind}`);
+    await until(page, () => document.querySelectorAll(".scopes__canvas").length === 4);
+    await page.evaluate(() => window.renderlyActions.run("viewer.magnifier"));
+    const stage = await page.locator(".viewer__stage").boundingBox();
+    await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2);
+    await until(page, () => document.querySelector(".viewer__magnifier") !== null);
+    const sc = await accessibility(page);
+    done(`scopes ${sc.controls}`);
+    check(sc.problems.length === 0, `scopes:\n  ${sc.problems.join("\n  ")}`);
+    await page.evaluate(() => window.renderlyActions.run("viewer.magnifier"));
+    await page.evaluate(() => window.renderlyActions.run("layout.edit"));
+
     // The effects library (S3.4): its tab, tiles and their buttons; and an effect in the
     // inspector with its generated controls.
     await page
@@ -1059,6 +1074,93 @@ const scenarios = {
     const toast = await page.getByText("Playback did not start.").count();
     check(toast === 0, "the editor said playback did not start");
     return `played the ${seconds.toFixed(2)} s text alone and stopped at its end`;
+  },
+
+  async "scopes: four scopes and the magnifier"({ context }) {
+    const folder = await projectWith(context, "Scopes", [["a.webm", 8, "a", true]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      t["options"].view.set({ selection: [], playhead: 705_600_000 });
+    });
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await page.evaluate(() => window.renderlyActions.run("layout.colour"));
+    for (const kind of ["histogram", "parade"])
+      await page.evaluate((id) => window.renderlyActions.run(id), `scopes.${kind}`);
+    await until(page, () => (window.renderlyScopes?.received ?? 0) > 0, null, { timeout: 10_000 });
+    await page.evaluate(() => window.renderlyActions.run("viewer.magnifier"));
+    const stage = await page.locator(".viewer__stage").boundingBox();
+    await page.mouse.move(stage.x + stage.width * 0.4, stage.y + stage.height * 0.45);
+    await until(page, () => document.querySelector(".viewer__magnifier") !== null);
+    await page.waitForTimeout(300);
+    await shots(page, page.locator("body"), "scopes");
+    const reading = await page.locator(".viewer__magnifier").textContent();
+    check(/R \d+ G \d+ B \d+/.test(reading ?? ""), `magnifier reads "${reading}"`);
+    await page.evaluate(() => window.renderlyActions.run("viewer.magnifier"));
+
+    // Playing: every presented frame gets its scopes, each costing under 1 ms (GPU timer queries
+    // where the browser has them, else the worker's CPU time).
+    const play = async () => {
+      await page.evaluate(() => {
+        window.renderlyTimeline["options"].view.set({ playhead: 0 });
+        window.scopeReports = [];
+        window.scopeTimer = setInterval(() => {
+          const stats = window.renderlyViewer.stats;
+          if (stats && stats !== window.scopeReports.at(-1)?.stats)
+            window.scopeReports.push({ stats, received: window.renderlyScopes?.received ?? 0 });
+        }, 50);
+      });
+      await page.getByRole("button", { name: "Play", exact: true }).click();
+      await until(page, () => window.renderlyTimeline["options"].view.get().playhead > 0);
+      await until(page, () => !window.renderlyTimeline["options"].view.get().playing, null, {
+        timeout: 20_000,
+      });
+      return page.evaluate(() => {
+        clearInterval(window.scopeTimer);
+        return window.scopeReports;
+      });
+    };
+    await play(); // warm-up: decoders and shaders start
+    const reports = await play();
+    // Reports a whole second inside playback: the first and last cover its start and end.
+    const inner = reports.slice(2, -1);
+    check(inner.length >= 3, `only ${inner.length} reports while playing`);
+    const rates = inner.map((r) => ({ fps: r.stats.fps, scopes: r.stats.scopes.frames }));
+    const s = inner.map((r) => r.stats.scopes);
+    const mean = (k) => s.reduce((a, x) => a + (x[k] ?? 0), 0) / s.length;
+    const max = (k) => Math.max(...s.map((x) => x[k] ?? 0));
+    const gpu = s.every((x) => x.gpuMeanMs !== null);
+    for (const r of rates)
+      check(
+        r.scopes >= Math.floor(r.fps * 0.9),
+        `scopes ran ${r.scopes} times in a second showing ${r.fps} fps`,
+      );
+    const cost = gpu ? mean("gpuMeanMs") : mean("cpuMeanMs");
+    check(cost < 1, `scopes cost ${cost.toFixed(3)} ms a frame`);
+    const received = inner.at(-1).received - inner[0].received;
+
+    // Hidden: no scope work at all.
+    await page.evaluate(() => window.renderlyActions.run("layout.scopes"));
+    await until(page, () => window.renderlyScopes === undefined);
+    const hidden = (await play()).slice(1);
+    check(
+      hidden.every((r) => r.stats.scopes.frames === 0),
+      `hidden scopes still ran: ${hidden.map((r) => r.stats.scopes.frames)}`,
+    );
+    const memory = hidden.at(-1).stats.memory.usedMB;
+    return (
+      `${rates.map((r) => `${r.scopes}/${r.fps}`).join(" ")} scopes/fps a second, ` +
+      `${received} frames received; GPU ${
+        gpu
+          ? `${mean("gpuMeanMs").toFixed(3)} ms mean, ` + `${max("gpuMaxMs").toFixed(3)} max`
+          : "timer queries unavailable"
+      }; CPU ` +
+      `${mean("cpuMeanMs").toFixed(3)} ms mean, ${max("cpuMaxMs").toFixed(3)} max; ` +
+      `${s.reduce((a, x) => a + x.skipped, 0)} skipped, exact ${s[0].exact}; ` +
+      `hidden: 0 scope frames, GPU memory ${memory} MB`
+    );
   },
 
   async "HUD while playing; preview quality 1/2 and 1/4, export still full size"({ context }) {
