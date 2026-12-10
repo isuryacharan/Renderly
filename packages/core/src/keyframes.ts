@@ -15,9 +15,19 @@
 // Catmull-Rom curve); on other keys the arriving side is a straight line. Because written handles
 // win, an insert can freeze exactly the handles it would otherwise change, and the motion stays
 // identical (see `insertKey`).
+//
+// Before the first key and after the last (schema version 19, S5.2) a property holds its end value
+// unless its list says otherwise: the first key may carry `before` and the last key `after`, one
+// of "loop" (the keys repeat), "pingPong" (they run forward, then back) or "continue" (the value
+// goes on at the slope it had at that end). Loop and ping-pong map the time back into the keys in
+// whole flicks, so a looped property is exact at every boundary; each is a closed form of `t`.
+// Keeping the behaviour on the end keys means every reader of a key list gets it with the list.
 
 export type KeyValue = number | number[];
 export type Ease = "linear" | "auto" | "bezier" | "hold";
+/** What a property does outside its keys; holding the end value is the default (no field). */
+export type Behaviour = "loop" | "pingPong" | "continue";
+export type Extend = Behaviour | "hold";
 
 export interface Key {
   t: number;
@@ -25,6 +35,10 @@ export interface Key {
   ease: Ease;
   in?: [number, number];
   out?: [number, number];
+  /** Only on the first key: what happens before it. */
+  before?: Behaviour;
+  /** Only on the last key: what happens after it. */
+  after?: Behaviour;
 }
 
 // --- values ---
@@ -38,6 +52,12 @@ export const isHexColour = (value: unknown): value is string =>
   typeof value === "string" && HEX_COLOUR.test(value);
 
 /** "#rrggbb(aa)" as components from 0 to 1, for a colour's keys. */
+/** Numbers, lists of numbers and colours can be keyed; switches and choices cannot. */
+export const canAnimate = (value: unknown): boolean =>
+  typeof value === "number" ||
+  isHexColour(value) ||
+  (Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "number"));
+
 export function colourToKey(hex: string): number[] {
   const out: number[] = [];
   for (let i = 1; i < hex.length; i += 2) out.push(parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -212,10 +232,9 @@ function spanAt(keys: readonly Key[], t: number): number {
   return found;
 }
 
-/** The value at clip time `t`: the first key's value before it, the last one's after it. */
-export function valueAt(keys: readonly Key[], t: number): KeyValue {
-  const first = keys[0];
-  if (!first) throw new RangeError("No keyframes");
+/** The value inside the keys (from the first key's time to the last's); held outside them. */
+function within(keys: readonly Key[], t: number): KeyValue {
+  const first = keys[0] as Key;
   const i = spanAt(keys, t);
   if (i < 0) return first.v;
   const left = keys[i] as Key;
@@ -226,6 +245,99 @@ export function valueAt(keys: readonly Key[], t: number): KeyValue {
   if (left.ease === "linear") return mix(left.v, right.v, s);
   return mix(left.v, right.v, curveProgress(spanCurve(keys, i), s));
 }
+
+/** The behaviour before the first key and after the last ("hold" when none is set). */
+export function behaviourOf(keys: readonly Key[]): { before: Extend; after: Extend } {
+  return { before: keys[0]?.before ?? "hold", after: keys[keys.length - 1]?.after ?? "hold" };
+}
+
+/** `a mod b` for b > 0, never negative (exact for integers). */
+const modulo = (a: number, b: number) => ((a % b) + b) % b;
+
+/**
+ * The value's rate of change (per flick) at one end of the keys, for "continue": the slope the
+ * end span arrives at (or leaves) its end key with. A held span has none; an eased span's handle
+ * gives it, or the span's straight slope when the handle is vertical.
+ */
+function endSlope(keys: readonly Key[], side: "before" | "after"): number[] {
+  const n = keys.length;
+  const i = side === "before" ? 0 : n - 2;
+  const left = keys[i] as Key;
+  const right = keys[i + 1] as Key;
+  const T = right.t - left.t;
+  const change = sub(right.v, left.v);
+  if (left.ease === "hold") return change.map(() => 0);
+  let progressRate = 1; // progress per unit of normalised time at this end
+  if (left.ease !== "linear") {
+    const curve = spanCurve(keys, i);
+    const [dx, dy] = side === "before" ? [curve.x1, curve.y1] : [1 - curve.x2, 1 - curve.y2];
+    progressRate = dx > 1e-9 ? dy / dx : 1;
+  }
+  return change.map((d) => (d * progressRate) / T);
+}
+
+/**
+ * The value at clip time `t`. Inside the keys it follows their curve; before the first key and
+ * after the last, the list's behaviour (hold when none). With one key the value is constant.
+ */
+export function valueAt(keys: readonly Key[], t: number): KeyValue {
+  const first = keys[0];
+  if (!first) throw new RangeError("No keyframes");
+  const last = keys[keys.length - 1] as Key;
+  const period = last.t - first.t;
+  const outside = t < first.t ? "before" : t > last.t ? "after" : null;
+  const behaviour =
+    outside === null || period <= 0 ? undefined : outside === "before" ? first.before : last.after;
+  if (!behaviour) return within(keys, t);
+  // Each cycle is closed on the keys' side: every boundary after the keys shows the last key's
+  // value (as the last key itself does), every boundary before them the first key's.
+  const after = outside === "after";
+  const from = after ? last.t - t : t - first.t; // flicks back from the last key, or on from the first
+  if (behaviour === "loop") {
+    const d = modulo(from, period);
+    return within(keys, after ? last.t - d : first.t + d);
+  }
+  if (behaviour === "pingPong") {
+    const phase = modulo(after ? t - last.t : first.t - t, 2 * period);
+    const d = phase <= period ? phase : 2 * period - phase;
+    return within(keys, after ? last.t - d : first.t + d);
+  }
+  // continue: on from the end value at the end's slope.
+  const end = outside === "before" ? first : last;
+  const slope = endSlope(keys, outside as "before" | "after");
+  const values = asArray(end.v).map((v, k) => v + (slope[k] ?? 0) * (t - end.t));
+  return like(end.v, values);
+}
+
+/**
+ * Puts a list's behaviours back on its end keys after an edit that may have reordered, added or
+ * removed keys (the first key carries `before`, the last `after`). Changes the list in place.
+ */
+export function placeBehaviour(keys: Key[], behaviour = behaviourFound(keys)): Key[] {
+  for (const key of keys) {
+    delete key.before;
+    delete key.after;
+  }
+  const first = keys[0];
+  const last = keys[keys.length - 1];
+  if (first && behaviour.before !== "hold") first.before = behaviour.before;
+  if (last && behaviour.after !== "hold") last.after = behaviour.after;
+  return keys;
+}
+
+/** The behaviours a list carries on any of its keys (an edit may have moved its end keys). */
+function behaviourFound(keys: readonly Key[]): { before: Extend; after: Extend } {
+  return {
+    before: keys.find((k) => k.before)?.before ?? "hold",
+    after: keys.find((k) => k.after)?.after ?? "hold",
+  };
+}
+
+/** True when the list does something other than hold on either side. */
+export const cycles = (keys: readonly Key[]): boolean => {
+  const { before, after } = behaviourOf(keys);
+  return before !== "hold" || after !== "hold";
+};
 
 // --- editing that keeps the motion ---
 
@@ -256,9 +368,16 @@ function freeze(keys: Key[], i: number, sides: readonly ("in" | "out")[]): void 
  * Adds a key at `t` without changing the motion: inside an eased span the curve is split exactly
  * (de Casteljau), and the handles the new neighbour would change are written out. A key already
  * at `t` is returned unchanged. Before the first or after the last key, the new key takes the
- * held value. Returns new keys; the input is not changed.
+ * value shown there (held, or from the list's behaviour); a loop, ping-pong or continue then runs
+ * over the longer list, so outside the old keys the motion is the one the new key asks for.
+ * Returns new keys; the input is not changed.
  */
 export function insertKey(input: readonly Key[], t: number): Key[] {
+  const behaviour = behaviourOf(sorted(input));
+  return placeBehaviour(insertInside(input, t), behaviour);
+}
+
+function insertInside(input: readonly Key[], t: number): Key[] {
   const keys = sorted(input).map((k) => ({ ...k }));
   if (keys.some((k) => k.t === t)) return keys;
   const i = spanAt(keys, t);
@@ -315,12 +434,16 @@ export function insertKey(input: readonly Key[], t: number): Key[] {
 
 /**
  * Moves every key by `by` flicks (negative is earlier) and keeps only what lies from 0 on: a key
- * is added at 0 first (as `insertKey`), so the motion from 0 on is unchanged. Used when a clip's
+ * is added at 0 first (as `insertKey`), so the motion from 0 on is unchanged. A list with a
+ * behaviour other than hold keeps all its keys (some then lie before 0). Used when a clip's
  * start moves later over its source (trim, split).
  */
 export function shiftKeys(input: readonly Key[], by: number): Key[] {
   let keys = sorted(input).map((k) => ({ ...k, t: k.t - by }));
   if (keys.length === 0) return keys;
+  // A looping, ping-ponging or continuing list keeps every key, also those now before the clip's
+  // start: they still shape the motion after it, which cutting them would change.
+  if (cycles(keys)) return stored(keys);
   if (keys.some((k) => k.t < 0)) {
     keys = insertKey(keys, 0);
     // The key at 0 no longer has a key before it: write out its leaving handle first.

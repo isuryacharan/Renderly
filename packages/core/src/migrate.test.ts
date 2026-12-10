@@ -23,6 +23,7 @@ import {
   upgrade15to16,
   upgrade16to17,
   upgrade17to18,
+  upgrade18to19,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
@@ -159,7 +160,12 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 17 projects to exactly the current fixture", () => {
+  const v18 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v18.project.json"),
+    "utf8",
+  );
+
+  it("upgrade version 1 to 18 projects to exactly the current fixture", () => {
     for (const old of [
       v1,
       v2,
@@ -178,6 +184,7 @@ describe("upgrades", () => {
       v15,
       v16,
       v17,
+      v18,
     ]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
@@ -197,6 +204,15 @@ describe("upgrades", () => {
     const before = JSON.stringify(document);
     expect(upgrade17to18(document)).toEqual(document);
     expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("18 → 19 changes nothing stored, without touching the input; old key lists hold", () => {
+    const document = JSON.parse(v18) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade18to19(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+    // No key list of version 18 carries a behaviour: every one still holds its end values.
+    expect(before).not.toMatch(/"(before|after)":/);
   });
 
   it("a version 17 mask upgrades with no stroke, no shadow and its shape unchanged", () => {
