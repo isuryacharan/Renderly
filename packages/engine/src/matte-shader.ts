@@ -240,7 +240,7 @@ float cropDistance(vec2 pos, vec2 px, vec4 crop) {
 /**
  * A premultiplied colour with the mask applied, its shadow under it and its stroke over it. pos
  * is the point in the picture (0..1, y down), px the picture's pixels, crop its cropped edges
- * (left, top, right, bottom), uv the frame point (unused since a text mask reads its words by pixel).
+ * (left, top, right, bottom), uv the frame point (a text mask reads its words there).
  *
  * Written so the shapes' distance appears once in the program (a loop whose length comes from a
  * uniform, so it is not unrolled, measures at pos and at the shadow's point) and the program
@@ -260,10 +260,7 @@ vec4 masked(vec4 color, vec2 pos, vec2 px, vec4 crop, vec2 uv) {
   }
   float m;
   if (uMaskShape == 9) {
-    // The words' picture is the output's size, so its texel is this pixel's. Read without a
-    // sampler: sampled with textureLod, about one preview read in seven on Direct3D 11 (Edge)
-    // drew the clip as nothing although every input was right (0 in 30 this way).
-    m = texelFetch(tMaskText, ivec2(gl_FragCoord.xy), 0).a;
+    m = textureLod(tMaskText, uv, 0.0).a;
   } else {
     m = smoothstep(0.0, 1.0, 0.5 - d / max(uMaskParams.x * shorter, 1.0));
   }
@@ -292,8 +289,9 @@ vec4 masked(vec4 color, vec2 pos, vec2 px, vec4 crop, vec2 uv) {
  * the plain `maskAt` of the shapes before. The compositor draws with the plain program unless a
  * clip's mask uses one of those (`needsFullMask`), so clips without them run the same program
  * as before: the full one costs more on every pixel and to compile, and drawing every clip with
- * it was seen to drop clips on Direct3D 11 (Edge). A text mask read through a sampler did the
- * same now and then; it is now read with texelFetch (MEMORY.md, 2026-12-10).
+ * it was seen to drop clips on Direct3D 11 (Edge): now and then one draw with it leaves nothing,
+ * with every uniform, binding and input picture right and no GL error, and the next draw is
+ * right. Clips with a version 18 mask can still meet that (MEMORY.md, 2026-12-10).
  */
 export function matteGlsl(full: boolean): string {
   return MATTE_COMMON + (full ? FULL_MASK : PLAIN_MASK);
