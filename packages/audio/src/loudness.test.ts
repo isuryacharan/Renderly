@@ -314,7 +314,8 @@ describe("histograms (the live readout)", () => {
       expect(Math.abs(binned.range - exact.range)).toBeLessThanOrEqual(0.01);
       expect(binned.truePeak).toBe(exact.truePeak);
     }
-  });
+    // Three 90 s signals measured twice: 8.6 s on CI's two-core runner.
+  }, 60_000);
 
   it("the Tech 3341 and 3342 cases read the same", () => {
     const [i1, i2] = both(
@@ -335,7 +336,7 @@ describe("histograms (the live readout)", () => {
       ]),
     );
     expect(Math.abs(r2.range - r1.range)).toBeLessThanOrEqual(0.01);
-  });
+  }, 60_000);
 
   it("silence gives no integrated loudness and no range", () => {
     const [, binned] = both([new Float32Array(RATE * 5), new Float32Array(RATE * 5)]);
