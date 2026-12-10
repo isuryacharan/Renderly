@@ -101,13 +101,28 @@ async function main() {
   });
   let failed = 0;
   try {
-    const page = await browser.newPage();
     const pageErrors = [];
-    page.on("pageerror", (error) => pageErrors.push(error.message));
-    await page.goto(`${BASE}/golden.html`);
-    await page.waitForFunction(() => window.pageReadyAt !== undefined, null, { timeout: 60_000 });
-    const loadError = await page.evaluate(() => window.goldenError);
-    if (loadError) throw new Error(`the golden page did not load: ${loadError}`);
+    // Effects the pages reported they cannot run, from every page.
+    const errors = {};
+    // The work is spread over fresh pages: one page grows with every case, and a 32-bit browser's
+    // page ran out of memory ("Array buffer allocation failed", then a crash) after about 300.
+    const openPage = async () => {
+      // A context of its own, so a renderer process of its own (pages of one context may share).
+      const opened = await (await browser.newContext()).newPage();
+      opened.on("pageerror", (error) => pageErrors.push(error.message));
+      await opened.goto(`${BASE}/golden.html`);
+      await opened.waitForFunction(() => window.pageReadyAt !== undefined, null, {
+        timeout: 60_000,
+      });
+      const loadError = await opened.evaluate(() => window.goldenError);
+      if (loadError) throw new Error(`the golden page did not load: ${loadError}`);
+      return opened;
+    };
+    const closePage = async (done) => {
+      Object.assign(errors, await done.evaluate(() => window.golden.effectErrors()));
+      await done.context().close();
+    };
+    let page = await openPage();
     log(
       "gpu:",
       await page.evaluate(() => {
@@ -117,7 +132,11 @@ async function main() {
       }),
     );
     const cases = await page.evaluate(() => window.golden.cases());
-    for (const name of cases) {
+    for (const [index, name] of cases.entries()) {
+      if (index > 0 && index % 100 === 0) {
+        await closePage(page);
+        page = await openPage();
+      }
       const result = await page.evaluate(([n, t]) => window.golden.run(n, t), [name, TOLERANCE]);
       const pass = result.outliers <= OUTLIER_SHARE;
       const detail = `max ${result.max}, mean ${result.mean.toFixed(2)}, outliers ${(result.outliers * 100).toFixed(3)}%`;
@@ -139,6 +158,8 @@ async function main() {
     }
     // The pack runtime (S3.2): determinism of every built-in item and both test packs, and a
     // shader that does not compile reported once against the author's file and line.
+    await closePage(page);
+    page = await openPage();
     for (const result of await page.evaluate(() => window.golden.determinism())) {
       // A text animation must also animate (an item the renderer was not given draws still).
       const pass =
@@ -153,7 +174,17 @@ async function main() {
     // Transitions (S3.3): every built-in transition renders exactly the outgoing clip at progress
     // 0 and the incoming clip at 1 (within one step of the plain clips), something else at 0.5,
     // and frame N the same cold as after playing from 0.
-    for (const result of await page.evaluate(() => window.golden.transitions())) {
+    // Each transition builds about 30 renderers; a 32-bit page holds only a few transitions' worth.
+    const transitionResults = [];
+    const transitionCount = await page.evaluate(() => window.golden.transitionCount());
+    for (let from = 0; from < transitionCount; from += 4) {
+      await closePage(page);
+      page = await openPage();
+      transitionResults.push(
+        ...(await page.evaluate(([f, t]) => window.golden.transitions(f, t), [from, from + 4])),
+      );
+    }
+    for (const result of transitionResults) {
       const pass = result.start <= 1 && result.end <= 1 && result.middleDiffers && result.identical;
       log(
         `${pass ? "PASS" : "FAIL"} transition: ${result.name} — progress 0 within ${result.start} of the outgoing clip, 1 within ${result.end} of the incoming; 0.5 ${result.middleDiffers ? "differs from both" : "equals an end"}; frame 13 cold ${result.identical ? "equals" : "differs from"} frame 13 after 0-12; ${result.animates ? "animates" : "still"}`,
@@ -164,6 +195,8 @@ async function main() {
     // land in the next bin when its value sits on a bin edge (GPU and CPU round 32-bit floats a
     // little differently); at most 0.1% of samples may move. The pictures sent to the panel must
     // match the same pictures worked out on the CPU from the GPU's counts within one step.
+    await closePage(page);
+    page = await openPage();
     for (const result of await page.evaluate(() => window.golden.scopes())) {
       const worst = Math.max(
         result.moved.histogram / 4,
@@ -181,7 +214,6 @@ async function main() {
       );
       if (!pass) failed++;
     }
-    const errors = await page.evaluate(() => window.golden.effectErrors());
     const { broken } = await page.evaluate(() => window.golden.keys());
     const message = errors[broken] ?? "";
     const reported =
@@ -192,6 +224,7 @@ async function main() {
       `${reported ? "PASS" : "FAIL"} a pack shader error is reported against its file and line — ${message || "no message"}${others.length ? `; other items cannot run: ${others.map(([k, m]) => `${k}: ${m}`).join("; ")}` : ""}`,
     );
     if (!reported) failed++;
+    await page.context().close();
     if (pageErrors.length) {
       failed++;
       log(`FAIL uncaught page errors: ${pageErrors.join("; ")}`);

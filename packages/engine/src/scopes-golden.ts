@@ -53,7 +53,7 @@ const total = (a: Float32Array) => a.reduce((n, v) => n + v, 0);
 /** Compares the GPU scopes of each picture with the CPU's, on one renderer. */
 export async function compareScopes(
   canvas: HTMLCanvasElement | OffscreenCanvas,
-  pictures: readonly ScopePicture[],
+  pictures: Iterable<ScopePicture>,
 ): Promise<ScopeComparison[]> {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false });
   renderer.autoClear = false;
@@ -136,12 +136,23 @@ function make(
 ): ScopePicture {
   const pixels = new Float32Array(width * height * 4);
   for (let y = 0; y < height; y++)
-    for (let x = 0; x < width; x++) pixels.set([...colour(x, y), 1], (y * width + x) * 4);
+    for (let x = 0; x < width; x++) {
+      const [r, g, b] = colour(x, y);
+      const i = (y * width + x) * 4;
+      pixels[i] = r;
+      pixels[i + 1] = g;
+      pixels[i + 2] = b;
+      pixels[i + 3] = 1;
+    }
   return { name, width, height, pixels };
 }
 
-/** The known pictures: flat colour, grey ramp, colour bars at 1080p, noise, out of range, hues. */
-export function scopeTestPictures(): ScopePicture[] {
+/**
+ * The known pictures: flat colour, grey ramp, colour bars at 1080p, noise, out of range, hues.
+ * Made one at a time as they are read, so a page short of memory (a 32-bit browser after the
+ * other golden cases) never holds more than one large picture.
+ */
+export function* scopeTestPictures(): Generator<ScopePicture> {
   const bars: [number, number, number][] = [
     [1, 1, 1],
     [1, 1, 0],
@@ -151,28 +162,33 @@ export function scopeTestPictures(): ScopePicture[] {
     [1, 0, 0],
     [0, 0, 1],
   ];
-  return [
-    make("flat colour", 64, 36, () => [200 / 255, 100 / 255, 50 / 255]),
-    make("grey ramp", 256, 16, (x) => [x / 255, x / 255, x / 255]),
-    make("75% colour bars at 1920x1080", 1920, 1080, (x) => {
-      const bar = bars[Math.min(6, Math.floor((x * 7) / 1920))] as [number, number, number];
-      return [bar[0] * 0.75, bar[1] * 0.75, bar[2] * 0.75];
-    }),
-    make("noise at 640x360", 640, 360, (x, y) => {
-      const i = (y * 640 + x) * 3;
-      return [hash(i), hash(i + 1), hash(i + 2)];
-    }),
-    make("out of range", 300, 20, (x) => {
-      const v = (x / 299) * 2 - 0.5;
-      return [v, 1 - v, v * 0.5];
-    }),
-    make("hue sweep at 1280x720", 1280, 720, (x, y) => {
-      const h = (x / 1280) * 6;
-      const s = y / 719;
-      const c = [Math.abs(h - 3) - 1, 2 - Math.abs(h - 2), 2 - Math.abs(h - 4)].map(
-        (v) => Math.min(1, Math.max(0, v)) * s + (1 - s) * 0.5,
-      );
-      return c as [number, number, number];
-    }),
+  const pictures: (() => ScopePicture)[] = [
+    () => make("flat colour", 64, 36, () => [200 / 255, 100 / 255, 50 / 255]),
+    () => make("grey ramp", 256, 16, (x) => [x / 255, x / 255, x / 255]),
+    () =>
+      make("75% colour bars at 1920x1080", 1920, 1080, (x) => {
+        const bar = bars[Math.min(6, Math.floor((x * 7) / 1920))] as [number, number, number];
+        return [bar[0] * 0.75, bar[1] * 0.75, bar[2] * 0.75];
+      }),
+    () =>
+      make("noise at 640x360", 640, 360, (x, y) => {
+        const i = (y * 640 + x) * 3;
+        return [hash(i), hash(i + 1), hash(i + 2)];
+      }),
+    () =>
+      make("out of range", 300, 20, (x) => {
+        const v = (x / 299) * 2 - 0.5;
+        return [v, 1 - v, v * 0.5];
+      }),
+    () =>
+      make("hue sweep at 1280x720", 1280, 720, (x, y) => {
+        const h = (x / 1280) * 6;
+        const s = y / 719;
+        const c = [Math.abs(h - 3) - 1, 2 - Math.abs(h - 2), 2 - Math.abs(h - 4)].map(
+          (v) => Math.min(1, Math.max(0, v)) * s + (1 - s) * 0.5,
+        );
+        return c as [number, number, number];
+      }),
   ];
+  for (const picture of pictures) yield picture();
 }

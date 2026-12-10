@@ -135,8 +135,8 @@ async function tabTo(page, name, limit = 60) {
   );
 }
 
-async function activate(page, name) {
-  await tabTo(page, name);
+async function activate(page, name, limit = 60) {
+  await tabTo(page, name, limit);
   await page.keyboard.press("Enter");
 }
 
@@ -570,7 +570,8 @@ const scenarios = {
     const editor = await unreached(page);
     check(editor.length === 0, `not reachable in the editor: ${editor.join(", ")}`);
     const editorCount = (await tabbables(page)).length;
-    await activate(page, "Home");
+    // From wherever the walk ended, Home may be a whole round of the editor's controls away.
+    await activate(page, "Home", editorCount + 10);
     await until(page, () => document.querySelector(".r-card") !== null);
     const home = await unreached(page);
     check(home.length === 0, `not reachable on home: ${home.join(", ")}`);

@@ -150,7 +150,8 @@ export class Exports {
           cuts: withFonts.cuts,
           mix: withFonts.mix,
           settings,
-          onProgress: (p) => report({ done: p.frames, total: p.total }),
+          onProgress: (p) =>
+            report({ done: p.frames, total: p.total, ...(p.held ? { held: true } : {}) }),
         });
         if (paused) running.pause();
         this.runningJobs.set(job.id, running);

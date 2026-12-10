@@ -1144,9 +1144,11 @@ void Promise.all([
         cases: () => Object.keys(CASES),
         run,
         determinism,
-        transitions: () =>
+        transitionCount: () => transitions.length,
+        // A slice of the transitions, so the runner can spread them over pages.
+        transitions: (from = 0, to = transitions.length) =>
           transitionChecks(
-            transitions,
+            transitions.slice(from, to),
             base,
             negative,
             letterboxed(0.6),
