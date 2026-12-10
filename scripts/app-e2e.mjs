@@ -3837,7 +3837,7 @@ const scenarios = {
     return `${results.join("; ")}; reload kept 150%; accessibility at 150%: ${a.controls} controls, no problems`;
   },
 
-  async "layout tools: align, guides, snapping and clip markers"({ context }) {
+  async "layout tools: align, guides, snapping, scale handles and clip markers"({ context }) {
     const folder = await projectWith(context, "Layout", [["a.webm", 3, "a", false]]);
     const page = await openEditor(context, folder);
     await until(page, () => window.renderlyTimeline["project"].media.length === 1);
@@ -4022,6 +4022,59 @@ const scenarios = {
         await undo();
       }
       results.push(`${scale}% ${zoom.replace("viewer.", "")} snaps`);
+    }
+
+    // Scale handles: the video at half size (0.25 to 0.75 across), a guide at 0.85 across. Its
+    // right side dragged to 2 px from the guide lands on it (scale 0.7 about the centre); 19 px
+    // away it does not; a corner keeps the ratio. At two viewer zooms and interface scales.
+    await page.evaluate(({ sequence, video }) => {
+      const o = window.renderlyTimeline["options"];
+      o.store.dispatch({
+        type: "component.setMany",
+        payload: { clips: [video], component: "transform", field: "scale", values: [[0.5, 0.5]] },
+      });
+      o.store.dispatch({
+        type: "guide.add",
+        payload: { sequence, id: "g200000000000000", axis: "x", at: 0.85 },
+      });
+      o.view.set({ selection: [video] });
+    }, ids);
+    const scaleOf = async () =>
+      (await clipOf(ids.video)).components.find((c) => c.type === "transform").scale;
+    for (const [scale, zoom] of [
+      [100, "viewer.fit"],
+      [100, "viewer.zoom50"],
+      [150, "viewer.fit"],
+    ]) {
+      await setScale(scale);
+      await setZoom(zoom);
+      for (const [handle, off, snaps] of [
+        ["scale-e", 3, true],
+        ["scale-e", 20, false],
+        ["scale-se", 3, true],
+      ]) {
+        const from = await page.evaluate((h) => window.renderlyOverlay.handleAt(h), handle);
+        check(from !== null, `no ${handle} handle`);
+        const before = await undoCount();
+        // From 1 px inside the handle, so the side lands off - 1 px from the guide.
+        const start = { x: from.x - 1, y: from.y };
+        const to = await at(0.85, handle === "scale-se" ? 0.7 : 0.5, off, 0);
+        await drag(start, { x: to.x, y: handle === "scale-se" ? to.y : start.y });
+        await until(
+          page,
+          (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+          before + 1,
+        );
+        const [sx, sy] = await scaleOf();
+        const onGuide = Math.abs(sx - 0.7) < 1e-9;
+        const ratio = handle === "scale-se" ? Math.abs(sx - sy) < 1e-9 : sy === 0.5;
+        check(
+          onGuide === snaps && ratio,
+          `${scale}% ${zoom}, ${handle} ${off} px off the guide: scale ${sx}, ${sy}`,
+        );
+        await undo();
+      }
+      results.push(`${scale}% ${zoom.replace("viewer.", "")} scale handles snap`);
     }
     await setScale(100);
     await setZoom("viewer.fit");

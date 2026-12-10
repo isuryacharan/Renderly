@@ -468,6 +468,7 @@ export class ViewerOverlay {
     };
     // What the move snaps to is worked out from where everything is before it starts.
     if (handle === "move") this.layout.beginMove(this.drag.clips);
+    else if (handle.startsWith("scale-")) this.layout.beginScale(primary.clip);
   }
 
   private onMove(e: PointerEvent): void {
@@ -543,7 +544,62 @@ export class ViewerOverlay {
         fx = f;
         fy = f;
       }
+      // Snap the dragged sides to the frame, the guides and the other clips (S5.5), while the
+      // clip's axes are the frame's (turned by a multiple of 180°: its box scales about the
+      // anchor along the frame's axes). Corners keep the ratio: the nearer side wins.
+      let snapped = false;
+      const turn = ((primary.rotation % 360) + 360) % 360;
+      if (!e.altKey && (turn === 0 || turn === 180)) {
+        const flip = turn === 180;
+        const sides = {
+          x: side.includes("e")
+            ? flip
+              ? ("left" as const)
+              : ("right" as const)
+            : side.includes("w")
+              ? flip
+                ? ("right" as const)
+                : ("left" as const)
+              : null,
+          y: side.includes("s")
+            ? flip
+              ? ("top" as const)
+              : ("bottom" as const)
+            : side.includes("n")
+              ? flip
+                ? ("bottom" as const)
+                : ("top" as const)
+              : null,
+        };
+        const snap = this.layout.snapScale(drag.anchor, sides, { x: fx, y: fy });
+        const pick =
+          snap.x && snap.y
+            ? snap.x.pixels <= snap.y.pixels
+              ? "x"
+              : "y"
+            : snap.x
+              ? "x"
+              : snap.y
+                ? "y"
+                : null;
+        if (pick) {
+          const f = (pick === "x" ? snap.x : snap.y)?.factor ?? 1;
+          if (side.length === 2) {
+            fx = f;
+            fy = f;
+          } else if (pick === "x") fx = f;
+          else fy = f;
+          snapped = true;
+          this.guides = {
+            x: pick === "x" ? snap.lines.x : [],
+            y: pick === "y" ? snap.lines.y : [],
+          };
+        }
+      }
       const clampScale = (v: number) => Math.min(20, Math.max(0.01, Math.abs(v)));
+      // Rounded to a thousandth, unless snapped: the snapped side lands exactly on its target.
+      const tidy = (v: number) =>
+        snapped ? clampScale(v) : Math.round(clampScale(v) * 1000) / 1000;
       payload = {
         clips: drag.clips,
         component: "transform",
@@ -551,10 +607,7 @@ export class ViewerOverlay {
         time: this.options.view.get().playhead,
         ...this.recording(),
         field: "scale",
-        values: drag.from.map((t) => [
-          Math.round(clampScale(t.scaleX * fx) * 1000) / 1000,
-          Math.round(clampScale(t.scaleY * fy) * 1000) / 1000,
-        ]),
+        values: drag.from.map((t) => [tidy(t.scaleX * fx), tidy(t.scaleY * fy)]),
       };
     }
     if (drag.gesture.preview(payload).ok) drag.payload = payload;

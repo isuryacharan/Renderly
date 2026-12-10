@@ -61,6 +61,12 @@ inside the source span it plays.
 - Snapping reaches 6 CSS px of the canvas (option b). A moved clip's edges and centre snap to
   guides, the frame's edges and centre, and other visible clips' edges and centres; Alt turns it
   off for the drag. Snap lines are drawn while dragging.
+- Scale handles snap too, for one clip turned by a multiple of 180° (its box then scales about
+  the anchor along the frame's axes): a dragged side moves as `anchor + (side - anchor) ×
+  factor`, so the factor that puts it on the nearest target within 6 px is solved exactly
+  (`snapScale`) and the scale is not rounded to a thousandth then; a corner keeps the ratio and
+  snaps the nearer of its two sides; a factor that would mirror the clip is never a snap. Other
+  turns scale without snapping.
 - Clip markers are on source time (option b): `markers` on the clip, `{ id, t, name, color, note }`
   sorted by `t`, ids unique within the clip (a split copies them to both halves, each showing
   those inside its span; a rejoin keeps one of each). `clipMarker.add` (at the playhead, on the
@@ -75,9 +81,11 @@ inside the source span it plays.
 - Boxes are axis-aligned: a turned clip aligns by its bounding box, as is usual.
 - Clip markers do not follow "clip time" literally; a marker on a moment of the picture is what
   "moves with the clip" needs. A freeze frame shows only a marker at its one frame.
-- Not done: snapping while resizing with the scale handles, and snapping in the matrix transform
-  of S5.1 (the overlay's move snapping reads the boxes core computes, so it follows whatever
-  transform core gives).
+- Not done: scale-handle snapping for clips turned by other angles (their sides are not along
+  the frame's axes), and snapping in the matrix transform of S5.1 (the overlay's snapping reads
+  the boxes core computes, so it follows whatever transform core gives).
 - Checked by `pnpm test:app --only "layout tools"`: each tool one undo step; a guide from the
   ruler; the text's centre snaps to a guide 2 px away and not 19 px away at viewer zoom 25, 50,
-  100, 200 % and fit, and at interface scale 90 % and 150 %.
+  100, 200 % and fit, and at interface scale 90 % and 150 %; a scale handle dragged to 2 px from a
+  guide puts the clip's side exactly on it and 19 px away does not, and a corner keeps the ratio,
+  at fit and 50 % and at interface scale 150 %.
