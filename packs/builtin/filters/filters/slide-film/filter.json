@@ -1,0 +1,9 @@
+{
+  "id": "slide-film",
+  "name": "Slide Film",
+  "description": "Rich colour and deep blacks, like reversal film: strong contrast, saturated skies and leaves.",
+  "category": "film",
+  "tags": ["look", "colour", "film"],
+  "lut": "slide-film.cube",
+  "intensity": 0.8
+}

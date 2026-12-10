@@ -9,7 +9,7 @@
 // `temporal` and `budget`. Its shaders are the .vert, .frag and .glsl files in its folder, which
 // the script's programs name by path from the item file.
 
-import { z } from "zod";
+import { z } from "../zod";
 import { EASINGS, ITEM_ID_PATTERN, PACK_ID_PATTERN } from "../manifest";
 import { VERSION_PATTERN } from "../version";
 

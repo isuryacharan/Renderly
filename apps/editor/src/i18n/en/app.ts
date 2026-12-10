@@ -158,4 +158,45 @@ export const app = {
   "app.diagnostics.empty": "Nothing new to send.",
   "app.diagnostics.lastSent": "A report was sent from this tab {time}.",
   "app.diagnostics.close": "Close",
+  // A new version of the app (update/updates.ts, docs/decisions/0030-releases-and-updates.md).
+  "app.update.kind": "Update",
+  "app.update.ready": "A new version is ready.",
+  "app.update.readyProject":
+    "A new version is ready. Your project stays open on this version until you restart.",
+  "app.update.restart": "Restart now",
+  "app.update.blocked":
+    "Another tab has a project open. Close that project first, then restart to update.",
+  // Report a problem (diagnostics/problem.ts): a report the person reads before sharing it.
+  "app.problem.title": "Report a problem",
+  "app.problem.intro":
+    "Describe what went wrong. Below it is everything the report holds: read it first. Nothing is sent by Renderly; you copy the report or open it as an issue on GitHub yourself.",
+  "app.problem.describe": "What happened, and what did you expect?",
+  "app.problem.report": "The report",
+  "app.problem.copy": "Copy report",
+  "app.problem.copied": "The report is copied.",
+  "app.problem.copyFailed": "The report could not be copied. Select it and copy it yourself.",
+  "app.problem.issue": "Open an issue on GitHub",
+  "app.problem.issueCut":
+    "The report is too long for the address: it is copied, paste it into the issue.",
+  "app.problem.close": "Close",
+  "app.problem.issueTitle": "Problem report",
+  "app.problem.pasteNote":
+    "(The report was too long for the address. Paste it here: it is on your clipboard.)",
+  "app.problem.whatHappened": "What happened",
+  "app.problem.notWritten": "(not written)",
+  "app.problem.about": "Renderly",
+  "app.problem.version": "Version",
+  "app.problem.unknownVersion": "development build",
+  "app.problem.browser": "Browser",
+  "app.problem.computer": "Computer",
+  "app.problem.features": "Browser features",
+  "app.problem.yes": "yes",
+  "app.problem.no": "no",
+  "app.problem.unknown": "not known yet",
+  "app.problem.events": "Recorded in this tab (file names and paths taken out)",
+  "app.problem.noEvents": "Nothing went wrong in this tab that Renderly noticed.",
+  "app.problem.dropped": {
+    one: "{count} more event was not kept.",
+    other: "{count} more events were not kept.",
+  },
 } as const;

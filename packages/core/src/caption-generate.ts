@@ -20,7 +20,7 @@
 // track gets one caption track; two tracks talking at the same time get one each.
 
 import type { Draft } from "immer";
-import { z } from "zod";
+import { z } from "./zod";
 import { AddCaptions } from "./caption-commands";
 import {
   CaptionPaging,

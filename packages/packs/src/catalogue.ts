@@ -8,7 +8,7 @@
 // `buildCatalogue` runs at build time (the editor's Vite plugin) and in tests; the rest runs in
 // the app. No DOM, no network here.
 
-import { z } from "zod";
+import { z } from "./zod";
 import { packContentHash, sha256Of } from "./hash";
 import { ITEM_TYPES, type ItemType } from "./manifest";
 import type { PackFiles, PackPin } from "./resolve";

@@ -3,7 +3,7 @@
 // are component fields, edited with `component.setMany` like any other.
 
 import type { Draft } from "immer";
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { componentDefaults } from "./components";
 import { Id, type Clip, type Project } from "./schema";

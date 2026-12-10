@@ -1,6 +1,6 @@
 # 0028. Performance and stability checks
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-10)
 - Date: 2026-12-10
 - Slice: R.2 (performance and stability)
 
@@ -53,7 +53,7 @@ dozens of times or killed the tab more than a handful of times.
   (`scripts/startup.mjs`) measures the main bundle, the script home loads, and home and an open
   project ready on a warm cache from a production build.
 
-## Soak: what is judged, and why not process memory
+## Soak: what is judged, and why not process memory (proposed amendment, 2026-12-10)
 
 The first soak judged the private memory of the renderer and GPU processes (64 MB) and failed
 it: +402 MB, almost all from one step of the GPU process at about 1,480 s, while the main heap

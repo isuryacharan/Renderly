@@ -61,4 +61,14 @@ describe("selectSuites", () => {
     expect(selectSuites(["packs/builtin/effects/pack.json"]).suites).toContain("golden-sw");
     expect(selectSuites(["packages/text/src/layout.ts"]).suites).toContain("text-sw");
   });
+
+  it("runs no suite for the filters' generator and the launch-content review", () => {
+    const r = selectSuites([
+      "scripts/filter-luts.mjs",
+      "scripts/filter-luts.test.mjs",
+      "scripts/review-builtin-items.mjs",
+    ]);
+    expect(r.suites).toEqual([]);
+    expect(r.unknown).toEqual([]);
+  });
 });

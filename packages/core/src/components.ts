@@ -5,7 +5,7 @@
 // keyframes under `keys`: per property, a list of { t, v, ease } with `t` in flicks relative to
 // the clip start.
 
-import { z } from "zod";
+import { z } from "./zod";
 import { ID_PATTERN } from "./ids";
 import { textAnimationFields, textFields } from "./text-schema";
 import { curveProblem } from "./timemap";

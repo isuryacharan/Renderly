@@ -4,7 +4,7 @@
 //
 // Times are integer flicks. Rates are exact [numerator, denominator] pairs.
 
-import { z } from "zod";
+import { z } from "./zod";
 import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
 import { textComponentProblems } from "./text";

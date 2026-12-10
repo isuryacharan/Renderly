@@ -1,0 +1,25 @@
+{
+  "id": "page-curl",
+  "name": "Page Curl",
+  "description": "The outgoing clip rolls up from a corner like a sheet of paper, lit as it turns, with a paper back and a soft shadow on the incoming clip.",
+  "category": "classic",
+  "tags": ["page", "paper", "curl", "3d"],
+  "shader": "glsl300es",
+  "defaultDuration": 1.2,
+  "overlap": true,
+  "easing": "linear",
+  "params": [
+    {
+      "key": "direction",
+      "type": "select",
+      "default": "bottom-right",
+      "options": [
+        { "value": "bottom-right", "label": "From the bottom right" },
+        { "value": "bottom-left", "label": "From the bottom left" },
+        { "value": "top-right", "label": "From the top right" },
+        { "value": "top-left", "label": "From the top left" }
+      ]
+    }
+  ],
+  "passes": [{ "frag": "page-curl.frag", "inputs": ["from", "to"], "target": "out" }]
+}

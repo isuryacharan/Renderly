@@ -3,7 +3,7 @@
 // never changes the motion (keyframes.ts `insertKey`): it only marks the value already there.
 
 import type { Draft } from "immer";
-import { z } from "zod";
+import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { componentDefaults, componentTypes, REPEATABLE_COMPONENTS } from "./components";
 import {
