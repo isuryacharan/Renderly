@@ -21,6 +21,7 @@ import { itemLibrary } from "../items/library";
 import { textFontFeed } from "../fonts/text-fonts";
 import type { MediaStatus } from "../editor/media-status";
 import { blamedEncoders, rememberEncoders } from "./memory";
+import { deliver, isDownload } from "./save";
 import { burnsCaptions, type ExportChoice, type ExportRange } from "./options";
 import {
   drawsWords,
@@ -35,6 +36,8 @@ export interface ExportOutcome {
   /** Frames written (0 for sound only). */
   frames: number;
   seconds: number;
+  /** The file was handed to the browser as a download (no save picker). */
+  downloaded?: boolean;
 }
 
 declare global {
@@ -183,7 +186,7 @@ export class Exports {
             this.running.delete(job.id);
             exporter.dispose();
           });
-      })();
+      })().then((result) => handOver(file, result));
       return {
         done,
         cancel: () => {
@@ -305,7 +308,7 @@ export class Exports {
         } finally {
           exporter.dispose();
         }
-      })();
+      })().then((result) => handOver(file, result));
       return { done, cancel: () => (cancelled = true) };
     });
   }
@@ -316,6 +319,30 @@ export class Exports {
 }
 
 class Cancelled extends Error {}
+
+/**
+ * A finished export into a download target (a browser without a save picker, save.ts) is handed
+ * to the browser as a download; one that fails to download says so.
+ */
+async function handOver(
+  file: FileSystemFileHandle,
+  result: JobResult<ExportOutcome>,
+): Promise<JobResult<ExportOutcome>> {
+  if (!result.ok || !isDownload(file)) return result;
+  try {
+    await deliver(file);
+    return { ok: true, value: { ...result.value, downloaded: true } };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: "failed",
+      message: t("browser.download.failed", {
+        file: file.name,
+        reason: error instanceof Error ? error.message : String(error),
+      }),
+    };
+  }
+}
 
 /** Settings to draw single frames of `snap` (the sequence's size unless another is given). */
 export function frameSettings(

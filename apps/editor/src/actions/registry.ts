@@ -144,6 +144,8 @@ export interface ActionContext {
   openTour?: (() => void) | undefined;
   /** Opens the diagnostics setting (decision 0024); absent in a build without diagnostics. */
   openDiagnostics?: (() => void) | undefined;
+  /** Opens the list of what this browser can and cannot do (decision 0026). */
+  openBrowserFeatures?: (() => void) | undefined;
   /** The open project's packs; attached by the editor frame (S3.5). */
   packs?: PacksApi | null;
   /** Applying and importing LUTs; attached by the library's LUTs tab. */

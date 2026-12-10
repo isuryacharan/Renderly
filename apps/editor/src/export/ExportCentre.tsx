@@ -13,6 +13,7 @@ import { selectionRange, type ExportOutcome, type Exports } from "./exports";
 import { lastChoice } from "./memory";
 import { fileName, fileType, type ExportKind, type ExportRange } from "./options";
 import { JobsButton, type JobsPopoverHandle } from "./JobsList";
+import { deliver, isDownload, saveTarget } from "./save";
 import type { JobResult } from "@renderly/core";
 
 /** The sequence an export renders (the view's, else the first). */
@@ -22,15 +23,12 @@ function exportedSequence(store: ProjectStore, view: ViewStore): Sequence | unde
   return project.sequences.find((s) => s.id === id) ?? project.sequences[0];
 }
 
-/** Writes `text` (UTF-8) into `file`. */
+/** Writes `text` (UTF-8) into `file`, then downloads it if it is a download target. */
 async function writeText(file: FileSystemFileHandle, text: string): Promise<void> {
   const writable = await file.createWritable();
   await writable.write(new Blob([text], { type: "text/plain;charset=utf-8" }));
   await writable.close();
-}
-
-interface SavePicker {
-  showSaveFilePicker?(options: object): Promise<FileSystemFileHandle>;
+  if (isDownload(file)) await deliver(file);
 }
 
 export function ExportCentre({
@@ -61,7 +59,12 @@ export function ExportCentre({
     () => (done: Promise<JobResult<ExportOutcome>>) =>
       void done.then((result) => {
         const say = latest.current.toast;
-        if (result.ok) say(t("export.toast.exported", { file: result.value.file }));
+        if (result.ok)
+          say(
+            result.value.downloaded
+              ? t("browser.download.started", { file: result.value.file })
+              : t("export.toast.exported", { file: result.value.file }),
+          );
         else if (result.reason === "failed")
           say(t("export.toast.failed", { reason: result.message }), { kind: "danger" });
       }),
@@ -94,31 +97,24 @@ export function ExportCentre({
           sequence: sequenceNow(),
         }),
       exportFrame: () => {
-        const picker = window as unknown as SavePicker;
-        if (!picker.showSaveFilePicker) {
-          latest.current.toast(t("export.error.cannotSaveShort"), { kind: "danger" });
-          return;
-        }
         const choice = { ...lastChoice(), kind: "frame" as const };
         const type = fileType(choice);
-        void picker
-          .showSaveFilePicker({
-            id: "renderly-export",
-            suggestedName: fileName(latest.current.projectName, choice),
-            types: [{ description: type.description, accept: { [type.mime]: [".png"] } }],
-          })
-          .then(
-            (file) => {
-              ended(exports.startFrame(file).done);
-              jobsList.current?.show();
-            },
-            (error: unknown) => {
-              if (!(error instanceof DOMException && error.name === "AbortError"))
-                latest.current.toast(t("export.error.saveThere", { reason: String(error) }), {
-                  kind: "danger",
-                });
-            },
-          );
+        void saveTarget({
+          id: "renderly-export",
+          suggestedName: fileName(latest.current.projectName, choice),
+          types: [{ description: type.description, accept: { [type.mime]: [".png"] } }],
+        }).then(
+          (file) => {
+            ended(exports.startFrame(file).done);
+            jobsList.current?.show();
+          },
+          (error: unknown) => {
+            if (!(error instanceof DOMException && error.name === "AbortError"))
+              latest.current.toast(t("export.error.saveThere", { reason: String(error) }), {
+                kind: "danger",
+              });
+          },
+        );
       },
       toggleJobs: () => jobsList.current?.toggle(),
       retry: (job) => {

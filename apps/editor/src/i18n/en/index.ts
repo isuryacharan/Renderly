@@ -4,6 +4,7 @@
 import { ai } from "./ai";
 import { app } from "./app";
 import { bin } from "./bin";
+import { browser } from "./browser";
 import { captions } from "./captions";
 import { dialogs } from "./dialogs";
 import { editor } from "./editor";
@@ -23,6 +24,7 @@ export const areas = {
   home,
   editor,
   bin,
+  browser,
   inspector,
   export: exports,
   dialogs,
@@ -42,6 +44,7 @@ export const en = {
   ...home,
   ...editor,
   ...bin,
+  ...browser,
   ...inspector,
   ...exports,
   ...dialogs,

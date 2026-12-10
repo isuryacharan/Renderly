@@ -162,6 +162,24 @@ function stubSavePicker() {
   };
 }
 
+/**
+ * Makes the page a browser without the File System Access pickers, handles from drops and
+ * FileSystemObserver (R.3), and with `encoders: true` also without WebCodecs encoders on the page.
+ * Runs before the app's code, after the save picker stub, which it removes again.
+ */
+function degrade({ encoders }) {
+  delete window.showSaveFilePicker;
+  delete window.showOpenFilePicker;
+  delete window.showDirectoryPicker;
+  delete window.FileSystemObserver;
+  delete DataTransferItem.prototype.getAsFileSystemHandle;
+  // The media lab makes the test clips with the encoders: only the app loses them.
+  if (encoders && !location.pathname.includes("media-lab")) {
+    delete window.VideoEncoder;
+    delete window.AudioEncoder;
+  }
+}
+
 function watch(page) {
   page.on("pageerror", (error) => {
     log("page error:", error.message);
@@ -1241,6 +1259,226 @@ const scenarios = {
     check(copy.name === "Crashy (recovered)", `the copy is named ${copy.name}`);
     check(copy.clips === 1 && copy.media === 1, `the copy has ${JSON.stringify(copy)}`);
     return `copy "${copy.name}" with ${copy.clips} clip and ${copy.media} media item; the page reloaded into the editor`;
+  },
+
+  async "degraded browser: no file pickers or observer; messages, copied imports, focus checks, an export downloaded and decoded"({
+    context,
+  }) {
+    // A browser as Firefox and Safari are described (the matrix could not measure them here):
+    // no save, open or folder pickers, no handles from drops, no FileSystemObserver. Removed
+    // before the app's own code runs, so its probes see a browser without them.
+    await context.addInitScript(degrade, { encoders: false });
+    const home = watch(await context.newPage());
+    await home.goto(`${BASE}/`);
+    const banner = home.locator("[data-browser-features]");
+    await banner.waitFor({ timeout: 20_000 });
+    await home.getByRole("button", { name: "What is missing" }).click();
+    const features = home.getByRole("dialog", { name: "Browser features" });
+    await features.waitFor({ timeout: 5000 });
+    const missing = await features
+      .locator("[data-feature]:has([data-missing])")
+      .evaluateAll((rows) => rows.map((r) => r.dataset.feature));
+    for (const id of ["diskFolders", "linkFiles", "chooseSaveLocation", "liveChanges"])
+      check(missing.includes(id), `the features list does not mark ${id} missing: ${missing}`);
+    check(
+      !missing.includes("videoExport"),
+      `video export is marked missing with an encoder: ${missing}`,
+    );
+    for (const words of [
+      "projects are kept in browser storage",
+      "imported files are copied into the project",
+      "exported files go to your downloads folder",
+      "noticed when you come back to the tab",
+    ])
+      check(
+        (await features.textContent()).includes(words),
+        `the features list does not say “${words}”`,
+      );
+    // The codecs, measured by asking the browser.
+    await features.locator("table").waitFor({ timeout: 15_000 });
+    await shots(home, features, "degraded-features");
+    await features.getByRole("button", { name: "Close" }).click();
+    await home.getByRole("button", { name: "Disk folder" }).click();
+    await until(home, () =>
+      document.body.textContent.includes("This browser cannot open folders on disk"),
+    );
+    check(
+      (await home.getByRole("button", { name: /Choose folder/ }).count()) === 0,
+      "a folder can be chosen without a folder picker",
+    );
+    await shots(home, home, "degraded-home");
+    await home.close();
+
+    const folder = await projectWith(context, "Degraded", [
+      ["speech.webm", 3, "speech", true],
+      ["broll.webm", 2, "broll", false],
+    ]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+    // The bin: every import is copied, and it says so.
+    await page.locator("[data-copy-only]").waitFor({ timeout: 5000 });
+    const copy = page.getByRole("checkbox", { name: "Copy into project" });
+    check((await copy.isChecked()) && (await copy.isDisabled()), "copying can be turned off");
+    check(
+      (await page.getByRole("button", { name: "Import a folder" }).count()) === 0,
+      "a folder can be imported without a folder picker",
+    );
+    // Outside changes are checked when the person comes back to the tab.
+    await until(page, () => window.renderlyChangeDetection?.() === "on-return");
+
+    const broll = await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      const byName = (n) => t["project"].media.find((m) => m.name.startsWith(n));
+      t.addMedia(byName("speech"), 0, null);
+      const main = t.sequence.tracks[0].id;
+      t.addMedia(byName("broll"), 3 * S, main);
+      return t.sequence.tracks.find((x) => x.id === main).clips[1].id;
+    }, SECOND);
+    // An edit through the inspector, as in the M2 exit: the b-roll in black and white.
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id] }),
+      broll,
+    );
+    await inspectorTab(page, "Colour");
+    const saturation = page.locator(
+      'section[aria-label="Adjust"] input[aria-label="Saturation value"]',
+    );
+    await saturation.scrollIntoViewIfNeeded();
+    await saturation.fill("-100");
+    await saturation.press("Enter");
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === id)
+          ?.components.find((c) => c.type === "adjust")?.saturation === -1,
+      broll,
+    );
+    await page.evaluate(() => window.renderlyTimeline["options"].view.set({ selection: [] }));
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await page.evaluate(() => window.renderlyViewer.settled());
+    await shots(page, page.locator(".r-bin"), "degraded-bin");
+
+    // Export: the dialog says the file will be downloaded, and it is.
+    await page.keyboard.press("Control+E");
+    const dialog = page.getByRole("dialog", { name: "Export" });
+    await dialog.waitFor({ timeout: 5000 });
+    await choose(page, dialog.getByLabel("Preset", { exact: true }), "Full HD 1080p (H.264)");
+    await choose(page, dialog.getByLabel("Resolution", { exact: true }), "640 × 360");
+    await dialog.locator("[data-download-note]").waitFor({ timeout: 5000 });
+    await until(page, () => {
+      const b = [...document.querySelectorAll("dialog[open] button")].find((x) =>
+        x.textContent?.includes("Export…"),
+      );
+      return b && !b.disabled;
+    });
+    await shots(page, dialog, "degraded-export-dialog");
+    const downloading = page.waitForEvent("download", { timeout: 90_000 });
+    await dialog.getByRole("button", { name: "Export…" }).click();
+    const download = await downloading;
+    const name = download.suggestedFilename();
+    const path = out(`degraded-${name}`);
+    await download.saveAs(path);
+    const job = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.renderlyExports.jobs.list()[0])),
+    );
+    check(job.state === "done", `export ended ${job.state}: ${JSON.stringify(job.result)}`);
+    await page.getByText(`Downloading ${name}.`).first().waitFor({ timeout: 5000 });
+    const bytes = readFileSync(path);
+    const lab = await openLab(context);
+    await lab.evaluate(
+      (b64) => mediaLab.writeBase64("degraded.mp4", b64),
+      bytes.toString("base64"),
+    );
+    await lab.close();
+    const r = await inspect(context, "degraded.mp4");
+    // Speech 3 s + b-roll 2 s, at 30 fps.
+    check(r.video && r.audio, "the downloaded MP4 has video and sound");
+    check(r.video.frames === 150, `${r.video.frames} frames decoded, want 150`);
+    check(
+      r.video.width === 640 && r.video.height === 360,
+      `size ${r.video.width}×${r.video.height}`,
+    );
+    check(Math.abs(r.audio.duration - 5) < 0.05, `audio ${r.audio.duration} s`);
+
+    // Changed outside: noticed when the tab gets the focus back.
+    const other = await openLab(context);
+    await other.evaluate(async (folder) => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await (await root.getDirectoryHandle("projects")).getDirectoryHandle(folder);
+      const file = await dir.getFileHandle("project.json");
+      const project = JSON.parse(await (await file.getFile()).text());
+      project.name = "Changed by another program";
+      const writable = await file.createWritable();
+      await writable.write(JSON.stringify(project, null, 2));
+      await writable.close();
+    }, folder);
+    await other.close();
+    const changed = page.getByText("Another program changed this project's file.");
+    check((await changed.count()) === 0, "the outside change was noticed before the focus");
+    await page.bringToFront();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await changed.waitFor({ timeout: 10_000 });
+    await shots(
+      page,
+      page.locator(".r-banner").filter({ hasText: "Changed outside" }),
+      "degraded-changed-outside",
+    );
+    await page.getByRole("button", { name: "Keep mine" }).click();
+    return `missing: ${missing.join(", ")}; ${name} downloaded (${bytes.length} bytes, ${r.video.frames} frames, audio ${r.audio.duration.toFixed(3)} s); the outside change noticed on focus`;
+  },
+
+  async "degraded browser: no video encoder; the export dialog says so and a WAV still downloads"({
+    context,
+  }) {
+    await context.addInitScript(degrade, { encoders: true });
+    const folder = await projectWith(context, "No encoder", [["speech.webm", 2, "speech", true]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+    });
+    await page.evaluate(() => window.renderlyActions.run("help.browserFeatures"));
+    const features = page.getByRole("dialog", { name: "Browser features" });
+    await features.waitFor({ timeout: 5000 });
+    await features.locator('[data-feature="videoExport"] [data-missing]').waitFor();
+    check(
+      (await features.textContent()).includes("cannot encode video"),
+      "the features list does not say video cannot be encoded",
+    );
+    await features.getByRole("button", { name: "Close" }).click();
+    await page.keyboard.press("Control+E");
+    const dialog = page.getByRole("dialog", { name: "Export" });
+    await dialog.waitFor({ timeout: 5000 });
+    const problem = dialog.getByRole("alert");
+    await problem.waitFor({ timeout: 15_000 });
+    const said = await problem.textContent();
+    check(said.includes("cannot encode video with sound"), `the dialog says: ${said}`);
+    check(
+      await dialog.getByRole("button", { name: "Export…" }).isDisabled(),
+      "a video export can be started without an encoder",
+    );
+    await shots(page, dialog, "degraded-no-encoder");
+    // Sound only, as WAV: no encoder needed, downloaded.
+    await dialog.getByRole("tab", { name: "Audio" }).click();
+    await until(page, () => {
+      const b = [...document.querySelectorAll("dialog[open] button")].find((x) =>
+        x.textContent?.includes("Export…"),
+      );
+      return b && !b.disabled;
+    });
+    const downloading = page.waitForEvent("download", { timeout: 60_000 });
+    await dialog.getByRole("button", { name: "Export…" }).click();
+    const download = await downloading;
+    const path = out(`degraded-${download.suggestedFilename()}`);
+    await download.saveAs(path);
+    const bytes = readFileSync(path);
+    check(bytes.subarray(0, 4).toString() === "RIFF", "the download is not a WAV file");
+    // 2 s of 48 kHz stereo 16-bit PCM is 384,000 bytes of samples.
+    check(bytes.length > 380_000, `the WAV is ${bytes.length} bytes`);
+    return `“${said.trim()}”; ${download.suggestedFilename()} downloaded (${bytes.length} bytes)`;
   },
 
   async "M2 exit: clips, picture in picture, colour, music under speech, speed, exported and decoded"({

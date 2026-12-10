@@ -34,7 +34,8 @@
     "verify": "node scripts/verify.mjs",
     "pack:cli": "node packages/cli/bin/renderly-pack.mjs",
     "test:text": "node scripts/text-e2e.mjs",
-    "test:lowspec": "node scripts/lowspec-e2e.mjs"
+    "test:lowspec": "node scripts/lowspec-e2e.mjs",
+    "matrix": "node scripts/browser-matrix.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

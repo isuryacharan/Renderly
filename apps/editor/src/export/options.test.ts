@@ -19,6 +19,7 @@ import {
   outputSize,
   toSettings,
   validChoice,
+  workingContainers,
 } from "./options";
 import {
   blamedEncoders,
@@ -214,6 +215,23 @@ describe("export options", () => {
       videoCodec: "vp9",
       audioCodec: "opus",
     });
+  });
+});
+
+describe("containers that work in a browser (R.3)", () => {
+  it("needs a video and a sound codec of the container", () => {
+    const all = { video: new Set(["avc", "vp9"]), audio: new Set(["aac", "opus"]) };
+    expect(workingContainers(all)).toEqual(["mp4", "mov", "webm", "mkv"]);
+    // No AAC (a browser without the platform encoder): MOV has no other sound codec.
+    expect(workingContainers({ video: new Set(["avc", "vp9"]), audio: new Set(["opus"]) })).toEqual(
+      ["mp4", "webm", "mkv"],
+    );
+    // Only VP8 and Opus: WebM alone.
+    expect(workingContainers({ video: new Set(["vp8"]), audio: new Set(["opus"]) })).toEqual([
+      "webm",
+    ]);
+    // No video encoder at all.
+    expect(workingContainers({ video: new Set(), audio: new Set(["aac"]) })).toEqual([]);
   });
 });
 
