@@ -5,6 +5,7 @@ import "./keyframe-commands";
 import "./media-commands";
 import "./timeline-commands";
 import { createId } from "./ids";
+import { evaluateSequence, frameAt } from "./evaluate";
 import { valueAt, type Key } from "./keyframes";
 import { newProject } from "./new-project";
 import { ProjectStore } from "./store";
@@ -587,5 +588,259 @@ describe("keyframe.behaviour", () => {
     run({ type: "clip.speed", payload: { clips: [id], speed: 2 } });
     const keys = clip().components.find((x) => x.type === "transform")?.keys?.["rotation"] ?? [];
     expect(keys.every((k) => k.t >= 0 && k.t <= clip().duration)).toBe(true);
+  });
+});
+
+describe("separated pairs (S5.3)", () => {
+  /** Position keyed at 0 and 4 s, eased, on the first clip. */
+  function moving() {
+    const context = setup();
+    const id = context.clips[0] ?? "";
+    for (const [time, value] of [
+      [0, [0, 0]],
+      [4 * SEC, [0.5, -0.25]],
+    ] as const) {
+      context.run({
+        type: "keyframe.add",
+        payload: { clips: [id], component: "transform", fields: ["position"], time },
+      });
+      context.run({
+        type: "component.setMany",
+        payload: { clips: [id], component: "transform", field: "position", value, time },
+      });
+    }
+    context.run({
+      type: "keyframe.ease",
+      payload: {
+        clips: [id],
+        component: "transform",
+        fields: ["position"],
+        time: 0,
+        preset: "ease-out",
+      },
+    });
+    return { ...context, id };
+  }
+  const at = (keys: Record<string, Key[]> | undefined, t: number, separated: boolean) => {
+    if (!separated) return valueAt(keys?.["position"] ?? [], t) as number[];
+    return [valueAt(keys?.["position.x"] ?? [], t), valueAt(keys?.["position.y"] ?? [], t)];
+  };
+
+  it("separating and joining are one step each and keep the motion", () => {
+    const { store, id, run, transform } = moving();
+    const before = transform(id)?.keys;
+    const steps = store.undoLabels.length;
+    run({
+      type: "keyframe.separate",
+      payload: { clips: [id], component: "transform", field: "position", separated: true },
+    });
+    expect(store.undoLabels.length).toBe(steps + 1);
+    expect(transform(id)?.["separated"]).toEqual(["position"]);
+    const split = transform(id)?.keys;
+    expect(split?.["position"]).toBeUndefined();
+    for (let t = 0; t <= 4 * SEC; t += SEC / 9) {
+      const want = at(before, t, false);
+      const got = at(split, t, true) as number[];
+      expect(got[0]).toBeCloseTo(want[0] as number, 9);
+      expect(got[1]).toBeCloseTo(want[1] as number, 9);
+    }
+    run({
+      type: "keyframe.separate",
+      payload: { clips: [id], component: "transform", field: "position", separated: false },
+    });
+    expect(transform(id)?.["separated"]).toBeUndefined();
+    const joined = transform(id)?.keys;
+    for (let t = 0; t <= 4 * SEC; t += SEC / 9) {
+      const want = at(before, t, false);
+      const got = at(joined, t, false);
+      expect(got[0]).toBeCloseTo(want[0] as number, 9);
+      expect(got[1]).toBeCloseTo(want[1] as number, 9);
+    }
+  });
+
+  it("keys one axis by name; the whole pair's name keys both; refuses an axis of a joined pair", () => {
+    const { store, clips, run, transform } = setup();
+    const id = clips[0] ?? "";
+    const axisKey = (time: number) =>
+      store.dispatch({
+        type: "keyframe.add",
+        payload: { clips: [id], component: "transform", fields: ["position.x"], time },
+      });
+    const refused = axisKey(SEC);
+    expect(refused.ok).toBe(false);
+    run({
+      type: "keyframe.separate",
+      payload: { clips: [id], component: "transform", field: "position", separated: true },
+    });
+    run({
+      type: "component.setMany",
+      payload: { clips: [id], component: "transform", field: "position", value: [0.1, 0.2] },
+    });
+    expect(axisKey(SEC).ok).toBe(true);
+    expect(transform(id)?.keys?.["position.x"]).toEqual([{ t: SEC, v: 0.1, ease: "auto" }]);
+    expect(transform(id)?.keys?.["position.y"]).toBeUndefined();
+    // The inspector's X row edits the X key; the Y row, unkeyed, the stored element.
+    run({
+      type: "component.setMany",
+      payload: {
+        clips: [id],
+        component: "transform",
+        field: "position",
+        index: 0,
+        value: 0.3,
+        time: SEC,
+      },
+    });
+    run({
+      type: "component.setMany",
+      payload: {
+        clips: [id],
+        component: "transform",
+        field: "position",
+        index: 1,
+        value: -0.4,
+        time: SEC,
+      },
+    });
+    expect(transform(id)?.keys?.["position.x"]?.[0]?.v).toBe(0.3);
+    expect(transform(id)?.["position"]).toEqual([0.1, -0.4]);
+    // A whole pair (the viewer's move handle) goes to each axis.
+    run({
+      type: "component.setMany",
+      payload: {
+        clips: [id],
+        component: "transform",
+        field: "position",
+        value: [0.5, 0.6],
+        time: SEC,
+      },
+    });
+    expect(transform(id)?.keys?.["position.x"]?.[0]?.v).toBe(0.5);
+    expect(transform(id)?.["position"]).toEqual([0.1, 0.6]);
+    // "position" keys both axes, then removing its last keys leaves the values in the pair.
+    run({
+      type: "keyframe.add",
+      payload: { clips: [id], component: "transform", fields: ["position"], time: 2 * SEC },
+    });
+    expect(transform(id)?.keys?.["position.y"]).toHaveLength(1);
+    run({
+      type: "keyframe.remove",
+      payload: { clips: [id], component: "transform", fields: ["position"], time: 2 * SEC },
+    });
+    run({
+      type: "keyframe.remove",
+      payload: { clips: [id], component: "transform", fields: ["position.x"], time: SEC },
+    });
+    expect(transform(id)?.keys).toBeUndefined();
+    expect(transform(id)?.["position"]).toEqual([0.5, 0.6]);
+  });
+
+  it("the evaluator draws each axis from its own keys", () => {
+    const { id, run, store, transform } = moving();
+    run({
+      type: "keyframe.separate",
+      payload: { clips: [id], component: "transform", field: "position", separated: true },
+    });
+    // Y now holds still from 1 s: its own key list, its own timing.
+    run({
+      type: "keyframe.remove",
+      payload: { clips: [id], component: "transform", fields: ["position.y"], time: 4 * SEC },
+    });
+    const keys = transform(id)?.keys;
+    const sequence = store.project.sequences[0]?.id ?? "";
+    const graph = evaluateSequence(store.project, sequence);
+    for (const t of [0, SEC, 2.5 * SEC, 3.9 * SEC]) {
+      const layer = frameAt(graph, t).layers[0];
+      expect(layer?.transform.x).toBeCloseTo(valueAt(keys?.["position.x"] ?? [], t) as number, 9);
+      expect(layer?.transform.y).toBe(0);
+    }
+  });
+
+  it("refuses to join axes that move with different timing", () => {
+    const { id, run, store, transform } = moving();
+    run({
+      type: "keyframe.separate",
+      payload: { clips: [id], component: "transform", field: "position", separated: true },
+    });
+    run({
+      type: "keyframe.ease",
+      payload: {
+        clips: [id],
+        component: "transform",
+        fields: ["position.x"],
+        time: 0,
+        preset: "linear",
+      },
+    });
+    const result = store.dispatch({
+      type: "keyframe.separate",
+      payload: { clips: [id], component: "transform", field: "position", separated: false },
+    });
+    expect(result.ok).toBe(false);
+    expect(transform(id)?.["separated"]).toEqual(["position"]);
+  });
+
+  it("a freeze frame of a separated clip freezes each axis into the pair", () => {
+    const { id, run, store, transform } = moving();
+    run({
+      type: "keyframe.separate",
+      payload: { clips: [id], component: "transform", field: "position", separated: true },
+    });
+    const want = at(transform(id)?.keys, 2 * SEC, true);
+    const stillId = createId();
+    run({
+      type: "clip.freeze",
+      payload: { clip: id, t: 2 * SEC, duration: SEC, id: stillId },
+    });
+    const still = store.project.sequences[0]?.tracks[0]?.clips.find((c) => c.id === stillId);
+    const frozen = still?.components.find((c) => (c as { type: string }).type === "transform") as {
+      position: number[];
+      keys?: unknown;
+    };
+    expect(frozen.keys).toBeUndefined();
+    expect(frozen.position[0]).toBeCloseTo(want[0] as number, 9);
+    expect(frozen.position[1]).toBeCloseTo(want[1] as number, 9);
+  });
+});
+
+describe("keyframe.set (the graph editor)", () => {
+  it("moves a key, changes its value and handles in one step, and checks directions", () => {
+    const { store, clips, run, transform } = setup();
+    const id = clips[0] ?? "";
+    for (const time of [0, 2 * SEC])
+      run({
+        type: "keyframe.add",
+        payload: { clips: [id], component: "transform", fields: ["rotation"], time },
+      });
+    const steps = store.undoLabels.length;
+    run({
+      type: "keyframe.set",
+      payload: {
+        clip: id,
+        component: "transform",
+        field: "rotation",
+        time: 2 * SEC,
+        to: 3 * SEC,
+        value: 45,
+        in: [-SEC / 2, -0.2],
+      },
+    });
+    expect(store.undoLabels.length).toBe(steps + 1);
+    expect(transform(id)?.keys?.["rotation"]?.[1]).toEqual({
+      t: 3 * SEC,
+      v: 45,
+      ease: "bezier",
+      in: [-SEC / 2, -0.2],
+    });
+    const bad = (payload: Record<string, unknown>) =>
+      store.dispatch({
+        type: "keyframe.set",
+        payload: { clip: id, component: "transform", field: "rotation", time: 0, ...payload },
+      }).ok;
+    expect(bad({ out: [-1, 0] })).toBe(false);
+    expect(bad({ in: [1, 0] })).toBe(false);
+    expect(bad({ value: [1, 2] })).toBe(false);
+    expect(bad({ to: 3 * SEC })).toBe(false); // a key is already there
+    expect(bad({ out: null })).toBe(true);
   });
 });

@@ -308,6 +308,23 @@ export function upgrade20to21(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 21 → 22 (separated pairs, S5.3): nothing stored changes. A transform may now name pairs keyed
+ * per axis in `separated`; older transforms have none, so every pair stays keyed whole.
+ */
+export function upgrade21to22(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
+/**
+ * 22 → 23 (motion paths, S5.4): nothing stored changes. Keys may now carry spatial tangents
+ * (`pathIn`, `pathOut`) and a transform `autoOrient`; older projects have neither, so every path
+ * stays straight and no layer turns with its motion.
+ */
+export function upgrade22to23(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -329,6 +346,8 @@ const UPGRADES: Record<number, Upgrade> = {
   18: upgrade18to19,
   19: upgrade19to20,
   20: upgrade20to21,
+  21: upgrade21to22,
+  22: upgrade22to23,
 };
 
 export function migrate(raw: unknown): MigrateResult {

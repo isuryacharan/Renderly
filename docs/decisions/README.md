@@ -47,3 +47,5 @@ record.
 | [0034](0034-key-behaviours-and-record-mode.md) | Key behaviours and record mode | Proposed |
 | [0035](0035-layout-tools.md) | Layout tools: boxes people see, guides as fractions, snapping in screen pixels, clip markers on source time | Proposed |
 | [0036](0036-colour-depth.md) | Colour depth: curves, HSL bands and colour wheels, their place in the grade order | Proposed |
+| [0037](0037-graph-editor.md) | Graph editor: a view of the stored curves, and pairs keyed per axis | Proposed |
+| [0038](0038-motion-paths.md) | Motion paths: spatial tangents on pair keys, auto-orient | Proposed |

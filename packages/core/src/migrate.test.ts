@@ -26,6 +26,8 @@ import {
   upgrade18to19,
   upgrade19to20,
   upgrade20to21,
+  upgrade21to22,
+  upgrade22to23,
   type MigrateResult,
 } from "./migrate";
 import { newProject } from "./new-project";
@@ -162,6 +164,14 @@ describe("upgrades", () => {
     "utf8",
   );
 
+  const v22 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v22.project.json"),
+    "utf8",
+  );
+  const v21 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v21.project.json"),
+    "utf8",
+  );
   const v20 = readFileSync(
     join(import.meta.dirname, "..", "fixtures", "holiday-edit.v20.project.json"),
     "utf8",
@@ -175,7 +185,7 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 20 projects to exactly the current fixture", () => {
+  it("upgrade version 1 to 22 projects to exactly the current fixture", () => {
     for (const old of [
       v1,
       v2,
@@ -197,6 +207,8 @@ describe("upgrades", () => {
       v18,
       v19,
       v20,
+      v21,
+      v22,
     ]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
@@ -245,6 +257,16 @@ describe("upgrades", () => {
     expect(JSON.stringify(document)).toBe(before);
     // No clip of version 20 holds curves, HSL bands or colour wheels.
     expect(before).not.toMatch(/"type": "(curves|hsl|wheels)"/);
+  });
+
+  it("21 → 22 and 22 → 23 change nothing stored, without touching the input", () => {
+    const document = JSON.parse(v21) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade21to22(document)).toEqual(document);
+    expect(upgrade22to23(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+    // No transform of version 21 is keyed per axis, follows a curved path or turns with it.
+    expect(before).not.toMatch(/"(separated|pathIn|pathOut|autoOrient)":/);
   });
 
   it("a version 17 mask upgrades with no stroke, no shadow and its shape unchanged", () => {

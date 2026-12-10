@@ -23,6 +23,8 @@
 // whole flicks, so a looped property is exact at every boundary; each is a closed form of `t`.
 // Keeping the behaviour on the end keys means every reader of a key list gets it with the list.
 
+import { isCurvedSpan, pathPoint, splitPath } from "./motion-path";
+
 export type KeyValue = number | number[];
 export type Ease = "linear" | "auto" | "bezier" | "hold";
 /** What a property does outside its keys; holding the end value is the default (no field). */
@@ -39,6 +41,9 @@ export interface Key {
   before?: Behaviour;
   /** Only on the last key: what happens after it. */
   after?: Behaviour;
+  /** Spatial tangents of a pair's key (S5.4, motion-path.ts): offsets in value units. */
+  pathIn?: [number, number];
+  pathOut?: [number, number];
 }
 
 // --- values ---
@@ -242,8 +247,24 @@ function within(keys: readonly Key[], t: number): KeyValue {
   if (!right || t === left.t) return left.v;
   const s = (t - left.t) / (right.t - left.t);
   if (left.ease === "hold") return left.v;
-  if (left.ease === "linear") return mix(left.v, right.v, s);
-  return mix(left.v, right.v, curveProgress(spanCurve(keys, i), s));
+  const p = left.ease === "linear" ? s : curveProgress(spanCurve(keys, i), s);
+  // A span with spatial tangents follows its path (S5.4).
+  if (isCurvedSpan(left, right)) return like(left.v, pathPoint(left, right, p));
+  return mix(left.v, right.v, p);
+}
+
+/**
+ * Where `t` falls: the span's index (−1 before the first key, the last key's index after it) and
+ * the progress through it (0 in a hold; overshoot allowed).
+ */
+export function progressAt(keys: readonly Key[], t: number): { i: number; p: number } {
+  const i = spanAt(keys, t);
+  const left = keys[i];
+  const right = keys[i + 1];
+  if (!left || !right) return { i, p: 0 };
+  const s = (t - left.t) / (right.t - left.t);
+  if (left.ease === "hold") return { i, p: 0 };
+  return { i, p: left.ease === "linear" ? s : curveProgress(spanCurve(keys, i), s) };
 }
 
 /** The behaviour before the first key and after the last ("hold" when none is set). */
@@ -390,6 +411,8 @@ function insertInside(input: readonly Key[], t: number): Key[] {
     if (!end) return keys;
     const at = left ? i : 0;
     freeze(keys, at, left ? ["in"] : ["out"]);
+    // The end key's unused spatial tangent on that side would shape the new span: drop it.
+    Reflect.deleteProperty(keys[at] as Key, left ? "pathOut" : "pathIn");
     const added: Key = { t, v: copy(valueAt(keys, t)), ease: left ? left.ease : "linear" };
     if (left && left.ease === "auto") added.ease = "bezier";
     return stored(sorted([...keys, added]));
@@ -399,8 +422,12 @@ function insertInside(input: readonly Key[], t: number): Key[] {
   // The two keys around the new one get a new neighbour: freeze their derived handles first.
   freeze(keys, i, ["in", "out"]);
   freeze(keys, i + 1, ["in", "out"]);
-  if (left.ease === "hold" || left.ease === "linear")
-    return stored(sorted([...keys, { t, v, ease: left.ease }]));
+  if (left.ease === "hold" || left.ease === "linear") {
+    const added: Key = { t, v, ease: left.ease };
+    // A path keeps its shape: split it where the new key sits (S5.4).
+    if (left.ease === "linear" && isCurvedSpan(left, right)) splitPath(left, added, right, s);
+    return stored(sorted([...keys, added]));
+  }
 
   // Split the span's curve at s.
   const curve = spanCurve(keys, i);
@@ -428,6 +455,7 @@ function insertInside(input: readonly Key[], t: number): Key[] {
     out: [(e.x - m.x) * T, share(e.y - m.y, rightShare)],
   };
   right.in = [(c.x - 1) * T, share(c.y - 1, rightShare)];
+  if (isCurvedSpan(left, right)) splitPath(left, added, right, m.y);
   if (left.ease === "auto") left.ease = "bezier";
   return stored(sorted([...keys, added]));
 }

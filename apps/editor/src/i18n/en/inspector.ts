@@ -55,6 +55,18 @@ export const inspector = {
   "inspector.anchorX": "Anchor X",
   "inspector.anchorY": "Anchor Y",
   "inspector.opacity": "Opacity",
+  // Keying a pair's X and Y separately (S5.3).
+  "inspector.separateGroup": "X and Y keys",
+  "inspector.separate.position": "Separate position",
+  "inspector.separate.scale": "Separate scale",
+  "inspector.separate.anchor": "Separate anchor",
+  "inspector.join.position": "Join position",
+  "inspector.join.scale": "Join scale",
+  "inspector.join.anchor": "Join anchor",
+  // Motion paths (S5.4).
+  "inspector.motionPath": "Motion path",
+  "inspector.smoothPath": "Smooth path",
+  "inspector.straightPath": "Straight path",
   "inspector.fit": "Fit",
   "inspector.fit.fit": "Fit",
   "inspector.fit.fill": "Fill",

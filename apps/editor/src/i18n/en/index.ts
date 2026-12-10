@@ -10,6 +10,7 @@ import { dialogs } from "./dialogs";
 import { editor } from "./editor";
 import { exports } from "./export";
 import { fonts } from "./fonts";
+import { graph } from "./graph";
 import { home } from "./home";
 import { inspector } from "./inspector";
 import { library } from "./library";
@@ -37,6 +38,7 @@ export const areas = {
   ai,
   text,
   textEdit,
+  graph,
 };
 
 export const en = {
@@ -57,4 +59,5 @@ export const en = {
   ...ai,
   ...text,
   ...textEdit,
+  ...graph,
 } as const;

@@ -390,6 +390,31 @@ const animated = runTransformAt(
   1.3 * S,
 );
 
+/**
+ * A clip on a curved motion path (S5.4): position keys with spatial tangents and auto-orient on,
+ * evaluated by the engine's own `runTransformAt` 1.3 s into a 3 s clip, so the place and the turn
+ * come from the arc-length path and its direction on a 16:9 frame.
+ */
+const onPath = runTransformAt(
+  {
+    source: 0,
+    in: 0,
+    out: 3 * S,
+    start: 0,
+    end: 3 * S,
+    layer: 1,
+    transform: { ...toTransform({ scaleX: 0.3, scaleY: 0.3, rotation: 10 }), orient: 16 / 9 },
+    keys: {
+      position: [
+        { t: 0, v: [-0.3, 0.25], ease: "linear", pathOut: [0.05, -0.45] },
+        { t: 2 * S, v: [0.15, -0.2], ease: "bezier", pathIn: [-0.2, -0.05], pathOut: [0.2, 0.05] },
+        { t: 3 * S, v: [0.3, 0.2], ease: "linear", pathIn: [0, -0.2] },
+      ],
+    },
+  },
+  1.3 * S,
+);
+
 /** A mask with every field given (the rest at their defaults). */
 const mask = (shape: MaskValues["shape"], fields: Partial<MaskValues> = {}): MaskValues => ({
   ...DEFAULT_MASK_VALUES,
@@ -724,6 +749,12 @@ const CASES: Record<string, Case> = {
     layers: [
       { image: base, transform: toTransform({}) },
       { image: overlay, transform: animated },
+    ],
+  },
+  "motion path: a curved path with auto-orient, 1.3 s into the clip": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      { image: overlay, transform: onPath },
     ],
   },
   ...blendCases,

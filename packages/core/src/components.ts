@@ -34,6 +34,9 @@ export const Keyframe = z.strictObject({
   before: KeyBehaviour.optional(),
   /** Only on the last key of a list: what happens after it. */
   after: KeyBehaviour.optional(),
+  // Spatial tangents of a pair's key (version 23, S5.4): offsets in value units (motion-path.ts).
+  pathIn: z.tuple([z.number(), z.number()]).optional(),
+  pathOut: z.tuple([z.number(), z.number()]).optional(),
 });
 
 export const Keys = z.record(
@@ -107,6 +110,10 @@ export function componentSchema(): z.ZodType {
  * - `fit` (version 3): how a picture of another shape fills the frame at scale 1: `fit` shows
  *   all of it (letterboxed), `fill` covers the frame (cutting off the overflow), `stretch` covers
  *   it exactly (distorting).
+ * - `separated` (version 22, S5.3): the pairs keyed per axis ("position.x", "position.y") rather
+ *   than as one list (pairs.ts). Absent: every pair is keyed whole.
+ * - `autoOrient` (version 23, S5.4): the layer turns to follow its motion path; the evaluator adds
+ *   the path's direction on screen to `rotation`. Absent: off.
  */
 registerComponent("transform", {
   position: z.tuple([z.number(), z.number()]).default([0, 0]),
@@ -118,6 +125,11 @@ registerComponent("transform", {
   flipY: z.boolean().default(false),
   opacity: z.number().min(0).max(1).default(1),
   fit: z.enum(["fit", "fill", "stretch"]).default("fit"),
+  separated: z
+    .array(z.enum(["position", "scale", "anchor"]))
+    .max(3)
+    .optional(),
+  autoOrient: z.boolean().optional(),
 });
 
 /**

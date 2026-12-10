@@ -305,6 +305,34 @@
       "name": "clip-marker",
       "tabler": "bookmark-plus",
       "usage": "Add a marker on a clip (it moves with the clip)"
+    },
+    {
+      "name": "graph-editor",
+      "tabler": "vector-spline",
+      "usage": "Show or hide the graph editor (S5.3)"
+    },
+    { "name": "value-graph", "tabler": "chart-line", "usage": "The graph editor's value graph" },
+    { "name": "speed-graph", "tabler": "gauge", "usage": "The graph editor's speed graph" },
+    {
+      "name": "curve-lane",
+      "tabler": "wave-sine",
+      "usage": "Show a property's curve on timeline clips"
+    },
+    { "name": "separate", "tabler": "arrows-split-2", "usage": "Key a pair's X and Y separately" },
+    {
+      "name": "smooth-path",
+      "tabler": "vector-bezier-2",
+      "usage": "Make a motion path smooth through its keys (S5.4)"
+    },
+    {
+      "name": "straight-path",
+      "tabler": "line",
+      "usage": "Make a motion path straight between its keys"
+    },
+    {
+      "name": "auto-orient",
+      "tabler": "navigation",
+      "usage": "Turn a clip to follow its motion path"
     }
   ]
 }

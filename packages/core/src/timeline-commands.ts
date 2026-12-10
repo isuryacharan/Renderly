@@ -35,6 +35,7 @@ import {
   valueAt,
   type Key,
 } from "./keyframes";
+import { axisOf } from "./pairs";
 import {
   clipEnd,
   clipTiming,
@@ -843,7 +844,11 @@ export const FreezeFrame = defineCommand({
       for (const [field, list] of Object.entries(keys))
         if (list.length > 0) {
           const value = valueAt(list, local);
-          component[field] = Array.isArray(value) ? [...value] : value;
+          // One axis of a separated pair (S5.3) freezes into the pair's element.
+          const axis = axisOf(field);
+          const pair = axis && component[axis.pair];
+          if (axis && Array.isArray(pair)) pair[axis.index] = value as number;
+          else component[field] = Array.isArray(value) ? [...value] : value;
         }
       delete component["keys"];
     }
