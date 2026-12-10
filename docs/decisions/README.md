@@ -51,3 +51,7 @@ record.
 | [0038](0038-motion-paths.md) | Motion paths: spatial tangents on pair keys, auto-orient | Proposed |
 | [0039](0039-motion-blur.md) | Motion blur on transforms: sample counts and where samples are averaged | Proposed |
 | [0040](0040-scopes.md) | Scopes on the GPU in the render worker | Proposed |
+| [0041](0041-compound-clips.md) | Compound clips: inlined layers, footprint intermediates, one decoder budget | Proposed |
+| [0042](0042-clip-references.md) | Clip references: parents, nulls and track mattes over clip lifetimes | Proposed |
+| [0043](0043-camera-layer.md) | Camera layer: a view matrix folded into the layers below | Proposed |
+| [0044](0044-property-links.md) | Property links: expressions over bound variables, evaluated in core | Proposed |
