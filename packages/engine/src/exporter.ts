@@ -20,6 +20,8 @@ import {
   cutEnd,
   LaneMix,
   laneRings,
+  LoudnessMeter,
+  type LoudnessResult,
   OUTPUT_SAMPLE_RATE,
   padTo,
   planFromCuts,
@@ -188,6 +190,18 @@ export type ToExporter =
       from: number;
       frames: number;
     }
+  /**
+   * Loudness (S8.1): measures the mix of timeline [from, to) (flicks) as export makes it. Progress
+   * counts seconds; cancel by id ends it with a null result.
+   */
+  | {
+      type: "measure-loudness";
+      id: number;
+      sources: MediaInput[];
+      mix: MixPlan;
+      from: number;
+      to: number;
+    }
   /** Parity test: composite one frame exactly as export would, and return its pixels. */
   | {
       type: "render-frame";
@@ -212,6 +226,8 @@ export type FromExporter =
   | { type: "done"; id: number; result: ExportResult }
   | { type: "frame"; id: number; pixels: Uint8Array; width: number; height: number }
   | { type: "audio"; id: number; left: Float32Array; right: Float32Array }
+  /** A loudness measurement's end: null when it was cancelled. */
+  | { type: "loudness"; id: number; result: LoudnessResult | null }
   | { type: "error"; id: number; message: string };
 
 const PROGRESS_INTERVAL_MS = 500;
@@ -900,6 +916,59 @@ export function serveExporter(endpoint: Endpoint): void {
     }
   }
 
+  /**
+   * Loudness of the mix of timeline [from, to), mixed exactly as export mixes it (the same lanes,
+   * decoders and chunks), through an R128 meter. Null when cancelled.
+   */
+  async function measureLoudness(
+    id: number,
+    sources: MediaInput[],
+    plan: MixPlan,
+    from: number,
+    to: number,
+  ): Promise<LoudnessResult | null> {
+    const meter = new LoudnessMeter(OUTPUT_SAMPLE_RATE, 2);
+    const total = Math.max(
+      0,
+      toFrames(to, OUTPUT_SAMPLE_RATE) - toFrames(from, OUTPUT_SAMPLE_RATE),
+    );
+    const seconds = Math.ceil(total / OUTPUT_SAMPLE_RATE);
+    const stop = () => cancelled.has(id);
+    const sound = await startMix(sources, plan, from, AUDIO_CHUNK);
+    try {
+      const planes = [new Float32Array(AUDIO_CHUNK), new Float32Array(AUDIO_CHUNK)];
+      let last = 0;
+      for (let done = 0; sound.mix && done < total && !stop();) {
+        const want = Math.min(AUDIO_CHUNK, total - done);
+        let got = await mixChunk(sound.mix, planes, want, sound.state, stop);
+        if (got === 0) {
+          // Past the end of the sound: silence, which the gates leave out.
+          for (const plane of planes) plane.fill(0, 0, want);
+          got = want;
+        }
+        meter.push(planes, got);
+        done += got;
+        if (performance.now() - last > PROGRESS_INTERVAL_MS) {
+          last = performance.now();
+          post({
+            type: "progress",
+            id,
+            frames: Math.floor(done / OUTPUT_SAMPLE_RATE),
+            total: seconds,
+            heapMB: heapMB(),
+            gpuMB: 0,
+          });
+        }
+      }
+      if (stop()) return null;
+      post({ type: "progress", id, frames: seconds, total: seconds, heapMB: heapMB(), gpuMB: 0 });
+      return meter.result();
+    } finally {
+      cancelled.delete(id);
+      sound.close();
+    }
+  }
+
   /** Removes a partial file after a cancel or failure. */
   async function removeFile(file: FileSystemFileHandle): Promise<void> {
     try {
@@ -972,6 +1041,12 @@ export function serveExporter(endpoint: Endpoint): void {
         renderAudio(message.sources, message.mix, message.from, message.frames).then(
           ({ left, right }) =>
             post({ type: "audio", id: message.id, left, right }, [left.buffer, right.buffer]),
+          (error: unknown) => post({ type: "error", id: message.id, message: String(error) }),
+        );
+        return;
+      case "measure-loudness":
+        measureLoudness(message.id, message.sources, message.mix, message.from, message.to).then(
+          (result) => post({ type: "loudness", id: message.id, result }),
           (error: unknown) => post({ type: "error", id: message.id, message: String(error) }),
         );
         return;

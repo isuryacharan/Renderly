@@ -36,7 +36,7 @@
 /* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
 
 import { execSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, firefox, webkit } from "playwright-core";
@@ -830,6 +830,44 @@ function settledTextFrame(page, T) {
     }
     throw new Error("the text never settled on the preview");
   }, T);
+}
+
+/** A WAV file's samples as planes of floats (16, 24 or 32-bit PCM, or 32-bit float). */
+function readWav(bytes) {
+  let at = 12;
+  let format = null;
+  while (at + 8 <= bytes.length) {
+    const id = bytes.toString("ascii", at, at + 4);
+    const size = bytes.readUInt32LE(at + 4);
+    const body = at + 8;
+    if (id === "fmt ")
+      format = {
+        code: bytes.readUInt16LE(body),
+        channels: bytes.readUInt16LE(body + 2),
+        rate: bytes.readUInt32LE(body + 4),
+        bits: bytes.readUInt16LE(body + 14),
+      };
+    if (id === "data" && format) {
+      const width = format.bits / 8;
+      const frames = Math.floor(size / (width * format.channels));
+      const planes = Array.from({ length: format.channels }, () => new Float32Array(frames));
+      for (let i = 0; i < frames; i++)
+        for (let c = 0; c < format.channels; c++) {
+          const o = body + (i * format.channels + c) * width;
+          planes[c][i] =
+            format.code === 3
+              ? bytes.readFloatLE(o)
+              : format.bits === 16
+                ? bytes.readInt16LE(o) / 32768
+                : format.bits === 24
+                  ? bytes.readIntLE(o, 3) / 8388608
+                  : bytes.readInt32LE(o) / 2147483648;
+        }
+      return { rate: format.rate, planes };
+    }
+    at = body + size + (size % 2);
+  }
+  throw new Error("not a WAV file with sound");
 }
 
 const scenarios = {
@@ -2032,6 +2070,200 @@ const scenarios = {
     // 2 s of 48 kHz stereo 16-bit PCM is 384,000 bytes of samples.
     check(bytes.length > 380_000, `the WAV is ${bytes.length} bytes`);
     return `“${said.trim()}”; ${download.suggestedFilename()} downloaded (${bytes.length} bytes)`;
+  },
+
+  async "loudness: a clip and the mix normalised to -14 LUFS land within 0.1 LU in WAV exports; one undo step each; the live readout agrees"({
+    context,
+  }) {
+    const { measureLoudness } = await import("../packages/audio/src/loudness.ts");
+    const folder = await projectWith(context, "Loudness", [
+      ["tone.webm", 6, "tone", false],
+      ["beeps.webm", 6, "beeps", true],
+    ]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+    const tone = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(
+        t["project"].media.find((m) => m.name.startsWith("tone")),
+        0,
+        null,
+      );
+      const clip = t.sequence.tracks[0].clips[0];
+      t["options"].view.set({ selection: [clip.id] });
+      return clip.id;
+    });
+    const undoSteps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const exportWav = async (name) => {
+      await page.evaluate((name) => (window.saveAs = name), name);
+      const before = await page.evaluate(() => window.renderlyExports.jobs.list().length);
+      await page.keyboard.press("Control+E");
+      const dialog = page.getByRole("dialog", { name: "Export" });
+      await dialog.waitFor({ timeout: 5000 });
+      await dialog.getByRole("tab", { name: "Audio" }).click();
+      await choose(page, dialog.getByLabel("Format", { exact: true }), "WAV (uncompressed)");
+      await until(page, () => {
+        const b = [...document.querySelectorAll("dialog[open] button")].find((x) =>
+          x.textContent?.includes("Export…"),
+        );
+        return b && !b.disabled;
+      });
+      await dialog.getByRole("button", { name: "Export…" }).click();
+      await until(page, (n) => window.renderlyExports.jobs.list().length > n, before);
+      await until(
+        page,
+        () => ["done", "failed", "cancelled"].includes(window.renderlyExports.jobs.list()[0].state),
+        null,
+        { timeout: 60_000 },
+      );
+      const job = await page.evaluate(() =>
+        JSON.parse(JSON.stringify(window.renderlyExports.jobs.list()[0])),
+      );
+      check(job.state === "done", `the WAV export ended ${job.state}: ${JSON.stringify(job)}`);
+      const base64 = await page.evaluate(async (name) => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("outside");
+        const bytes = new Uint8Array(
+          await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer(),
+        );
+        let text = "";
+        for (let i = 0; i < bytes.length; i += 0x8000)
+          text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return btoa(text);
+      }, name);
+      const bytes = Buffer.from(base64, "base64");
+      writeFileSync(out(name), bytes);
+      const wav = readWav(bytes);
+      check(wav.rate === 48_000, `the WAV is at ${wav.rate} Hz`);
+      return measureLoudness(wav.planes, wav.rate);
+    };
+
+    // --- The dialog, the Streaming preset, the clip normalised: one undo step. ---
+    await page.getByRole("button", { name: "Loudness", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Loudness" });
+    await dialog.waitFor({ timeout: 5000 });
+    await choose(page, dialog.getByLabel("Target", { exact: true }), "Streaming, -14 LUFS");
+    check(
+      (await page.evaluate(() => window.renderlyLoudness.choice.target)) === -14,
+      "the Streaming preset did not set -14 LUFS",
+    );
+    const steps0 = await undoSteps();
+    await dialog.getByRole("button", { name: "Normalise the selected clips" }).click();
+    await until(
+      page,
+      (id) =>
+        window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === id)
+          ?.components.some((c) => c.type === "loudness"),
+      tone,
+      { timeout: 30_000 },
+    );
+    check((await undoSteps()) === steps0 + 1, "normalising the clip is not one undo step");
+    const clipGain = await page.evaluate(
+      (id) =>
+        window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === id)
+          .components.find((c) => c.type === "loudness"),
+      tone,
+    );
+    await dialog.locator('[data-loudness="clips"], .loudness__clips').first().waitFor();
+    await shots(page, dialog, "loudness-dialog-clip");
+    await dialog.getByRole("button", { name: "Close" }).click();
+
+    // --- The clip alone, exported: within 0.1 LU of the target. ---
+    const clipExport = await exportWav("loudness-clip.wav");
+    check(
+      Math.abs(clipExport.integrated - -14) <= 0.1,
+      `the normalised clip exports at ${clipExport.integrated.toFixed(2)} LUFS`,
+    );
+
+    // --- Preview: the worklet's live readout while it plays measures the same mix. ---
+    await page.evaluate(() => window.renderlyViewer.settled());
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await until(
+      page,
+      () => Number(document.querySelector('[data-loudness="live"]')?.dataset.integrated) > -70,
+      null,
+      { timeout: 15_000 },
+    );
+    // A few seconds in, so the gated reading covers most of the tone.
+    await until(
+      page,
+      () => window.renderlyTimeline["options"].view.get().playhead > 4 * 705_600_000,
+      null,
+      { timeout: 15_000 },
+    );
+    const live = await page.evaluate(() =>
+      Number(document.querySelector('[data-loudness="live"]').dataset.integrated),
+    );
+    await page.locator(".viewer__transport").screenshot({ path: out("loudness-readout-dark.png") });
+    await setTheme(page, "light");
+    await page
+      .locator(".viewer__transport")
+      .screenshot({ path: out("loudness-readout-light.png") });
+    await setTheme(page, "dark");
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    check(
+      Math.abs(live - clipExport.integrated) <= 0.1,
+      `the live readout says ${live.toFixed(2)} LUFS while the export measures ${clipExport.integrated.toFixed(2)}`,
+    );
+
+    // --- A second, quieter clip; the mix normalised: one undo step; the export on target. ---
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(
+        t["project"].media.find((m) => m.name.startsWith("beeps")),
+        6 * 705_600_000,
+        t.sequence.tracks[0].id,
+      );
+      t["options"].view.set({ selection: [] });
+    });
+    await until(page, () => window.renderlyTimeline.sequence.tracks[0].clips.length === 2);
+    await page.getByRole("button", { name: "Loudness", exact: true }).click();
+    await dialog.waitFor({ timeout: 5000 });
+    const steps1 = await undoSteps();
+    await dialog.getByRole("button", { name: "Normalise the mix" }).click();
+    await until(page, () => window.renderlyTimeline.sequence.loudness !== undefined, null, {
+      timeout: 30_000,
+    });
+    check((await undoSteps()) === steps1 + 1, "normalising the mix is not one undo step");
+    const master = await page.evaluate(() => window.renderlyTimeline.sequence.loudness);
+    await dialog.locator('[data-value="integrated"]').waitFor();
+    await shots(page, dialog, "loudness-dialog-mix");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    const mixExport = await exportWav("loudness-mix.wav");
+    check(
+      Math.abs(mixExport.integrated - -14) <= 0.1,
+      `the normalised mix exports at ${mixExport.integrated.toFixed(2)} LUFS`,
+    );
+    check(
+      mixExport.truePeak <= -1 + 0.2,
+      `the mix's true peak is ${mixExport.truePeak.toFixed(2)} dBTP`,
+    );
+
+    // --- Undo takes both back: the export is the unnormalised mix again. ---
+    await page.evaluate(() => {
+      const store = window.renderlyTimeline["options"].store;
+      store.undo();
+    });
+    check(
+      (await page.evaluate(() => window.renderlyTimeline.sequence.loudness)) === undefined,
+      "undo left the mix normalised",
+    );
+    const undone = await exportWav("loudness-undone.wav");
+    check(
+      Math.abs(undone.integrated - master.measured) <= 0.1,
+      `after undo the mix exports at ${undone.integrated.toFixed(2)} LUFS, measured before as ${master.measured.toFixed(2)}`,
+    );
+    return (
+      `clip ${clipGain.measured.toFixed(2)} LUFS + ${clipGain.gain.toFixed(2)} dB → export ${clipExport.integrated.toFixed(2)} LUFS ` +
+      `(TP ${clipExport.truePeak.toFixed(2)}), live readout ${live.toFixed(2)}; ` +
+      `mix ${master.measured.toFixed(2)} LUFS + ${master.gain.toFixed(2)} dB → export ${mixExport.integrated.toFixed(2)} LUFS ` +
+      `(TP ${mixExport.truePeak.toFixed(2)}, LRA ${mixExport.range.toFixed(2)}); undone ${undone.integrated.toFixed(2)}`
+    );
   },
 
   async "M2 exit: clips, picture in picture, colour, music under speech, speed, exported and decoded"({

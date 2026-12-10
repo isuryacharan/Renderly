@@ -24,3 +24,6 @@ export {
 } from "./mix";
 export { LANE_CHANNELS, LaneMix, laneRings, padTo, planFromCuts } from "./lane-mix";
 export { cutEnd, toFrames } from "./cut-frames";
+export { LoudnessMeter, measureLoudness, SILENCE, type LoudnessResult } from "./loudness";
+// Where the worklet publishes the live loudness among the meter slots (S8.1).
+export { LOUDNESS_AT, LOUDNESS_SLOTS } from "./playback-core";

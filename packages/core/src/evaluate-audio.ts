@@ -42,6 +42,8 @@ export interface AudioVoice {
   fadeOut: number;
   fadeInCurve: FadeCurve;
   fadeOutCurve: FadeCurve;
+  /** The clip's loudness normalisation (S8.1), in dB, applied under the volume; absent for 0. */
+  trim?: number;
 }
 
 export interface AudioTrackInfo {
@@ -57,11 +59,20 @@ export interface AudioGraph {
   /** Sorted by start. */
   voices: AudioVoice[];
   duration: number;
+  /** The master's loudness normalisation (S8.1), in dB, over the whole mix; absent for 0. */
+  master?: number;
 }
 
 export interface EvaluateAudioOptions {
   /** False for media that cannot be read now: its clips are silent. */
   available?: (media: string) => boolean;
+  /** True gives every track a voice, muted, soloed or not (measuring one clip, S8.1). */
+  everyTrack?: boolean;
+  /**
+   * Which loudness normalisations apply (S8.1): all of them (the default, what plays), the clips'
+   * only (measuring the master), or none (measuring a clip).
+   */
+  loudness?: "all" | "clips" | "none";
 }
 
 interface AudioComponent {
@@ -91,12 +102,15 @@ export function evaluateAudio(
   const sequence = project.sequences.find((s) => s.id === sequenceId);
   if (!sequence) throw new RangeError(`No sequence ${sequenceId}`);
   const available = options.available ?? (() => true);
-  const soloing = sequence.tracks.some((t) => t.solo && (t.kind === "audio" || t.kind === "video"));
+  const every = options.everyTrack === true;
+  const normalise = options.loudness ?? "all";
+  const soloing =
+    !every && sequence.tracks.some((t) => t.solo && (t.kind === "audio" || t.kind === "video"));
   const tracks: AudioTrackInfo[] = [];
   const voices: AudioVoice[] = [];
   for (const track of sequence.tracks) {
     if (track.kind !== "audio" && track.kind !== "video") continue;
-    if (track.muted || (soloing && !track.solo)) continue;
+    if (!every && (track.muted || (soloing && !track.solo))) continue;
     const index = tracks.length;
     tracks.push({ id: track.id, name: track.name, kind: track.kind });
     for (const clip of track.clips) {
@@ -111,6 +125,8 @@ export function evaluateAudio(
       const timing = clipTiming(clip);
       const timed = timing.curve !== undefined || timing.span !== clip.duration;
       const speed = find<{ keepPitch?: boolean }>(clip, "speed");
+      const trim =
+        normalise === "none" ? 0 : (find<{ gain?: number }>(clip, "loudness")?.gain ?? 0);
       voices.push({
         clip: clip.id,
         track: index,
@@ -129,12 +145,20 @@ export function evaluateAudio(
         fadeOut: Math.min(fade?.out ?? 0, clip.duration),
         fadeInCurve: fade?.inCurve ?? "linear",
         fadeOutCurve: fade?.outCurve ?? "linear",
+        ...(trim !== 0 ? { trim } : {}),
       });
     }
   }
   crossfadeTransitions(sequence, voices);
   voices.sort((a, b) => a.start - b.start || a.track - b.track);
-  return { sequence: sequence.id, tracks, voices, duration: sequenceDuration(sequence) };
+  const master = normalise === "all" ? (sequence.loudness?.gain ?? 0) : 0;
+  return {
+    sequence: sequence.id,
+    tracks,
+    voices,
+    duration: sequenceDuration(sequence),
+    ...(master !== 0 ? { master } : {}),
+  };
 }
 
 /**
@@ -169,7 +193,7 @@ function crossfadeTransitions(sequence: Sequence, voices: AudioVoice[]): void {
 
 /** Changes exactly when what the mix plays changes (not the names of tracks). */
 export function audioGraphHash(graph: AudioGraph): string {
-  return stableHash([graph.duration, graph.tracks.length, graph.voices]);
+  return stableHash([graph.duration, graph.tracks.length, graph.voices, graph.master ?? 0]);
 }
 
 /**

@@ -161,6 +161,8 @@ export const ICONS = {
   "parade": [["path",{"d":"M3 4a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1v-16"}],["path",{"d":"M9 3v18"}],["path",{"d":"M15 3v18"}]],
   /** The vectorscope. Tabler: target. */
   "vectorscope": [["path",{"d":"M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M7 12a5 5 0 1 0 10 0a5 5 0 1 0 -10 0"}],["path",{"d":"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"}]],
+  /** Loudness: measure a mix or clips and normalise them to a target. Tabler: volume-2. */
+  "loudness": [["path",{"d":"M15 8a5 5 0 0 1 0 8"}],["path",{"d":"M6 15h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l3.5 -4.5a.8 .8 0 0 1 1.5 .5v14a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5"}]],
   /** The viewer's magnifier: the picture's own pixels, enlarged, under the pointer. Tabler: zoom-scan. */
   "magnifier": [["path",{"d":"M8 11a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"}],["path",{"d":"M16 16l-2.5 -2.5"}],["path",{"d":"M3 7v-2a2 2 0 0 1 2 -2h2"}],["path",{"d":"M3 17v2a2 2 0 0 0 2 2h2"}],["path",{"d":"M17 3h2a2 2 0 0 1 2 2v2"}],["path",{"d":"M17 21h2a2 2 0 0 0 2 -2v-2"}]],
   /** Zoom the timeline in. Tabler: zoom-in. */

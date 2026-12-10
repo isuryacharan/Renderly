@@ -54,7 +54,7 @@ import {
   fillZoom,
   hexColor,
 } from "./blend";
-import { makeTarget, Pass } from "./gpu";
+import { growRect, makeTarget, Pass, type PixelRect, withinRect } from "./gpu";
 import { GRADE_GLSL, GradeTextures, gradeUniforms, type LutData } from "./grade-shader";
 import {
   BUILTIN_COLOR,
@@ -73,7 +73,14 @@ import {
 import { EffectRuntime, type EffectStatus, type EffectStep } from "./effect-runtime";
 import type { ScriptedRuntime, ScriptBackend } from "./scripted-runtime";
 import type { ScriptedItemData } from "@renderly/packs/scripted";
-import { effectItemKey, MAX_MOTION_SAMPLES, type Placement } from "@renderly/core";
+import {
+  applyMatrix,
+  effectItemKey,
+  layerMatrix,
+  MAX_MOTION_SAMPLES,
+  motionMatrices,
+  type Placement,
+} from "@renderly/core";
 import type { Size } from "./layout";
 import { applyMatte, matteGlsl, matteUniforms, needsFullMask } from "./matte-shader";
 import { layerCoordinate, layerFromFrame, sampleMatrices } from "./reference";
@@ -671,11 +678,18 @@ export class Compositor {
     if (background.kind !== "blur") this.releaseBlur();
   }
 
-  /** The target for `layer`'s picture, allocated on first use; null past the memory ceiling. */
-  layerTarget(layer: number): THREE.WebGLRenderTarget | null {
+  /**
+   * The target for `layer`'s picture, allocated on first use; null past the memory ceiling. It has
+   * the frame's shape at `share` of its size (S7.1: a sticker shown small keeps a small picture;
+   * decoded frames use the whole size). The mapping reads it by texture coordinates, so its size
+   * changes only how sharp the picture is.
+   */
+  layerTarget(layer: number, share = 1): THREE.WebGLRenderTarget | null {
+    const width = Math.max(1, Math.ceil(this.size.width * share));
+    const height = Math.max(1, Math.ceil(this.size.height * share));
     const existing = this.layers.get(layer);
-    if (existing) return existing;
-    const { width, height } = this.size;
+    if (existing && existing.width === width && existing.height === height) return existing;
+    if (existing) this.releaseLayer(layer, false);
     if (!this.budget.reserve(`${this.name}layer ${layer}`, halfFloatTargetBytes(width, height))) {
       this.refused++;
       return null;
@@ -690,10 +704,10 @@ export class Compositor {
     this.boxes.set(layer, box);
   }
 
-  releaseLayer(layer: number): void {
+  releaseLayer(layer: number, forget = true): void {
     this.layers.get(layer)?.dispose();
     this.layers.delete(layer);
-    this.boxes.delete(layer);
+    if (forget) this.boxes.delete(layer);
     this.budget.release(`${this.name}layer ${layer}`);
   }
 
@@ -728,7 +742,7 @@ export class Compositor {
   private drawSticker(draw: LayerDraw): boolean {
     const sticker = draw.sticker;
     if (!sticker) return false;
-    const target = this.layerTarget(draw.layer);
+    const target = this.layerTarget(draw.layer, footprintShare(draw.transform, draw.motion));
     if (!target) return false;
     const box = this.stickers.draw(draw.layer, sticker.key, sticker.time, target);
     if (!box) return false;
@@ -743,7 +757,14 @@ export class Compositor {
     if (!target || !this.output || t.opacity <= 0) return;
     this.prepareMask(draw);
     const processed = this.runClipEffects(target, draw);
-    this.drawPicture(target, draw, processed, blendIndex(t.blend), true);
+    const mode = blendIndex(t.blend);
+    // S7.1: a picture drawn as it is over the composite (no effects, a normal blend, a mask
+    // that stays inside it) changes no pixel outside its placed picture, so only those are drawn.
+    const bounds =
+      !processed && mode === 0 && !needsFullMask(t.mask)
+        ? placedBounds(t, this.boxes.get(draw.layer) ?? [1, 1], this.size, draw.motion)
+        : null;
+    this.drawPicture(target, draw, processed, mode, true, bounds);
   }
 
   /**
@@ -757,13 +778,18 @@ export class Compositor {
     if (!text || !this.output || t.opacity <= 0) return;
     // The mask's words first: the text runtime draws the clip's own text into the same picture.
     this.prepareMask(draw);
-    const picture = this.texts.draw(text.text, text.time, t, this.size);
-    if (!picture) return;
     const steps = this.packSteps(draw);
+    const mode = blendIndex(t.blend);
+    // S7.1: with no effects, mask or blend mode, nothing reads the text's picture beyond its
+    // ink, so only that part is drawn, and only that part of the composite.
+    const bounded = steps.length === 0 && mode === 0 && !t.mask;
+    const picture = this.texts.draw(text.text, text.time, t, this.size, bounded);
+    if (!picture) return;
     const processed =
       (steps.length > 0 ? this.effects.run(steps, picture.texture, this.size) : null) ??
       picture.texture;
-    this.drawPicture(picture, draw, processed, blendIndex(t.blend), true);
+    const region = bounded ? this.texts.lastRegion() : null;
+    this.drawPicture(picture, draw, processed, mode, true, region);
   }
 
   /**
@@ -777,6 +803,8 @@ export class Compositor {
     processed: THREE.Texture | null,
     mode: number,
     own: boolean,
+    /** Only these pixels of the composite can change (a normal blend only): the rest is left. */
+    bounds: PixelRect | null = null,
   ): void {
     if (!this.output) return;
     const spare = mode === 0 ? null : this.spareTarget();
@@ -798,7 +826,8 @@ export class Compositor {
       this.spare = this.output;
       this.output = spare;
     } else {
-      pass.run(this.renderer, this.output);
+      const output = this.output;
+      withinRect(this.renderer, output, bounds, () => pass.run(this.renderer, output));
     }
   }
 
@@ -1340,4 +1369,57 @@ export class FrameCache {
     this.entries.delete(key);
     this.budget.release(`cache ${key}`);
   }
+}
+
+/**
+ * Where a picture layer can change the frame (S7.1): its picture box, placed by each of its
+ * matrices (one, or a motion blur's samples), in frame pixels, with a pixel or two to spare for
+ * the edge's anti-aliasing. Crop only takes away, so the whole box is used.
+ */
+export function placedBounds(
+  t: Transform,
+  box: readonly [number, number],
+  size: Size,
+  motion: readonly Placement[] | undefined,
+): PixelRect | null {
+  const { width, height } = size;
+  const matrices = motion
+    ? motionMatrices(motion.slice(0, MAX_MOTION_SAMPLES), width, height)
+    : [layerMatrix(t, width, height)];
+  const hx = (box[0] * width) / 2;
+  const hy = (box[1] * height) / 2;
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const m of matrices)
+    for (const [x, y] of [
+      [-hx, -hy],
+      [hx, -hy],
+      [hx, hy],
+      [-hx, hy],
+    ] as const) {
+      const [fx, fy] = applyMatrix(m, x, y);
+      if (!Number.isFinite(fx) || !Number.isFinite(fy)) return null;
+      x0 = Math.min(x0, fx);
+      y0 = Math.min(y0, fy);
+      x1 = Math.max(x1, fx);
+      y1 = Math.max(y1, fy);
+    }
+  return growRect([x0, y0, x1, y1], 2);
+}
+
+/**
+ * The share of the frame's size a sticker's picture is kept at (S7.1): twice the largest size it
+ * is shown at, rounded up to a power of two (so a small change of scale keeps the target), from
+ * 1/32 to the whole frame. Shown at half size or more, it keeps the whole frame's size, as
+ * before.
+ */
+export function footprintShare(t: Transform, motion?: readonly Placement[]): number {
+  const scales = [t, ...(motion ?? [])].map((p) =>
+    Math.max(Math.abs(p.scaleX), Math.abs(p.scaleY)),
+  );
+  const shown = Math.max(...scales);
+  if (!(shown > 0)) return 1 / 32;
+  return Math.min(1, Math.max(1 / 32, 2 ** Math.ceil(Math.log2(2 * shown))));
 }

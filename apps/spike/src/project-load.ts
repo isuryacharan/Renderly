@@ -47,7 +47,9 @@ const normalise = (cuts: readonly Cut[]) =>
     .map((cut) => {
       const t = toTransform(cut.transform);
       return {
-        source: cut.adjustment || cut.text ? -1 : cut.source,
+        // Stickers, texts and adjustment layers read no source (a sticker's is ignored).
+        source: cut.adjustment || cut.text || cut.sticker ? -1 : cut.source,
+        sticker: cut.sticker ?? null,
         in: cut.in,
         out: cut.out,
         start: cut.start,
@@ -202,17 +204,20 @@ function buildProject(
       }
       const transform = transformComponent(t, cut);
       const components = [...(transform ? [transform] : []), ...colourComponents(t)];
+      const sticker = cut.sticker && stickerRef(cut.sticker);
       clips.push(
         cut.adjustment
           ? { id, start: cut.start, duration: cut.out - cut.in, components }
-          : {
-              id,
-              media: mediaIds[cut.source],
-              start: cut.start,
-              duration: cut.out - cut.in,
-              in: cut.in,
-              components,
-            },
+          : sticker
+            ? { id, sticker, start: cut.start, duration: cut.out - cut.in, in: cut.in, components }
+            : {
+                id,
+                media: mediaIds[cut.source],
+                start: cut.start,
+                duration: cut.out - cut.in,
+                in: cut.in,
+                components,
+              },
       );
     }
     if (clips.length > 0) run({ type: "clip.add", payload: { track, clips } });
@@ -232,6 +237,13 @@ function buildProject(
         },
       });
   return { project: store.project, mediaIds };
+}
+
+/** A sticker clip's item from the key the engine names it by, `pack/item@version`. */
+function stickerRef(key: string) {
+  const match = /^(.+)\/(.+)@(.+)$/.exec(key);
+  if (!match) throw new Error(`not a sticker key: ${key}`);
+  return { pack: match[1], item: match[2], version: match[3] };
 }
 
 /** Replaces `preview.load` and `preview.open` with the project route. */

@@ -41,6 +41,7 @@ import {
   type TextScene,
 } from "./text-scene";
 import type { Transform } from "./timeline";
+import type { AtlasPage, GlyphAtlas } from "@renderly/text";
 
 /**
  * A text-related pack item (S4.5 `textAnimation`, S4.8 `captionStyle`) as the renderer is given
@@ -443,6 +444,44 @@ export class TextLayouts {
     size: Size,
     atlases: FieldAtlases,
   ): TextScene | Exclude<TextReadiness, "ready"> | null {
+    // S7.1: a text that does not change with time gives the same scene while its placement,
+    // the frame's size and the atlas pages its glyphs sit on stay the same: kept, not rebuilt.
+    const still = isStill(text);
+    const kept = still ? this.stills.get(text) : undefined;
+    if (
+      kept &&
+      kept.generation === this.generation &&
+      kept.width === size.width &&
+      kept.height === size.height &&
+      sameValues(kept.transform, transform) &&
+      pagesUnchanged(kept)
+    ) {
+      for (const [atlas, page] of kept.used) touchPage(atlas, page);
+      return kept.scene;
+    }
+    const scene = this.buildScene(text, time, transform, size, atlases);
+    if (still && scene && typeof scene !== "string")
+      this.stills.set(text, {
+        scene,
+        generation: this.generation,
+        width: size.width,
+        height: size.height,
+        transform: { ...transform },
+        ...pageRecord(scene),
+      });
+    return scene;
+  }
+
+  /** Static texts' scenes (see `scene`), by the graph's text object. */
+  private readonly stills = new WeakMap<GraphText, StillScene>();
+
+  private buildScene(
+    text: GraphText,
+    time: number,
+    transform: Transform,
+    size: Size,
+    atlases: FieldAtlases,
+  ): TextScene | Exclude<TextReadiness, "ready"> | null {
     const frame = frameTextFor(text, time, size, this.captionStyle);
     const input = textInput(frame);
     if (!input) return null;
@@ -459,4 +498,65 @@ export class TextLayouts {
       atlases,
     );
   }
+}
+
+/** A static text's scene and what it was built from (`TextLayouts.scene`). */
+interface StillScene {
+  scene: TextScene;
+  generation: number;
+  width: number;
+  height: number;
+  transform: Transform;
+  /** Each atlas's page generations when it was built, mask pages then colour pages. */
+  generations: [GlyphAtlas, number[]][];
+  /** The pages its glyphs are on. */
+  used: [GlyphAtlas, number][];
+}
+
+/** A text drawn the same at every time: no keyed style, no animation, not a caption. */
+function isStill(text: GraphText): boolean {
+  return (
+    !text.caption &&
+    !Object.values(text.keys ?? {}).some((keys) => keys.length > 0) &&
+    !Object.values(text.animation ?? {}).some(Boolean)
+  );
+}
+
+/** Same own values, compared by identity (a changed array or object counts as a change). */
+function sameValues(a: object, b: object): boolean {
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  for (const k of ka)
+    if ((a as Record<string, unknown>)[k] !== (b as Record<string, unknown>)[k]) return false;
+  return true;
+}
+
+const pageGenerations = (atlas: GlyphAtlas): number[] =>
+  [...atlas.pages, ...atlas.colourPages].map((page) => page.generation);
+
+function pageRecord(scene: TextScene): Pick<StillScene, "generations" | "used"> {
+  const used = new Map<string, [GlyphAtlas, number]>();
+  for (const pass of scene.passes)
+    for (const q of pass.quads) {
+      const atlas = scene.atlases[q.atlas];
+      if (q.shape !== 1 && atlas) used.set(`${q.atlas}/${q.page}`, [atlas, q.page]);
+    }
+  return {
+    generations: scene.atlases.map((atlas) => [atlas, pageGenerations(atlas)]),
+    used: [...used.values()],
+  };
+}
+
+/** No page of the scene's atlases was evicted, reset or added since it was built. */
+function pagesUnchanged(kept: StillScene): boolean {
+  return kept.generations.every(([atlas, before]) => {
+    const now = pageGenerations(atlas);
+    return now.length === before.length && now.every((g, i) => g === before[i]);
+  });
+}
+
+/** Marks a page a kept scene draws from as used this frame, as building the scene would. */
+function touchPage(atlas: GlyphAtlas, index: number): void {
+  const page: AtlasPage | undefined = atlas.pages[index] ?? atlas.colourPages[index];
+  if (page) atlas.touch(page);
 }

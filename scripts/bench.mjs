@@ -851,6 +851,166 @@ const scenarios = {
     };
   },
 
+  /**
+   * Many layers (S7.1): 150 stickers and 150 texts over a 1080p60 clip, each small, the stickers
+   * moving on keys. The frame rate should be as with one layer; GPU memory stays under the
+   * ceiling because only the pixels each layer covers are drawn and stickers' pictures are kept
+   * at the size they are shown.
+   */
+  async manyLayers(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 8 : 20;
+    const result = await page.evaluate(
+      async ({ seconds, F }) => {
+        const R = window.previewResults;
+        const SECOND = 705_600_000;
+        const fonts = new Uint8Array(
+          await (await fetch("/__text-fonts/NotoSans.ttf")).arrayBuffer(),
+        );
+        window.preview.setTextFonts([
+          {
+            key: { family: "Noto Sans", weight: 400, italic: false },
+            files: [{ subset: "", bytes: fonts }],
+          },
+        ]);
+        // A 256 × 256 picture with transparency, made here: a ring in three colours.
+        const canvas = new OffscreenCanvas(256, 256);
+        const g = canvas.getContext("2d");
+        ["#ffb000", "#20c0ff", "#ff4080"].forEach((colour, i) => {
+          g.fillStyle = colour;
+          g.beginPath();
+          g.arc(128, 128, 120 - i * 36, 0, Math.PI * 2);
+          g.arc(128, 128, 96 - i * 36, 0, Math.PI * 2, true);
+          g.fill();
+        });
+        const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+        const key = "builtin.stickers/bench-ring@1.0.0";
+        window.preview.setSticker(key, {
+          key,
+          kind: "image",
+          bytes,
+          mime: "image/png",
+          loop: true,
+        });
+        const duration = (seconds + 4) * F;
+        const style = {
+          font: { family: "Noto Sans", weight: 400, italic: false },
+          size: 34,
+          letterSpacing: 0,
+          lineSpacing: 1.2,
+          align: "center",
+          case: "none",
+          fill: {
+            kind: "solid",
+            color: "#ffffff",
+            stops: [
+              { at: 0, color: "#ffffff" },
+              { at: 1, color: "#9a9a9a" },
+            ],
+            angle: 90,
+          },
+          strokes: [],
+          shadow: { enabled: false, color: "#000000b3", offset: [6, 6], blur: 16 },
+          glow: { enabled: false, color: "#ffd060", radius: 24, strength: 0.6 },
+          box: {
+            enabled: false,
+            color: "#000000b3",
+            padding: [24, 12],
+            radius: 8,
+            extent: "block",
+          },
+        };
+        // A 15 × 10 grid of cells over the frame; each holds a sticker and a text.
+        const cell = (i) => [((i % 15) + 0.5) / 15 - 0.5, (Math.floor(i / 15) + 0.5) / 10 - 0.5];
+        const cuts = [
+          { source: 0, in: 600 * (F / 60), out: 600 * (F / 60) + duration, start: 0, layer: 0 },
+        ];
+        for (let i = 0; i < 150; i++) {
+          const [x, y] = cell(i);
+          // Each sticker circles its cell once every two seconds, on keys a quarter turn apart.
+          const position = Array.from({ length: 2 * (seconds + 4) + 1 }, (_, k) => {
+            const a = (k + i) * (Math.PI / 2);
+            return {
+              t: (k * SECOND) / 2,
+              v: [x + Math.cos(a) * 0.012, y + Math.sin(a) * 0.02],
+              ease: "linear",
+            };
+          });
+          cuts.push({
+            source: 0,
+            in: 0,
+            out: duration,
+            start: 0,
+            layer: 1 + 2 * i,
+            sticker: key,
+            transform: { x, y, scaleX: 0.07, scaleY: 0.07, rotation: (i * 37) % 360 },
+            keys: { position },
+          });
+          cuts.push({
+            source: -1,
+            in: 0,
+            out: duration,
+            start: 0,
+            layer: 2 + 2 * i,
+            muted: true,
+            transform: { x, y: y + 0.035 },
+            text: {
+              content: `Layer ${i + 1}`,
+              style,
+              runs: [],
+              boxMode: "auto",
+              width: 1600,
+              duration,
+            },
+          });
+        }
+        await window.preview.load([{ url: "/__test-media/file/b_1080p60_h264_1min.mp4" }], cuts);
+        window.preview.setPreviewScale(1);
+        // Fonts and the sticker load on first use: wait for the text to report frames.
+        const started = performance.now();
+        while (performance.now() - started < 30_000 && !(R.history.at(-1)?.text?.layers > 0)) {
+          window.preview.seek(F);
+          await new Promise((r) => setTimeout(r, 300));
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+        R.history.length = 0;
+        window.preview.play(0);
+        await new Promise((r) => setTimeout(r, seconds * 1000));
+        const h = R.history;
+        const l = h.at(-1);
+        await R.pause();
+        const playing = h.slice(2).filter((x) => x.playing);
+        const ticks = playing.map((x) => x.tickMeanMs).sort((a, b) => a - b);
+        return {
+          layers: cuts.length,
+          presented: l.presented,
+          dropped: l.dropped,
+          late: l.late,
+          fpsMin: Math.min(...playing.map((x) => x.fps)),
+          outOfSync: l.sync.outOfSync,
+          tickMedianMs: ticks[Math.floor(ticks.length / 2)] ?? null,
+          tickMaxMs: Math.max(...playing.map((x) => x.tickMaxMs ?? 0)),
+          textLayers: Math.max(...playing.map((x) => x.text?.layers ?? 0)),
+          textMeanMs:
+            Math.round(
+              (playing.reduce((n, x) => n + (x.text?.meanMs ?? 0), 0) /
+                Math.max(1, playing.length)) *
+                1000,
+            ) / 1000,
+          gpuPeakMB: l.memory.peakMB,
+          refused: l.memory.refused ?? null,
+        };
+      },
+      { seconds, F },
+    );
+    await page.close();
+    return {
+      seconds,
+      ...result,
+      droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+    };
+  },
+
   /** A 4-second drag with a seek request on every display frame, after a warm-up drag. */
   async scrub(context) {
     const page = await openPage(context, PREVIEW);
@@ -1149,6 +1309,20 @@ function compare(r) {
               )
               .join("; "),
             r.motionBlur["16 samples"].fpsMin >= 59,
+          ),
+        ]
+      : []),
+    ...(r.manyLayers
+      ? [
+          row(
+            "300 layers at 1080p60: 150 stickers, 150 texts (S7.1)",
+            "60 fps, < 0.5% dropped, no target refused",
+            `${r.manyLayers.fpsMin} fps min, ${r.manyLayers.droppedPercent}% dropped, ` +
+              `render ${r.manyLayers.tickMedianMs} ms median, text ${r.manyLayers.textMeanMs} ms a layer, ` +
+              `GPU ${r.manyLayers.gpuPeakMB} MB peak, ${r.manyLayers.refused} refused`,
+            r.manyLayers.fpsMin >= 59 &&
+              r.manyLayers.droppedPercent < 0.5 &&
+              r.manyLayers.refused === 0,
           ),
         ]
       : []),

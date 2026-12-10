@@ -108,3 +108,62 @@ export function makeTarget(
   target.texture.colorSpace = THREE.NoColorSpace;
   return target;
 }
+
+/** A rectangle of a target in pixels from its top-left, y down: x0, y0, x1, y1. */
+export type PixelRect = readonly [number, number, number, number];
+
+/** `rect` grown by `by` pixels on every side. */
+export const growRect = (rect: PixelRect, by: number): PixelRect => [
+  rect[0] - by,
+  rect[1] - by,
+  rect[2] + by,
+  rect[3] + by,
+];
+
+/** The smallest rectangle holding both (null stands for nothing). */
+export const unionRect = (a: PixelRect | null, b: PixelRect | null): PixelRect | null =>
+  !a
+    ? b
+    : !b
+      ? a
+      : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+
+/** `rect` scaled by `sx`, `sy` (from one target's pixels to another's). */
+export const scaleRect = (rect: PixelRect, sx: number, sy: number): PixelRect => [
+  rect[0] * sx,
+  rect[1] * sy,
+  rect[2] * sx,
+  rect[3] * sy,
+];
+
+/**
+ * Runs `draw` with drawing into `target` limited to `rect` (whole pixels holding it, inside the
+ * target); `rect` null draws the whole target. False, and nothing run, when the rectangle holds no
+ * pixel of the target. Clears are limited too. three.js takes a target's scissor when it is made
+ * current, so the target is made current again afterwards to turn the limit off.
+ */
+export function withinRect(
+  renderer: THREE.WebGLRenderer,
+  target: THREE.WebGLRenderTarget,
+  rect: PixelRect | null,
+  draw: () => void,
+): boolean {
+  if (!rect) {
+    draw();
+    return true;
+  }
+  const x0 = Math.max(0, Math.floor(rect[0]));
+  const y0 = Math.max(0, Math.floor(rect[1]));
+  const x1 = Math.min(target.width, Math.ceil(rect[2]));
+  const y1 = Math.min(target.height, Math.ceil(rect[3]));
+  if (x1 <= x0 || y1 <= y0) return false;
+  target.scissor.set(x0, target.height - y1, x1 - x0, y1 - y0);
+  target.scissorTest = true;
+  try {
+    draw();
+  } finally {
+    target.scissorTest = false;
+    renderer.setRenderTarget(target);
+  }
+  return true;
+}

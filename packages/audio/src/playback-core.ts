@@ -8,6 +8,7 @@
 
 import { ClockBuffer, PlaybackState } from "./clock";
 import type { LaneMix } from "./lane-mix";
+import { LoudnessMeter } from "./loudness";
 import type { MixPlan } from "./mix";
 
 export const RAMP_SECONDS = 0.005;
@@ -19,11 +20,22 @@ interface Session {
   mix: LaneMix;
 }
 
+/** Tracks the meters have room for. */
+export const METER_TRACKS = 64;
+
+/**
+ * Where the live loudness (S8.1) sits in the meters, after the tracks: momentary, short-term and
+ * integrated loudness (LUFS), loudness range (LU) and true peak (dBTP) of what has played since
+ * playback last started. The playback core writes them; the main thread only reads them.
+ */
+export const LOUDNESS_AT = 2 + METER_TRACKS;
+export const LOUDNESS_SLOTS = 5;
+
 /**
  * Levels for the meters, shared with the main thread: [master left, master right, track 0, ...],
- * peak magnitudes since the main thread last zeroed them.
+ * peak magnitudes since the main thread last zeroed them, then the live loudness.
  */
-export const METER_SLOTS = 2 + 64;
+export const METER_SLOTS = 2 + METER_TRACKS + LOUDNESS_SLOTS;
 
 /**
  * Test hook: the mix as it was computed (before the start and stop ramps), from a session's first
@@ -51,6 +63,9 @@ export class PlaybackCore {
   private transitionQuanta = 0;
 
   private capture: MixCapture | null = null;
+  /** R128 meter of the session playing: what was mixed, before the start and stop ramps. */
+  private loudness: LoudnessMeter | null = null;
+  private loudnessBlocks = 0;
 
   constructor(
     private readonly clock: ClockBuffer,
@@ -121,6 +136,7 @@ export class PlaybackCore {
       }
       this.record(output, first, read);
       this.publishLevels(session.mix);
+      if (read > 0) this.measureLoudness(output, read);
       this.consumed += read;
       if (read > 0) this.consumedEnd = currentFrame + read;
       this.applyGain(output, frames);
@@ -159,15 +175,38 @@ export class PlaybackCore {
     if (meters) {
       meters[0] = Math.max(meters[0] ?? 0, levels.master[0]);
       meters[1] = Math.max(meters[1] ?? 0, levels.master[1]);
-      const tracks = Math.min(levels.tracks.length, meters.length - 2);
+      const tracks = Math.min(levels.tracks.length, METER_TRACKS, meters.length - 2);
       for (let i = 0; i < tracks; i++)
         meters[2 + i] = Math.max(meters[2 + i] ?? 0, levels.tracks[i] ?? 0);
     }
     mix.mixer.resetLevels();
   }
 
+  /** Measures what was mixed and publishes the live loudness (integrated at 10 Hz, range at 1 Hz). */
+  private measureLoudness(output: Float32Array[], frames: number): void {
+    const meters = this.meters;
+    if (!meters || meters.length < LOUDNESS_AT + LOUDNESS_SLOTS) return;
+    const meter = (this.loudness ??= new LoudnessMeter(this.sampleRate, 2, { histograms: true }));
+    meter.push(output, frames);
+    meters[LOUDNESS_AT] = meter.momentary();
+    meters[LOUDNESS_AT + 1] = meter.shortTerm();
+    meters[LOUDNESS_AT + 4] = meter.truePeak();
+    const blocks = meter.subBlocks;
+    if (blocks !== this.loudnessBlocks) {
+      meters[LOUDNESS_AT + 2] = meter.integrated();
+      if (Math.floor(blocks / 10) !== Math.floor(this.loudnessBlocks / 10))
+        meters[LOUDNESS_AT + 3] = meter.range();
+      this.loudnessBlocks = blocks;
+    }
+  }
+
   private activate(session: Session): void {
     this.session = session;
+    // Loudness is measured from where playback starts.
+    this.loudness = null;
+    this.loudnessBlocks = 0;
+    if (this.meters && this.meters.length >= LOUDNESS_AT + LOUDNESS_SLOTS)
+      this.meters.fill(-Infinity, LOUDNESS_AT, LOUDNESS_AT + LOUDNESS_SLOTS);
     this.pending = null;
     this.state = PlaybackState.Priming;
     this.gain = 0;

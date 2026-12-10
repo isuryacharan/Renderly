@@ -12,7 +12,15 @@
 import * as THREE from "three";
 import type { GraphText } from "@renderly/core";
 import type { GlyphAtlas } from "@renderly/text";
-import { makeTarget, Pass } from "./gpu";
+import {
+  growRect,
+  makeTarget,
+  Pass,
+  type PixelRect,
+  scaleRect,
+  unionRect,
+  withinRect,
+} from "./gpu";
 import type { Size } from "./layout";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { TextLayouts, type TextFontData, type TextItemData } from "./text-layouts";
@@ -403,48 +411,86 @@ export class TextRuntime {
    * Draws a text clip at clip time `time`, placed by `transform`, into a picture of `size`;
    * the picture (premultiplied), or null when the text draws nothing (empty, or its fonts are
    * still loading: `onReady` says when to draw again).
+   *
+   * `bounded` (S7.1): only the part of the picture the text's ink reaches is cleared and drawn
+   * (`region` says which), so a small text costs what it covers rather than the whole frame. The
+   * rest of the picture keeps whatever was there, so only a caller that reads nothing outside
+   * `region` may ask for it (a text drawn straight over the composite; not one whose effects or
+   * mask read the whole picture).
    */
   draw(
     text: GraphText,
     time: number,
     transform: Transform,
     size: Size,
+    bounded = false,
   ): THREE.WebGLRenderTarget | null {
     const t0 = performance.now();
+    this.region = null;
     this.atlases.beginFrame();
     const scene = this.layouts.scene(text, time, transform, size, this.atlases);
     if (!scene || typeof scene === "string") return null;
     const picture = this.target(size);
     if (!picture) return null;
     const r = this.renderer;
-    r.setRenderTarget(picture);
+    // Per pass, in its own pixels: its ink; `reach`, where the blurred ink can be (ink plus the
+    // radius, and two to spare). The pass down writes `reach` and reads `radius` above and below
+    // it, so the pass across writes that much more; it reads `radius` beside what it writes, so
+    // the clear covers that much more again. The picture reads the pass's pixels bilinearly when
+    // the pass is drawn smaller.
+    const plans = scene.passes.map((pass) => {
+      const radius = pass.sigma > 0 ? gaussianWeights(pass.sigma).length - 1 : 0;
+      const ink = bounded ? inkRect(pass.quads) : null;
+      const sx = size.width / pass.size.width;
+      const sy = size.height / pass.size.height;
+      return {
+        pass,
+        radius,
+        clear: ink && growRect(ink, 3 * radius + 4),
+        across: ink && growRect(ink, 2 * radius + 3),
+        reach: ink && growRect(ink, radius + 2),
+        out: ink && growRect(scaleRect(growRect(ink, radius + 2), sx, sy), 2),
+      };
+    });
+    const region = bounded
+      ? plans.reduce<PixelRect | null>((all, plan) => unionRect(all, plan.out), null)
+      : null;
+    if (bounded && !region) return null;
+    this.region = region;
     r.setClearColor(new THREE.Color(0, 0, 0), 0);
-    r.clear(true, false, false);
+    withinRect(r, picture, region, () => {
+      r.setRenderTarget(picture);
+      r.clear(true, false, false);
+    });
     this.uploadRamps(scene);
     for (const atlas of scene.atlases) this.pageTexture(atlas).sync();
-    for (const pass of scene.passes) {
+    for (const { pass, radius, clear, across, reach, out } of plans) {
+      if (bounded && !clear) continue;
       const pair = this.scratchPair(pass.size);
       if (!pair) continue;
       const [a, b] = pair;
-      r.setRenderTarget(a);
-      r.clear(true, false, false);
-      this.drawQuads(pass.quads, scene, a);
+      withinRect(r, a, clear, () => {
+        r.setRenderTarget(a);
+        r.clear(true, false, false);
+        this.drawQuads(pass.quads, scene, a);
+      });
       if (pass.sigma > 0) {
         const weights = gaussianWeights(pass.sigma);
         const u = this.blur.uniforms;
         const list = u["uWeights"]?.value as number[];
         list.fill(0);
         weights.forEach((w, i) => (list[i] = w));
-        (u["uRadius"] as THREE.IUniform).value = weights.length - 1;
+        (u["uRadius"] as THREE.IUniform).value = radius;
         (u["tImage"] as THREE.IUniform).value = a.texture;
         (u["uStep"]?.value as THREE.Vector2).set(1, 0);
-        this.blur.run(r, b);
+        // Across first, over enough rows for the pass down to read; then down.
+        withinRect(r, b, across, () => this.blur.run(r, b));
         (u["tImage"] as THREE.IUniform).value = b.texture;
         (u["uStep"]?.value as THREE.Vector2).set(0, 1);
-        this.blur.run(r, a);
+        withinRect(r, a, reach, () => this.blur.run(r, a));
       }
       (this.over.uniforms["tImage"] as THREE.IUniform).value = a.texture;
-      this.over.run(r, picture);
+      withinRect(r, picture, out, () => this.over.run(r, picture));
     }
     this.times.push(performance.now() - t0);
     this.glyphs += sceneGlyphs(scene);
@@ -452,6 +498,13 @@ export class TextRuntime {
     this.counted = true;
     return picture;
   }
+
+  /** The part of the picture the last bounded `draw` wrote (null: the whole picture). */
+  lastRegion(): PixelRect | null {
+    return this.region;
+  }
+
+  private region: PixelRect | null = null;
 
   private drawQuads(quads: readonly TextQuad[], scene: TextScene, target: THREE.WebGLRenderTarget) {
     // One draw per atlas (boxes go with the first).
@@ -618,4 +671,23 @@ export class TextRuntime {
     this.blur.dispose();
     this.over.dispose();
   }
+}
+
+/** Where `quads` draw, in their target's pixels (y down), or null for none. */
+function inkRect(quads: readonly TextQuad[]): PixelRect | null {
+  let rect: PixelRect | null = null;
+  for (const q of quads) {
+    const m = q.matrix;
+    const [x0, y0, x1, y1] = q.rect;
+    const corners = [
+      [x0, y0],
+      [x1, y0],
+      [x1, y1],
+      [x0, y1],
+    ] as const;
+    const xs = corners.map(([x, y]) => m[0] * x + m[2] * y + m[4]);
+    const ys = corners.map(([x, y]) => m[1] * x + m[3] * y + m[5]);
+    rect = unionRect(rect, [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
+  }
+  return rect;
 }
