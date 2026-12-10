@@ -20,10 +20,11 @@ import {
   type MaskShape,
   MASK_TEXT_FONT,
 } from "./components";
-import { isHexColour, keyToColour, valueAt, type Key } from "./keyframes";
+import { isHexColour, keyToColour, progressAt, valueAt, type Key } from "./keyframes";
+import { pathDirection } from "./motion-path";
 import { clipEnd, clipTiming, sequenceDuration, sourceSpan } from "./timeline";
 import { sourceOffset, type ClipTiming } from "./timemap";
-import { flicksPerFrame } from "./time";
+import { FLICKS_PER_SECOND, flicksPerFrame } from "./time";
 import {
   trackTransitions,
   transitionClock,
@@ -90,6 +91,38 @@ export interface LayerTransform {
    * slot order, keeping this order within a slot.
    */
   effects: EffectUse[];
+  /**
+   * Auto-orient (S5.4): present when the transform turns with its motion path, holding the
+   * frame's aspect (width over height) so the path's direction is measured on screen. Keys add
+   * that direction to `rotation`; without position keys nothing changes.
+   */
+  orient?: number;
+}
+
+/**
+ * Auto-orient's turn at clip time `t` (S5.4): the direction of the position's motion on screen,
+ * in degrees clockwise (y runs down), or 0 when the transform does not orient or nothing moves.
+ * A pair keyed whole follows its path's direction; one keyed per axis takes the axes' velocity
+ * over a thousandth of a second, centred on `t`.
+ */
+function orientation(transform: LayerTransform, keys: TransformKeys, t: number): number {
+  const aspect = transform.orient;
+  if (aspect === undefined) return 0;
+  let d: readonly number[] | null = null;
+  const whole = keys.position;
+  if (whole && whole.length > 1) {
+    const { i, p } = progressAt(whole, t);
+    d = pathDirection(whole, i, p);
+  } else if (keys.positionX || keys.positionY) {
+    const h = FLICKS_PER_SECOND / 2000;
+    const axis = (list: Key[] | undefined) =>
+      list && list.length > 1
+        ? (valueAt(list, t + h) as number) - (valueAt(list, t - h) as number)
+        : 0;
+    d = [axis(keys.positionX), axis(keys.positionY)];
+  }
+  if (!d || (d[0] === 0 && d[1] === 0)) return 0;
+  return (Math.atan2(d[1] as number, (d[0] as number) * aspect) * 180) / Math.PI;
 }
 
 /** One pack effect on a clip, as the engine runs it. */
@@ -390,7 +423,9 @@ export function transformAt(
     scaleY: Math.max(1e-6, scale[1] ?? transform.scaleY),
     anchorX: anchor[0] ?? transform.anchorX,
     anchorY: anchor[1] ?? transform.anchorY,
-    rotation: typeof rotation === "number" ? rotation : transform.rotation,
+    rotation:
+      (typeof rotation === "number" ? rotation : transform.rotation) +
+      orientation(transform, keys, t),
     opacity: typeof opacity === "number" ? Math.min(1, Math.max(0, opacity)) : transform.opacity,
     cropLeft: edge("cropLeft", transform.cropLeft),
     cropTop: edge("cropTop", transform.cropTop),
@@ -565,6 +600,7 @@ interface TransformComponent {
   opacity?: number;
   fit?: Fit;
   separated?: ("position" | "scale" | "anchor")[];
+  autoOrient?: boolean;
 }
 
 interface CropComponent {
@@ -763,7 +799,8 @@ function textOf(clip: Clip, project: Project): GraphText | undefined {
   };
 }
 
-function transformOf(clip: Clip, effects: EffectUse[] = []): LayerTransform {
+/** `aspect` is the frame's width over its height (for auto-orient). */
+function transformOf(clip: Clip, effects: EffectUse[], aspect: number): LayerTransform {
   const c = componentOf<TransformComponent>(clip, "transform");
   const crop = componentOf<CropComponent>(clip, "crop");
   const blend = componentOf<{ mode?: BlendMode }>(clip, "blend")?.mode ?? "normal";
@@ -831,6 +868,7 @@ function transformOf(clip: Clip, effects: EffectUse[] = []): LayerTransform {
           }
         : null,
     effects,
+    ...(c?.autoOrient ? { orient: aspect } : {}),
   };
 }
 
@@ -933,7 +971,11 @@ export function evaluateSequence(
           start: clip.start,
           duration: clip.duration,
           text,
-          transform: transformOf(clip, effectsOf(clip, project, sequence.fps)),
+          transform: transformOf(
+            clip,
+            effectsOf(clip, project, sequence.fps),
+            sequence.width / sequence.height,
+          ),
           ...(keys ? { keys } : {}),
         });
         continue;
@@ -948,7 +990,11 @@ export function evaluateSequence(
           start: clip.start,
           duration: clip.duration,
           adjustment: true,
-          transform: transformOf(clip, effectsOf(clip, project, sequence.fps)),
+          transform: transformOf(
+            clip,
+            effectsOf(clip, project, sequence.fps),
+            sequence.width / sequence.height,
+          ),
           ...(keys ? { keys } : {}),
         });
         continue;
@@ -974,7 +1020,11 @@ export function evaluateSequence(
         start: clip.start,
         duration: clip.duration,
         ...(timed ? { timing } : {}),
-        transform: transformOf(clip, effectsOf(clip, project, sequence.fps)),
+        transform: transformOf(
+          clip,
+          effectsOf(clip, project, sequence.fps),
+          sequence.width / sequence.height,
+        ),
         ...(clip.speed === 0 ? { freeze: true as const } : {}),
         ...(keys ? { keys } : {}),
       });

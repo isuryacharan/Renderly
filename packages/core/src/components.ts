@@ -22,6 +22,9 @@ export const Keyframe = z.strictObject({
   ease: Ease.default("auto"),
   in: z.tuple([z.int(), z.number()]).optional(),
   out: z.tuple([z.int(), z.number()]).optional(),
+  // Spatial tangents of a pair's key (version 20, S5.4): offsets in value units (motion-path.ts).
+  pathIn: z.tuple([z.number(), z.number()]).optional(),
+  pathOut: z.tuple([z.number(), z.number()]).optional(),
 });
 
 export const Keys = z.record(z.string(), z.array(Keyframe).min(1));
@@ -83,6 +86,8 @@ export function componentSchema(): z.ZodType {
  *   it exactly (distorting).
  * - `separated` (version 19, S5.3): the pairs keyed per axis ("position.x", "position.y") rather
  *   than as one list (pairs.ts). Absent: every pair is keyed whole.
+ * - `autoOrient` (version 20, S5.4): the layer turns to follow its motion path; the evaluator adds
+ *   the path's direction on screen to `rotation`. Absent: off.
  */
 registerComponent("transform", {
   position: z.tuple([z.number(), z.number()]).default([0, 0]),
@@ -98,6 +103,7 @@ registerComponent("transform", {
     .array(z.enum(["position", "scale", "anchor"]))
     .max(3)
     .optional(),
+  autoOrient: z.boolean().optional(),
 });
 
 /**

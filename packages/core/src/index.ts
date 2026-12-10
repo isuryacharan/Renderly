@@ -187,7 +187,23 @@ export {
   RemoveKeyframes,
   SeparateKeyframes,
   SetKeyframe,
+  SetAutoOrient,
+  ShapeKeyframePath,
 } from "./keyframe-commands";
+export {
+  bezierPoint,
+  bezierTangent,
+  hasCurvedPath,
+  isCurvedSpan,
+  parameterAt,
+  PATH_STEPS,
+  pathDirection,
+  pathPoint,
+  smoothPath,
+  spanControls,
+  splitPath,
+  type Tangent,
+} from "./motion-path";
 export {
   AXES,
   axisField,

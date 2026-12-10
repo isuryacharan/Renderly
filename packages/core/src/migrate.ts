@@ -284,6 +284,15 @@ export function upgrade18to19(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 19 → 20 (motion paths, S5.4): nothing stored changes. Keys may now carry spatial tangents
+ * (`pathIn`, `pathOut`) and a transform `autoOrient`; older projects have neither, so every path
+ * stays straight and no layer turns with its motion.
+ */
+export function upgrade19to20(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -303,6 +312,7 @@ const UPGRADES: Record<number, Upgrade> = {
   16: upgrade16to17,
   17: upgrade17to18,
   18: upgrade18to19,
+  19: upgrade19to20,
 };
 
 export function migrate(raw: unknown): MigrateResult {

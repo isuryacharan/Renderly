@@ -26,6 +26,7 @@ import {
   separateKeys,
 } from "./pairs";
 import { getPath, hasPath, setPath } from "./paths";
+import { hasCurvedPath, smoothPath } from "./motion-path";
 import { Flicks, Id, type Clip, type Project } from "./schema";
 
 type DClip = Draft<Clip>;
@@ -397,6 +398,12 @@ export const SeparateKeyframes = defineCommand({
       const y = axisField(field, 1);
       if (separated) {
         const list = target.keys?.[field];
+        if (list && hasCurvedPath(list))
+          throw new CommandError(
+            "rejected",
+            `${field} follows a curved path: make its path straight to key X and Y separately`,
+            "field",
+          );
         if (list && list.length > 0 && target.keys) {
           const [xs, ys] = separateKeys(list);
           Reflect.deleteProperty(target.keys, field);
@@ -428,6 +435,7 @@ export const SeparateKeyframes = defineCommand({
 
 /** A handle: [time offset in whole flicks, progress offset]. */
 const Handle = z.tuple([z.int(), z.number().min(-16).max(16)]);
+const Tangent = z.tuple([z.number().min(-64).max(64), z.number().min(-64).max(64)]);
 
 /**
  * Edits one key of one key list (the graph editor, S5.3): its time, its value, its handles. A
@@ -449,6 +457,9 @@ export const SetKeyframe = defineCommand({
     value: z.union([z.number(), z.array(z.number()).min(1).max(4)]).optional(),
     in: Handle.nullable().optional(),
     out: Handle.nullable().optional(),
+    /** Spatial tangents of a pair's key (S5.4); null removes one. */
+    pathIn: Tangent.nullable().optional(),
+    pathOut: Tangent.nullable().optional(),
     ease: z.enum(["linear", "auto", "bezier", "hold"]).optional(),
   }),
   label: () => "Change keyframe",
@@ -476,6 +487,17 @@ export const SetKeyframe = defineCommand({
         throw new CommandError("rejected", "An in handle arrives from before its key", "in");
       key.in = [payload.in[0], payload.in[1]];
     }
+    for (const side of ["pathIn", "pathOut"] as const) {
+      const tangent = payload[side];
+      if (tangent === undefined) continue;
+      if (tangent === null) {
+        Reflect.deleteProperty(key, side);
+        continue;
+      }
+      if (!Array.isArray(key.v) || key.v.length !== 2)
+        throw new CommandError("rejected", "Only a pair's keys follow a path", side);
+      key[side] = [tangent[0], tangent[1]];
+    }
     if (payload.ease) key.ease = payload.ease;
     if (to !== undefined && to !== time) {
       const target = clipTime(clip, to);
@@ -483,6 +505,71 @@ export const SetKeyframe = defineCommand({
         throw new CommandError("rejected", "There is already a keyframe there", "to");
       key.t = target;
       list.sort((a, b) => a.t - b.t);
+    }
+  },
+});
+
+/**
+ * Shapes a pair's motion path (S5.4) on every clip given: "smooth" writes tangents through every
+ * key (motion-path.ts `smoothPath`), "straight" removes them, so each span runs in a straight line
+ * again. One undo step. A pair keyed per axis has no path and is refused.
+ */
+export const ShapeKeyframePath = defineCommand({
+  type: "keyframe.path",
+  payload: z.strictObject({
+    clips: z.array(Id).min(1),
+    component: z.string().min(1),
+    field: z.string().min(1),
+    shape: z.enum(["smooth", "straight"]),
+  }),
+  label: ({ shape }) => (shape === "smooth" ? "Smooth motion path" : "Straight motion path"),
+  apply: (project, { clips, component, field, shape }) => {
+    let changed = 0;
+    for (const id of clips) {
+      const clip = findClip(project, id);
+      const target = componentOn(clip, component) as Component & { separated?: string[] };
+      if (isSeparated(target, field))
+        throw new CommandError(
+          "rejected",
+          `${field} is keyed per axis: join it to give it a path`,
+          "field",
+        );
+      const list = target.keys?.[field];
+      if (!list || list.length < 2) continue;
+      if (!list.every((k) => Array.isArray(k.v) && k.v.length === 2))
+        throw new CommandError("rejected", `${field} is not a pair`, "field");
+      if (!target.keys) continue;
+      target.keys[field] =
+        shape === "smooth"
+          ? smoothPath(list)
+          : list.map((k) => {
+              const rest = { ...k };
+              delete rest.pathIn;
+              delete rest.pathOut;
+              return rest;
+            });
+      changed++;
+    }
+    if (changed === 0)
+      throw new CommandError("rejected", `No clip has two or more ${field} keys`, "field");
+  },
+});
+
+/**
+ * Turns auto-orient on or off (S5.4): the layer turns to follow its motion path. Off removes the
+ * flag, so the transform is stored as before version 20. One undo step.
+ */
+export const SetAutoOrient = defineCommand({
+  type: "transform.autoOrient",
+  payload: z.strictObject({ clips: z.array(Id).min(1), on: z.boolean() }),
+  label: ({ on }) => (on ? "Orient along the path" : "Stop orienting along the path"),
+  apply: (project, { clips, on }) => {
+    for (const id of clips) {
+      const target = componentOn(findClip(project, id), "transform") as Component & {
+        autoOrient?: boolean;
+      };
+      if (on) target.autoOrient = true;
+      else delete target.autoOrient;
     }
   },
 });
