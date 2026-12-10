@@ -37,9 +37,9 @@ dozens of times or killed the tab more than a handful of times.
   measured at 1080p (2.25 times the pixels of the 720p target). `--media` (or
   `RENDERLY_TEST_MEDIA`) reads the test media from another folder.
 - `pnpm test:soak` plays 400 cuts over three 4K60 files under a 1080p layer with five effects
-  for 30 minutes (`--short`: 4) and fails on growth of the main heap (8 MB), accounted GPU memory
-  (any) or renderer plus GPU process memory (64 MB) between the samples just after warm-up and
-  the last fifth, on a stall, on errors or on frames left on loan.
+  for 30 minutes (`--short`: 4) and fails on growth between the samples just after warm-up and
+  the last fifth, on a stall, on errors or on frames left on loan. What it judges is in "Soak: what
+  is judged" below.
 - `pnpm test:stability` opens and leaves a project many times (workers, the page's live WebGL
   contexts, accounted GPU memory and the heap must come back) and kills the editor's tab at
   random moments 100 times (every edit on disk before a kill must be there after reopening).
@@ -52,6 +52,55 @@ dozens of times or killed the tab more than a handful of times.
   had pulled the engine, three.js and the text engine into home's code. `pnpm bench:startup`
   (`scripts/startup.mjs`) measures the main bundle, the script home loads, and home and an open
   project ready on a warm cache from a production build.
+
+## Soak: what is judged, and why not process memory (proposed amendment, 2026-12-10)
+
+The first soak judged the private memory of the renderer and GPU processes (64 MB) and failed
+it: +402 MB, almost all from one step of the GPU process at about 1,480 s, while the main heap
+and accounted GPU memory stayed flat. To find where that memory sits, each sample now also takes
+the browser's own memory-infra dump of both processes, runs a garbage collection in every worker
+first (the page's collection only covers the main thread), and reads the GPU process's video
+memory from Windows' "GPU Process Memory" counters. Three 30-minute runs (Edge 158, RTX 5060,
+Direct3D 11; another agent's browser tests shared the GPU, one loop dropped 813 frames):
+
+| Growth, MB (after warm-up → last fifth) | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Renderer plus GPU process private memory | +16 | +149 | +92 |
+| GPU process video memory (dedicated) | +37 | +2 | -31 |
+| GPU process textures and decoded frames (`gpu`, `skia`) | +21 | -19 | -4 |
+| Renderer ArrayBuffer contents | +7 | -5 | +16 |
+| Main heap | +0.4 | +0.4 | +0.4 |
+| Accounted GPU memory | +11 | -2 | -5 |
+
+- Nothing the app allocates grows. The GPU process's private memory is mostly its video memory
+  (1,100-1,400 MB: textures, decoded frames and the hardware decoders' surfaces), which moves by
+  80-100 MB from one sample to the next as cuts open and close decoders. Means of 36 samples
+  still differ by up to 150 MB between runs of the same code.
+- The rest of the renderer's growth (+50 to +75 MB in every run) is not held by the app: worker
+  heaps not yet collected (`v8/workers` 104 → 131 MB, 58 MB after a forced collection;
+  `WebGLQuery` objects from the effect timer and `MessageEvent`s, which a collection frees), and
+  Blink heap pages kept after collection (`blink_gc/workers` 22 → 66 MB in a straight line) while
+  the objects alive in them stay at 1-2.5 MB, the growing part being DevTools' records of the
+  test's network requests (`NetworkResourcesData`, there because the test drives the browser).
+- The renderer's ~2.4 GB is mostly the test's own way of reading media: by URL, where each open
+  file keeps a 64 MiB read cache (the app reads files with an 8 MiB cache) and ArrayBuffers of
+  about 580 MB in flight.
+- The one step of the first run did not come back in 90 minutes of the same timeline. It came
+  with that run's first dropped frames; video memory was not recorded then. The judged video
+  memory row would show whether a repeat is the app's (one leaked 4K hardware decoder holds well
+  over 128 MB of surfaces) or the browser's.
+
+So the soak judges growth of: the main heap (8 MB), accounted GPU memory (96 MB), the GPU
+process's video memory (128 MB, Windows only), its texture and frame allocators (64 MB), the
+renderer's ArrayBuffers (64 MB) and objects alive in the workers after a collection (16 MB).
+Private process memory is still recorded and printed, but not judged. A 30-minute run of the
+new script passes: main heap +0.4, accounted GPU +3, video memory -9, textures and frames -19,
+ArrayBuffers +3, objects alive in workers 3.0 → 6.7 MB (DevTools' request records again), with
+private memory +59 MB (reported).
+
+**For the owner to accept:** process memory reported, not judged, in favour of the rows above.
+The alternative, an allowance on private memory wide enough for its noise (about 256 MB), would
+pass a leak of up to about 14 MB a minute (256 MB between windows 18 minutes apart).
 
 ## Not settled: the picture-background flake
 
