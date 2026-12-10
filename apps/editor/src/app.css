@@ -160,6 +160,29 @@ body {
   color: var(--text-secondary);
   text-align: center;
 }
+/* Record mode (S5.2): a frame round the picture and a badge, so changes are never keyed unseen. */
+.viewer__stage--recording {
+  box-shadow: inset 0 0 0 2px var(--danger);
+}
+.viewer__record {
+  position: absolute;
+  top: var(--space-8);
+  left: var(--space-8);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-8);
+  background: var(--surface-raised);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  color: var(--danger);
+  font-weight: 600;
+  pointer-events: none;
+}
+.viewer__record .r-icon {
+  fill: currentColor;
+}
 /* The GPU context's notices (decision record 0021): over the top of the picture. */
 .viewer__gpu {
   position: absolute;

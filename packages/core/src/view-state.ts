@@ -25,6 +25,11 @@ export interface ViewState {
    * sequence's playhead to return to. While it is set, `playhead` is a time in the item.
    */
   source: { media: string; resume: number } | null;
+  /**
+   * Record mode (S5.2): a change in the inspector or the viewer keys the property at the
+   * playhead. Off whenever a project opens (a new view store starts with it off).
+   */
+  record: boolean;
 }
 
 export const INITIAL_VIEW: ViewState = {
@@ -38,6 +43,7 @@ export const INITIAL_VIEW: ViewState = {
   playing: false,
   loop: false,
   source: null,
+  record: false,
 };
 
 export class ViewStore {

@@ -19,6 +19,16 @@ const EASES: [EasePreset, string][] = [
   ["hold", "Hold"],
 ];
 
+/** What a property does before its first key or after its last (keyframes.ts). */
+export type KeyBehaviour = "hold" | "loop" | "pingPong" | "continue";
+
+const BEHAVIOURS: [KeyBehaviour, string][] = [
+  ["hold", "Hold"],
+  ["loop", "Loop"],
+  ["pingPong", "Ping-pong"],
+  ["continue", "Continue"],
+];
+
 export interface KeyframeState {
   /** "on": the playhead is on a key; "animated": keyed elsewhere; "none": not animated. */
   state: "none" | "animated" | "on";
@@ -31,6 +41,14 @@ export interface KeyframeState {
   onEase: (preset: EasePreset) => void;
   /** More easings for the span after the key (curve presets from packs), by name. */
   curves?: readonly { label: string; onSelect: () => void }[] | undefined;
+  /** Before the first key and after the last (when animated), and how to change them. */
+  behaviour?:
+    | {
+        before: KeyBehaviour;
+        after: KeyBehaviour;
+        onChange: (side: "before" | "after", behaviour: KeyBehaviour) => void;
+      }
+    | undefined;
 }
 
 /** Previous key, add/remove (right-click: easing), next key. */
@@ -76,13 +94,19 @@ export function KeyframeControl({
             ? `Remove the ${label} keyframe (right-click for easing)`
             : `Add a ${label} keyframe`
         }
-        tooltip={state === "on" ? "Remove keyframe · right-click: easing" : "Add keyframe"}
+        tooltip={
+          state === "on"
+            ? "Remove keyframe · right-click: easing, before and after"
+            : state === "animated"
+              ? "Add keyframe · right-click: before and after"
+              : "Add keyframe"
+        }
         className="r-button r-button--icon r-button--sm"
         opensOn="contextmenu"
         onPress={keyframe.onToggle}
         disabled={disabled}
-        items={
-          state === "on"
+        items={[
+          ...(state === "on"
             ? [
                 ...EASES.map(([preset, name]) => ({
                   label: name,
@@ -90,8 +114,20 @@ export function KeyframeControl({
                 })),
                 ...(keyframe.curves ?? []),
               ]
-            : [{ label: "Add a keyframe first", onSelect: () => {}, disabled: true }]
-        }
+            : state === "animated" && keyframe.behaviour
+              ? []
+              : [{ label: "Add a keyframe first", onSelect: () => {}, disabled: true }]),
+          ...(state !== "none" && keyframe.behaviour
+            ? (["before", "after"] as const).flatMap((side) => [
+                ...(state === "on" || side === "after" ? ["separator" as const] : []),
+                ...BEHAVIOURS.map(([behaviour, name]) => ({
+                  label: `${side === "before" ? "Before the first key" : "After the last key"}: ${name}`,
+                  checked: keyframe.behaviour?.[side] === behaviour,
+                  onSelect: () => keyframe.behaviour?.onChange(side, behaviour),
+                })),
+              ])
+            : []),
+        ]}
       />
       <button
         type="button"

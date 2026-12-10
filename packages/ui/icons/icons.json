@@ -77,6 +77,16 @@
     { "name": "magnetic", "tabler": "magnet", "usage": "A magnetic track; snapping" },
     { "name": "keyframe", "tabler": "keyframe", "usage": "Keyframes" },
     {
+      "name": "record",
+      "tabler": "player-record",
+      "usage": "Record mode: changes key the property at the playhead (drawn filled while on)"
+    },
+    {
+      "name": "ease",
+      "tabler": "ease-in-out",
+      "usage": "Easing of keyframes; ease every keyframe at a time"
+    },
+    {
       "name": "reset",
       "tabler": "rotate",
       "usage": "Reset a property or a section to its default"

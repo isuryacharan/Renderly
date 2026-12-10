@@ -180,7 +180,7 @@ export const SetEffect = defineCommand({
       const params = (effect["params"] ??= {}) as Record<string, unknown>;
       let holder: Record<string, unknown> = params;
       let slot = param;
-      const recorded = record === true && canAnimate(params[param]);
+      const recorded = record === true && canAnimate(params[param] ?? value);
       if (time !== undefined && (recorded || (effect.keys?.[param]?.length ?? 0) > 0)) {
         const local = time - clip.start;
         if (local < 0 || local > clip.duration)
@@ -191,7 +191,10 @@ export const SetEffect = defineCommand({
               : `${param} is animated: put the playhead on the clip`,
             "time",
           );
-        holder = keyAt(effect, param, local, params[param]) as unknown as Record<string, unknown>;
+        holder = keyAt(effect, param, local, params[param] ?? value) as unknown as Record<
+          string,
+          unknown
+        >;
         slot = "v";
       }
       let next = JSON.parse(JSON.stringify(value)) as unknown;

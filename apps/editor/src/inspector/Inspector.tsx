@@ -36,6 +36,7 @@ import {
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useActions } from "../actions/react";
 import { t } from "../i18n";
+import { behaviourState } from "./key-behaviour";
 import { AudioSection } from "./AudioSection";
 import { CanvasSection } from "./CanvasSection";
 import { SpeedSection } from "./SpeedSection";
@@ -401,8 +402,10 @@ export function useComponentEditor<T extends Fields>(
     field,
     ...(index === undefined ? {} : { index }),
     value,
-    // Animated fields take the value into the key at the playhead.
+    // Animated fields take the value into the key at the playhead; in record mode every field
+    // that can animate does (S5.2).
     time: playhead,
+    ...(view.get().record ? { record: true } : {}),
   });
   const report = (result: { ok: boolean; error?: { message: string } }) => {
     if (!result.ok && result.error) toast(result.error.message, { kind: "danger" });
@@ -445,7 +448,9 @@ export function useComponentEditor<T extends Fields>(
   const keyframe = (fields: readonly string[]): KeyframeState => {
     const local = (clip: Clip) => playhead - clip.start;
     const keyTimes = clips.flatMap((clip, i) =>
-      fields.flatMap((field) => (stored[i]?.keys?.[field] ?? []).map((k) => clip.start + k.t)),
+      fields.flatMap((field) =>
+        (stored[i]?.keys?.[field] ?? []).filter((k) => k.t >= 0).map((k) => clip.start + k.t),
+      ),
     );
     const animated = keyTimes.length > 0;
     const on = clips.some((clip, i) =>
@@ -484,6 +489,20 @@ export function useComponentEditor<T extends Fields>(
             payload: { clips: ids, component, fields, time: playhead, preset },
           }),
         ),
+      // Before the first key and after the last (S5.2): the first keyed clip's, set on all.
+      behaviour: behaviourState(
+        clips.flatMap((clip, i) =>
+          fields.some((field) => stored[i]?.keys?.[field]?.length) ? [clip.id] : [],
+        ),
+        stored.flatMap((c) => fields.map((field) => c?.keys?.[field] ?? [])).find((l) => l.length),
+        (keyed, change) =>
+          report(
+            store.dispatch({
+              type: "keyframe.behaviour",
+              payload: { clips: keyed, component, fields, ...change },
+            }),
+          ),
+      ),
       // Easing curve presets from packs (S3.10).
       curves: itemLibrary.curves("easing").map((curve) => ({
         label: curve.def.name,

@@ -479,8 +479,9 @@ export class ViewerOverlay {
       payload = {
         clips: drag.clips,
         component: "transform",
-        // Animated fields take the value into the key at the playhead.
+        // Animated fields take the value into the key at the playhead (all of them in record mode).
         time: this.options.view.get().playhead,
+        ...this.recording(),
         field: "position",
         values: drag.from.map((t) => [t.x + dx, t.y + dy]),
       };
@@ -493,8 +494,9 @@ export class ViewerOverlay {
       payload = {
         clips: drag.clips,
         component: "transform",
-        // Animated fields take the value into the key at the playhead.
+        // Animated fields take the value into the key at the playhead (all of them in record mode).
         time: this.options.view.get().playhead,
+        ...this.recording(),
         field: "rotation",
         values: drag.from.map((t) => Math.round((t.rotation + delta) * 10) / 10),
       };
@@ -521,8 +523,9 @@ export class ViewerOverlay {
       payload = {
         clips: drag.clips,
         component: "transform",
-        // Animated fields take the value into the key at the playhead.
+        // Animated fields take the value into the key at the playhead (all of them in record mode).
         time: this.options.view.get().playhead,
+        ...this.recording(),
         field: "scale",
         values: drag.from.map((t) => [
           Math.round(clampScale(t.scaleX * fx) * 1000) / 1000,
@@ -532,6 +535,11 @@ export class ViewerOverlay {
     }
     if (drag.gesture.preview(payload).ok) drag.payload = payload;
     this.invalidate();
+  }
+
+  /** Record mode (S5.2): handle drags key every field they change at the playhead. */
+  private recording(): { record?: true } {
+    return this.options.view.get().record ? { record: true } : {};
   }
 
   private snapMove(t: LayerTransform, dx: number, dy: number): { dx: number; dy: number } {
@@ -923,8 +931,9 @@ export class ViewerOverlay {
       component: "mask",
       field,
       value,
-      // Animated fields take the value into the key at the playhead.
+      // Animated fields take the value into the key at the playhead (all of them in record mode).
       time: this.options.view.get().playhead,
+      ...this.recording(),
     };
     if (drag.gesture.preview(payload).ok) drag.payload = payload;
     this.invalidate();

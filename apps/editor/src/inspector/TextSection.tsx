@@ -265,7 +265,9 @@ function useTextEditor(
     const fields = paths.map((p) => `style.${p}`);
     const local = (clip: Clip) => playhead - clip.start;
     const keyTimes = clips.flatMap((clip, i) =>
-      fields.flatMap((field) => (texts[i]?.keys?.[field] ?? []).map((k) => clip.start + k.t)),
+      fields.flatMap((field) =>
+        (texts[i]?.keys?.[field] ?? []).filter((k) => k.t >= 0).map((k) => clip.start + k.t),
+      ),
     );
     const on = clips.some((clip, i) =>
       fields.some((field) => texts[i]?.keys?.[field]?.some((k) => k.t === local(clip))),

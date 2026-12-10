@@ -91,6 +91,7 @@ you use now, and its **Print the shortcuts** button prints them. To change a key
 | Duplicate the selected clips after themselves | <kbd>Ctrl+D</kbd> |
 | Paste attributes: choose settings of the copied clip to paste | <kbd>Ctrl+Alt+V</kbd> |
 | Undo history | <kbd>Ctrl+Shift+H</kbd> |
+| Record mode: changes key the property at the playhead | <kbd>Shift+R</kbd> |
 | Add a transition at the end of the selected clips | <kbd>Shift+T</kbd> |
 | Edit the caption's text (in the caption list) | <kbd>Enter</kbd> |
 | Delete the caption (in the caption list) | <kbd>Delete</kbd> |

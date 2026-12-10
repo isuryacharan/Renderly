@@ -111,6 +111,10 @@ export const ICONS = {
   "magnetic": [["path",{"d":"M4 13v-8a2 2 0 0 1 2 -2h1a2 2 0 0 1 2 2v8a2 2 0 0 0 6 0v-8a2 2 0 0 1 2 -2h1a2 2 0 0 1 2 2v8a8 8 0 0 1 -16 0"}],["path",{"d":"M4 8l5 0"}],["path",{"d":"M15 8l4 0"}]],
   /** Keyframes. Tabler: keyframe. */
   "keyframe": [["path",{"d":"M13.225 18.412a1.595 1.595 0 0 1 -1.225 .588c-.468 0 -.914 -.214 -1.225 -.588l-4.361 -5.248a1.844 1.844 0 0 1 0 -2.328l4.361 -5.248a1.595 1.595 0 0 1 1.225 -.588c.468 0 .914 .214 1.225 .588l4.361 5.248a1.844 1.844 0 0 1 0 2.328l-4.361 5.248"}]],
+  /** Record mode: changes key the property at the playhead (drawn filled while on). Tabler: player-record. */
+  "record": [["path",{"d":"M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"}]],
+  /** Easing of keyframes; ease every keyframe at a time. Tabler: ease-in-out. */
+  "ease": [["path",{"d":"M3 20c8 0 10 -16 18 -16"}]],
   /** Reset a property or a section to its default. Tabler: rotate. */
   "reset": [["path",{"d":"M19.95 11a8 8 0 1 0 -.5 4m.5 5v-5h-5"}]],
   /** Values kept together, such as scale X and Y. Tabler: link. */
