@@ -53,7 +53,7 @@ export function Unsupported({ missing }: { missing: Missing[] }) {
       <p>{t("app.unsupported.missing")}</p>
       <ul>
         {missing.map((m) => (
-          <li key={m.feature}>
+          <li key={m.id} data-missing-feature={m.id}>
             <strong>{m.feature}</strong>, {m.why}
           </li>
         ))}

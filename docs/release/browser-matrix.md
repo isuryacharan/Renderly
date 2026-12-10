@@ -17,89 +17,90 @@ decoders and headless mode can change them, and a claim is not a decoded file.
 | Chrome | yes | 158.0.8127.108 |  |
 | Edge | yes | 158.0.4370.61 |  |
 | Chromium (Playwright) | **no** | – | not installed (Playwright's build for this playwright-core version, or the channel) |
-| Firefox (Playwright) | **no** | – | not installed (Playwright's build for this playwright-core version, or the channel) |
-| WebKit (Playwright, not Safari) | **no** | – | not installed (Playwright's build for this playwright-core version, or the channel) |
+| Firefox (Playwright) | yes | 159.0 |  |
+| WebKit (Playwright, not Safari) | yes | 27.2 |  |
 
-Not measured anywhere here: Safari itself (it runs only on macOS and iOS; Playwright's
-WebKit is a WebKit build, not Safari, and lacks some of Safari's media stack) and the
-release builds of Firefox (Playwright's Firefox is a patched build). Columns of browsers
-that could not be started stay empty rather than filled in from documentation.
+Not measured anywhere here: Safari itself (it runs only on macOS and iOS) and the release
+builds of Firefox (Playwright's Firefox is a patched build). Playwright's WebKit is not
+Safari: on Windows it is WebKit's own Windows port, without Safari's media stack, so its
+missing WebCodecs, AudioWorklet and OffscreenCanvas say nothing about Safari. Columns of
+browsers that could not be started stay empty rather than filled in from documentation.
 
 ## Capabilities
 
 | Capability | Chrome | Edge | Chromium (Playwright) | Firefox (Playwright) | WebKit (Playwright, not Safari) |
 |---|---|---|---|---|---|
 | **Video decode (WebCodecs)** | | | | | |
-| H.264 1080p | yes | yes | not measured | not measured | not measured |
-| H.264 2160p | yes | yes | not measured | not measured | not measured |
-| HEVC 1080p | yes | yes | not measured | not measured | not measured |
-| HEVC 2160p | yes | yes | not measured | not measured | not measured |
-| VP8 1080p | yes | yes | not measured | not measured | not measured |
-| VP8 2160p | yes | yes | not measured | not measured | not measured |
-| VP9 1080p | yes | yes | not measured | not measured | not measured |
-| VP9 2160p | yes | yes | not measured | not measured | not measured |
-| AV1 1080p | yes | yes | not measured | not measured | not measured |
-| AV1 2160p | yes | yes | not measured | not measured | not measured |
+| H.264 1080p | yes | yes | not measured | yes | ? |
+| H.264 2160p | yes | yes | not measured | yes | ? |
+| HEVC 1080p | yes | yes | not measured | **no** | ? |
+| HEVC 2160p | yes | yes | not measured | **no** | ? |
+| VP8 1080p | yes | yes | not measured | yes | ? |
+| VP8 2160p | yes | yes | not measured | yes | ? |
+| VP9 1080p | yes | yes | not measured | yes | ? |
+| VP9 2160p | yes | yes | not measured | yes | ? |
+| AV1 1080p | yes | yes | not measured | yes | ? |
+| AV1 2160p | yes | yes | not measured | yes | ? |
 | **Video encode (WebCodecs, 1080p)** | | | | | |
-| H.264 | yes | yes | not measured | not measured | not measured |
-| HEVC | yes | **no** | not measured | not measured | not measured |
-| VP8 | yes | yes | not measured | not measured | not measured |
-| VP9 | yes | yes | not measured | not measured | not measured |
-| AV1 | yes | yes | not measured | not measured | not measured |
+| H.264 | yes | yes | not measured | yes | ? |
+| HEVC | yes | **no** | not measured | **no** | ? |
+| VP8 | yes | yes | not measured | yes | ? |
+| VP9 | yes | yes | not measured | yes | ? |
+| AV1 | yes | yes | not measured | yes | ? |
 | **Audio (WebCodecs, 48 kHz stereo)** | | | | | |
-| AAC decode | yes | yes | not measured | not measured | not measured |
-| Opus decode | yes | yes | not measured | not measured | not measured |
-| MP3 decode | yes | yes | not measured | not measured | not measured |
-| AAC encode | yes | yes | not measured | not measured | not measured |
-| Opus encode | yes | yes | not measured | not measured | not measured |
+| AAC decode | yes | yes | not measured | yes | ? |
+| Opus decode | yes | yes | not measured | yes | ? |
+| MP3 decode | yes | yes | not measured | yes | ? |
+| AAC encode | yes | yes | not measured | **no** | ? |
+| Opus encode | yes | yes | not measured | yes | ? |
 | **WebCodecs classes** | | | | | |
-| VideoDecoder (page) | yes | yes | not measured | not measured | not measured |
-| VideoEncoder (page) | yes | yes | not measured | not measured | not measured |
-| AudioDecoder (page) | yes | yes | not measured | not measured | not measured |
-| AudioEncoder (page) | yes | yes | not measured | not measured | not measured |
-| VideoDecoder (worker) | yes | yes | not measured | not measured | not measured |
-| VideoEncoder (worker) | yes | yes | not measured | not measured | not measured |
+| VideoDecoder (page) | yes | yes | not measured | yes | **no** |
+| VideoEncoder (page) | yes | yes | not measured | yes | **no** |
+| AudioDecoder (page) | yes | yes | not measured | yes | **no** |
+| AudioEncoder (page) | yes | yes | not measured | yes | **no** |
+| VideoDecoder (worker) | yes | yes | not measured | yes | **no** |
+| VideoEncoder (worker) | yes | yes | not measured | yes | **no** |
 | **Graphics** | | | | | |
-| WebGL 2 (page) | yes | yes | not measured | not measured | not measured |
-| Half-float render target (page) | yes | yes | not measured | not measured | not measured |
-| EXT_color_buffer_float | yes | yes | not measured | not measured | not measured |
-| EXT_color_buffer_half_float | yes | yes | not measured | not measured | not measured |
-| OES_texture_float_linear | yes | yes | not measured | not measured | not measured |
-| EXT_disjoint_timer_query_webgl2 | yes | yes | not measured | not measured | not measured |
-| WEBGL_lose_context | yes | yes | not measured | not measured | not measured |
-| Largest texture side | 16384 | 16384 | not measured | not measured | not measured |
-| OffscreenCanvas | yes | yes | not measured | not measured | not measured |
-| Canvas handed to a worker | yes | yes | not measured | not measured | not measured |
-| WebGL 2 on OffscreenCanvas (worker) | yes | yes | not measured | not measured | not measured |
-| Half-float render target (worker) | yes | yes | not measured | not measured | not measured |
-| WebGPU adapter | **no** | yes | not measured | not measured | not measured |
+| WebGL 2 (page) | yes | yes | not measured | yes | yes |
+| Half-float render target (page) | yes | yes | not measured | yes | yes |
+| EXT_color_buffer_float | yes | yes | not measured | yes | yes |
+| EXT_color_buffer_half_float | yes | yes | not measured | **no** | yes |
+| OES_texture_float_linear | yes | yes | not measured | yes | yes |
+| EXT_disjoint_timer_query_webgl2 | yes | yes | not measured | **no** | **no** |
+| WEBGL_lose_context | yes | yes | not measured | yes | yes |
+| Largest texture side | 16384 | 16384 | not measured | 16384 | 16384 |
+| OffscreenCanvas | yes | yes | not measured | yes | **no** |
+| Canvas handed to a worker | yes | yes | not measured | yes | **no** |
+| WebGL 2 on OffscreenCanvas (worker) | yes | yes | not measured | yes | **no** |
+| Half-float render target (worker) | yes | yes | not measured | yes | ? |
+| WebGPU adapter | **no** | yes | not measured | **no** | **no** |
 | **Sound and timing** | | | | | |
-| AudioWorklet | yes | yes | not measured | not measured | not measured |
-| Cross-origin isolated | yes | yes | not measured | not measured | not measured |
-| SharedArrayBuffer | yes | yes | not measured | not measured | not measured |
-| Atomics.waitAsync | yes | yes | not measured | not measured | not measured |
+| AudioWorklet | yes | yes | not measured | yes | **no** |
+| Cross-origin isolated | yes | yes | not measured | yes | yes |
+| SharedArrayBuffer | yes | yes | not measured | yes | yes |
+| Atomics.waitAsync | yes | yes | not measured | yes | yes |
 | **Files and storage** | | | | | |
-| Origin private file system (OPFS) | yes | yes | not measured | not measured | not measured |
-| createWritable (async writes) | yes | yes | not measured | not measured | not measured |
-| OPFS write and read back | yes | yes | not measured | not measured | not measured |
-| OPFS sync access handle (worker) | yes | yes | not measured | not measured | not measured |
-| showOpenFilePicker | yes | yes | not measured | not measured | not measured |
-| showSaveFilePicker | yes | yes | not measured | not measured | not measured |
-| showDirectoryPicker | yes | yes | not measured | not measured | not measured |
-| Dropped files as handles | yes | yes | not measured | not measured | not measured |
-| FileSystemObserver | yes | yes | not measured | not measured | not measured |
-| Persistent storage request | yes | yes | not measured | not measured | not measured |
+| Origin private file system (OPFS) | yes | yes | not measured | yes | yes |
+| createWritable (async writes) | yes | yes | not measured | yes | yes |
+| OPFS write and read back | yes | yes | not measured | yes | ? |
+| OPFS sync access handle (worker) | yes | yes | not measured | yes | ? |
+| showOpenFilePicker | yes | yes | not measured | **no** | **no** |
+| showSaveFilePicker | yes | yes | not measured | **no** | **no** |
+| showDirectoryPicker | yes | yes | not measured | **no** | **no** |
+| Dropped files as handles | yes | yes | not measured | **no** | **no** |
+| FileSystemObserver | yes | yes | not measured | **no** | **no** |
+| Persistent storage request | yes | yes | not measured | yes | yes |
 | **Tabs, app and interface** | | | | | |
-| Web Locks | yes | yes | not measured | not measured | not measured |
-| BroadcastChannel | yes | yes | not measured | not measured | not measured |
-| Service worker | yes | yes | not measured | not measured | not measured |
-| DecompressionStream | yes | yes | not measured | not measured | not measured |
-| CompressionStream | yes | yes | not measured | not measured | not measured |
-| Intl.Segmenter | yes | yes | not measured | not measured | not measured |
-| WebAssembly | yes | yes | not measured | not measured | not measured |
-| CSS zoom (currentCSSZoom) | yes | yes | not measured | not measured | not measured |
-| Fullscreen API allowed | yes | yes | not measured | not measured | not measured |
-| popover attribute | yes | yes | not measured | not measured | not measured |
-| `<dialog>` | yes | yes | not measured | not measured | not measured |
-| Client hints (device budgets) | yes | yes | not measured | not measured | not measured |
-| navigator.deviceMemory | yes | yes | not measured | not measured | not measured |
+| Web Locks | yes | yes | not measured | yes | yes |
+| BroadcastChannel | yes | yes | not measured | yes | yes |
+| Service worker | yes | yes | not measured | yes | yes |
+| DecompressionStream | yes | yes | not measured | yes | yes |
+| CompressionStream | yes | yes | not measured | yes | yes |
+| Intl.Segmenter | yes | yes | not measured | yes | yes |
+| WebAssembly | yes | yes | not measured | yes | yes |
+| CSS zoom (currentCSSZoom) | yes | yes | not measured | yes | **no** |
+| Fullscreen API allowed | yes | yes | not measured | yes | yes |
+| popover attribute | yes | yes | not measured | yes | yes |
+| `<dialog>` | yes | yes | not measured | yes | yes |
+| Client hints (device budgets) | yes | yes | not measured | **no** | **no** |
+| navigator.deviceMemory | yes | yes | not measured | **no** | **no** |

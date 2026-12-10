@@ -28,6 +28,7 @@
 //
 //   pnpm test:app                    installed Edge
 //   pnpm test:app --browser chrome   installed Chrome
+//   pnpm test:app --browser firefox  Playwright's Firefox (webkit: Playwright's WebKit, not Safari)
 //   pnpm test:app --only offline     scenarios whose name contains "offline"
 //   PORT=5350 pnpm test:app          on another port (the fonts mirror takes PORT + 1)
 //   pnpm test:app --only fonts --network   also the ten families fetched from Google
@@ -38,7 +39,7 @@ import { execSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { chromium, firefox, webkit } from "playwright-core";
 import { chooseTab, tabNames } from "./tabs.mjs";
 
 const arg = (name, fallback) => {
@@ -181,6 +182,7 @@ function degrade({ encoders }) {
 }
 
 function watch(page) {
+  page.on("crash", () => log("page crashed:", page.url()));
   page.on("pageerror", (error) => {
     log("page error:", error.message);
     pageErrors.push(error.message);
@@ -1261,6 +1263,55 @@ const scenarios = {
     return `copy "${copy.name}" with ${copy.clips} clip and ${copy.media} media item; the page reloaded into the editor`;
   },
 
+  async "unsupported browser: the start page names what is missing and why"({ context }) {
+    // First as this browser is: what it lacks of the hard requirements (none in Chrome, Edge
+    // and Firefox; Playwright's WebKit on Windows lacks WebCodecs, worklets, OffscreenCanvas).
+    const plain = watch(await context.newPage());
+    await plain.goto(`${BASE}/`);
+    // Rendered: the home screen, or the page saying what is missing.
+    await until(plain, () => document.querySelector(".r-app, .unsupported") !== null, null, {
+      timeout: 20_000,
+    });
+    const own = await plain.evaluate(() =>
+      [...document.querySelectorAll("[data-missing-feature]")].map(
+        (li) => li.dataset.missingFeature,
+      ),
+    );
+    if (own.length > 0) await shots(plain, plain, "unsupported-own");
+    await plain.close();
+    // Then without WebCodecs decoding and audio worklets, in any browser.
+    await context.addInitScript(() => {
+      delete window.VideoDecoder;
+      delete window.AudioWorkletNode;
+    });
+    const page = watch(await context.newPage());
+    await page.goto(`${BASE}/`);
+    await page
+      .getByRole("heading", { name: "Renderly cannot run in this browser" })
+      .waitFor({ timeout: 20_000 });
+    const listed = await page.evaluate(() =>
+      [...document.querySelectorAll("[data-missing-feature]")].map((li) => ({
+        id: li.dataset.missingFeature,
+        text: li.textContent,
+      })),
+    );
+    const ids = listed.map((m) => m.id);
+    check(
+      ids.includes("webcodecs") && ids.includes("audioWorklet"),
+      `the page lists ${JSON.stringify(ids)}`,
+    );
+    check(
+      listed.every((m) => /, (to|so) /.test(m.text)),
+      `a missing feature without its reason: ${JSON.stringify(listed)}`,
+    );
+    check(
+      (await page.textContent("body")).includes("Open Renderly in a current version"),
+      "the page gives no advice",
+    );
+    await shots(page, page, "unsupported");
+    return `this browser lacks ${own.length > 0 ? own.join(", ") : "nothing required"}; with decoding and worklets removed the page lists ${ids.join(", ")}`;
+  },
+
   async "degraded browser: no file pickers or observer; messages, copied imports, focus checks, an export downloaded and decoded"({
     context,
   }) {
@@ -1275,9 +1326,13 @@ const scenarios = {
     await home.getByRole("button", { name: "What is missing" }).click();
     const features = home.getByRole("dialog", { name: "Browser features" });
     await features.waitFor({ timeout: 5000 });
-    const missing = await features
-      .locator("[data-feature]:has([data-missing])")
-      .evaluateAll((rows) => rows.map((r) => r.dataset.feature));
+    // The codecs, measured by asking the browser; the list is complete once they are in.
+    await features.locator("table").waitFor({ timeout: 15_000 });
+    const missing = await home.evaluate(() =>
+      [...document.querySelectorAll("dialog[open] [data-feature]")]
+        .filter((row) => row.querySelector("[data-missing]"))
+        .map((row) => row.dataset.feature),
+    );
     for (const id of ["diskFolders", "linkFiles", "chooseSaveLocation", "liveChanges"])
       check(missing.includes(id), `the features list does not mark ${id} missing: ${missing}`);
     check(
@@ -1294,8 +1349,6 @@ const scenarios = {
         (await features.textContent()).includes(words),
         `the features list does not say “${words}”`,
       );
-    // The codecs, measured by asking the browser.
-    await features.locator("table").waitFor({ timeout: 15_000 });
     await shots(home, features, "degraded-features");
     await features.getByRole("button", { name: "Close" }).click();
     await home.getByRole("button", { name: "Disk folder" }).click();
@@ -3912,8 +3965,10 @@ async function main() {
   const wanted = (list) => Object.keys(list).some((name) => !only || name.includes(only));
   // --software: as CI's runner has it: SwiftShader for the GPU, no hardware video.
   const software = process.argv.includes("--software");
-  const browser = await chromium.launch({
-    channel,
+  // --browser firefox or webkit: Playwright's own builds (R.3); other names are Chromium channels.
+  const engine = { firefox, webkit }[channel];
+  const browser = await (engine ?? chromium).launch({
+    ...(engine ? {} : { channel }),
     headless: true,
     ...(software
       ? {

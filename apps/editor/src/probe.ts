@@ -5,34 +5,60 @@
 // can do without (the save and folder pickers, the video encoder, …): they are gated one by one
 // with what happens instead (capabilities/features.ts, decision record 0026).
 
+import { t } from "./i18n";
+
 export interface Missing {
+  /** A stable name for the checks. */
+  id: string;
   feature: string;
   why: string;
 }
 
-export function probe(): Missing[] {
+export function probe(scope: object = globalThis): Missing[] {
   const missing: Missing[] = [];
-  const need = (ok: boolean, feature: string, why: string) => ok || missing.push({ feature, why });
-  const g = globalThis as Record<string, unknown>;
-  need("VideoDecoder" in g, "WebCodecs", "to decode video");
-  need("AudioWorkletNode" in g, "Audio worklets", "to play sound in time with the picture");
+  const g = scope as Record<string, unknown>;
+  const nav = (g["navigator"] ?? {}) as Navigator;
+  const need = (ok: boolean, id: string, feature: string, why: string) =>
+    ok || missing.push({ id, feature, why });
+  need("VideoDecoder" in g, "webcodecs", t("app.need.webcodecs"), t("app.need.webcodecs.why"));
+  need(
+    "AudioWorkletNode" in g,
+    "audioWorklet",
+    t("app.need.audioWorklet"),
+    t("app.need.audioWorklet.why"),
+  );
   need(
     g["crossOriginIsolated"] === true && "SharedArrayBuffer" in g,
-    "Shared memory",
-    "to keep sound and picture in sync",
+    "sharedMemory",
+    t("app.need.sharedMemory"),
+    t("app.need.sharedMemory.why"),
+  );
+  // The preview and export draw in workers, on a canvas handed to them.
+  need(
+    "OffscreenCanvas" in g,
+    "offscreenCanvas",
+    t("app.need.offscreenCanvas"),
+    t("app.need.offscreenCanvas.why"),
   );
   need(
-    typeof navigator.storage?.getDirectory === "function",
-    "Browser file storage",
-    "to keep projects",
+    typeof nav.storage?.getDirectory === "function",
+    "opfs",
+    t("app.need.opfs"),
+    t("app.need.opfs.why"),
   );
+  const FileHandle = g["FileSystemFileHandle"] as { prototype: object } | undefined;
   need(
-    typeof FileSystemFileHandle !== "undefined" &&
-      "createWritable" in FileSystemFileHandle.prototype,
-    "Writable files",
-    "to save projects safely",
+    FileHandle !== undefined && "createWritable" in FileHandle.prototype,
+    "writableFiles",
+    t("app.need.writableFiles"),
+    t("app.need.writableFiles.why"),
   );
-  need("locks" in navigator, "Web Locks", "so two tabs never edit one project at once");
-  need("BroadcastChannel" in g, "Tab messaging", "so other tabs see your changes");
+  need("locks" in nav, "locks", t("app.need.locks"), t("app.need.locks.why"));
+  need(
+    "BroadcastChannel" in g,
+    "broadcastChannel",
+    t("app.need.broadcastChannel"),
+    t("app.need.broadcastChannel.why"),
+  );
   return missing;
 }

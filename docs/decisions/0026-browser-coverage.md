@@ -15,12 +15,13 @@ several features failed only when used: an export in a browser without `showSave
 before the next autosave when `FileSystemObserver` was missing.
 
 The matrix could be measured only where browsers can be started. On this machine (Windows 11,
-RTX 5060) Playwright can drive the installed Chrome 158 and Edge 158. Playwright's own Chromium,
-Firefox and WebKit builds are not installed, and were not downloaded for this slice (they are
-large, and installing browsers needs the owner's say). Safari runs only on macOS and iOS, and
-Playwright's WebKit is not Safari. So the published matrix (`docs/release/browser-matrix.md`)
-has measured columns for Chrome and Edge only, and says so; nothing in it is filled in from
-documentation.
+RTX 5060) Playwright drives the installed Chrome 158 and Edge 158, and, with the owner's
+agreement, Playwright's own Firefox 159.0 and WebKit 27.2 builds (installed with
+`playwright-core install firefox webkit`; Playwright's own Chromium build is not installed).
+Safari runs only on macOS and iOS and was not measured; Playwright's WebKit on Windows is WebKit's
+Windows port, not Safari. The published matrix (`docs/release/browser-matrix.md`) has measured
+columns for Chrome, Edge, Firefox and WebKit, and says which are which; nothing in it is filled
+in from documentation.
 
 ## Options
 
@@ -34,8 +35,10 @@ documentation.
 
 Option 3.
 
-- **Hard requirements** (the unsupported page): WebCodecs `VideoDecoder`, `AudioWorkletNode`,
-  cross-origin isolation with `SharedArrayBuffer`, OPFS with `createWritable`, Web Locks,
+- **Hard requirements** (the unsupported page, each named with why it is needed, words in the
+  catalogue): WebCodecs `VideoDecoder`, `AudioWorkletNode`, cross-origin isolation with
+  `SharedArrayBuffer`, `OffscreenCanvas` (the preview and export draw in workers; added after
+  WebKit, which lacks it, reached the media code), OPFS with `createWritable`, Web Locks,
   `BroadcastChannel`; WebGL 2 for the editor (decision 0021). The video encoder is no longer one.
 - **Gated features**, each probed from the API, never the browser's name
   (`apps/editor/src/capabilities/features.ts`, unit-tested with made-up browsers), each with one
@@ -71,17 +74,30 @@ Option 3.
 
 - A browser lacking only pickers, the observer or the encoders now opens projects, edits and
   exports what it can, with the reason shown where the feature would be.
-- The degraded path is checked in Chrome and Edge by removing the APIs before the app runs
+- The degraded path is checked by removing the APIs before the app runs
   (`pnpm test:app --only "degraded browser"`): the banner, the features list, the disk-folder
   note, copied imports, focus-based change detection, a video exported as a download and decoded
   back (150 frames, 640 × 360, sound 5.013 s), and without encoders the dialog's message with a
-  WAV still downloaded. This proves our side of the fallbacks; it does not prove Firefox or Safari
-  behave like Chromium with those APIs removed.
-- Measured (headless, 2026-12-10): Chrome 158 and Edge 158 answer yes to everything asked except
-  HEVC encode in Edge (no) and a WebGPU adapter in Chrome (no; this machine's Chrome is a 32-bit
-  build, decision log 2026-12-05).
-- To revisit: run `pnpm matrix` where Firefox and WebKit are installed (Playwright's builds, after
-  the owner agrees to the download) and on a Mac with Safari's own driver, then decide which of
-  their gaps need more than a message. In particular, whether those browsers have `createWritable`
-  in the page (still a hard requirement) is not measured here; a browser without it would need
-  project writes through a worker's sync access handle.
+  WAV still downloaded. Both pass in Chrome, Edge and Playwright's Firefox (which lacks the pickers
+  and the observer itself).
+- Measured (headless, 2026-12-10), `docs/release/browser-matrix.md`:
+  - Chrome 158 and Edge 158: yes to everything asked except HEVC encode in Edge and a WebGPU
+    adapter in Chrome (this machine's Chrome is a 32-bit build, decision log 2026-12-05).
+  - Firefox 159.0 (Playwright's build): WebCodecs decode for H.264, VP8, VP9 and AV1 at 1080p and
+    2160p and encode for the same four, Opus encode, AAC/Opus/MP3 decode, WebGL 2 with half-float
+    targets in the page and in workers, AudioWorklet, isolation, OPFS with `createWritable` and
+    sync access handles, locks, `currentCSSZoom`, Fullscreen. No: HEVC, AAC encode,
+    `EXT_color_buffer_half_float`, `EXT_disjoint_timer_query_webgl2`, WebGPU, the three pickers,
+    drop handles, `FileSystemObserver`, client hints, `deviceMemory`. The M2 exit passes in it
+    (165 frames, 5.500 s; the dialog fell back to Opus sound in MP4 since AAC cannot be encoded).
+  - WebKit 27.2 (Playwright's Windows port, not Safari): no WebCodecs classes at all, no
+    AudioWorklet, no OffscreenCanvas, no pickers or observer, no `currentCSSZoom`, no
+    `EXT_disjoint_timer_query_webgl2`; WebGL 2 with half-float targets, isolation, OPFS with
+    `createWritable`, locks yes; the OPFS write-and-read question threw. The app shows the
+    unsupported page naming WebCodecs video decoding, Audio worklets and OffscreenCanvas with why
+    each is needed (`--only "unsupported browser"`, which also passes in Chrome, Edge and Firefox
+    with decoding and worklets removed). The M2 exit and the degraded scenarios cannot run in it:
+    the test media are made with WebCodecs.
+- To revisit: Safari on a Mac with its own driver, and the release builds of Firefox; and what a
+  browser without `createWritable` in the page would need (project writes through a worker's sync
+  access handle).
