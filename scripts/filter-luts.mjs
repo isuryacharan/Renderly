@@ -8,7 +8,6 @@
 export const SIZE = 25;
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
-const mix = (a, b, t) => a + (b - a) * t;
 const smoothstep = (a, b, x) => {
   const t = clamp01((x - a) / (b - a));
   return t * t * (3 - 2 * t);
@@ -224,21 +223,21 @@ export function cubeText(entry, size = SIZE) {
 
 /** The item file of a look. */
 export function filterJson(entry) {
-  return (
-    JSON.stringify(
-      {
-        id: entry.id,
-        name: entry.name,
-        description: entry.description,
-        category: entry.category,
-        tags: ["look", "colour", entry.category],
-        lut: `${entry.id}.cube`,
-        intensity: entry.intensity,
-      },
-      null,
-      2,
-    ) + "\n"
+  // Laid out as Prettier lays it out (short arrays on one line), so the format check passes.
+  const json = JSON.stringify(
+    {
+      id: entry.id,
+      name: entry.name,
+      description: entry.description,
+      category: entry.category,
+      tags: ["look", "colour", entry.category],
+      lut: `${entry.id}.cube`,
+      intensity: entry.intensity,
+    },
+    null,
+    2,
   );
+  return `${json.replace(/\[\n\s*([^\]]*?)\n\s*\]/g, (_, list) => `[${list.split(/,\n\s*/).join(", ")}]`)}\n`;
 }
 
 /** pack.json of the filter pack. */

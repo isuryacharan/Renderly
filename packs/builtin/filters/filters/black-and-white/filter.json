@@ -3,11 +3,7 @@
   "name": "Black and White",
   "description": "Black and white with a red filter's response: darker skies, bright skin, firm contrast.",
   "category": "black-and-white",
-  "tags": [
-    "look",
-    "colour",
-    "black-and-white"
-  ],
+  "tags": ["look", "colour", "black-and-white"],
   "lut": "black-and-white.cube",
   "intensity": 1
 }

@@ -3,11 +3,7 @@
   "name": "Overcast",
   "description": "Cool, soft daylight: a blue cast, lifted shadows and quiet colour.",
   "category": "cool",
-  "tags": [
-    "look",
-    "colour",
-    "cool"
-  ],
+  "tags": ["look", "colour", "cool"],
   "lut": "overcast.cube",
   "intensity": 0.85
 }

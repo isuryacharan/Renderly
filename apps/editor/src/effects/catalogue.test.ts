@@ -96,7 +96,7 @@ describe("Catalogue", () => {
     const { catalogue } = catalogueWith(fetcher);
     await catalogue.ready;
     expect(requests).toEqual(["index.json"]);
-    expect(catalogue.items().length).toBe(28);
+    expect(catalogue.items().length).toBe(31);
     expect(catalogue.item("builtin.effects/noir@1.0.0")?.thumbnail).toBe("previews/noir.webp");
     expect(catalogue.url("previews/noir.webp")).toBe(
       "https://app.example/packs/previews/noir.webp",
@@ -133,7 +133,7 @@ describe("Catalogue", () => {
     const next = catalogueWith(fetcher, first.cache, first.kept);
     await next.catalogue.ready;
     expect(next.catalogue.problem).toBeNull();
-    expect(next.catalogue.items()).toHaveLength(28);
+    expect(next.catalogue.items()).toHaveLength(31);
     const loaded = await next.catalogue.load("builtin.effects", "1.0.0");
     expect(loaded.ok && loaded.from).toBe("cache");
     expect(requests.filter((r) => r.endsWith(".zip"))).toEqual(["builtin.effects@1.0.0.zip"]);
@@ -220,13 +220,13 @@ describe("the libraries before and after a pack arrives", () => {
     const transitions = new TransitionLibrary(catalogue);
     await transitions.ready;
     const key = "builtin.transitions/crossfade@1.0.0";
-    expect(transitions.entries()).toHaveLength(12);
+    expect(transitions.entries()).toHaveLength(15);
     const before = transitions.info(key);
     expect(before).toMatchObject({ pack: "builtin.transitions", item: "crossfade", hash: "" });
     expect(before?.defaultDuration).toBeGreaterThan(0);
     expect(transitions.get(key)).toBeUndefined();
     expect(await transitions.load(key)).toBeDefined();
     expect(transitions.info(key)).toEqual(before);
-    expect(transitions.all()).toHaveLength(12);
+    expect(transitions.all()).toHaveLength(15);
   });
 });

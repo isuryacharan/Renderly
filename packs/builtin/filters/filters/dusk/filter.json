@@ -3,11 +3,7 @@
   "name": "Dusk",
   "description": "Blue-violet shadows under amber highlights, the colours of the hour after sunset.",
   "category": "creative",
-  "tags": [
-    "look",
-    "colour",
-    "creative"
-  ],
+  "tags": ["look", "colour", "creative"],
   "lut": "dusk.cube",
   "intensity": 0.8
 }

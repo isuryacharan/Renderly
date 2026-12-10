@@ -29,20 +29,31 @@ filters (LUT looks) in any built-in pack.
    cylinder, a wall of tiles turned by a wave), written for Renderly from the POC's look, not its
    code.
 3. **Pixel sort and feathers are scripted** (`builtin.scripted`). Pixel sort needs a different
-   number of passes as the threshold moves (a bitonic network down every column, 56 to 111
+   number of passes as the threshold moves (a bitonic network down every column, 46 to 91
    passes at 1080p) and exact span indices, which a declarative pack's fixed passes cannot give.
    Feathers are 1,296 instanced quads with depth in a perspective camera; a single fragment shader
-   would only approximate them. Both run inside the scripted budgets (1080p, Edge, RTX 5060:
-   pixel sort 2.6-3.0 ms a frame mean, feathers 1.4-1.5 ms) and pass the determinism check in both
-   sandboxes. Pixel sort sorts a picture half the output's width and the largest power of two of
-   rows no more than half its height: at full width it cost 6.6 ms a frame. So it is no longer the
-   POC pixel for pixel (the POC match in `pnpm test:scripted` is reported for it, not gated); it
-   also keeps tied pixels as a permutation where the POC copied one over the other.
+   would only approximate them. Both pass the determinism check in both sandboxes and stay under
+   the 4 ms budget at 1080p (Edge, RTX 5060; numbers in `docs/release/launch-content.md`). Pixel
+   sort sorts a picture half the output's width and the largest power of two of rows no more than
+   a quarter of its height (256 at 1080p): at full width it cost 6.6 ms a frame, at half height a
+   QuickJS p95 of 4.41 ms, now 3.80. So it is no longer the POC pixel for pixel (the POC match in
+   `pnpm test:scripted` is reported for it, not gated); it also keeps tied pixels as a
+   permutation where the POC copied one over the other.
 4. **New items go into the built-in packs at 1.0.0, without a version bump.** Projects name
    built-in items by `pack@version` with no hash pin, and items are only added, never changed, so
    every existing project keeps working; a bump would leave old projects naming a version the app
    no longer ships.
-5. **Scripted items stay out of the library until scripted packs are offered (M7).** Pixel sort
+5. **Built-in packs are checked with the registry's own checks.** `renderly-pack check --builtin`
+   accepts the reserved `builtin.` ids, for the app's own packs laid out as a registry; a
+   registry's pull requests never use it, so a community pack with a `builtin.` id is still
+   refused (unit-tested). The scripted pack is checked by `pnpm test:scripted` instead, since
+   pack format 1 has no scripted items.
+6. **A shipped built-in item is not changed in place.** The review found Liquid Ink at 3.7-4.8 ms
+   at 1080p under a shared GPU (best runs 2.5-3.4 ms). A cheaper version is not identical, so it
+   would be a new version, and built-in packs, named by version only, have no way yet to ship
+   one beside 1.0.0. Left for the owner. Mosaic Flip (new in R.5, not shipped) was sped up from
+   3.75 to 1.15 ms with identical pictures.
+7. **Scripted items stay out of the library until scripted packs are offered (M7).** Pixel sort
    and feathers have previews (the previews page now renders `packs/scripted` through QuickJS) but
    people cannot pick them at 1.0. The 16 POC transitions are ported; 14 of them can be used.
 
@@ -50,6 +61,9 @@ filters (LUT looks) in any built-in pack.
 
 - The filters are reproducible and reviewable as code; changing a look means changing the script
   and regenerating, never editing a table by hand.
+- `docs/release/launch-content.md` holds the per-item review; `scripts/review-builtin-items.mjs`
+  makes its numbers again.
+- Liquid Ink stays near the budget until built-in packs can ship a second version.
 - Two transitions wait for M7 to reach people. If the owner wants them at 1.0, scripted
   first-party items would need a place in the catalogue before M7.
 - Three packs through the public pull-request path from outside contributors (part of the launch
