@@ -8,6 +8,8 @@
 // Escape cancels one, and an edit with several clips selected changes all of them in one step.
 // S2.2: keyframes from the inspector (add, edit at another time, previous key, ease menu), retimed
 // by dragging their diamond on the timeline, and played back without engine errors.
+// S5.2: record mode (a drag on an unanimated clip keys it in one step), a loop after the last
+// key, every key at the playhead eased in one step, and record mode off after reopening.
 // S2.3: blend mode, crop and fit from the inspector; a 9:16 canvas keeps the picture centred and
 // the clips unchanged; a blurred background fills the bars; freeze frame, mirror and rotate.
 // S2.4: the null test (the AudioWorklet's mix equals export's, sample for sample) and twelve
@@ -4716,6 +4718,126 @@ const scenarios = {
     const errors = await page.evaluate(() => window.renderlyViewer.errors);
     check(errors.length === 0, `no engine errors: ${errors.join("; ")}`);
     return "key added, second key by typing, 45° half way, hold from the menu, retimed by drag, played";
+  },
+
+  async "record mode: a drag keys an unanimated clip in one step; loop and ease at the playhead"({
+    context,
+  }) {
+    const page = await playbackProject(context, "Record");
+    const view = (change) =>
+      page.evaluate((c) => window.renderlyTimeline["options"].view.set(c), change);
+    const id = await page.evaluate(() => window.renderlyTimeline.sequence.tracks[0].clips[0].id);
+    await view({ selection: [id], playhead: SECOND });
+    await page.waitForSelector('input[aria-label="Rotation"]');
+    const transform = () =>
+      page.evaluate((id) => {
+        const clip = window.renderlyTimeline.sequence.tracks[0].clips.find((c) => c.id === id);
+        return clip.components.find((c) => c.type === "transform") ?? null;
+      }, id);
+    const undo = () => page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels);
+    const recording = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].view.get().record);
+    check((await recording()) === false, "record mode is off when the project opens");
+
+    // Shift+R turns it on: the viewer says so with a word and an icon.
+    await page.locator(".viewer__stage").hover();
+    await page.keyboard.press("Shift+R");
+    await until(page, () => window.renderlyTimeline["options"].view.get().record === true);
+    await page.waitForSelector(".viewer__record .r-icon");
+    const badge = await page.locator(".viewer__record").textContent();
+    check(/Recording/.test(badge ?? ""), `the viewer shows record mode: ${badge}`);
+
+    // A rotate-handle drag on the unanimated clip keys rotation at 1 s: one undo step.
+    let steps = (await undo()).length;
+    const handle = await page.evaluate(() => window.renderlyOverlay.handleAt("rotate"));
+    check(handle, "the rotate handle is on screen");
+    await drag(page, handle.x, handle.y, handle.x + 60, handle.y);
+    let t = await transform();
+    let labels = await undo();
+    const keys = () => t?.keys?.rotation ?? [];
+    check(
+      keys().length === 1 && keys()[0].t === SECOND && keys()[0].v !== 0,
+      `the drag made a rotation key at 1 s: ${JSON.stringify(keys())}`,
+    );
+    check(labels.length === steps + 1, `one step for the drag: ${labels.slice(0, 2)}`);
+
+    // At 3 s a slider drag adds the second key, again one step.
+    await view({ playhead: 3 * SECOND });
+    steps = labels.length;
+    const slider = await page.locator('input[aria-label="Opacity"]').boundingBox();
+    await drag(
+      page,
+      slider.x + slider.width * 0.95,
+      slider.y + slider.height / 2,
+      slider.x + slider.width * 0.5,
+      slider.y + slider.height / 2,
+    );
+    t = await transform();
+    labels = await undo();
+    check(
+      t.keys?.opacity?.length === 1 && t.keys.opacity[0].t === 3 * SECOND,
+      `the slider keyed opacity at 3 s: ${JSON.stringify(t.keys?.opacity)}`,
+    );
+    check(labels.length === steps + 1, `one step for the slider: ${labels.slice(0, 2)}`);
+    // A key for rotation at 3 s too, from its field, so it has two keys to loop over.
+    const field = page.locator('input[aria-label="Rotation value"]');
+    await field.click();
+    await field.fill("0");
+    await page.keyboard.press("Enter");
+    t = await transform();
+    check(keys().length === 2, `rotation has two keys: ${JSON.stringify(keys())}`);
+
+    // After the last key: Loop, from the keyframe menu. Then 3.5 s shows what 1.5 s does.
+    await page
+      .locator('button[aria-label^="Remove the Rotation keyframe"]')
+      .click({ button: "right" });
+    await page
+      .locator(':popover-open [role="menuitemcheckbox"]', { hasText: "After the last key: Loop" })
+      .click();
+    t = await transform();
+    check(keys()[1].after === "loop", `the last key loops: ${JSON.stringify(keys()[1])}`);
+    const shown = async (time) => {
+      await view({ playhead: time });
+      await page.waitForTimeout(50);
+      return page.locator('input[aria-label="Rotation value"]').inputValue();
+    };
+    const early = await shown(1.5 * SECOND);
+    const late = await shown(3.5 * SECOND);
+    check(early === late, `3.5 s repeats 1.5 s: ${early} and ${late}`);
+
+    // Every key at 1 s eased to Hold in one step, from the palette.
+    await view({ playhead: SECOND });
+    steps = (await undo()).length;
+    await page.keyboard.press("Control+k");
+    await until(page, () => document.querySelector(".r-palette")?.open === true);
+    await page.keyboard.type("every keyframe at the playhead hold");
+    await until(
+      page,
+      () =>
+        document.querySelector(".r-palette [aria-selected=true] .r-palette__label")?.textContent ===
+        "Every keyframe at the playhead: Hold",
+    );
+    await page.keyboard.press("Enter");
+    t = await transform();
+    check(keys()[0].ease === "hold", `the key at 1 s holds: ${keys()[0].ease}`);
+    check((await undo()).length === steps + 1, "easing every key at a time is one step");
+
+    // Undoing back over the drag leaves the clip unanimated again.
+    for (let i = 0; i < 5; i++)
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    t = await transform();
+    check(!t?.keys, `undo removed every key: ${JSON.stringify(t?.keys)}`);
+
+    // Shift+R turns it off; reopening the project starts with it off.
+    await page.locator(".viewer__stage").hover();
+    await page.keyboard.press("Shift+R");
+    await until(page, () => document.querySelector(".viewer__record") === null);
+    await page.keyboard.press("Shift+R");
+    await until(page, () => window.renderlyTimeline["options"].view.get().record === true);
+    await page.reload();
+    await until(page, () => window.renderlyTimeline?.sequence !== undefined);
+    check((await recording()) === false, "record mode is off again after reopening");
+    return "Shift+R on with a badge, a handle drag and a slider drag keyed in one step each, loop exact, eased in one step, off after reopening";
   },
 
   async "inspector and handles: one undo step per drag, all selected clips in one step"({
