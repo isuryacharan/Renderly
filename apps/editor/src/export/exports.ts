@@ -7,11 +7,19 @@ import {
   flicksPerFrame,
   Jobs,
   type JobResult,
+  type LoudnessSubject,
   type Project,
   type ProjectStore,
   type ViewStore,
 } from "@renderly/core";
-import { createExporter, type Exporter, type ExportSettings } from "@renderly/engine";
+import {
+  createExporter,
+  OUTPUT_SAMPLE_RATE,
+  planMix,
+  type Exporter,
+  type ExportSettings,
+  type LoudnessResult,
+} from "@renderly/engine";
 import { t } from "../i18n";
 import { diagnostics } from "../diagnostics";
 import type { ProjectLuts } from "../colour/luts";
@@ -72,6 +80,87 @@ export class Exports {
     const project = this.store.project;
     const id = this.view.get().sequence;
     return (project.sequences.find((s) => s.id === id) ?? project.sequences[0])?.id ?? null;
+  }
+
+  /** A media item's file when it can be read now (what an export reads), else null. */
+  private fileOf(media: string): File | null {
+    const state = this.status.get(media);
+    return state?.status === "online" && !state.unsupported ? state.file : null;
+  }
+
+  /** Whether a media item can be read now. */
+  readable = (media: string): boolean => this.fileOf(media) !== null;
+
+  /**
+   * Measures the loudness (S8.1) of each subject in turn, mixed by the export path in its own
+   * worker, as one job: progress in seconds of sound, cancel between and within subjects.
+   */
+  measureLoudness(
+    label: string,
+    subjects: readonly LoudnessSubject[],
+  ): { id: number; done: Promise<JobResult<LoudnessResult[]>> } {
+    // Plans made now: later edits cannot reach a running measurement.
+    const runs = subjects.map((subject) => {
+      const files: File[] = [];
+      const index = new Map<File, number>();
+      const source = (media: string) => {
+        const file = this.fileOf(media);
+        if (!file) return null;
+        let i = index.get(file);
+        if (i === undefined) {
+          i = files.length;
+          files.push(file);
+          index.set(file, i);
+        }
+        return i;
+      };
+      return { files, mix: planMix(subject.graph, source, OUTPUT_SAMPLE_RATE), subject };
+    });
+    const seconds = (s: LoudnessSubject) => Math.ceil((s.to - s.from) / 705_600_000);
+    const total = runs.reduce((n, r) => n + seconds(r.subject), 0);
+    return this.jobs.start<LoudnessResult[]>("loudness", label, (report) => {
+      let cancelled = false;
+      let current: { cancel(): void } | null = null;
+      const exporter = createExporter();
+      report({ done: 0, total });
+      const done = (async (): Promise<JobResult<LoudnessResult[]>> => {
+        const results: LoudnessResult[] = [];
+        let before = 0;
+        try {
+          for (const run of runs) {
+            if (cancelled) return { ok: false, reason: "cancelled" };
+            const measuring = exporter.measureLoudness({
+              sources: run.files,
+              mix: run.mix,
+              from: run.subject.from,
+              to: run.subject.to,
+              onProgress: (at) => report({ done: before + at, total }),
+            });
+            current = measuring;
+            const result = await measuring.done;
+            if (!result) return { ok: false, reason: "cancelled" };
+            results.push(result);
+            before += seconds(run.subject);
+          }
+          return { ok: true, value: results };
+        } catch (error) {
+          return {
+            ok: false,
+            reason: "failed",
+            message: error instanceof Error ? error.message : String(error),
+          };
+        } finally {
+          exporter.dispose();
+        }
+      })();
+      return {
+        done,
+        cancel: () => {
+          cancelled = true;
+          current?.cancel();
+        },
+      };
+    });
   }
 
   /** The project as it is now, evaluated for export (captions in the picture unless told not). */

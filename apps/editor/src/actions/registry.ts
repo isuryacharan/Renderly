@@ -7,6 +7,7 @@
 // being typed on the viewer (its field is `[data-text-editor]`), only the text tool's own
 // actions, scoped to that field, run.
 
+import type { Loudness } from "../audio/loudness";
 import type { Jobs, ProjectStore, RunStyleValue, ViewStore } from "@renderly/core";
 import type { FontProvider } from "@renderly/text";
 import type { IconName } from "@renderly/ui/react";
@@ -180,6 +181,14 @@ export interface ActionContext {
   libraryTab?: ((tab: string) => void) | null;
   /** The viewer's rulers, guides and what align measures (S5.5); attached by the viewer. */
   layoutTools?: LayoutToolsApi | null;
+  /** Loudness measurement and normalisation (S8.1); attached by the editor frame. */
+  loudness?: LoudnessUiApi | null;
+}
+
+/** Loudness (S8.1): the dialog and the work behind it. */
+export interface LoudnessUiApi {
+  open(): void;
+  readonly service: Loudness;
 }
 
 /** The viewer's layout tools (S5.5). */

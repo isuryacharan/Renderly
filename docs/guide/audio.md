@@ -41,6 +41,25 @@ played faster or slower).
 The meters beside the viewer show the master level while playing, and each track header shows its
 own level. They turn red above 0 dB, where the sound would clip.
 
+## Loudness
+
+Beside the master meter, the transport shows the loudness of what has played since you pressed
+Play: integrated (I), short-term (S), loudness range (LRA) and true peak (TP), as EBU R128
+measures them.
+
+The loudness button next to it opens the Loudness window. Pick a target: Streaming (-14 LUFS),
+Podcast (-16 LUFS), Broadcast (-23 LUFS), or your own target and true-peak ceiling.
+
+- **Normalise the mix** measures the whole sequence (or the part between the in and out marks)
+  and sets one gain on the mix so it lands on the target.
+- **Normalise the selected clips** measures each selected clip alone and gives each its own gain,
+  under its volume. Use it to even out clips before normalising the mix.
+
+Measuring renders the mix as an export would, in the background, and shows in the jobs list. The
+gain is never more than keeps the true peak under the ceiling, so a quiet mix with loud peaks can
+land under the target; the window says so. Each normalisation is one undo step, and the clear
+buttons take the gain away again. If you change the mix afterwards, normalise again.
+
 ## Sample rates
 
 Sound plays and exports at 48 kHz. Files at any rate from 8 to 192 kHz are converted as they play.

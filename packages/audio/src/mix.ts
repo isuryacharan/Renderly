@@ -38,6 +38,8 @@ export interface MixVoice {
   fadeOut: number;
   fadeInCurve: FadeCurve;
   fadeOutCurve: FadeCurve;
+  /** The clip's loudness normalisation as a linear gain (S8.1); absent for 1. */
+  trim?: number;
 }
 
 /** A lane's decode list: the voices' source ranges, in timeline order, never overlapping. */
@@ -52,6 +54,8 @@ export interface MixPlan {
   lanes: LaneCut[][];
   /** Per lane, its voices in timeline order. */
   voices: MixVoice[][];
+  /** The master's loudness normalisation as a linear gain (S8.1); absent for 1. */
+  master?: number;
 }
 
 /**
@@ -91,7 +95,13 @@ export function planMix(
     });
     voices[lane]?.push(toMixVoice(voice, lane, start, end, rate));
   }
-  return { rate, tracks: graph.tracks.length, lanes, voices };
+  return {
+    rate,
+    tracks: graph.tracks.length,
+    lanes,
+    voices,
+    ...(graph.master ? { master: Math.pow(10, graph.master / 20) } : {}),
+  };
 }
 
 function toMixVoice(
@@ -116,6 +126,7 @@ function toMixVoice(
     fadeOut: Math.min(end - start, toFrames(voice.fadeOut, rate)),
     fadeInCurve: voice.fadeInCurve,
     fadeOutCurve: voice.fadeOutCurve,
+    ...(voice.trim ? { trim: Math.pow(10, voice.trim / 20) } : {}),
   };
 }
 
@@ -230,6 +241,12 @@ export class Mixer {
         this.voice(voice, input, from, to, first, left, right);
       }
     });
+    const master = this.plan.master;
+    if (master !== undefined && master !== 1)
+      for (let i = 0; i < frames; i++) {
+        left[i] = (left[i] ?? 0) * master;
+        if (right !== left) right[i] = (right[i] ?? 0) * master;
+      }
     for (let i = 0; i < frames; i++) {
       this.levels.master[0] = Math.max(this.levels.master[0], Math.abs(left[i] ?? 0));
       this.levels.master[1] = Math.max(this.levels.master[1], Math.abs(right[i] ?? 0));
@@ -260,9 +277,10 @@ export class Mixer {
       const edge = (Math.floor(blockStart / BLOCK) + 1) * BLOCK;
       const blockEnd = Math.min(to, edge);
       const a = edge - BLOCK;
-      const gainA = dbToGain(this.at(voice, voice.gainKeys, voice.gain, a));
+      const trim = voice.trim ?? 1;
+      const gainA = dbToGain(this.at(voice, voice.gainKeys, voice.gain, a)) * trim;
       const gainB = voice.gainKeys
-        ? dbToGain(this.at(voice, voice.gainKeys, voice.gain, edge))
+        ? dbToGain(this.at(voice, voice.gainKeys, voice.gain, edge)) * trim
         : gainA;
       const panA = panGains(voice.channels, this.at(voice, voice.panKeys, voice.pan, a));
       const panB = voice.panKeys

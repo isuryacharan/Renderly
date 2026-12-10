@@ -51,3 +51,4 @@ record.
 | [0038](0038-motion-paths.md) | Motion paths: spatial tangents on pair keys, auto-orient | Proposed |
 | [0039](0039-motion-blur.md) | Motion blur on transforms: sample counts and where samples are averaged | Proposed |
 | [0040](0040-scopes.md) | Scopes on the GPU in the render worker | Proposed |
+| [0041](0041-loudness.md) | Loudness: measurement, normalisation as stored gain, the live readout | Proposed |

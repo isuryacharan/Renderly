@@ -173,7 +173,9 @@ export const ATTRIBUTE_NAMES: Record<string, string> = {
 export function pastableAttributes(data: ClipboardData | null): string[] {
   const clip = data?.items[0]?.clip;
   if (!clip) return [];
-  const types = clip.components.map(typeOf).filter((type) => type !== "link" && type !== "speed");
+  const types = clip.components
+    .map(typeOf)
+    .filter((type) => type !== "link" && type !== "speed" && type !== "loudness");
   // Speed is the clip's own speed (and its speed component's curve and pitch setting).
   const timed =
     clip.speed > 0 && (clip.speed !== 1 || clip.components.some((c) => typeOf(c) === "speed"));
@@ -190,7 +192,11 @@ export function pasteAttributesCommand(
   if (!clip || targets.length === 0) return null;
   const chosen = new Set(types);
   const components: unknown[] = clip.components.filter(
-    (c) => chosen.has(typeOf(c)) && typeOf(c) !== "link" && typeOf(c) !== "speed",
+    (c) =>
+      chosen.has(typeOf(c)) &&
+      typeOf(c) !== "link" &&
+      typeOf(c) !== "speed" &&
+      typeOf(c) !== "loudness",
   );
   if (chosen.has("speed") && clip.speed > 0)
     components.push(

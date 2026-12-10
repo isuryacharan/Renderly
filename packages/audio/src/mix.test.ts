@@ -197,3 +197,31 @@ describe("fadeShape", () => {
       );
   });
 });
+
+describe("loudness gains (S8.1)", () => {
+  it("a clip's trim and the master's gain scale the mix exactly, in any chunking", () => {
+    const plain = planMix(graph([voice({ end: sec(0.5) })]), () => 0, RATE);
+    const gained = planMix(
+      { ...graph([voice({ end: sec(0.5), trim: 6 })]), master: -2 },
+      () => 0,
+      RATE,
+    );
+    expect(gained.master).toBeCloseTo(Math.pow(10, -2 / 20), 12);
+    expect(gained.voices[0]?.[0]?.trim).toBeCloseTo(Math.pow(10, 6 / 20), 12);
+    const a = mix(plain, 0, 24_000, [1024]);
+    const b = mix(gained, 0, 24_000, [128, 1024, 77]);
+    const c = mix(gained, 0, 24_000, [1024]);
+    const scale = Math.pow(10, 4 / 20);
+    for (let i = 0; i < 24_000; i += 97) {
+      expect(b[0]?.[i]).toBeCloseTo((a[0]?.[i] ?? 0) * scale, 5);
+      expect(b[1]?.[i]).toBeCloseTo((a[1]?.[i] ?? 0) * scale, 5);
+    }
+    expect(b).toEqual(c);
+  });
+
+  it("no gains leave the plan as it was", () => {
+    const plan = planMix(graph([voice()]), () => 0, RATE);
+    expect("master" in plan).toBe(false);
+    expect("trim" in (plan.voices[0]?.[0] ?? {})).toBe(false);
+  });
+});

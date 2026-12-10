@@ -9,6 +9,7 @@ import { z } from "./zod";
 import { ID_PATTERN } from "./ids";
 import { textAnimationFields, textFields } from "./text-schema";
 import { curveProblem } from "./timemap";
+import { loudnessFields } from "./loudness-schema";
 import { curvesFields, hslFields, wheelsFields } from "./colour-depth";
 
 export const Ease = z.enum(["linear", "auto", "bezier", "hold"]);
@@ -517,3 +518,16 @@ registerComponent("textAnimation", textAnimationFields);
 
 /** Component types a clip may hold more than one of. */
 export const REPEATABLE_COMPONENTS: readonly string[] = ["effect"];
+
+/**
+ * A clip's loudness normalisation (version 25, S8.1): a gain in decibels the mix applies on top of
+ * the volume, worked out by `loudness.normalizeClips` from the clip's measured loudness, with the
+ * measurement and target it came from. Never keyed.
+ */
+registerComponent("loudness", loudnessFields);
+
+/**
+ * Component types only their own commands change: their values are worked out from a measurement,
+ * so the generic component commands and keys refuse them.
+ */
+export const MEASURED_COMPONENTS: readonly string[] = ["loudness"];

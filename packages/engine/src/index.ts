@@ -137,10 +137,12 @@ export {
 } from "./text-scene";
 // The mix (S2.4), for callers that plan it: the editor and the tests.
 export {
+  LOUDNESS_AT,
   OUTPUT_SAMPLE_RATE,
   planMix,
   playableRate,
   type AudioOpenResult,
+  type LoudnessResult,
   type MixPlan,
 } from "@renderly/audio";
 export {
