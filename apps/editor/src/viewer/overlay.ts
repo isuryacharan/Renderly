@@ -29,6 +29,7 @@ import type { FontProvider } from "@renderly/text";
 import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { TextEditor } from "./text-edit/editor";
+import { LayoutLayer, rulersSetting } from "./layout-tools";
 import { onCanvasRestored } from "../gpu/canvas-loss";
 
 type Point = { x: number; y: number };
@@ -43,8 +44,6 @@ const ROTATE_OFFSET = 28;
 /** A circle mask's radius in picture pixels: its diameter is `width` of the shorter side. */
 const circleRadius = (mask: MaskValues, size: [number, number]) =>
   (mask.width * Math.min(size[0], size[1])) / 2;
-/** CSS pixels within which a moved clip snaps to the frame's centre or edges. */
-const SNAP = 6;
 
 export interface OverlayOptions {
   store: ProjectStore;
@@ -116,6 +115,8 @@ export class ViewerOverlay {
   thirds = false;
   /** The text tool: typing on a text clip in the picture (S4.4). */
   readonly text: TextEditor;
+  /** Rulers, guides and snapping (S5.5). */
+  readonly layout: LayoutLayer;
 
   constructor(
     private readonly host: HTMLElement,
@@ -161,6 +162,19 @@ export class ViewerOverlay {
         onChange: options.onTextEditChange,
       },
     );
+    this.layout = new LayoutLayer({
+      canvas: this.canvas,
+      store: options.store,
+      view: options.view,
+      sequence: () => this.sequence,
+      picture: () => this.picture(),
+      share: (clip) => this.text.blockShare(clip) ?? undefined,
+      readOnly: options.readOnly,
+      onError: options.onError,
+      pause: options.pause,
+      invalidate: () => this.invalidate(),
+    });
+    this.cleanup.push(rulersSetting.subscribe(() => this.invalidate()));
     on("pointerdown", (e) => this.onDown(e));
     on("pointermove", (e) => this.onMove(e));
     on("pointerup", () => this.onUp());
@@ -176,10 +190,14 @@ export class ViewerOverlay {
       if (problem) this.options.onError(problem);
     });
     const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !(this.drag || this.maskDrag || this.picking)) return;
+      if (
+        e.key !== "Escape" ||
+        !(this.drag || this.maskDrag || this.picking || this.layout.dragging)
+      )
+        return;
       e.preventDefault();
       e.stopPropagation();
-      if (this.picking && !this.drag && !this.maskDrag) {
+      if (this.picking && !this.drag && !this.maskDrag && !this.layout.dragging) {
         this.picking = false;
         this.options.onPickCancel?.();
         this.invalidate();
@@ -399,6 +417,8 @@ export class ViewerOverlay {
       this.options.onPick?.(at);
       return;
     }
+    // A press on a ruler or a guide makes or moves a guide (S5.5).
+    if (this.layout.pointerDown(e, point)) return;
     // While a text is being edited, a press on it places the caret; elsewhere it ends the edit.
     if (this.text.active && this.text.pointerDown(e, point)) return;
     const layers = this.layers();
@@ -447,10 +467,13 @@ export class ViewerOverlay {
         point,
       payload: null,
     };
+    // What the move snaps to is worked out from where everything is before it starts.
+    if (handle === "move") this.layout.beginMove(this.drag.clips);
   }
 
   private onMove(e: PointerEvent): void {
     const point = this.local(e);
+    if (this.layout.pointerMove(e, point)) return;
     if (this.text.active && this.text.pointerMove(point)) return;
     if (this.maskDrag) {
       this.moveMask(e, point, this.maskDrag);
@@ -471,10 +494,12 @@ export class ViewerOverlay {
       let dx = (point.x - drag.start.x) / p.width;
       let dy = (point.y - drag.start.y) / p.height;
       if (!e.altKey) {
-        // Snap the primary clip's centre to the frame's centre, and its box to the frame's edges.
-        const snapped = this.snapMove(primary, dx, dy);
+        // Snap the moved clips' box (edges and centre) to the frame, the guides and the other
+        // clips' edges and centres (S5.5).
+        const snapped = this.layout.snapMove(dx, dy);
         dx = snapped.dx;
         dy = snapped.dy;
+        this.guides = snapped.lines;
       }
       payload = {
         clips: drag.clips,
@@ -534,37 +559,8 @@ export class ViewerOverlay {
     this.invalidate();
   }
 
-  private snapMove(t: LayerTransform, dx: number, dy: number): { dx: number; dy: number } {
-    const p = this.picture();
-    if (!p) return { dx, dy };
-    const moved = { ...t, x: t.x + dx, y: t.y + dy };
-    const box = this.corners(moved);
-    const xs = box.map((c) => c.x);
-    const ys = box.map((c) => c.y);
-    const anchor = this.toScreen(moved, t.anchorX, t.anchorY);
-    const candidatesX = [
-      ...(anchor ? [{ at: anchor.x, target: p.x + p.width / 2 }] : []),
-      { at: Math.min(...xs), target: p.x },
-      { at: Math.max(...xs), target: p.x + p.width },
-    ];
-    const candidatesY = [
-      ...(anchor ? [{ at: anchor.y, target: p.y + p.height / 2 }] : []),
-      { at: Math.min(...ys), target: p.y },
-      { at: Math.max(...ys), target: p.y + p.height },
-    ];
-    const best = (list: { at: number; target: number }[]) =>
-      list
-        .map((c) => ({ ...c, d: c.target - c.at }))
-        .filter((c) => Math.abs(c.d) <= SNAP)
-        .sort((a, b) => Math.abs(a.d) - Math.abs(b.d))[0];
-    const bx = best(candidatesX);
-    const by = best(candidatesY);
-    if (bx) this.guides.x.push(bx.target);
-    if (by) this.guides.y.push(by.target);
-    return { dx: dx + (bx ? bx.d / p.width : 0), dy: dy + (by ? by.d / p.height : 0) };
-  }
-
   private onUp(): void {
+    if (this.layout.pointerUp()) return;
     if (this.text.active && this.text.pointerUp()) return;
     const masking = this.maskDrag;
     this.maskDrag = null;
@@ -580,6 +576,7 @@ export class ViewerOverlay {
     const drag = this.drag;
     this.drag = null;
     this.guides = { x: [], y: [] };
+    this.layout.endMove();
     if (!drag) return;
     if (drag.payload === null) drag.gesture.cancel();
     else {
@@ -591,6 +588,7 @@ export class ViewerOverlay {
 
   /** Puts the clips back as they were before the drag. */
   cancel(): void {
+    this.layout.cancel();
     this.maskDrag?.gesture.cancel();
     this.maskDrag = null;
     const drag = this.drag;
@@ -603,6 +601,11 @@ export class ViewerOverlay {
   private hover(point: Point): void {
     if (this.picking) {
       this.canvas.style.cursor = "crosshair";
+      return;
+    }
+    const layoutCursor = this.layout.cursor(point);
+    if (layoutCursor) {
+      this.canvas.style.cursor = layoutCursor;
       return;
     }
     const selected = this.selectedLayers();
@@ -662,6 +665,9 @@ export class ViewerOverlay {
       }
       ctx.setLineDash([]);
     }
+
+    const area = { width: this.width, height: this.height };
+    this.layout.drawGuides(ctx, c, p, area);
 
     // While a text is being edited, its caret and selection replace the clips' handles.
     const selected = this.text.active ? [] : this.selectedLayers();
@@ -736,6 +742,9 @@ export class ViewerOverlay {
     }
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // The rulers go over everything (S5.5).
+    this.layout.drawRulers(ctx, c, p, area);
   }
 
   // --- masks ---
@@ -1054,6 +1063,32 @@ export class ViewerOverlay {
       ctx.strokeStyle = c.selection;
       ctx.stroke();
     }
+  }
+
+  /** Measured shares of the frame for the texts among `clips` (S5.5: align by what shows). */
+  shares(clips: readonly string[]): Record<string, [number, number]> {
+    const out: Record<string, [number, number]> = {};
+    for (const clip of clips) {
+      const share = this.text.blockShare(clip);
+      if (share) out[clip] = share;
+    }
+    return out;
+  }
+
+  /** Test hook: where a guide is, in page pixels (S5.5). */
+  guideAt(id: string): Point | null {
+    const at = this.layout.guideScreen(id);
+    return at ? windowPoint(this.canvas, at.x, at.y) : null;
+  }
+
+  /** Test hook: a point on the viewer (CSS pixels of the canvas from its top left), in page pixels. */
+  canvasPointAt(x: number, y: number): Point {
+    return windowPoint(this.canvas, x, y);
+  }
+
+  /** Test hook: where the picture is on the canvas (CSS pixels). */
+  pictureRect(): { x: number; y: number; width: number; height: number } | null {
+    return this.picture();
   }
 
   /** Test hook: where a mask handle of the one selected clip is, in page pixels. */

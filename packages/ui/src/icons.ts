@@ -245,6 +245,26 @@ export const ICONS = {
   "report-problem": [["path",{"d":"M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12"}],["path",{"d":"M12 8v3"}],["path",{"d":"M12 14v.01"}]],
   /** A new version of the app: restart to use it. Tabler: rotate-clockwise. */
   "update": [["path",{"d":"M4.05 11a8 8 0 1 1 .5 4m-.5 5v-5h5"}]],
+  /** Show rulers and guides over the picture. Tabler: ruler-2. */
+  "rulers": [["path",{"d":"M17 3l4 4l-14 14l-4 -4l14 -14"}],["path",{"d":"M16 7l-1.5 -1.5"}],["path",{"d":"M13 10l-1.5 -1.5"}],["path",{"d":"M10 13l-1.5 -1.5"}],["path",{"d":"M7 16l-1.5 -1.5"}]],
+  /** Line up left edges. Tabler: layout-align-left. */
+  "align-left": [["path",{"d":"M4 4l0 16"}],["path",{"d":"M8 11a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -2"}]],
+  /** Line up centres across (on one vertical line). Tabler: layout-align-center. */
+  "align-centre-x": [["path",{"d":"M12 4l0 5"}],["path",{"d":"M12 15l0 5"}],["path",{"d":"M6 11a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -2"}]],
+  /** Line up right edges. Tabler: layout-align-right. */
+  "align-right": [["path",{"d":"M20 4l0 16"}],["path",{"d":"M4 11a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -2"}]],
+  /** Line up top edges. Tabler: layout-align-top. */
+  "align-top": [["path",{"d":"M4 4l16 0"}],["path",{"d":"M9 10a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2l0 -8"}]],
+  /** Line up centres down (on one horizontal line). Tabler: layout-align-middle. */
+  "align-centre-y": [["path",{"d":"M4 12l5 0"}],["path",{"d":"M15 12l5 0"}],["path",{"d":"M9 8a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2l0 -8"}]],
+  /** Line up bottom edges. Tabler: layout-align-bottom. */
+  "align-bottom": [["path",{"d":"M4 20l16 0"}],["path",{"d":"M9 6a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2l0 -8"}]],
+  /** Space clips evenly across the picture. Tabler: layout-distribute-vertical. */
+  "distribute-x": [["path",{"d":"M4 4l0 16"}],["path",{"d":"M20 4l0 16"}],["path",{"d":"M9 8a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2l0 -8"}]],
+  /** Space clips evenly down the picture. Tabler: layout-distribute-horizontal. */
+  "distribute-y": [["path",{"d":"M4 4l16 0"}],["path",{"d":"M4 20l16 0"}],["path",{"d":"M6 11a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -2"}]],
+  /** Add a marker on a clip (it moves with the clip). Tabler: bookmark-plus. */
+  "clip-marker": [["path",{"d":"M12 17l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v5"}],["path",{"d":"M16 19h6"}],["path",{"d":"M19 16v6"}]],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

@@ -401,7 +401,8 @@ describe("guides", () => {
     expect(migrate(document).ok).toBe(true);
     document.sequences[0]?.guides.push({ id, axis: "x", at: 0.2 });
     const result = migrate(document);
-    expect(result.ok ? [] : result.problems.map((p) => p.message)).toContain(
+    const problems = !result.ok && result.reason === "invalid" ? result.problems : [];
+    expect(problems.map((p) => p.message)).toContain(
       `duplicates the id at sequences[0].guides[0].id`,
     );
   });
