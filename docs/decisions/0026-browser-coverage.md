@@ -1,6 +1,6 @@
 # 0026. Browser coverage: probe each feature, gate it with what happens instead
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-10)
 - Date: 2026-12-10
 - Slice: R.3 Browser coverage
 
