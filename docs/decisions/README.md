@@ -38,3 +38,4 @@ record.
 | [0025](0025-interface-scale.md) | Interface scale: CSS zoom on the root, canvases sized and hit through their zoom | Accepted |
 | [0026](0026-browser-coverage.md) | Browser coverage: probe each feature, gate it with what happens instead | Accepted |
 | [0027](0027-user-guide.md) | User guide: Markdown in the repository, linked on GitHub by default | Accepted |
+| [0028](0028-performance-and-stability.md) | Performance and stability checks: benchmark alerts, soak, leak and crash-recovery tests | Proposed |

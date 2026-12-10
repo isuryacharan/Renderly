@@ -54,6 +54,7 @@
 //   pnpm test:timeline                    installed Edge
 //   pnpm test:timeline --browser chrome   installed Chrome (CI)
 //   pnpm test:timeline --only redraw      one scenario
+//   pnpm test:timeline --only masks --repeat 40   one scenario 40 times, failures counted
 //   pnpm test:timeline --slow-seek 300    every decoder seek takes 300 ms longer (slow machine)
 //   pnpm test:timeline --cpu-slowdown 6   the editor page's main thread six times slower
 //   pnpm test:timeline --only "sample rates" --extra-audio FILE   also plays a local sound file
@@ -77,6 +78,8 @@ const arg = (name, fallback) => {
 };
 const channel = arg("browser", "msedge");
 const only = arg("only", null);
+// --repeat N: the chosen scenarios N times over, each in a fresh context; failures are counted.
+const repeat = Math.max(1, Number(arg("repeat", "1")));
 const slowdown = Number(arg("cpu-slowdown", "1"));
 // --slow-seek MS: every decoder seek waits MS first, as on a slow machine (see testSeekDelayMs).
 const slowSeek = Number(arg("slow-seek", "0"));
@@ -8425,7 +8428,9 @@ async function main() {
   });
   let failed = 0;
   try {
-    for (const [name, run] of Object.entries(scenarios)) {
+    for (const [name, run] of Array.from({ length: repeat }, () =>
+      Object.entries(scenarios),
+    ).flat()) {
       if (only && !name.includes(only)) continue;
       const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
       const reset = await openLab(context);

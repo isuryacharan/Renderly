@@ -321,7 +321,33 @@ const results = {
   scrubTest,
   FLICKS_PER_SECOND,
 };
-Object.assign(window, { previewResults: results, preview });
+/**
+ * Benchmark (R.2): gives the renderer the app's own effects and returns how a clip names each
+ * (`{ id, key, use }`), so a benchmark can put a stack of them on layers. Loaded on first use.
+ */
+async function benchEffects(ids: string[]) {
+  const { effectItemKey } = await import("@renderly/core");
+  const { loadBuiltin } = await import("./golden-builtin");
+  const items = await loadBuiltin();
+  return ids.map((id, n) => {
+    const item = items.find((i) => i.item.id === id);
+    if (!item) throw new Error(`no builtin effect ${id}`);
+    const use = {
+      id: `bench${n}`.padEnd(16, "0"),
+      pack: item.pack,
+      item: item.item.id,
+      version: item.version,
+      hash: "",
+      params: {},
+      seed: 0x0b111e55 + n,
+      rate: [60, 1] as [number, number],
+    };
+    preview.setEffectItem(effectItemKey(use), item);
+    return { id, key: effectItemKey(use), use };
+  });
+}
+
+Object.assign(window, { previewResults: results, preview, benchEffects });
 
 $("open").addEventListener("click", () => void open());
 $("play").addEventListener("click", () => preview.play(playhead));
