@@ -31,6 +31,7 @@ import { SpeechWindows } from "../ai/SpeechDialogs";
 import { ExportCentre } from "../export/ExportCentre";
 import { CoverKeeper } from "../export/cover";
 import { Exports } from "../export/exports";
+import { analysisCacheFor } from "./analysis";
 import { EditingDialogs } from "./EditingDialogs";
 import { LoudnessCentre } from "../audio/LoudnessDialog";
 import { Layout } from "./Layout";
@@ -201,6 +202,14 @@ function Frame({
   // declared before the panels' and fonts' so its clean-up runs first, while they are still there.
   const cover = useRef<CoverKeeper | null>(null);
   useEffect(() => () => void cover.current?.leave(), [session]);
+  // The analysis cache's index is written when the project is left (decision 0047).
+  useEffect(
+    () => () =>
+      void analysisCacheFor(session)
+        .close()
+        .catch(() => undefined),
+    [session],
+  );
   const status = useMemo(() => new MediaStatus(), [session]);
   // The project's LUTs, read once per session: the viewer's engine, the inspector and export.
   const luts = useMemo(() => new ProjectLuts(session.dir, session.store), [session]);
@@ -650,7 +659,7 @@ function Frame({
           view={view}
           status={status}
           jobs={exports.jobs}
-          project={role === "writer" ? session.dir : null}
+          cache={analysisCacheFor(session)}
         />
       </div>
     </ActionsProvider>

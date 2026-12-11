@@ -1115,9 +1115,11 @@ const scenarios = {
         for (const part of parts) peaks.set(part.peaks, part.start);
         const root = await navigator.storage.getDirectory();
         const dir = await root.getDirectoryHandle("bench-peaks", { create: true });
-        await R.savePeaks(dir, "two-hours", 200, peaks);
+        // Kept in the analysis cache, then read back through a new one, as on reopening.
+        const fingerprint = { size: file.size ?? 0, modified: 0, head: "sha256-bench" };
+        await R.savePeaks(new R.AnalysisCache(dir), fingerprint, 0, 200, peaks);
         const reading = performance.now();
-        const read = await R.readPeaks(dir, "two-hours", 200);
+        const read = await R.readPeaks(new R.AnalysisCache(dir), fingerprint, 0, 200);
         const reopenMs = performance.now() - reading;
         await root.removeEntry("bench-peaks", { recursive: true });
         return {

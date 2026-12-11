@@ -1137,6 +1137,7 @@ const scenarios = {
           settled: w.settled,
           cacheHits: w.cacheHits,
           computed: w.computed,
+          cacheMs: w.cacheMs,
           complete: peaks.map((p) => p?.complete ?? false),
           loudest: peaks.map((p) => (p ? Math.max(...p.levels[0]) : -1)),
         };
@@ -1229,7 +1230,7 @@ const scenarios = {
       `tracks not soloed are silent: ${JSON.stringify(meters)}`,
     );
 
-    // Reopening reads the waveforms from the project's cache.
+    // Reopening reads the waveforms from the project's analysis cache (decision 0047).
     await page.reload();
     await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
       timeout: 20_000,
@@ -1248,7 +1249,8 @@ const scenarios = {
     );
     const after = await waveforms();
     check(after.computed === 0, `nothing computed again on reopening: ${JSON.stringify(after)}`);
-    return `waveforms at ${first.loudest.join(", ")} of 255; reopened from the cache in ${Date.now() - reopened} ms; meters solo ${meters.solo.toFixed(1)} dB`;
+    const reads = after.cacheMs.map((ms) => ms.toFixed(1)).join(", ");
+    return `waveforms at ${first.loudest.join(", ")} of 255; reopened from the cache in ${Date.now() - reopened} ms (reads ${reads} ms); meters solo ${meters.solo.toFixed(1)} dB`;
   },
 
   async "speed: 0.25× and 4× stay in sync; the length ripples; preview and export mix alike"({

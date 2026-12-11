@@ -29,6 +29,7 @@ import { transitionLibrary } from "../effects/transitions";
 import { transitionFields } from "../actions/transition-actions";
 import { addStyledId } from "../actions/text-actions";
 import { Waveforms } from "./waveforms";
+import { analysisCacheFor } from "../editor/analysis";
 import { LevelMeter } from "../viewer/LevelMeter";
 
 declare global {
@@ -71,8 +72,7 @@ export function Timeline({
     if (!host.current) return;
     let draw = () => {};
     const waveforms = new Waveforms(
-      session.dir,
-      () => !latest.current.readOnly,
+      analysisCacheFor(session),
       (media) => {
         const state = status.get(media);
         return state?.status === "online" && !state.unsupported ? state.file : null;
