@@ -1,6 +1,6 @@
 # 0036. Colour depth: curves, HSL bands and colour wheels
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slice: S6.1 (curves), S6.2 (HSL), S6.3 (colour wheels)
 

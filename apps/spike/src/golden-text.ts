@@ -37,6 +37,7 @@ import {
   HINDI,
   timedWords,
 } from "./golden-captions";
+import { zoomNest } from "./golden-compound";
 
 const S = 705_600_000;
 
@@ -145,7 +146,7 @@ const ANIMATION: TextAnimationSlots = {
 
 export interface TextGolden {
   fonts: TextFontData[];
-  cases: Record<string, { layers: ReferenceLayer[] }>;
+  cases: Record<string, { layers: ReferenceLayer[]; reference?: ReferenceLayer[] }>;
   /** Layers for the determinism check at frame `n` of a 30 fps timeline. */
   determinism: Record<string, (n: number) => ReferenceLayer[]>;
   /** builtin.text's items (S4.5), which the cases and the determinism check name. */
@@ -246,7 +247,22 @@ export async function textGolden(
   });
 
   const animated = text("Hello there", { size: 200 }, { animation: ANIMATION });
-  const cases: Record<string, { layers: ReferenceLayer[] }> = {
+  // A text inside a compound under an 800% zoom (S7.2): drawn at its final size, sharp, as the
+  // same text placed directly at twice its size.
+  const nestedText = async (): Promise<ReferenceLayer> => {
+    const t = text("Zoom", { size: 60, fill: { color: "#ffcc33" } });
+    const transform = { ...toTransform({ x: 0.1, scale: 0.25 }), nest: zoomNest(width, height) };
+    await layouts.ready([{ text: t, time: 0 }], size);
+    const scene = layouts.scene(t, 0, transform, size, new FieldAtlases());
+    if (typeof scene === "string") throw new Error(`nested text is ${scene}`);
+    return { image: base, transform, text: { text: t, time: 0, scene } };
+  };
+  const zoomed = text("Zoom", { size: 60, fill: { color: "#ffcc33" } });
+  const cases: Record<string, { layers: ReferenceLayer[]; reference?: ReferenceLayer[] }> = {
+    "compound: text under an 800% zoom, as the same text un-nested": {
+      layers: [clip, await nestedText()],
+      reference: [clip, await layer(zoomed, 0, { x: 0.1, scale: 2 })],
+    },
     "text: solid fill": await over(text("Text", { fill: { color: "#ffcc33" } })),
     "text: linear gradient": await over(text("Gradient", gradient("linear", 30))),
     "text: radial gradient": await over(text("Radial", gradient("radial"))),

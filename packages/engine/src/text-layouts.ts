@@ -526,8 +526,13 @@ function isStill(text: GraphText): boolean {
 function sameValues(a: object, b: object): boolean {
   const ka = Object.keys(a);
   if (ka.length !== Object.keys(b).length) return false;
-  for (const k of ka)
-    if ((a as Record<string, unknown>)[k] !== (b as Record<string, unknown>)[k]) return false;
+  for (const k of ka) {
+    const x = (a as Record<string, unknown>)[k];
+    const y = (b as Record<string, unknown>)[k];
+    // A compound's placement (S7.2) is made anew each frame: compared by its values.
+    if (k === "nest" && x && y && JSON.stringify(x) === JSON.stringify(y)) continue;
+    if (x !== y) return false;
+  }
   return true;
 }
 

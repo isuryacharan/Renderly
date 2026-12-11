@@ -218,6 +218,11 @@ export function referenceProblems(sequence: AnySequence): ReferenceProblem[] {
             problems.push({ path: where, message: "is on a clip that cannot be matted" });
           else if (!["picture", "text"].includes(referenceRole(target.track, target.clip)))
             problems.push({ path: where, message: "names a clip that draws no picture" });
+          else if (typeof (target.clip as { sequence?: unknown }).sequence === "string")
+            problems.push({
+              path: where,
+              message: "names a compound clip (not a matte source yet)",
+            });
           else {
             const { chain, cycle } = matteChain(byId, clip.id);
             if (cycle)
@@ -264,6 +269,10 @@ export function splitReferences<C extends AnyClip, T extends AnyTrack>(
     if (clip.start >= t) repoint(clip, left.id, right.id);
     else repoint(split(track, clip, t), left.id, right.id);
   }
+  // Right halves a cascade made (a referrer cut because its own parent was) start at `t` too.
+  for (const track of sequence.tracks)
+    for (const clip of track.clips)
+      if (clip !== left && clip !== right && clip.start >= t) repoint(clip, left.id, right.id);
   // A matte source is hidden over its whole span. A half no clip reads as its matte any more
   // would be drawn, so it is disabled in the same step and no frame changes (owner, 2026-12-11).
   if (!wasSource) return;
@@ -274,7 +283,7 @@ export function splitReferences<C extends AnyClip, T extends AnyTrack>(
       if (typeof source === "string") used.add(source);
     }
   for (const half of [left, right])
-    if (!used.has(half.id)) (half as { enabled: boolean }).enabled = false;
+    if (!used.has(half.id)) (half as unknown as { enabled: boolean }).enabled = false;
 }
 
 /** Points every reference to `from` in the sequence at `to` (a rejoin keeps the left clip). */

@@ -192,6 +192,8 @@ export const AddNull = defineCommand({
 
 /** Picture and text clips take mattes and masks, and are matte sources (decision 0042). */
 const matteable = canMatte;
+/** A compound clip (S7.2): no media and no sticker, a nested sequence. */
+const isCompound = (clip: { sequence?: string | undefined }) => clip.sequence !== undefined;
 
 /**
  * Sets a clip's track matte (S7.5): `source`, another picture or text clip of its sequence, read
@@ -226,6 +228,12 @@ export const SetMatte = defineCommand({
       throw new CommandError("not-found", `No clip ${source} in the clip's sequence`, "source");
     if (!matteable(referenceRole(target.t, target.c)))
       throw new CommandError("rejected", "A matte comes from a picture or text clip", "source");
+    if (isCompound(target.c))
+      throw new CommandError(
+        "rejected",
+        "A compound clip cannot be a matte source yet: make the matte inside the compound",
+        "source",
+      );
     const above = matteChain(places(sequence), source);
     if (above.chain.includes(id) || above.cycle)
       throw new CommandError(

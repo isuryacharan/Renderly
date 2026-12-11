@@ -1,6 +1,6 @@
 # 0033. Matrix layer transform: one 3 × 3 matrix places every layer
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slice: S5.1 (post-1.0 plan, phase 1, M5 Motion foundations)
 

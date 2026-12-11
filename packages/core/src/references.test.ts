@@ -525,11 +525,26 @@ describe("edits keep references", () => {
           expect(pictures(s.project, 62)).toEqual(before);
         },
       ),
-      { numRuns: 1000 },
+      {
+        numRuns: 1000,
+        // A cascade: c's parent b is cut with a, and c's new right half must read a's right half.
+        examples: [
+          [
+            [
+              { start: 0, length: 2, parent: 0, rotation: 0, x: 0, animated: false, matte: 0 },
+              { start: 0, length: 2, parent: 0, rotation: 0, x: 0, animated: false, matte: 0 },
+              { start: 0, length: 2, parent: 1, rotation: 0, x: 0, animated: false, matte: 0 },
+              { start: 0, length: 2, parent: 0, rotation: 0, x: 0, animated: false, matte: 0 },
+            ],
+            0,
+            1,
+          ],
+        ],
+      },
     );
     // The disabled-half case came up (so it is covered, not skipped).
     expect(orphaned).toBeGreaterThan(0);
-  });
+  }, 30_000);
 });
 
 describe("remapReferences", () => {

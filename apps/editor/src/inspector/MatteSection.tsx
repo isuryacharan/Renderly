@@ -22,7 +22,7 @@ interface Matte {
 }
 
 const matteOf = (clip: Clip) =>
-  clip.components.find((c) => c.type === "matte") as Matte | undefined;
+  clip.components.find((c) => (c as { type?: string }).type === "matte") as Matte | undefined;
 
 export function MatteSection({
   store,
@@ -61,7 +61,7 @@ export function MatteSection({
         }),
       })),
   );
-  const set = (next: Partial<Matte> & { source: string | null }) => {
+  const set = (next: Partial<Omit<Matte, "source">> & { source: string | null }) => {
     const result = store.dispatch({
       type: "matte.set",
       payload: {

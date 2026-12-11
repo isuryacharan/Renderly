@@ -64,6 +64,7 @@ export {
   StickerRef,
   type StickerRefValue,
   packKey,
+  nestingProblem,
   projectSchema,
   type ProjectPack,
   type BackgroundSettings,
@@ -194,6 +195,7 @@ export {
   type ReferenceRole,
 } from "./references";
 export { Crossfade, DetachAudio, LinkClips, UnlinkClips } from "./audio-commands";
+export { ExpandCompound, MakeCompound, nestedTrackId } from "./compound-commands";
 export * from "./loudness";
 export { LoudnessNormalisation } from "./loudness-schema";
 export {
@@ -288,8 +290,11 @@ export {
   effectItemKey,
   evaluateSequence,
   hasEffectKeys,
+  clipTimeOf,
+  clipTransformAt,
   frameAt,
   frameTextAt,
+  sourceTimeOf,
   graphHash,
   IDENTITY_TRANSFORM,
   NO_GRADE_VALUES,
@@ -305,6 +310,7 @@ export {
   parentOf,
   parentPlacements,
   withParents,
+  parentTimeOf,
   type ParentLink,
   type Placement,
   type EffectUse,
@@ -327,6 +333,7 @@ export {
 } from "./evaluate";
 export * from "./matrix";
 export * from "./motion";
+export * from "./compound";
 export {
   applyBezier,
   applyEase,

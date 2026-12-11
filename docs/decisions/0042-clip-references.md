@@ -1,6 +1,6 @@
 # 0042. Clip references: parents, nulls and track mattes over clip lifetimes
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slices: S7.3 (parenting and nulls) and S7.5 (track mattes and several masks), post-1.0 plan,
   phase 2, M7 Nesting and rigging

@@ -429,8 +429,11 @@ export function useComponentEditor<T extends Fields>(
   const ids = clips.map((c) => c.id);
   const stored = clips.map((clip) =>
     named
-      ? ((clip.components.find((c) => c.type === "mask" && (c as { id?: string }).id === mask) as
-          T | undefined) ?? componentOf<T>(clip, component))
+      ? ((clip.components.find(
+          (c) =>
+            (c as { type?: string; id?: string }).type === "mask" &&
+            (c as { id?: string }).id === mask,
+        ) as T | undefined) ?? componentOf<T>(clip, component))
       : componentOf<T>(clip, component),
   );
   const all = stored.map((c, i) => atTime(c, animatable, playhead - (clips[i]?.start ?? 0)));

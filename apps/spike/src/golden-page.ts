@@ -44,6 +44,7 @@ import {
   type StickerData,
   type TextFontData,
   type TextItemData,
+  StillRenderer,
 } from "@renderly/engine";
 import {
   determinismCases,
@@ -57,6 +58,7 @@ import { builtinCases, builtinDeterminism, builtinReference, loadBuiltin } from 
 import { stickerGolden } from "./golden-stickers";
 import { textGolden } from "./golden-text";
 import { motionCases, motionDeterminism } from "./golden-motion";
+import { compoundCases } from "./golden-compound";
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -67,6 +69,8 @@ interface Case {
   background?: BackgroundSettings;
   /** A picture background's file (given to the GPU) and its pixels (for the reference). */
   backgroundImage?: { data: BackgroundImageData; image: Image };
+  /** What the reference draws instead of `layers` (compounds against the same layers un-nested). */
+  reference?: ReferenceLayer[];
 }
 
 const base = testPattern(WIDTH, HEIGHT);
@@ -1136,7 +1140,7 @@ async function run(name: string, tolerance: number, images = false) {
   const reference = referenceComposite(
     WIDTH,
     HEIGHT,
-    test.layers,
+    test.reference ?? test.layers,
     test.background,
     effect,
     undefined,
@@ -1270,6 +1274,43 @@ async function determinism(frames = 12) {
   return results;
 }
 
+/**
+ * Compounds' intermediates (S7.2): reserved in the memory budget while an isolated compound is
+ * drawn, given back once no compound needs them, and past the ceiling the compound's layers are
+ * drawn inlined without its group stages and counted.
+ */
+function compoundBudget() {
+  const still = new StillRenderer(document.createElement("canvas"), WIDTH, HEIGHT);
+  try {
+    const budget = (
+      still.compositor as unknown as { budget: { used: number; setCeiling(bytes: number): void } }
+    ).budget;
+    const isolated = CASES["compound: opacity 0.5 over two overlapping layers, isolated"]?.layers;
+    if (!isolated) throw new Error("no isolated compound case");
+    // Without a compound, but with as many layers (their targets stay): only the compound differs.
+    const flat = isolated.flatMap((l) => l.group?.layers ?? [l]);
+    still.render(flat);
+    const before = budget.used;
+    still.render(isolated);
+    const during = budget.used;
+    const after = (still.render(flat), budget.used);
+    budget.setCeiling(budget.used);
+    const refusedBefore = still.compositor.refusedGroups;
+    const pixels = still.render(isolated);
+    let lit = 0;
+    for (let i = 0; i < pixels.length; i += 4) if ((pixels[i] ?? 0) > 0) lit++;
+    return {
+      reserved: during - before,
+      target: WIDTH * HEIGHT * 8,
+      released: before - after === 0,
+      refused: still.compositor.refusedGroups - refusedBefore,
+      lit,
+    };
+  } finally {
+    still.dispose();
+  }
+}
+
 void Promise.all([
   loadPacks(),
   loadTransitions(),
@@ -1299,6 +1340,7 @@ void Promise.all([
     Object.assign(CASES, effectCases(loaded, base, overlay, negative));
     Object.assign(CASES, builtinCases(own, base, overlay));
     Object.assign(CASES, motionCases(base, overlay, negative));
+    Object.assign(CASES, compoundCases(base, overlay, negative, WIDTH, HEIGHT));
     Object.assign(window, {
       golden: {
         cases: () => Object.keys(CASES),
@@ -1321,6 +1363,7 @@ void Promise.all([
         scopes: () => compareScopes(document.createElement("canvas"), scopeTestPictures()),
         textCases: () => textSet !== null,
         keys: () => ({ broken: `${loaded.broken.pack}/${loaded.broken.item.id}@1.0.0` }),
+        compoundBudget,
       },
       pageReadyAt: performance.now(),
     });

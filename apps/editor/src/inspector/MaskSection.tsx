@@ -213,7 +213,8 @@ export function MaskSection({
 }) {
   // One clip may have several masks (S7.5): the list picks the one the rows below edit.
   const single = clips.length === 1 ? clips[0] : undefined;
-  const masks = (single?.components.filter((c) => c.type === "mask") ?? []) as unknown as {
+  const masks = (single?.components.filter((c) => (c as { type?: string }).type === "mask") ??
+    []) as unknown as {
     id?: string;
     shape: MaskShape;
     mode: MaskMode;

@@ -593,7 +593,58 @@ function buildProjectSchema() {
           });
         });
       });
+      const nesting = nestingProblem(project.sequences);
+      if (nesting) ctx.addIssue({ code: "custom", path: nesting.path, message: nesting.message });
     });
+}
+
+/** Compound clips nest at most this deep (decision 0041). Mirrors `MAX_NESTING` in compound.ts. */
+const NESTING_LIMIT = 8;
+
+/**
+ * A cycle of compound clips through more than one sequence, or nesting past `NESTING_LIMIT`
+ * levels (S7.2); null when there is neither. A sequence holding itself is reported per clip.
+ */
+export function nestingProblem(
+  sequences: readonly {
+    id: string;
+    tracks: readonly { clips: readonly { sequence?: string | undefined }[] }[];
+  }[],
+): { path: (string | number)[]; message: string } | null {
+  const index = new Map(sequences.map((s, i) => [s.id, i]));
+  const children = sequences.map((s) => [
+    ...new Set(s.tracks.flatMap((t) => t.clips.flatMap((c) => (c.sequence ? [c.sequence] : [])))),
+  ]);
+  // Depth: how many levels of compounds a sequence holds below it (0 for none).
+  const depth = new Map<number, number>();
+  const visiting = new Set<number>();
+  let problem: { path: (string | number)[]; message: string } | null = null;
+  const visit = (i: number): number => {
+    const known = depth.get(i);
+    if (known !== undefined) return known;
+    if (visiting.has(i)) {
+      problem ??= { path: ["sequences", i], message: "is inside itself through compound clips" };
+      return 0;
+    }
+    visiting.add(i);
+    let d = 0;
+    for (const child of children[i] ?? []) {
+      const j = index.get(child);
+      if (j === undefined || j === i) continue;
+      d = Math.max(d, 1 + visit(j));
+    }
+    visiting.delete(i);
+    depth.set(i, d);
+    return d;
+  };
+  for (let i = 0; i < sequences.length; i++) {
+    if (visit(i) > NESTING_LIMIT)
+      problem ??= {
+        path: ["sequences", i],
+        message: `nests compound clips ${depth.get(i)} deep; at most ${NESTING_LIMIT} levels`,
+      };
+  }
+  return problem;
 }
 
 /** `id@version` of a pack reference or an effect's pack. */
