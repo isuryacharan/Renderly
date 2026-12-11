@@ -48,6 +48,7 @@ import {
 } from "./timeline";
 import { flicksPerFrame } from "./time";
 import { isCaptionTrack } from "./captions";
+import { nestingProblem } from "./schema";
 import {
   MAX_SPEED,
   MIN_SPEED,
@@ -350,6 +351,20 @@ function reaches(
   );
 }
 
+/** True when holding `inner` in `outer` would nest compounds past the limit (S7.2). */
+export function deeperThanAllowed(
+  project: Pick<Project, "sequences">,
+  outer: string,
+  inner: string,
+): boolean {
+  const sequences = project.sequences.map((s) => ({
+    id: s.id,
+    tracks:
+      s.id === outer ? [...s.tracks, { clips: [{ sequence: inner }] }] : (s.tracks as Track[]),
+  }));
+  return nestingProblem(sequences) !== null;
+}
+
 // --- tracks ---
 
 export const AddTrack = defineCommand({
@@ -519,6 +534,12 @@ export const AddClips = defineCommand({
           throw new CommandError("not-found", `No sequence ${input.sequence}`, `${where}.sequence`);
         if (reaches(project, input.sequence ?? "", sequence.id))
           throw new CommandError("rejected", "would contain itself", `${where}.sequence`);
+        if (deeperThanAllowed(project, sequence.id, input.sequence ?? ""))
+          throw new CommandError(
+            "rejected",
+            "would nest compound clips more than 8 levels deep",
+            `${where}.sequence`,
+          );
       }
       const clip: Clip = {
         id: input.id,
@@ -753,6 +774,13 @@ export const SetSpeed = defineCommand({
         "rejected",
         "Freeze frames and texts have no speed to change",
         "clips",
+      );
+    // Compound clips play at a constant speed (decision 0041): curves wait for time remap.
+    if (curve && found.some(({ clip }) => clip.sequence !== undefined))
+      throw new CommandError(
+        "rejected",
+        "A compound clip plays at a constant speed; speed curves on compounds are not offered",
+        "curve",
       );
     // Right to left on each track, so a clip that grows pushes clips already done.
     found.sort((a, b) => b.clip.start - a.clip.start);

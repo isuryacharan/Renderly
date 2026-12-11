@@ -275,21 +275,31 @@ function uploadFrame(
     ...(seed === undefined ? {} : { seed }),
     ...(clipTime === undefined ? {} : { clipTime }),
   });
-  layers.forEach((l, layer) => {
-    upload(layer, l);
-    if (l.transition) upload(PIECES + layer, l.transition.to);
-  });
-  return layers.map((l, layer) => {
-    const tr = l.transition;
-    if (!tr || l.adjustment) return draw(layer, l);
-    return {
-      ...draw(layer, l),
-      transition: {
-        from: draw(layer, l),
-        to: draw(PIECES + layer, tr.to),
-        pair: tr.pair,
-        t: tr.t,
-      },
-    };
-  });
+  // Compounds drawn isolated (S7.2) hold their members: every drawing layer gets its own number.
+  let next = 0;
+  const build = (list: readonly ReferenceLayer[]): LayerDraw[] =>
+    list.map((l) => {
+      if (l.group) {
+        const members = build(l.group.layers);
+        return {
+          ...draw(members[0]?.layer ?? next, l),
+          group: { box: l.box ?? [1, 1], depth: l.group.depth, members },
+        };
+      }
+      const layer = next++;
+      upload(layer, l);
+      if (l.transition) upload(PIECES + layer, l.transition.to);
+      const tr = l.transition;
+      if (!tr || l.adjustment) return draw(layer, l);
+      return {
+        ...draw(layer, l),
+        transition: {
+          from: draw(layer, l),
+          to: draw(PIECES + layer, tr.to),
+          pair: tr.pair,
+          t: tr.t,
+        },
+      };
+    });
+  return build(layers);
 }

@@ -214,6 +214,15 @@ async function main() {
       );
       if (!pass) failed++;
     }
+    // Compounds' intermediates (S7.2): reserved while drawn, released after, refused past the
+    // ceiling with the layers still drawn.
+    const budget = await page.evaluate(() => window.golden.compoundBudget());
+    const budgetPass =
+      budget.reserved >= budget.target && budget.released && budget.refused === 1 && budget.lit > 0;
+    log(
+      `${budgetPass ? "PASS" : "FAIL"} compound: intermediate reserved (${budget.reserved} bytes, one target is ${budget.target}), ${budget.released ? "released" : "kept"} after, past the ceiling ${budget.refused} refused and drawn inlined (${budget.lit} lit pixels)`,
+    );
+    if (!budgetPass) failed++;
     const { broken } = await page.evaluate(() => window.golden.keys());
     const message = errors[broken] ?? "";
     const reported =
