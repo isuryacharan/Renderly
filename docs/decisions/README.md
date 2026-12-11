@@ -57,4 +57,4 @@ record.
 | [0044](0044-property-links.md) | Property links: expressions over bound variables, evaluated in core | Proposed |
 | [0045](0045-many-layer-compositor.md) | Many layers: drawing only what a layer covers | Proposed |
 | [0046](0046-loudness.md) | Loudness: measurement, normalisation as stored gain, the live readout | Proposed |
-| [0047](0047-audio-effect-chains.md) | Audio effect chains: equaliser, compressor and limiter on clips, tracks and the master | Proposed |
+| [0047](0047-audio-effect-chains.md) | Audio effect chains: equaliser, compressor and limiter on clips, tracks and the master | Accepted |

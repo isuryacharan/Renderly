@@ -1,6 +1,6 @@
 # 0047. Audio effect chains: equaliser, compressor and limiter
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-11
 - Slice: S8.2 (post-1.0 plan, phase 2, M8 Audio depth)
 
