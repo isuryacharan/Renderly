@@ -143,8 +143,14 @@ function layerPicture(frame: FrameGraph, l: FrameGraph["layers"][number]): Layer
   };
 }
 
-/** Where every drawn layer's corners land at `t`, with its picture (a frame, compared exactly). */
-const picture = (frame: FrameGraph) => frame.layers.map((l) => layerPicture(frame, l));
+/**
+ * Where every drawn layer's corners land at `t`, with its picture (a frame, compared exactly).
+ * Matte sources are not drawn themselves, nor is a clip whose matte is empty and not inverted.
+ */
+const picture = (frame: FrameGraph) =>
+  frame.layers
+    .filter((l) => !l.matteSource && !(l.matte?.empty && !l.matte.invert))
+    .map((l) => layerPicture(frame, l));
 const pictures = (p: Project, frames: number) => {
   const graph = evaluateSequence(p, SEQ);
   return Array.from({ length: frames }, (_, f) => picture(frameAt(graph, f * FRAME)));
@@ -412,6 +418,26 @@ describe("edits keep references", () => {
     expect(pictures(s.project, 61)).toEqual(before);
   });
 
+  it("disables the half of a matte source no clip reads any more, in the same step", () => {
+    const user = clip("k", 0, 20);
+    user.components.push({ type: "matte", source: id("cm"), channel: "luma" });
+    const s = store(
+      valid([track("v1", "video", [clip("m", 0, 60)]), track("v2", "video", [user])]),
+    );
+    const before = pictures(s.project, 61);
+    const bytes = serialiseProject(s.project);
+    ok(s, { type: "clip.split", payload: { clips: [id("cm")], t: 30 * FRAME } });
+    const halves = s.project.sequences[0]!.tracks[0]!.clips;
+    expect(halves.map((c) => c.enabled)).toEqual([true, false]);
+    expect(pictures(s.project, 61)).toEqual(before);
+    s.undo();
+    expect(serialiseProject({ ...s.project, revision: 0 })).toBe(bytes);
+    // A clip that is no matte source keeps both halves on.
+    const plain = store(valid([track("v1", "video", [clip("m", 0, 60)])]));
+    ok(plain, { type: "clip.split", payload: { clips: [id("cm")], t: 30 * FRAME } });
+    expect(plain.project.sequences[0]!.tracks[0]!.clips.every((c) => c.enabled)).toBe(true);
+  });
+
   it("reparents to the grandparent on delete, keeping place when exact", () => {
     const p = valid([
       track("v1", "video", [clip("g", 0, 60, { position: [0.1, 0.1], rotation: 30 })]),
@@ -493,34 +519,16 @@ describe("edits keep references", () => {
             payload: { clips: [target], t: cut * FRAME },
           });
           if (!result.ok) return;
-          // Decision 0042 hides a matte source over its whole span, and keeps a user that ends
-          // at or before the cut on the left half: a right half no clip uses is then drawn. That
-          // one case changes the picture (an open point for the owner); every other must not.
-          const users = (clipId: string) =>
-            s.project.sequences[0]!.tracks.some((t) =>
-              t.clips.some((c) =>
-                c.components.some(
-                  (k) =>
-                    (k as { type: string; source?: string }).type === "matte" &&
-                    (k as { source?: string }).source === clipId,
-                ),
-              ),
-            );
-          const wasSource = before.some((f) => f.some((l) => l.matte !== null));
-          const halves = s.project.sequences[0]!.tracks.flatMap((t) => t.clips).filter(
-            (c) => c.id === target || !specs.some((_, i) => c.id === id(`c${names[i]}`)),
-          );
-          if (wasSource && halves.some((c) => !users(c.id)) && halves.some((c) => users(c.id))) {
+          // A half of a matte source no clip reads any more is disabled (owner, 2026-12-11).
+          if (s.project.sequences[0]!.tracks.some((t) => t.clips.some((c) => !c.enabled)))
             orphaned++;
-            return;
-          }
           expect(pictures(s.project, 62)).toEqual(before);
         },
       ),
-      { numRuns: 300 },
+      { numRuns: 1000 },
     );
-    // How often the case above came up (it must stay a small share of the runs).
-    expect(orphaned).toBeLessThan(100);
+    // The disabled-half case came up (so it is covered, not skipped).
+    expect(orphaned).toBeGreaterThan(0);
   });
 });
 

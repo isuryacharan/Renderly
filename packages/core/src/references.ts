@@ -258,11 +258,23 @@ export function splitReferences<C extends AnyClip, T extends AnyTrack>(
     for (const clip of track.clips)
       if (clip !== left && clip !== right && referencesOf(clip).some((r) => r.target === left.id))
         referrers.push({ clip: clip as C, track });
+  const wasSource = referrers.some(({ clip }) => find(clip, "matte")?.["source"] === left.id);
   for (const { clip, track } of referrers) {
     if (clip.start + clip.duration <= t) continue;
     if (clip.start >= t) repoint(clip, left.id, right.id);
     else repoint(split(track, clip, t), left.id, right.id);
   }
+  // A matte source is hidden over its whole span. A half no clip reads as its matte any more
+  // would be drawn, so it is disabled in the same step and no frame changes (owner, 2026-12-11).
+  if (!wasSource) return;
+  const used = new Set<string>();
+  for (const track of sequence.tracks)
+    for (const clip of track.clips) {
+      const source = find(clip, "matte")?.["source"];
+      if (typeof source === "string") used.add(source);
+    }
+  for (const half of [left, right])
+    if (!used.has(half.id)) (half as { enabled: boolean }).enabled = false;
 }
 
 /** Points every reference to `from` in the sequence at `to` (a rejoin keeps the left clip). */
