@@ -1,6 +1,6 @@
 # 0044. Property links: expressions over bound variables, evaluated in core
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slice: S7.6 (post-1.0 plan, phase 2, M7 Nesting and rigging)
 

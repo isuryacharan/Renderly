@@ -1,6 +1,6 @@
 # 0035. Layout tools: boxes, guides as fractions, snapping in screen pixels, clip markers on source time
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slice: S5.5 Layout tools (post-1.0 plan, M5)
 

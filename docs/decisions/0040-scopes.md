@@ -1,6 +1,6 @@
 # 0040. Scopes on the GPU in the render worker
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slice: S6.4 (scopes)
 

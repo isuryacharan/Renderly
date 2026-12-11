@@ -1,6 +1,6 @@
 # 0045. Many layers: drawing only what a layer covers
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slice: S7.1 (many-layer compositor)
 
