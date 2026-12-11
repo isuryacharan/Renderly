@@ -897,6 +897,42 @@ export const EDITOR_ACTIONS: Action[] = [
       if (typeof track === "string") ctx.timeline?.removeTrack(track);
     },
   },
+  // Track order (owner, 2026-12-11). From the palette: the tracks holding the selected clips. In
+  // a header's menu: that header's track (`needsArgs`, like deleting it). No keys: Alt+Up/Down
+  // already move clips between tracks.
+  ...(["up", "down"] as const).flatMap((direction): Action[] => {
+    const label = direction === "up" ? "Move track up" : "Move track down";
+    const icon = direction === "up" ? "chevron-up" : "chevron-down";
+    const word = direction === "up" ? "Up" : "Down";
+    return [
+      {
+        id: `timeline.moveTrack${word}`,
+        label,
+        group: "Timeline",
+        icon,
+        enabled: (ctx) =>
+          writable(ctx) &&
+          (ctx.timeline?.canStepTracks(ctx.timeline.selectedTracks, direction) ?? false),
+        reason: (ctx) =>
+          writable(ctx) && ctx.timeline && ctx.timeline.selectedTracks.length === 0
+            ? "Select a clip on the track to move"
+            : null,
+        run: (ctx) => ctx.timeline?.stepTracks(ctx.timeline.selectedTracks, direction),
+      },
+      {
+        id: `timeline.moveThisTrack${word}`,
+        needsArgs: true,
+        label,
+        group: "Timeline",
+        icon,
+        enabled: writable,
+        run: (ctx, args) => {
+          const track = args?.["track"];
+          if (typeof track === "string") ctx.timeline?.stepTracks([track], direction);
+        },
+      },
+    ];
+  }),
   {
     id: "timeline.addAudioTrack",
     label: "Add an audio track",

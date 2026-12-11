@@ -1,6 +1,6 @@
 # 0046. Loudness: measurement, normalisation as stored gain, and the live readout
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slice: S8.1 (post-1.0 plan, phase 2, M8 Audio depth)
 

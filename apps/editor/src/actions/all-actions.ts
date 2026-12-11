@@ -10,6 +10,7 @@ import { GRAPH_ACTIONS } from "./graph-actions";
 import { HELP_ACTIONS } from "./help-actions";
 import { LAYOUT_TOOL_ACTIONS } from "./layout-tool-actions";
 import { LOUDNESS_ACTIONS } from "./loudness-actions";
+import { PROXY_ACTIONS } from "./proxy-actions";
 import type { Action } from "./registry";
 import { SCOPE_ACTIONS } from "./scope-actions";
 import { STUDIO_ACTIONS } from "./studio-actions";
@@ -26,4 +27,5 @@ export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   SCOPE_ACTIONS,
   LOUDNESS_ACTIONS,
   AUDIO_EFFECT_ACTIONS,
+  PROXY_ACTIONS,
 ];

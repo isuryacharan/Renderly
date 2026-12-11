@@ -25,10 +25,12 @@
 
 import {
   applyMatrix,
+  insidePlanes,
   invertMatrix,
-  layerMatrix,
   MAX_MOTION_SAMPLES,
-  motionMatrices,
+  placedMatrices,
+  placedMatrix,
+  scaledPlanes,
   transitionClock,
   type BackgroundSettings,
   type BlendMode,
@@ -116,7 +118,7 @@ const NOWHERE: Mat3 = [0, 0, 1e9, 0, 0, 1e9, 0, 0, 1];
 export function layerFromFrame(t: Transform, width: number, height: number): Mat3 {
   // The reference asks once or twice per pixel for the same layer: keep the last answer.
   if (last.t !== t || last.width !== width || last.height !== height)
-    last = { t, width, height, m: invertMatrix(layerMatrix(t, width, height)) ?? NOWHERE };
+    last = { t, width, height, m: invertMatrix(placedMatrix(t, width, height)) ?? NOWHERE };
   return last.m;
 }
 let last: { t: Transform | null; width: number; height: number; m: Mat3 } = {
@@ -134,10 +136,20 @@ export function sampleMatrices(
   placements: readonly Placement[],
   width: number,
   height: number,
+  /** The layer's transform: inlined from a compound, its chain comes before each sample. */
+  t: Pick<Transform, "nest"> = {},
 ): Mat3[] {
-  return motionMatrices(placements.slice(0, MAX_MOTION_SAMPLES), width, height).map(
+  return placedMatrices(t, placements.slice(0, MAX_MOTION_SAMPLES), width, height).map(
     (m) => invertMatrix(m) ?? NOWHERE,
   );
+}
+
+/**
+ * The clip planes a layer tests (S7.2): its compounds' boxes, at the picture's size, less those of
+ * the compounds an isolated ancestor's picture already clips by (`skip` numbers).
+ */
+export function layerPlanes(t: Transform, width: number, height: number, skip = 0): number[] {
+  return scaledPlanes(t.nest, width, height).slice(skip);
 }
 
 /** Where output pixel (px, py) falls in layer `t`, as layer texture coordinates, anywhere. */
@@ -251,6 +263,16 @@ export interface ReferenceLayer {
   transition?: { to: ReferenceLayer; pair: CutPair; t: number };
   /** Motion blur (decision 0039): the placements of the frame's samples, averaged. */
   motion?: readonly Placement[];
+  /**
+   * A compound drawn isolated (S7.2): its layers composited into a transparent picture of the
+   * frame, which is then drawn as a clip already placed (`placed`), with the compound's effects,
+   * mask, opacity and blend. `box` is its nested frame's share of its layer.
+   */
+  group?: { layers: ReferenceLayer[]; depth: number };
+  /** A picture of the frame already placed (an isolated compound's): drawn 1:1. */
+  placed?: Image;
+  /** Numbers of the layer's clip planes an isolated ancestor already applies. */
+  planeSkip?: number;
 }
 
 /**
@@ -842,7 +864,42 @@ export function referenceComposite(
     const [r, g, b] = hexColor(background.color);
     for (let o = 0; o < data.length; o += 4) data.set([r, g, b, 1], o);
   }
+  compositeOnto(data, width, height, layers, effect, transition);
+  return { width, height, data };
+}
+
+/** Composites `layers` (bottom first) over `data`, as the compositor does. */
+function compositeOnto(
+  data: Float32Array,
+  width: number,
+  height: number,
+  layers: readonly ReferenceLayer[],
+  effect: ReferenceEffect | undefined,
+  transition: ReferenceTransition,
+): void {
   for (const layer of layers) {
+    if (layer.group) {
+      // An isolated compound (S7.2): its layers into a transparent picture, clipped only by the
+      // planes of compounds inside it, then that picture placed as it is.
+      const skip = 12 * (layer.group.depth + 1);
+      const picture = new Float32Array(width * height * 4);
+      compositeOnto(
+        picture,
+        width,
+        height,
+        layer.group.layers.map((l) => ({ ...l, planeSkip: Math.max(l.planeSkip ?? 0, skip) })),
+        effect,
+        transition,
+      );
+      drawLayer(
+        data,
+        width,
+        height,
+        { ...layer, placed: { width, height, data: picture } },
+        effect,
+      );
+      continue;
+    }
     const { transform } = layer;
     if (layer.transition && !layer.adjustment) {
       const tr = layer.transition;
@@ -892,7 +949,6 @@ export function referenceComposite(
     }
     drawLayer(data, width, height, layer, effect);
   }
-  return { width, height, data };
 }
 
 /** Puts one clip's layer over `data` (a frame of `width` × `height`), as the compositor does. */
@@ -926,18 +982,22 @@ function drawLayer(
   // A clip with effects: placed in the frame (keyed and graded), then through its effects. A
   // text clip: its text drawn placed in the frame, then through its effects.
   if (layer.text && !layer.text.scene) return;
-  const processed = layer.text?.scene
-    ? withEffects(layer, textPicture(layer.text.scene, width, height), effect)
-    : effect !== undefined && transform.effects.length > 0
-      ? withEffects(layer, placedPicture(width, height, layer), effect)
-      : null;
+  const planes = layerPlanes(transform, width, height, layer.planeSkip ?? 0);
+  const processed = layer.placed
+    ? withEffects(layer, layer.placed, effect)
+    : layer.text?.scene
+      ? withEffects(layer, textPicture(layer.text.scene, width, height), effect)
+      : effect !== undefined && transform.effects.length > 0
+        ? withEffects(layer, placedPicture(width, height, layer), effect)
+        : null;
   // Motion blur: one inverse matrix per sample (one, the frame's own placement, without blur).
   const samples = layer.motion
-    ? sampleMatrices(layer.motion, width, height)
+    ? sampleMatrices(layer.motion, width, height, transform)
     : [layerFromFrame(transform, width, height)];
   for (let py = 0; py < height; py++)
     for (let px = 0; px < width; px++) {
       const o = (py * width + px) * 4;
+      if (planes.length > 0 && !insidePlanes(planes, px + 0.5, py + 0.5)) continue;
       if (processed) {
         const at = layerPosition(transform, width, height, px, py);
         const pos: [number, number] = [
@@ -1049,10 +1109,12 @@ function placedPicture(width: number, height: number, layer: ReferenceLayer): Im
   const grading = graded(layer);
   const data = new Float32Array(width * height * 4);
   const samples = layer.motion
-    ? sampleMatrices(layer.motion, width, height)
+    ? sampleMatrices(layer.motion, width, height, transform)
     : [layerFromFrame(transform, width, height)];
+  const planes = layerPlanes(transform, width, height, layer.planeSkip ?? 0);
   for (let py = 0; py < height; py++)
     for (let px = 0; px < width; px++) {
+      if (planes.length > 0 && !insidePlanes(planes, px + 0.5, py + 0.5)) continue;
       const sum = [0, 0, 0, 0];
       let hit = false;
       for (const m of samples) {

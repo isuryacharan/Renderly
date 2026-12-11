@@ -7,6 +7,7 @@
 
 import type { JobProgress, JobResult, JobStart } from "@renderly/core";
 import { flicksToSeconds } from "@renderly/core";
+import type { AnalysisCache } from "@renderly/storage";
 import ortMjs from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url";
 import ortWasm from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
 import {
@@ -49,8 +50,8 @@ export interface TranscribeOptions {
   language: string;
   /** A catalogue model id; the default model otherwise. */
   model?: string;
-  /** The project folder whose cache/analysis keeps the result; nothing is kept without one. */
-  project?: FileSystemDirectoryHandle;
+  /** The project's analysis cache (decision 0047); nothing is read or kept without one. */
+  cache?: AnalysisCache;
   /** WebGPU when available ("auto"), or one of them. */
   device?: Device;
 }
@@ -224,8 +225,8 @@ export class SpeechService {
           language: options.language,
           range: options.range ?? null,
         };
-        if (options.project) {
-          const kept = await readTranscript(options.project, key);
+        if (options.cache) {
+          const kept = await readTranscript(options.cache, key);
           if (kept) return { ok: true, value: { ...kept, cached: true } };
         }
         if (cancelled) return { ok: false, reason: "cancelled" };
@@ -257,8 +258,7 @@ export class SpeechService {
           if (!result.ok) return result;
           const heard = result.value as TranscribeValue;
           const transcript: Transcript = { ...heard, model: { id: model.id, hash } };
-          if (options.project && !cancelled)
-            await writeTranscript(options.project, key, transcript);
+          if (options.cache && !cancelled) await writeTranscript(options.cache, key, transcript);
           if (cancelled) return { ok: false, reason: "cancelled" };
           return { ok: true, value: { ...transcript, cached: false } };
         } finally {

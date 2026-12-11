@@ -871,6 +871,300 @@ function readWav(bytes) {
 }
 
 const scenarios = {
+  async "proxies: a proxied 4K long-GOP scrub is frame-exact at display rate; export is the same with proxies on or off; removal and a missing proxy fall back"({
+    context,
+  }) {
+    const FPS = 60;
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      await mediaLab.makeLongGop("gop4k.mp4", {
+        seconds: 6,
+        width: 3840,
+        height: 2160,
+        fps: 60,
+        gop: 2,
+      });
+      const folder = await mediaLab.createProject("Proxies");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["gop4k.mp4"]);
+      await mediaLab.close();
+      return folder;
+    });
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    const media = await page.evaluate((fps) => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const set = store.dispatch({
+        type: "sequence.set",
+        payload: { sequence: t.sequence.id, fps: [fps, 1] },
+      });
+      if (!set.ok) throw new Error(set.error.message);
+      t.addMedia(t["project"].media[0], 0, null);
+      return t["project"].media[0].id;
+    }, FPS);
+    await until(page, () => window.renderlyViewer.updates > 0);
+
+    // The footage is long-GOP: proxies are suggested (keyframes 2 s apart).
+    await until(page, () => window.renderlyProxies?.suggestion() === "long-gop", null, {
+      timeout: 15_000,
+    });
+
+    // Scrubs along random frames at the display's rate; the renderer's scrub figures after.
+    const scrub = async (count) => {
+      const stats = await page.evaluate(
+        async ({ count, fps }) => {
+          const view = window.renderlyTimeline["options"].view;
+          const F = 705_600_000 / fps;
+          const frames = 6 * fps;
+          let seed = 7;
+          const next = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) % frames;
+          view.set({ scrubbing: true });
+          const started = performance.now();
+          for (let i = 0; i < count; i++) {
+            // 60 requests a second (a 60 Hz display), whatever rate this page's frames run at.
+            const due = started + (i * 1000) / 60;
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            while (performance.now() < due) await new Promise((r) => setTimeout(r, 1));
+            // The middle of a frame: exactness is about the frame shown, not rounding at edges.
+            view.set({ playhead: Math.round((next() + 0.5) * F) });
+          }
+          const seconds = (performance.now() - started) / 1000;
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          view.set({ scrubbing: false });
+          // The renderer reports once a second.
+          await new Promise((resolve) => setTimeout(resolve, 1300));
+          return { seconds, ...window.renderlyViewer.stats.scrub };
+        },
+        { count, fps: FPS },
+      );
+      return { ...stats, perSecond: stats.updates / stats.seconds };
+    };
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const original = await scrub(120);
+    log(`  original scrub: ${JSON.stringify(original)}`);
+
+    // Export with proxies off (the default).
+    const exportTo = (name) =>
+      page.evaluate(async (name) => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("outside", { create: true });
+        const handle = await dir.getFileHandle(name, { create: true });
+        const { done } = window.renderlyExports.start(
+          {
+            kind: "video",
+            preset: "hd",
+            container: "mp4",
+            videoCodec: "avc",
+            size: 1080,
+            rate: "sequence",
+            quality: "high",
+            videoMbps: 16,
+            audioCodec: "aac",
+            audioKbps: 192,
+            audioFormat: "wav",
+            gifWidth: 480,
+            gifFps: 15,
+            captions: "burn",
+            sidecar: "none",
+          },
+          null,
+          handle,
+        );
+        const result = await done;
+        return result.ok ? "done" : JSON.stringify(result);
+      }, name);
+    check((await exportTo("off.mp4")) === "done", "the export with proxies off failed");
+
+    // Make the proxy from the suggestion: proxies on, and a job in the jobs list, with progress in
+    // frames.
+    await page.bringToFront();
+    const banner = page.locator("[data-proxy-suggestion]");
+    await shots(page, page.locator(".editor__viewer"), "proxies-suggestion");
+    await banner.getByRole("button", { name: "Make proxies" }).click();
+    await until(page, () => !document.querySelector("[data-proxy-suggestion]"));
+    const toggle = page.getByRole("button", { name: "Play proxies" });
+    check((await toggle.getAttribute("aria-pressed")) === "true", "Make proxies left proxies off");
+    const made = await page.evaluate(
+      () => window.renderlyExports.jobs.list().filter((j) => j.kind === "proxy").length,
+    );
+    check(made === 1, `${made} proxy jobs started, not 1`);
+    await until(
+      page,
+      () =>
+        window.renderlyExports.jobs
+          .list()
+          .some((j) => j.kind === "proxy" && ["done", "failed"].includes(j.state)),
+      null,
+      { timeout: 120_000 },
+    );
+    const job = await page.evaluate(() =>
+      JSON.parse(
+        JSON.stringify(window.renderlyExports.jobs.list().find((j) => j.kind === "proxy")),
+      ),
+    );
+    check(job.state === "done", `the proxy job ended ${job.state}: ${JSON.stringify(job.result)}`);
+    check(job.progress?.total === 360, `the job counted ${job.progress?.total} frames, not 360`);
+    const key = await page.evaluate((m) => window.renderlyProxies.state(m)?.key, media);
+    const proxyPath = `projects/${folder}/cache/proxies/${key}`;
+    const lab2 = await openLab(context);
+    const compared = await lab2.evaluate(
+      ({ proxyPath }) => mediaLab.compareProxy("gop4k.mp4", proxyPath),
+      { proxyPath },
+    );
+    log(`  proxy: ${JSON.stringify(compared)} in ${job.ms} ms`);
+    check(compared.proxyFrames === compared.sourceFrames, "the proxy has another frame count");
+    check(compared.decoded === compared.sourceFrames, "not every proxy frame decodes");
+    check(compared.maxTimeDiff < 1e-9, `proxy frame times are off by ${compared.maxTimeDiff} s`);
+    check(compared.proxyKeys === compared.proxyFrames, "the proxy is not all-intra");
+    check(compared.width === 960 && compared.height === 540, "the proxy is not 960×540");
+    check(compared.codesWrong === 0, `${compared.codesWrong} proxy frames show another frame`);
+    check(compared.proxyTimescale === compared.sourceTimescale, "the proxy's timescale differs");
+
+    await page.bringToFront();
+    const item = page.locator(`[data-media-id="${media}"]`);
+    await item.getByText("Proxy", { exact: true }).waitFor();
+    await shots(page, item, "proxies-bin-badge");
+    await shots(page, page.locator(".viewer__header"), "proxies-toggle-on");
+    // Proxies on: the pictures come from the proxy, the sound still from the original.
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const sources = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(
+      sources.length === 1 && sources[0].name === key,
+      `the pictures come from ${JSON.stringify(sources)}`,
+    );
+    const proxied = await scrub(240);
+    log(`  proxied scrub: ${JSON.stringify(proxied)}`);
+    check(
+      proxied.keyframes > 0 && proxied.keyframesOnFrame === proxied.keyframes,
+      `${proxied.keyframes - proxied.keyframesOnFrame} of ${proxied.keyframes} scrub pictures were not the frame asked for`,
+    );
+    check(
+      proxied.updates >= proxied.requests * 0.95 && proxied.perSecond >= 55,
+      `${proxied.perSecond.toFixed(1)} scrub pictures a second, not 60`,
+    );
+
+    // Proxies off from the toggle: the original; on again: the proxy.
+    await toggle.click();
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const offSources = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(
+      offSources[0]?.name === "gop4k.mp4",
+      "with proxies off the pictures are not the original",
+    );
+    await toggle.click();
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const onSources = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(onSources[0]?.name === key, "with proxies on again the pictures are not the proxy");
+
+    // Export with proxies on: the same file.
+    check((await exportTo("on.mp4")) === "done", "the export with proxies on failed");
+    const same = await lab2.evaluate(async () => {
+      const read = async (name) =>
+        new Uint8Array(
+          await (
+            await (
+              await (await navigator.storage.getDirectory()).getDirectoryHandle("outside")
+            ).getFileHandle(name)
+          )
+            .getFile()
+            .then((f) => f.arrayBuffer()),
+        );
+      const a = await read("off.mp4");
+      const b = await read("on.mp4");
+      const differ = [];
+      for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) differ.push(i);
+      // The creation and modification times every MP4 export stamps (mvhd, tkhd, mdhd).
+      const stamps = [];
+      const tag = (i, t) => [...t].every((c, k) => a[i + k] === c.charCodeAt(0));
+      for (let i = 4; i < a.length - 4; i++)
+        if (tag(i, "mvhd") || tag(i, "tkhd") || tag(i, "mdhd"))
+          stamps.push([i + 8, i + (a[i + 4] === 1 ? 24 : 16)]);
+      const outside = differ.filter((i) => !stamps.some(([from, to]) => i >= from && i < to));
+      return { a: a.length, b: b.length, differ: differ.length, outside: outside.length };
+    });
+    log(`  exports: ${JSON.stringify(same)}`);
+    // Byte for byte, but for the creation time (whole seconds) every MP4 export stamps.
+    check(same.a === same.b, `the exports differ in length: ${same.a} and ${same.b}`);
+    check(same.outside === 0, `the exports differ in ${same.outside} bytes besides their stamps`);
+
+    // A proxy deleted outside the app: the original is played again once the window has focus.
+    await lab2.evaluate(async (proxyPath) => {
+      let dir = await navigator.storage.getDirectory();
+      const parts = proxyPath.split("/");
+      for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
+      await dir.removeEntry(parts.at(-1));
+    }, proxyPath);
+    await lab2.close();
+    await lab.close();
+    await page.evaluate(async () => {
+      dispatchEvent(new Event("focus"));
+      await window.renderlyProxies.idle();
+      await window.renderlyViewer.settled();
+    });
+    const fallback = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(
+      fallback.length === 1 && fallback[0].name === "gop4k.mp4",
+      `a missing proxy left the pictures on ${JSON.stringify(fallback)}`,
+    );
+
+    // Made again, while held as on a low-spec device playing: no frame is made until it lets go.
+    // Then removed: the file goes and the original plays.
+    await page.evaluate(() => {
+      window.renderlyProxies.playing(true, true);
+      window.renderlyProxies.make();
+    });
+    const heldAt = await page.evaluate(async () => {
+      // A fixed wait is the check itself here: nothing may happen during it.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const job = window.renderlyExports.jobs
+        .list()
+        .find((j) => j.kind === "proxy" && j.state === "running");
+      return { state: job?.state ?? null, done: job?.progress?.done ?? 0 };
+    });
+    check(
+      heldAt.state === "running" && heldAt.done === 0,
+      `a held proxy job went on: ${JSON.stringify(heldAt)}`,
+    );
+    await page.evaluate(() => window.renderlyProxies.playing(false, true));
+    await until(page, (m) => window.renderlyProxies.state(m)?.file != null, media, {
+      timeout: 120_000,
+    });
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const again = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(again[0]?.name === key, "the proxy made again is not played");
+    // Removed from the item's menu in the bin.
+    await item.locator(".r-bin__menu button").first().click();
+    const removeItem = page.getByRole("menuitem", { name: "Remove proxy" });
+    await removeItem.waitFor();
+    await shots(page, page, "proxies-bin-menu");
+    await removeItem.click();
+    await until(page, (m) => window.renderlyProxies.state(m)?.file === null, media);
+    // A proxy deleted, made again and removed never stops the sound (the audio decoder once
+    // failed every file when one could not be read).
+    const errors = await page.evaluate(() =>
+      [...document.querySelectorAll(".r-toast")]
+        .map((t) => t.textContent)
+        .filter((t) => /error/i.test(t)),
+    );
+    check(errors.length === 0, `errors shown: ${JSON.stringify(errors)}`);
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const after = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(after[0]?.name === "gop4k.mp4", "after removal the pictures are not the original");
+    const gone = await page.evaluate(async (path) => {
+      let dir = await navigator.storage.getDirectory();
+      const parts = path.split("/");
+      try {
+        for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
+        await dir.getFileHandle(parts.at(-1));
+        return false;
+      } catch {
+        return true;
+      }
+    }, proxyPath);
+    check(gone, "the removed proxy's file is still there");
+    return `scrub ${original.perSecond.toFixed(1)}/s with ${original.keyframesOnFrame} of ${original.keyframes} on frame, proxied ${proxied.perSecond.toFixed(1)}/s with ${proxied.keyframesOnFrame} of ${proxied.keyframes}; proxy ${compared.bytes} bytes (source ${compared.sourceBytes}) in ${job.ms} ms; exports differ only in their time stamps (${same.differ} bytes)`;
+  },
   async "accessibility: home, the editor and the export dialog"({ context }) {
     const results = [];
     // Each part logged as it passes, so a failure (a timeout above all) shows where it stopped.

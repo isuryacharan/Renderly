@@ -1,6 +1,6 @@
 # 0034. Key behaviours and record mode
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slice: S5.2
 

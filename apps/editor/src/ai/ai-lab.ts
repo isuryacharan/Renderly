@@ -7,13 +7,15 @@
 
 import {
   isOutOfMemory,
+  modelHash,
   SpeechService,
-  transcriptPath,
+  speechModel,
+  transcriptKey,
   type Device,
   type SpeechModel,
   type TranscribeResult,
 } from "@renderly/ai";
-import { fileHead } from "@renderly/storage";
+import { AnalysisCache, fileHead, mediaFolder } from "@renderly/storage";
 
 const params = new URLSearchParams(location.search);
 const source = params.get("source") ?? undefined;
@@ -26,6 +28,12 @@ async function labDir(...names: string[]): Promise<FileSystemDirectoryHandle> {
 }
 
 let service = new SpeechService(source ? { source } : {});
+
+// The lab project's analysis cache; its index is written after each transcription, so the files
+// a check lists do not change under it.
+let cache: AnalysisCache | null = null;
+const labCache = async () =>
+  (cache ??= new AnalysisCache(await labDir("project"), { flushDelayMs: 3_600_000 }));
 
 const lab = {
   /** A new service (another source, test models, device). */
@@ -94,7 +102,7 @@ const lab = {
       modified: file.lastModified,
       head: await fileHead(file),
     };
-    const project = options.cache === false ? undefined : await labDir("project");
+    const project = options.cache === false ? undefined : await labCache();
     const progress: number[] = [];
     let cancel = () => {};
     const task = service.transcribe({
@@ -104,7 +112,7 @@ const lab = {
       ...(options.model ? { model: options.model } : {}),
       ...(options.device ? { device: options.device } : {}),
       ...(options.range ? { range: options.range } : {}),
-      ...(project ? { project } : {}),
+      ...(project ? { cache: project } : {}),
     })((p) => {
       progress.push(p.done);
       if (options.cancelAfterSeconds !== undefined && p.done >= options.cancelAfterSeconds)
@@ -114,6 +122,7 @@ const lab = {
     const started = performance.now();
     const result = await task.done;
     const ms = performance.now() - started;
+    await cache?.flush();
     return { ms, result: result.ok ? summarise(result.value) : result, progress };
   },
   /** Every file kept in the lab project's analysis cache. */
@@ -129,11 +138,65 @@ const lab = {
     await walk(await labDir("project"), "");
     return out.sort();
   },
+  /**
+   * Writes a transcript where the cache kept it before S9.2 (cache/analysis/speech/<media>/
+   * <model>/<language>-all.json) into a fresh lab project, to check it is moved in (decision 0047).
+   */
+  async writeOldTranscript(options: {
+    name: string;
+    model: string;
+    language: string;
+    transcript: unknown;
+  }) {
+    const file = await (await (await labDir("media")).getFileHandle(options.name)).getFile();
+    const fingerprint = {
+      size: file.size,
+      modified: file.lastModified,
+      head: await fileHead(file),
+    };
+    const model = speechModel(options.model);
+    if (!model) throw new Error(`no model ${options.model}`);
+    const hash = await modelHash(model);
+    let dir = await labDir("project");
+    for (const name of [
+      "cache",
+      "analysis",
+      "speech",
+      mediaFolder(fingerprint, 0),
+      `${model.id}@${hash
+        .replace(/^sha256-/, "")
+        .slice(0, 32)
+        .replace(/[^A-Za-z0-9._-]/g, "_")}`,
+    ])
+      dir = await dir.getDirectoryHandle(name, { create: true });
+    const writable = await (
+      await dir.getFileHandle(`${options.language}-all.json`, { create: true })
+    ).createWritable();
+    await writable.write(
+      JSON.stringify({
+        format: "renderly-transcript",
+        version: 1,
+        key: {
+          fingerprint,
+          stream: 0,
+          model: { id: model.id, hash },
+          language: options.language,
+          range: null,
+        },
+        transcript: options.transcript,
+      }),
+    );
+    await writable.close();
+  },
   async clearCache() {
     const dir = await labDir();
+    await cache?.flush().catch(() => undefined);
+    cache = null;
     await dir.removeEntry("project", { recursive: true }).catch(() => undefined);
   },
-  transcriptPath,
+  transcriptKey,
+  /** The lab cache counters: hits, misses, writes, evictions, entries moved in. */
+  cacheStats: () => cache?.stats ?? null,
   isOutOfMemory,
   wasmMemoryMb: () => service.memoryMb(),
   memory: () =>

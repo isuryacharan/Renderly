@@ -1137,6 +1137,7 @@ const scenarios = {
           settled: w.settled,
           cacheHits: w.cacheHits,
           computed: w.computed,
+          cacheMs: w.cacheMs,
           complete: peaks.map((p) => p?.complete ?? false),
           loudest: peaks.map((p) => (p ? Math.max(...p.levels[0]) : -1)),
         };
@@ -1229,7 +1230,7 @@ const scenarios = {
       `tracks not soloed are silent: ${JSON.stringify(meters)}`,
     );
 
-    // Reopening reads the waveforms from the project's cache.
+    // Reopening reads the waveforms from the project's analysis cache (decision 0047).
     await page.reload();
     await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
       timeout: 20_000,
@@ -1248,7 +1249,8 @@ const scenarios = {
     );
     const after = await waveforms();
     check(after.computed === 0, `nothing computed again on reopening: ${JSON.stringify(after)}`);
-    return `waveforms at ${first.loudest.join(", ")} of 255; reopened from the cache in ${Date.now() - reopened} ms; meters solo ${meters.solo.toFixed(1)} dB`;
+    const reads = after.cacheMs.map((ms) => ms.toFixed(1)).join(", ");
+    return `waveforms at ${first.loudest.join(", ")} of 255; reopened from the cache in ${Date.now() - reopened} ms (reads ${reads} ms); meters solo ${meters.solo.toFixed(1)} dB`;
   },
 
   async "speed: 0.25× and 4× stay in sync; the length ripples; preview and export mix alike"({
@@ -6359,6 +6361,149 @@ const scenarios = {
       `undo restores V2 and its clip: ${JSON.stringify(back)}`,
     );
     return "b dragged before a floats at the pointer and lands first in one undo step; V2 deleted and restored";
+  },
+
+  async "track order: a header dragged within its group, Escape, undo, the header menu and the palette"({
+    context,
+  }) {
+    // V1: p1 [0, 4) p2 [4, 8); V2: p1 [2, 3). At 2.5 s V2's frame 15 covers V1's frame 75.
+    const page = await playbackProject(context, "Track order");
+    await page.evaluate(() => {
+      window.renderlyTimeline.addTrack("audio");
+      window.renderlyTimeline.addTrack("audio");
+    });
+    const order = () =>
+      page.evaluate(() => window.renderlyTimeline.sequence.tracks.map((t) => t.id));
+    const revision = () => page.evaluate(() => window.renderlyTimeline["options"].store.revision);
+    const undos = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const pixel = (t) =>
+      page.evaluate(async (t) => {
+        const viewer = window.renderlyViewer;
+        await viewer.settled();
+        const seq = window.renderlyTimeline.sequence;
+        const data = await viewer.preview.readFrame(t);
+        const height = Math.round(Math.sqrt(((data.length / 4) * seq.height) / seq.width));
+        const width = data.length / 4 / height;
+        const o = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 4;
+        return [data[o], data[o + 1], data[o + 2]];
+      }, t);
+    const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 3);
+    const [V1, V2, A1, A2] = await order().then((ids) => [ids[0], ids[1], ids[2], ids[3]]);
+    const head = (id) => page.locator(`.timeline__head[data-track="${id}"]`);
+    const centre = async (id) => {
+      const b = await head(id).boundingBox();
+      // The name row: away from the buttons and the resize edge.
+      return { x: b.x + 40, y: b.y + 10 };
+    };
+    const T = 2.5 * SECOND;
+    const top = await pixel(T);
+    // V1's picture alone, for comparison: hide V2, read, then undo the hide.
+    await page.evaluate((id) => {
+      window.renderlyTimeline["options"].store.dispatch({
+        type: "track.set",
+        payload: { tracks: [id], hidden: true },
+      });
+    }, V2);
+    const under = await pixel(T);
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    check(!near(top, under), `V2 covers V1 at 2.5 s: ${top} against ${under}`);
+
+    // Escape mid-drag: no change, no undo step, the same revision.
+    const startRevision = await revision();
+    const startUndos = await undos();
+    let from = await centre(V2);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x, from.y + 30, { steps: 5 });
+    await page.mouse.move(from.x, from.y + 90, { steps: 5 });
+    await until(page, () => document.querySelector("[data-testid=track-drop]") !== null);
+    await page.keyboard.press("Escape");
+    await until(page, () => document.querySelector("[data-testid=track-drop]") === null);
+    await page.mouse.up();
+    check(
+      (await revision()) === startRevision && (await undos()) === startUndos,
+      "Escape leaves the revision and the undo list as they were",
+    );
+    check(
+      JSON.stringify(await order()) === JSON.stringify([V1, V2, A1, A2]),
+      "Escape moves nothing",
+    );
+
+    // Drag V2 down over the sound tracks: the line is held at the pictures' bottom edge.
+    from = await centre(V2);
+    const overSound = await centre(A1);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x, from.y + 20, { steps: 5 });
+    await page.mouse.move(from.x, overSound.y + 15, { steps: 10 });
+    const line = await page.locator("[data-testid=track-drop]").boundingBox();
+    const v1Box = await head(V1).boundingBox();
+    check(
+      Math.abs(line.y + line.height / 2 - (v1Box.y + v1Box.height + 1)) <= 3,
+      `the line holds at the pictures' bottom edge: ${line.y} against V1's bottom ${v1Box.y + v1Box.height}`,
+    );
+    await bothThemes(page, "track-order-drag");
+    await page.mouse.up();
+    await until(page, (v2) => window.renderlyTimeline.sequence.tracks[0].id === v2, V2);
+    check(
+      JSON.stringify(await order()) === JSON.stringify([V2, V1, A1, A2]),
+      `V2 went below V1 and the sound stayed: ${JSON.stringify(await order())}`,
+    );
+    check((await undos()) === startUndos + 1, "the drop is one undo step");
+    const after = await pixel(T);
+    check(near(after, under), `V1 now covers V2 at 2.5 s: ${after} against ${under}`);
+
+    // Undo restores the order and the picture.
+    await page.keyboard.press("Control+z");
+    await until(page, (v1) => window.renderlyTimeline.sequence.tracks[0].id === v1, V1);
+    check(near(await pixel(T), top), "undo brings V2 back on top");
+
+    // Sound: drag A2 up over the pictures: held at the top of the sound, so above A1.
+    const [fromA2, a1] = [await centre(A2), await centre(V1)];
+    await page.mouse.move(fromA2.x, fromA2.y);
+    await page.mouse.down();
+    await page.mouse.move(fromA2.x, fromA2.y - 10, { steps: 5 });
+    await page.mouse.move(fromA2.x, a1.y, { steps: 10 });
+    await page.mouse.up();
+    await until(page, (a2) => window.renderlyTimeline.sequence.tracks[2].id === a2, A2);
+    check(
+      JSON.stringify(await order()) === JSON.stringify([V1, V2, A2, A1]),
+      `A2 went above A1: ${JSON.stringify(await order())}`,
+    );
+
+    // The header menu: "Move track up" on A1 (now the bottom sound track).
+    await page.evaluate(() => window.renderlyTimeline.scrollRowsBy(-1000));
+    const a1Name = await head(A1).locator(".timeline__head-name").textContent();
+    await head(A1).locator(`button[aria-label="More actions for ${a1Name}"]`).click();
+    const up = page.locator('[role="menuitem"]:visible', { hasText: "Move track up" });
+    await up.waitFor();
+    // Playwright's click scrolled the clipped header column natively to reach the button; put it
+    // back so the picture shows the headers beside their rows (see the log, 2026-12-11).
+    await page.evaluate(() => (document.querySelector(".timeline__heads-scroll").scrollTop = 0));
+    await bothThemes(page, "track-order-menu");
+    await up.click();
+    await until(page, (a1) => window.renderlyTimeline.sequence.tracks[2].id === a1, A1);
+
+    // The palette: with V2's clip selected, "Move track down" puts V2 under V1.
+    await page.evaluate((v2) => {
+      const t = window.renderlyTimeline;
+      const track = t.sequence.tracks.find((x) => x.id === v2);
+      t["options"].view.set({ selection: [track.clips[0].id] });
+    }, V2);
+    await page.keyboard.press("Control+k");
+    await until(page, () => document.querySelector(".r-palette")?.open === true);
+    await page.keyboard.type("move track down");
+    await until(
+      page,
+      () =>
+        document.querySelector(".r-palette [aria-selected=true] .r-palette__label")?.textContent ===
+        "Move track down",
+    );
+    await page.keyboard.press("Enter");
+    await until(page, (v2) => window.renderlyTimeline.sequence.tracks[0].id === v2, V2);
+    check(near(await pixel(T), under), "after the palette's move V1 covers V2");
+    return "V2 dragged below V1 (held at the pictures' edge) changes the picture; Escape changes nothing; undo restores; A2 above A1; menu and palette steps";
   },
 
   async "editing depth: markers, labels, copy and paste, paste attributes, delete either side, rejoin, in and out, history"({

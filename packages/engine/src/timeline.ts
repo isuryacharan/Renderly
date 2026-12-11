@@ -15,6 +15,13 @@
 
 import {
   IDENTITY_TRANSFORM,
+  clockAt,
+  groupDraws,
+  isGroup,
+  nestAt,
+  type ChainLink,
+  type Clock,
+  type DrawGroup,
   clipOffset,
   motionOffsets,
   motionPlacements,
@@ -97,6 +104,16 @@ export interface Cut {
   pair?: CutPair;
   /** Motion blur (S5.6, decision 0039): the clip is drawn averaged over sub-frame placements. */
   motionBlur?: MotionBlurUse;
+  /**
+   * Inlined from compound clips (S7.2, core compound.ts): the chain of outer placements, innermost
+   * first. With `clock` the clip's own time is the clock's, its source time `base` plus its own
+   * map (`timing`, in its own time) of that, and it covers `length` of the timeline from `start`
+   * (`in` and `out` are then the source it reads in that span).
+   */
+  chain?: ChainLink[];
+  clock?: Clock;
+  base?: Flicks;
+  length?: Flicks;
 }
 
 /**
@@ -150,16 +167,35 @@ export interface Run {
   hold?: Hold;
   /** See `Cut`. */
   motionBlur?: MotionBlurUse;
+  /** See `Cut`. */
+  chain?: ChainLink[];
+  clock?: Clock;
+  base?: Flicks;
 }
 
 /** Clip time at timeline time `t` within `run`. */
-const clipTimeOf = (run: Run, t: Flicks) => t - (run.origin ?? run.start);
+const clipTimeOf = (run: Run, t: Flicks) =>
+  run.clock ? clockAt(run.clock, t) : t - (run.origin ?? run.start);
 
-/** A run's transform at timeline time `t`: animated fields evaluated, the rest as set. */
+/**
+ * A run's transform at timeline time `t`: animated fields evaluated, the rest as set; inlined from
+ * a compound, its chain of outer placements multiplied in (`runMatrixAt`).
+ */
 export function runTransformAt(run: Run, t: Flicks): Transform {
-  return run.keys || hasEffectKeys(run.transform)
-    ? transformAt(run.transform, run.keys, clipTimeOf(run, t))
-    : run.transform;
+  const own =
+    run.keys || hasEffectKeys(run.transform)
+      ? transformAt(run.transform, run.keys, clipTimeOf(run, t))
+      : run.transform;
+  const nest = nestAt(run.chain, t);
+  return nest ? { ...own, nest } : own;
+}
+
+/**
+ * The outer placement of a run inlined from compounds at timeline time `t` (decision 0041): the
+ * chain's matrix, nested frame pixels to played frame pixels; the identity for any other run.
+ */
+export function runMatrixAt(run: Run, t: Flicks) {
+  return nestAt(run.chain, t)?.outer ?? ([1, 0, 0, 0, 1, 0, 0, 0, 1] as const);
 }
 
 /**
@@ -168,6 +204,7 @@ export function runTransformAt(run: Run, t: Flicks): Transform {
  */
 export const runAnimates = (run: Run) =>
   run.keys !== undefined ||
+  run.chain !== undefined ||
   run.transform.grade.grain > 0 ||
   run.transform.effects.length > 0 ||
   run.pair !== undefined;
@@ -188,7 +225,13 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
   const runs: Run[] = [];
   for (const cut of sorted) {
     if (cut.out <= cut.in) throw new RangeError(`Empty cut at ${cut.start}`);
-    const end = cut.start + (cut.timing ? cut.timing.duration : cut.out - cut.in);
+    const end =
+      cut.start +
+      (cut.clock && cut.length !== undefined
+        ? cut.length
+        : cut.timing
+          ? cut.timing.duration
+          : cut.out - cut.in);
     const last = runs[runs.length - 1];
     if (last && cut.start < last.end) throw new RangeError(`Cuts overlap at ${cut.start}`);
     const layer = cut.layer ?? 0;
@@ -203,6 +246,9 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       !last.text &&
       !cut.text &&
       cut.origin === undefined &&
+      // An inlined clip runs on its own clock, through its own chain.
+      !last.chain &&
+      !cut.chain &&
       // Effects count time from their clip's start: each clip with effects is a run of its own.
       transform.effects.length === 0 &&
       !last.freeze &&
@@ -237,6 +283,9 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(cut.pair ? { pair: cut.pair } : {}),
         ...(hold ? { hold } : {}),
         ...(cut.motionBlur ? { motionBlur: cut.motionBlur } : {}),
+        ...(cut.chain ? { chain: cut.chain } : {}),
+        ...(cut.clock ? { clock: cut.clock } : {}),
+        ...(cut.base !== undefined ? { base: cut.base } : {}),
       });
     }
   }
@@ -297,18 +346,32 @@ export function shownTime(run: Run, t: Flicks): Flicks {
 export function sourceTime(run: Run, t: Flicks): Flicks {
   if (run.freeze) return run.in;
   t = shownTime(run, t);
+  if (run.clock) {
+    const own = clockAt(run.clock, t);
+    const base = run.base ?? run.in;
+    return base + (run.timing ? Math.round(sourceOffset(run.timing, own)) : own);
+  }
   if (run.timing) return run.in + Math.round(sourceOffset(run.timing, t - run.start));
   return run.in + (t - run.start);
 }
 
 /** Timeline time of source time `s` within `run`. */
 export function timelineTime(run: Run, s: Flicks): Flicks {
+  const clock = run.clock;
+  if (clock && clock.rate > 0) {
+    const d = s - (run.base ?? run.in);
+    const own = run.timing ? clipOffset(run.timing, d) : d;
+    return clock.from + Math.round((own - clock.at) / clock.rate);
+  }
+  if (clock) return run.start;
   if (run.timing) return run.start + Math.round(clipOffset(run.timing, s - run.in));
   return run.start + (s - run.in);
 }
 
 /** How long a source frame at `s` lasting `duration` shows on the timeline within `run`. */
 export function timelineDuration(run: Run, s: Flicks, duration: Flicks): Flicks {
+  if (run.clock && run.clock.rate > 0)
+    return Math.max(1, timelineTime(run, s + duration) - timelineTime(run, s));
   return run.timing ? timelineTime(run, s + duration) - timelineTime(run, s) : duration;
 }
 
@@ -335,7 +398,14 @@ export const grainSeed = (t: Flicks) => Math.floor(t / 5_880_000);
 export function adjustmentDraws(
   timeline: Timeline,
   t: Flicks,
-): { layer: number; transform: Transform; adjustment: true; seed: number; clipTime: number }[] {
+): {
+  layer: number;
+  transform: Transform;
+  adjustment: true;
+  seed: number;
+  clipTime: number;
+  chain?: ChainLink[];
+}[] {
   const draws = [];
   for (const { layer, runs } of timeline.adjustments) {
     const run = runs[runAt(runs, t)];
@@ -346,6 +416,7 @@ export function adjustmentDraws(
         adjustment: true as const,
         seed: grainSeed(t),
         clipTime: clipTimeOf(run, t),
+        ...(run.chain ? { chain: run.chain } : {}),
       });
   }
   return draws;
@@ -429,6 +500,7 @@ export function runDraw(layer: number, run: Run, t: Flicks, scale = 1) {
     seed: grainSeed(t),
     clipTime: clipTimeOf(run, t),
     ...(motion ? { motion } : {}),
+    ...(run.chain ? { chain: run.chain } : {}),
   };
 }
 
@@ -447,6 +519,52 @@ export interface FrameDraw {
   transition?: { from: FrameDraw; to: FrameDraw; pair: CutPair; t: Flicks };
   /** Motion blur (S5.6): the clip's placements at the frame's samples, averaged when drawn. */
   motion?: readonly Placement[];
+  /** Inlined from compound clips (S7.2): the chain it is drawn through (grouped by `frameDraws`). */
+  chain?: readonly ChainLink[];
+  /**
+   * A compound drawn isolated (decision 0041): its members drawn into an intermediate picture of
+   * the frame, then that picture over what is below with the compound's own stages. `transform`
+   * is the compound's, `layer` its first member's.
+   */
+  group?: FrameGroup;
+}
+
+/** A compound drawn isolated, as a draw holds it (core `DrawGroup`, its members as draws). */
+export interface FrameGroup {
+  link: ChainLink;
+  /** Its nested frame's share of its frame-sized layer. */
+  box: readonly [number, number];
+  /** 0 for a compound on the played sequence. */
+  depth: number;
+  members: FrameDraw[];
+}
+
+/** Core's grouping as draws: a group becomes a draw holding its members. */
+function groupAsDraw(group: DrawGroup<FrameDraw>, t: Flicks): FrameDraw {
+  const members = group.members.map((m) => (isGroup(m) ? groupAsDraw(m, t) : m));
+  return {
+    layer: members[0]?.layer ?? 0,
+    transform: group.transform,
+    seed: grainSeed(t),
+    clipTime: group.clipTime,
+    group: { link: group.link, box: group.box, depth: group.depth, members },
+  };
+}
+
+/**
+ * A frame's draws grouped by the compounds they are inlined from (decision 0041): a compound that
+ * must be isolated at `t` becomes one draw holding its members; the rest stay as they are, an
+ * inlined compound's opacity multiplied into its one drawing member.
+ */
+export function compoundDraws(draws: readonly FrameDraw[], t: Flicks): FrameDraw[] {
+  if (!draws.some((d) => d.chain)) return [...draws];
+  return groupDraws(
+    draws,
+    (d) => d.chain,
+    (d) => ({ blend: d.transform.blend, adjustment: d.adjustment === true }),
+    (d, k) => ({ ...d, transform: { ...d.transform, opacity: d.transform.opacity * k } }),
+    t,
+  ).map((g) => (isGroup(g) ? groupAsDraw(g, t) : g));
 }
 
 /**
@@ -469,7 +587,7 @@ export function frameDraws(
     ...textDraws(timeline, t),
     ...adjustmentDraws(timeline, t),
   ].sort((a, b) => a.layer - b.layer);
-  if (timeline.transitions.length === 0) return all;
+  if (timeline.transitions.length === 0) return compoundDraws(all, t);
   const pieces = new Set(timeline.transitions.map((tr) => tr.pieces));
   const out: FrameDraw[] = [];
   for (const draw of all) {
@@ -492,7 +610,7 @@ export function frameDraws(
     };
     out.push({ ...draw, transition: { from, to, pair: plain, t } });
   }
-  return out;
+  return compoundDraws(out, t);
 }
 
 /**

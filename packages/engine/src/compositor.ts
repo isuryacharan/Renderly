@@ -76,14 +76,16 @@ import type { ScriptedItemData } from "@renderly/packs/scripted";
 import {
   applyMatrix,
   effectItemKey,
-  layerMatrix,
+  MAX_CLIP_PLANES,
   MAX_MOTION_SAMPLES,
-  motionMatrices,
+  nestScale,
+  placedMatrices,
+  placedMatrix,
   type Placement,
 } from "@renderly/core";
 import type { Size } from "./layout";
 import { applyMatte, matteGlsl, matteUniforms, needsFullMask } from "./matte-shader";
-import { layerCoordinate, layerFromFrame, sampleMatrices } from "./reference";
+import { layerCoordinate, layerFromFrame, layerPlanes, sampleMatrices } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { StickerRuntime, type StickerData } from "./sticker-runtime";
 import { BackgroundImages, coverScale, type BackgroundImageData } from "./background-image";
@@ -92,7 +94,7 @@ import type { GraphText } from "@renderly/core";
 import type { TextFontData, TextItemData } from "./text-layouts";
 import { TextRuntime, type TextDrawStats } from "./text-runtime";
 import { LruKeys } from "./scrub";
-import type { CutPair, Transform } from "./timeline";
+import type { CutPair, FrameGroup, Transform } from "./timeline";
 
 /** Composited frames kept for scrubbing. */
 export const FRAME_CACHE_ENTRIES = 12;
@@ -118,8 +120,21 @@ uniform int uDrawSerial; // a new value on every draw (Compositor.passesFor); ne
 // samples averaged; a layer drawn once has one, uLayerFromFrame.
 uniform int uSamples;
 uniform mat3 uSampleFromFrame[${MAX_MOTION_SAMPLES}];
+// Compounds (S7.2, decision 0041): an inlined layer keeps what lies inside every enclosing
+// compound's box: each plane (a, b, c) keeps a x + b y + c >= 0, in frame pixels from the top-left.
+uniform int uPlanes;
+uniform vec3 uPlane[${MAX_CLIP_PLANES}];
 in vec2 vUv;
 out vec4 fragColor;
+
+/** True when frame pixel \`px\` lies inside every clip plane. */
+bool insidePlanes(vec2 px) {
+  for (int i = 0; i < ${MAX_CLIP_PLANES}; i++) {
+    if (i >= uPlanes) break;
+    if (dot(uPlane[i].xy, px) + uPlane[i].z < 0.0) return false;
+  }
+  return true;
+}
 
 `;
 
@@ -133,6 +148,7 @@ bool layerAt(out vec4 color) {
   color = vec4(0.0);
   if (uDrawSerial < 0) return false;
   vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
+  if (!insidePlanes(d * uSize)) return false;
   if (uProcessed == 1) {
     // Keyed, graded, blurred and through its effects already; effects may reach past the
     // picture's edges. The mask sits where the frame's own placement puts it.
@@ -192,6 +208,7 @@ bool layerAt(out vec4 color) {
   color = vec4(0.0);
   if (uDrawSerial < 0) return false;
   vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
+  if (!insidePlanes(d * uSize)) return false;
   vec2 px = uBox * uSize;
   bool processed = uProcessed == 1;
   vec2 lo = 0.5 - 0.5 * uBox + uCrop.xy * uBox;
@@ -404,6 +421,15 @@ export interface LayerDraw {
    * sampled through each placement and the samples averaged; without it, drawn once.
    */
   motion?: readonly Placement[];
+  /**
+   * A compound drawn isolated (S7.2, decision 0041): its members drawn into an intermediate
+   * picture of the frame, which is then drawn 1:1 with the compound's grade, effects, mask,
+   * opacity and blend (`transform` is the compound's).
+   */
+  group?: Omit<FrameGroup, "members" | "link"> & {
+    link?: FrameGroup["link"];
+    members: readonly LayerDraw[];
+  };
 }
 
 function mappingUniforms(): Record<string, THREE.IUniform> {
@@ -424,7 +450,14 @@ function mappingUniforms(): Record<string, THREE.IUniform> {
     uSampleFromFrame: {
       value: Array.from({ length: MAX_MOTION_SAMPLES }, () => new THREE.Matrix3()),
     },
+    uPlanes: { value: 0 },
+    uPlane: { value: Array.from({ length: MAX_CLIP_PLANES }, () => new THREE.Vector3()) },
   };
+}
+
+/** Every draw of a list and of the compounds in it (bottom first). */
+function flatDraws(draws: readonly LayerDraw[]): LayerDraw[] {
+  return draws.flatMap((d) => (d.group ? flatDraws(d.group.members) : [d]));
 }
 
 export class Compositor {
@@ -497,6 +530,19 @@ export class Compositor {
   private sides: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null = null;
   /** Layers refused a target because of the memory ceiling, since the last reset. */
   refused = 0;
+  /**
+   * Intermediates of isolated compounds (S7.2), one pair per nesting level (drawing is depth
+   * first, so siblings reuse them); the second of a pair is made when a blend mode or an
+   * adjustment layer inside needs it.
+   */
+  private readonly groupTargets: (THREE.WebGLRenderTarget | null)[][] = [];
+  /** The nesting level drawn now (-1: the frame itself), and levels used by this composite. */
+  private groupDepth = -1;
+  private readonly groupsUsed = new Set<number>();
+  /** Numbers of a draw's clip planes its isolated ancestors' pictures already apply. */
+  private planeSkip = 0;
+  /** Compounds drawn inlined without their group stages for want of memory, since the reset. */
+  refusedGroups = 0;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -650,6 +696,7 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.releaseMaskText();
+    this.releaseGroups();
     this.effects.releaseTargetsAll();
     this.scripted?.releaseTargetsAll();
     this.texts.releaseTargets();
@@ -717,11 +764,12 @@ export class Compositor {
     this.texts.beginFrame();
     const r = this.renderer;
     // Stickers' pictures go into their layers' targets first, as decoded frames are uploaded.
-    const drawn = draws.filter((d) => !d.sticker || this.drawSticker(d));
-    if (drawn.length !== draws.length) draws = drawn;
+    const flat = flatDraws(draws);
+    const unready = new Set(flat.filter((d) => d.sticker && !this.drawSticker(d)));
+    if (unready.size > 0) draws = withoutDraws(draws, unready);
     r.setRenderTarget(this.output);
     if (this.matte !== null) {
-      this.drawMatte(draws.find((d) => d.layer === this.matte && !d.adjustment));
+      this.drawMatte(flatDraws(draws).find((d) => d.layer === this.matte && !d.adjustment));
       return;
     }
     const [red, green, blue] = hexColor(this.background.color);
@@ -730,19 +778,132 @@ export class Compositor {
     const bottom = draws.find((d) => this.layers.has(d.layer));
     if (this.background.kind === "blur" && bottom) this.drawBlurredFill(bottom.layer);
     if (this.background.kind === "image") this.drawBackgroundImage();
-    for (const draw of draws) {
-      if (draw.adjustment) this.drawAdjustment(draw);
-      else if (draw.transition) this.drawTransition(draw);
-      else if (draw.text) this.drawText(draw);
-      else this.drawLayer(draw);
+    this.groupsUsed.clear();
+    for (const draw of draws) this.drawOne(draw);
+    // An intermediate no compound used in this frame is given back (S7.2).
+    this.groupTargets.forEach((_, depth) => {
+      if (!this.groupsUsed.has(depth)) this.releaseGroup(depth);
+    });
+  }
+
+  /** One draw of a frame over the composite so far. */
+  private drawOne(draw: LayerDraw): void {
+    if (draw.group) this.drawGroup(draw);
+    else if (draw.adjustment) this.drawAdjustment(draw);
+    else if (draw.transition) this.drawTransition(draw);
+    else if (draw.text) this.drawText(draw);
+    else this.drawLayer(draw);
+  }
+
+  /**
+   * An isolated compound (S7.2, decision 0041): its members drawn into the intermediate of its
+   * nesting level (frame space, at the output's resolution, cleared), clipped only by the boxes
+   * of compounds inside it; then the intermediate over the composite with the compound's grade
+   * and pack effects (as an adjustment layer runs them), mask, opacity and blend, within its
+   * footprint when nothing can reach past it. Past the memory ceiling the members are drawn
+   * inlined without the compound's own stages, and counted.
+   */
+  private drawGroup(draw: LayerDraw): void {
+    const group = draw.group;
+    const t = draw.transform;
+    if (!group || !this.output || t.opacity <= 0) return;
+    const depth = group.depth;
+    const target = this.groupTarget(depth);
+    if (!target) {
+      this.refusedGroups++;
+      for (const member of group.members) this.drawOne(member);
+      return;
     }
+    this.groupsUsed.add(depth);
+    const r = this.renderer;
+    r.setRenderTarget(target);
+    r.setClearColor(new THREE.Color(0, 0, 0), 0);
+    r.clear(true, false, false);
+    const saved = { output: this.output, spare: this.spare, depth: this.groupDepth };
+    const skip = this.planeSkip;
+    this.output = target;
+    this.spare = this.groupTargets[depth]?.[1] ?? null;
+    this.groupDepth = depth;
+    this.planeSkip = 12 * (depth + 1);
+    try {
+      for (const member of group.members) this.drawOne(member);
+    } finally {
+      // Blend modes inside swap the pair: keep both, whichever holds the result.
+      this.groupTargets[depth] = [this.output, this.spare];
+      const result = this.output;
+      this.output = saved.output;
+      this.spare = saved.spare;
+      this.groupDepth = saved.depth;
+      this.planeSkip = skip;
+      this.drawGroupPicture(draw, result as THREE.WebGLRenderTarget);
+    }
+  }
+
+  /** An isolated compound's intermediate over the composite (see `drawGroup`). */
+  private drawGroupPicture(draw: LayerDraw, picture: THREE.WebGLRenderTarget): void {
+    const t = draw.transform;
+    const steps: EffectStep[] = [];
+    const color = this.effects.program(BUILTIN_COLOR_KEY);
+    if (color && colorIsOn(this.grades, t))
+      steps.push({
+        program: color,
+        params: {},
+        host: { frame: 0, time: 0, width: this.size.width, height: this.size.height, seed: 0 },
+        bind: (u) => bindColor(this.grades, u, t, draw.seed ?? 0),
+      });
+    const ordered = bySlot([
+      ...steps.map((step) => ({ ...step, slot: step.program.slot })),
+      ...this.packSteps(draw).map((step) => ({ ...step, slot: step.program.slot })),
+    ]);
+    const processed =
+      (ordered.length > 0 ? this.effects.run(ordered, picture.texture, this.size) : null) ??
+      picture.texture;
+    this.prepareMask(draw);
+    const mode = blendIndex(t.blend);
+    const bounds =
+      ordered.length === 0 && mode === 0 && !needsFullMask(t.mask)
+        ? placedBounds(t, draw.group?.box ?? [1, 1], this.size, undefined)
+        : null;
+    this.drawPicture(picture, draw, processed, mode, true, bounds);
+  }
+
+  /** The intermediate of nesting level `depth`; null past the memory ceiling. */
+  private groupTarget(depth: number): THREE.WebGLRenderTarget | null {
+    const pair = this.groupTargets[depth];
+    const existing = pair?.[0];
+    if (existing) return existing;
+    const { width, height } = this.size;
+    if (
+      !this.budget.reserve(`${this.name}compound ${depth}`, halfFloatTargetBytes(width, height))
+    ) {
+      this.refused++;
+      return null;
+    }
+    const target = makeTarget(width, height);
+    this.groupTargets[depth] = [target, pair?.[1] ?? null];
+    return target;
+  }
+
+  private releaseGroup(depth: number): void {
+    const pair = this.groupTargets[depth];
+    if (!pair) return;
+    for (const target of pair) target?.dispose();
+    this.groupTargets[depth] = [];
+    this.budget.release(`${this.name}compound ${depth}`);
+    this.budget.release(`${this.name}compound ${depth} 2`);
+  }
+
+  private releaseGroups(): void {
+    this.groupTargets.forEach((_, depth) => this.releaseGroup(depth));
+    this.groupTargets.length = 0;
   }
 
   /** A sticker's picture into its layer's target; false when it cannot be drawn (not ready). */
   private drawSticker(draw: LayerDraw): boolean {
     const sticker = draw.sticker;
     if (!sticker) return false;
-    const target = this.layerTarget(draw.layer, footprintShare(draw.transform, draw.motion));
+    const share = footprintShare(draw.transform, draw.motion) * nestScale(draw.transform.nest);
+    const target = this.layerTarget(draw.layer, Math.min(1, share));
     if (!target) return false;
     const box = this.stickers.draw(draw.layer, sticker.key, sticker.time, target);
     if (!box) return false;
@@ -1107,14 +1268,24 @@ export class Compositor {
     draw: LayerDraw,
   ): void {
     const { layer, transform: t } = draw;
-    const box = this.boxes.get(layer) ?? [1, 1];
+    const box = draw.group?.box ?? this.boxes.get(layer) ?? [1, 1];
     (u["tLayer"] as THREE.IUniform).value = target.texture;
     (u["uSize"]?.value as THREE.Vector2).set(this.size.width, this.size.height);
     const own = layerFromFrame(t, this.size.width, this.size.height);
     (u["uLayerFromFrame"]?.value as THREE.Matrix3).set(...own);
     const samples = draw.motion
-      ? sampleMatrices(draw.motion, this.size.width, this.size.height)
+      ? sampleMatrices(draw.motion, this.size.width, this.size.height, t)
       : [own];
+    // Compounds (S7.2): the boxes of the compounds it is inlined from (an isolated compound's
+    // picture is clipped by its own and its outer ones).
+    const planes = layerPlanes(t, this.size.width, this.size.height, this.planeSkip).slice(
+      0,
+      3 * MAX_CLIP_PLANES,
+    );
+    (u["uPlanes"] as THREE.IUniform).value = planes.length / 3;
+    const slotsP = u["uPlane"]?.value as THREE.Vector3[];
+    for (let i = 0; i * 3 < planes.length; i++)
+      slotsP[i]?.set(planes[i * 3] ?? 0, planes[i * 3 + 1] ?? 0, planes[i * 3 + 2] ?? 0);
     (u["uSamples"] as THREE.IUniform).value = samples.length;
     const slots = u["uSampleFromFrame"]?.value as THREE.Matrix3[];
     samples.forEach((m, i) => slots[i]?.set(...m));
@@ -1140,7 +1311,7 @@ export class Compositor {
     if (mask?.shape !== "text") return;
     const target = this.maskTextTarget();
     if (!target) return;
-    const box = this.boxes.get(draw.layer) ?? [1, 1];
+    const box = draw.group?.box ?? this.boxes.get(draw.layer) ?? [1, 1];
     const placed = textMaskDraw(mask, draw.transform, box, this.size);
     const picture = placed && this.texts.draw(placed.text, 0, placed.transform, this.size);
     const r = this.renderer;
@@ -1191,7 +1362,10 @@ export class Compositor {
   private spareTarget(): THREE.WebGLRenderTarget | null {
     if (this.spare) return this.spare;
     const { width, height } = this.size;
-    if (!this.budget.reserve(`${this.name}composite 2`, halfFloatTargetBytes(width, height))) {
+    // Inside an isolated compound the spare is its level's second intermediate (S7.2).
+    const depth = this.groupDepth;
+    const key = depth < 0 ? `${this.name}composite 2` : `${this.name}compound ${depth} 2`;
+    if (!this.budget.reserve(key, halfFloatTargetBytes(width, height))) {
       this.refused++;
       return null;
     }
@@ -1282,6 +1456,7 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.releaseMaskText();
+    this.releaseGroups();
     this.backgroundImages.dispose();
     this.effects.dispose();
     this.stickers.dispose();
@@ -1371,6 +1546,15 @@ export class FrameCache {
   }
 }
 
+/** `draws` without the draws in `drop` (also inside compounds). */
+function withoutDraws(draws: readonly LayerDraw[], drop: ReadonlySet<LayerDraw>): LayerDraw[] {
+  return draws
+    .filter((d) => !drop.has(d))
+    .map((d) =>
+      d.group ? { ...d, group: { ...d.group, members: withoutDraws(d.group.members, drop) } } : d,
+    );
+}
+
 /**
  * Where a picture layer can change the frame (S7.1): its picture box, placed by each of its
  * matrices (one, or a motion blur's samples), in frame pixels, with a pixel or two to spare for
@@ -1384,8 +1568,8 @@ export function placedBounds(
 ): PixelRect | null {
   const { width, height } = size;
   const matrices = motion
-    ? motionMatrices(motion.slice(0, MAX_MOTION_SAMPLES), width, height)
-    : [layerMatrix(t, width, height)];
+    ? placedMatrices(t, motion.slice(0, MAX_MOTION_SAMPLES), width, height)
+    : [placedMatrix(t, width, height)];
   const hx = (box[0] * width) / 2;
   const hy = (box[1] * height) / 2;
   let x0 = Infinity;

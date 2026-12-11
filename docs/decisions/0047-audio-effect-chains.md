@@ -57,7 +57,7 @@ Questions the slice had to settle:
 
 ## Decision
 
-### Stored data (project schema version 26; the lead renumbers at integration)
+### Stored data (project schema version 26)
 
 - Three component types, each **repeatable** on a clip (`REPEATABLE_COMPONENTS`), each with
   `id` (16-character id, unique among the clip's repeatable components) and `enabled`:
@@ -145,8 +145,9 @@ Questions the slice had to settle:
 ### Where the chains sit
 
 voice: channel mapping → **clip chain** → loudness trim (S8.1) → volume (keys) → fades → pan →
-track sum → **track chain** → track meter → master sum → master loudness gain (S8.1) →
-**master chain** → master meters, loudness readout, output.
+enclosing compounds' volume, balance and fades (S7.2, decision 0041, innermost first) → track
+sum → **track chain** → track meter → master sum → master loudness gain (S8.1) → **master
+chain** → master meters, loudness readout, output.
 
 - The clip chain runs only over the clip's time on the timeline: its input is silent before the
   clip starts and after it ends, and what it puts out past the clip's end (a filter's ringing,
@@ -156,6 +157,13 @@ track sum → **track chain** → track meter → master sum → master loudness
   the master's own gain and chain out, as it leaves out the master's gain today. A master chain
   with a compressor therefore moves the result off the target; with only a limiter that rarely
   acts, it stays close.
+- Inside compounds (S7.2): a nested clip's chain runs on its own sound, as on the timeline, and
+  its keys read clip time through the compound's speed (`(t − keyStart) × keyRate`, as volume and
+  pan do). Its state is kept by the voice's path id (`C1/C2/clip`), so one nested sequence played
+  by two compounds at once keeps two states. A nested sequence's own track and master chains do
+  not run when it plays inside a compound (its voices join the compound's track); a compound
+  clip holds no chain of its own (the commands refuse effects on clips without media). Both can
+  come later if people ask.
 
 ### Lookahead without latency
 

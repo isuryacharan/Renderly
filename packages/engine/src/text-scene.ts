@@ -28,7 +28,7 @@
 // block's centre is the layer's centre. Crop does not apply to text.
 
 import {
-  layerMatrix,
+  placedMatrix,
   multiplyMatrices,
   translationMatrix,
   captionPlacement,
@@ -351,7 +351,7 @@ export function textView(
   size: Size,
 ): Matrix {
   const m = multiplyMatrices(
-    layerMatrix(t, size.width, size.height),
+    placedMatrix(t, size.width, size.height),
     translationMatrix(-layout.width / 2, -layout.height / 2),
   );
   return [m[0], m[3], m[1], m[4], m[2], m[5]];

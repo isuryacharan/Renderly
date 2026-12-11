@@ -1,6 +1,7 @@
 // The editor route: opens the project in a session (writer or read-only follower), shows its save
 // status, and lays out the four panels. The panels are empty frames until M2 fills them.
 
+import { ProjectProxies, setProjectProxies } from "../proxies/proxies";
 import { ViewStore, type Project } from "@renderly/core";
 import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/storage";
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
@@ -31,6 +32,7 @@ import { SpeechWindows } from "../ai/SpeechDialogs";
 import { ExportCentre } from "../export/ExportCentre";
 import { CoverKeeper } from "../export/cover";
 import { Exports } from "../export/exports";
+import { analysisCacheFor } from "./analysis";
 import { EditingDialogs } from "./EditingDialogs";
 import { LoudnessCentre } from "../audio/LoudnessDialog";
 import { Layout } from "./Layout";
@@ -201,6 +203,14 @@ function Frame({
   // declared before the panels' and fonts' so its clean-up runs first, while they are still there.
   const cover = useRef<CoverKeeper | null>(null);
   useEffect(() => () => void cover.current?.leave(), [session]);
+  // The analysis cache's index is written when the project is left (decision 0047).
+  useEffect(
+    () => () =>
+      void analysisCacheFor(session)
+        .close()
+        .catch(() => undefined),
+    [session],
+  );
   const status = useMemo(() => new MediaStatus(), [session]);
   // The project's LUTs, read once per session: the viewer's engine, the inspector and export.
   const luts = useMemo(() => new ProjectLuts(session.dir, session.store), [session]);
@@ -259,6 +269,37 @@ function Frame({
       if (window.renderlyExports === exports) delete window.renderlyExports;
     };
   }, [exports]);
+  // Proxies (S9.1, decision 0047): made in the session's jobs list, read by the preview only.
+  const proxies = useMemo(
+    () =>
+      new ProjectProxies(
+        session.dir,
+        session.store,
+        status,
+        exports.jobs,
+        () => session.role === "writer",
+      ),
+    [session, status, exports],
+  );
+  useEffect(() => {
+    setProjectProxies(proxies);
+    return () => {
+      setProjectProxies(null);
+      proxies.dispose();
+    };
+  }, [proxies]);
+  useEffect(() => {
+    // Low-spec devices: proxy jobs wait while the preview plays (decision 0047).
+    const lowTier = budgets().tier === "low";
+    if (!lowTier) return;
+    let playing = view.get().playing;
+    proxies.playing(playing, lowTier);
+    return view.subscribe(() => {
+      if (view.get().playing === playing) return;
+      playing = view.get().playing;
+      proxies.playing(playing, lowTier);
+    });
+  }, [proxies, view]);
   useEffect(() => {
     // Dev builds only: how outside changes are noticed (decision 0026), for the checks.
     if (!import.meta.env.DEV) return;
@@ -341,6 +382,8 @@ function Frame({
   }, [session, view]);
 
   useEffect(() => actions.attach({ readOnly: role !== "writer" }), [actions, role]);
+  // Proxy states change what the proxy actions can do (made, being made, on or off).
+  useEffect(() => proxies.subscribe(() => actions.changed()), [proxies, actions]);
   // A tab that becomes the writer copies the packs it found elsewhere into the project folder.
   useEffect(() => packs.sync(), [packs, role]);
   useEffect(() => {
@@ -650,7 +693,7 @@ function Frame({
           view={view}
           status={status}
           jobs={exports.jobs}
-          project={role === "writer" ? session.dir : null}
+          cache={analysisCacheFor(session)}
         />
       </div>
     </ActionsProvider>

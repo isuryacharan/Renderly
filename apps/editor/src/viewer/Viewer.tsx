@@ -25,6 +25,8 @@ import type { MeterState } from "./meters";
 import { EngineLink } from "./link";
 import { ViewerOverlay } from "./overlay";
 import { AlignMenu, useLayoutTools } from "./LayoutTools";
+import { ProxySuggestionBanner, ProxyToggle } from "../proxies/ProxyControls";
+import { LagWatch, projectProxies } from "../proxies/proxies";
 import type { TextEditor } from "./text-edit/editor";
 import { t } from "../i18n";
 import { diagnostics } from "../diagnostics";
@@ -282,13 +284,18 @@ export function Viewer({
   useEffect(() => {
     if (!link) return;
     let live = true;
+    // Footage the preview cannot keep up with: suggest proxies (decision 0047).
+    const lag = new LagWatch();
     link.preview.onStats((stats) => {
       if (!live) return;
       feed.set(stats);
+      if (lag.update(stats)) projectProxies?.noteLag();
       if (qualityNow.current !== "auto") return;
       const sequence = store.project.sequences.find((s) => s.id === view.get().sequence);
       const fps = sequence ? sequence.fps[0] / sequence.fps[1] : 30;
+      const before = auto.scale;
       const next = auto.update(stats, fps);
+      if (next !== null && next < before) projectProxies?.noteLag();
       if (next !== null) setAutoScale(next);
     });
     return () => {
@@ -571,6 +578,7 @@ export function Viewer({
         <ActionButton id="viewer.rulers" />
         <AlignMenu view={view} />
         <ActionButton id="viewer.hud" />
+        <ProxyToggle />
         <MenuButton
           label={
             <>
@@ -601,6 +609,7 @@ export function Viewer({
         />
         <ActionButton id={fullscreen ? "viewer.exitFullscreen" : "viewer.fullscreen"} />
       </div>
+      <ProxySuggestionBanner />
       <div
         ref={stage}
         className={`viewer__stage${zoom === null ? "" : " viewer__stage--zoomed"}${

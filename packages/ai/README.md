@@ -59,7 +59,7 @@ analysis cache (`transcriptPath`, `readTranscript`, `writeTranscript`) and `Sha2
 | `src/recognise.ts` | Whisper through Transformers.js and ONNX Runtime Web (WebGPU, else WebAssembly). |
 | `src/memory.ts`, `src/memory-probe-worker.ts` | Whether a model fits in this browser's WebAssembly memory (a 32-bit browser gives about 1 GB: only base fits), measured once in a throwaway worker; telling an out-of-memory failure apart. |
 | `src/ai-worker.ts`, `src/protocol.ts` | The worker that downloads and recognises, and its messages. |
-| `src/analysis-cache.ts` | Transcripts in the project's `cache/analysis/speech/`. |
+| `src/analysis-cache.ts` | Transcripts in the project's analysis cache (`@renderly/storage`, decision 0047). |
 | `src/speech.ts` | `SpeechService`, the public API. |
 
 ## Development

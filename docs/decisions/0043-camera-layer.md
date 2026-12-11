@@ -1,6 +1,6 @@
 # 0043. Camera layer: a view matrix folded into the layers below
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slice: S7.4 (post-1.0 plan, phase 2, M7 Nesting and rigging)
 

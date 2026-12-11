@@ -5,6 +5,8 @@
 // refer to the media id), so every clip using the item comes back with it.
 
 import type { MediaItem } from "@renderly/core";
+import { PROXY_SETTINGS } from "@renderly/media";
+import { peaksMaterial, type AnalysisCache } from "./analysis";
 import { remove, subdir, type Dir } from "./fs";
 import { access, recallMediaHandle, rememberMediaHandle } from "./locations";
 
@@ -93,49 +95,69 @@ export async function readThumbnail(project: Dir, mediaId: string): Promise<File
   }
 }
 
-// --- waveform peaks (cache/peaks: safe to delete, computed again when missing) ---
+// --- waveform peaks (kept in the analysis cache, decision 0047) ---
 
-const PEAKS_MAGIC = 0x314b5052; // "RPK1", little-endian
-
-/**
- * The cache file name for a media item's peaks: from its fingerprint (size, modified time, the hash
- * of its head), so the same file gives the same peaks whichever project or id it has.
- */
-export function peaksKey(item: Pick<MediaItem, "fingerprint">, stream = 0): string {
-  const { size, modified, head } = item.fingerprint;
-  return `${size}-${modified}-${head.replace(/[^A-Za-z0-9]/g, "")}-${stream}`;
+function peaksKey(fingerprint: MediaItem["fingerprint"], stream: number, peaksPerSecond: number) {
+  return { media: { fingerprint, stream }, ...peaksMaterial(peaksPerSecond) };
 }
 
-/** Saves a file's complete peaks: a small header (magic, peaks per second), then one byte each. */
-export async function savePeaks(
-  project: Dir,
-  key: string,
+/** Keeps a file's complete peaks, one byte each. False when this tab may not write. */
+export function savePeaks(
+  cache: AnalysisCache,
+  fingerprint: MediaItem["fingerprint"],
+  stream: number,
   peaksPerSecond: number,
   peaks: Uint8Array,
-): Promise<void> {
-  const dir = await subdir(await subdir(project, "cache"), "peaks");
-  const header = new Uint32Array([PEAKS_MAGIC, peaksPerSecond]);
-  const writable = await (
-    await dir.getFileHandle(`${key}.peaks`, { create: true })
-  ).createWritable();
-  await writable.write(new Blob([header, peaks as Uint8Array<ArrayBuffer>]));
-  await writable.close();
+): Promise<boolean> {
+  return cache.putBytes(peaksKey(fingerprint, stream, peaksPerSecond), peaks);
 }
 
-/** A file's saved peaks, or null when there are none (or they were saved at another rate). */
-export async function readPeaks(
-  project: Dir,
-  key: string,
+/** A file's kept peaks, or null when there are none (or they were kept at another rate). */
+export function readPeaks(
+  cache: AnalysisCache,
+  fingerprint: MediaItem["fingerprint"],
+  stream: number,
   peaksPerSecond: number,
 ): Promise<Uint8Array | null> {
+  return cache.getBytes(peaksKey(fingerprint, stream, peaksPerSecond)).catch(() => null);
+}
+
+// --- proxies (cache/proxies: safe to delete, made again on request; S9.1, decision 0047) ---
+
+/**
+ * A media item's proxy file name: its fingerprint (as the peaks key) and the proxy settings, so
+ * the same file gives the same proxy in any project, and changed settings leave old proxies unused.
+ */
+export function proxyKey(item: Pick<MediaItem, "fingerprint">): string {
+  const { size, modified, head } = item.fingerprint;
+  return `${size}-${modified}-${head.replace(/[^A-Za-z0-9]/g, "")}-${PROXY_SETTINGS}.mp4`;
+}
+
+/** The handle a proxy is written to (created empty if it is not there). */
+export async function proxyTarget(project: Dir, key: string): Promise<FileSystemFileHandle> {
+  const dir = await subdir(await subdir(project, "cache"), "proxies");
+  return dir.getFileHandle(key, { create: true });
+}
+
+/** A proxy's file, or null when there is none or it is empty (a write that never finished). */
+export async function readProxy(project: Dir, key: string): Promise<File | null> {
   try {
-    const dir = await subdir(await subdir(project, "cache", false), "peaks", false);
-    const bytes = await (await (await dir.getFileHandle(`${key}.peaks`)).getFile()).arrayBuffer();
-    const header = new Uint32Array(bytes, 0, 2);
-    if (header[0] !== PEAKS_MAGIC || header[1] !== peaksPerSecond) return null;
-    return new Uint8Array(bytes, 8);
+    const dir = await subdir(await subdir(project, "cache", false), "proxies", false);
+    const file = await (await dir.getFileHandle(key)).getFile();
+    return file.size > 0 ? file : null;
   } catch {
     return null;
+  }
+}
+
+/** Deletes a proxy; false when there was none. */
+export async function removeProxy(project: Dir, key: string): Promise<boolean> {
+  try {
+    const dir = await subdir(await subdir(project, "cache", false), "proxies", false);
+    await dir.removeEntry(key);
+    return true;
+  } catch {
+    return false;
   }
 }
 

@@ -9,6 +9,7 @@
 // same language.
 
 import type { TranscribeOptions, TranscribeResult } from "@renderly/ai";
+import type { AnalysisCache } from "@renderly/storage";
 import {
   createId,
   flicksToSeconds,
@@ -42,7 +43,7 @@ export function transcribeSources(
   options: {
     language: string;
     model: string;
-    project?: FileSystemDirectoryHandle;
+    cache?: AnalysisCache;
     transcribe: Transcribe;
   },
 ): JobStart<HeardClip[]> {
@@ -66,7 +67,7 @@ export function transcribeSources(
           range: source.range,
           language: options.language,
           model: options.model,
-          ...(options.project ? { project: options.project } : {}),
+          ...(options.cache ? { cache: options.cache } : {}),
         })((p) => {
           const share = p.total > 0 && p.detail !== "loading" ? Math.min(1, p.done / p.total) : 0;
           report({ done: before + own * share, total, detail });

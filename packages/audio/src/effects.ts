@@ -555,6 +555,8 @@ export class EffectChain {
     private readonly rate: number,
     /** Where clip time starts, in flicks, for keys; 0 for tracks and the master (never keyed). */
     private clipStart = 0,
+    /** Clip time runs this fast against the timeline (S7.2: inside a compound at another speed). */
+    private keyRate = 1,
   ) {
     this.specs = specs;
     this.nodes = specs.map((s) => makeNode(s.type, rate));
@@ -570,19 +572,23 @@ export class EffectChain {
     return this.specs.length;
   }
 
-  update(specs: readonly AudioEffectSpec[], clipStart = this.clipStart): void {
+  update(specs: readonly AudioEffectSpec[], clipStart = this.clipStart, keyRate = 1): void {
     const old = new Map(this.specs.map((s, i) => [`${s.type}:${s.id}`, this.nodes[i] as Node]));
     this.nodes = specs.map((s) => old.get(`${s.type}:${s.id}`) ?? makeNode(s.type, this.rate));
     this.specs = specs;
     this.keyed = specs.map(keyedFields);
     this.clipStart = clipStart;
+    this.keyRate = keyRate;
   }
 
-  /** The values of a node at timeline sample `n`: stored values with keyed ones evaluated there. */
+  /**
+   * The values of a node at timeline sample `n`: stored values with keyed ones evaluated there, at
+   * clip time `(t − clipStart) × keyRate` as the voice's volume and pan are.
+   */
   private valuesAt(spec: AudioEffectSpec, n: number): Values {
     if (!spec.keys) return spec.values as Values;
     const values: Values = { ...spec.values };
-    const t = n * this.flicksPerSample - this.clipStart;
+    const t = (n * this.flicksPerSample - this.clipStart) * this.keyRate;
     for (const [field, keys] of Object.entries(spec.keys)) {
       const v = valueAt(keys, t);
       if (typeof v === "number") values[field] = v;

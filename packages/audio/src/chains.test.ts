@@ -228,6 +228,61 @@ describe("audio effect chains in the mix", () => {
     expect(worst).toBeLessThan(1e-7);
   });
 
+  it("keeps one nested clip's effects apart in two compounds playing at once", () => {
+    // S7.2 inlines a compound's sequence once per compound: the same nested clip, at the same
+    // time, in two compounds. Each copy keeps its own compressor state.
+    const nested = (ids: boolean) =>
+      planMix(
+        graph([
+          voice({ clip: ids ? "n" : "n1", ...(ids ? { id: "c1/n" } : {}), effects: [comp("k")] }),
+          voice({
+            clip: ids ? "n" : "n2",
+            ...(ids ? { id: "c2/n" } : {}),
+            track: 1,
+            effects: [comp("k")],
+          }),
+        ]),
+        () => 0,
+        RATE,
+      );
+    const copies = mixDirect(nested(false), 0, 24_000, [1024]);
+    const inCompounds = mixDirect(nested(true), 0, 24_000, [1024]);
+    expect(inCompounds).toEqual(copies);
+    // Keyed by the clip alone, the two would share one compressor and differ from the copies.
+    const shared = planMix(
+      graph([
+        voice({ clip: "n", effects: [comp("k")] }),
+        voice({ clip: "n", track: 1, effects: [comp("k")] }),
+      ]),
+      () => 0,
+      RATE,
+    );
+    expect(mixDirect(shared, 0, 24_000, [1024])).not.toEqual(copies);
+  });
+
+  it("reads a nested clip's effect keys through the compound's speed", () => {
+    // A compound at 2x plays its clip's second 1 at timeline 0.5 s.
+    const keyed = (at: number): AudioEffectSpec => ({
+      ...eq("e", { peak1Gain: 0 }),
+      keys: {
+        peak1Gain: [
+          { t: 0, v: 0, ease: "linear" },
+          { t: at, v: 12, ease: "linear" },
+        ],
+      },
+    });
+    const plan = (over: Partial<AudioVoice>) =>
+      planMix(graph([voice({ effects: [keyed(sec(1))], ...over })]), () => 0, RATE);
+    const fast = mixDirect(plan({ keyRate: 2 }), 0, 24_000, [1024]);
+    const slow = mixDirect(
+      planMix(graph([voice({ effects: [keyed(sec(0.5))] })]), () => 0, RATE),
+      0,
+      24_000,
+      [1024],
+    );
+    expect(fast).toEqual(slow);
+  });
+
   it("a master limiter holds the ceiling on a hot mix", () => {
     const plan = planMix(
       graph(

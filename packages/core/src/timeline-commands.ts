@@ -48,6 +48,7 @@ import {
 } from "./timeline";
 import { flicksPerFrame } from "./time";
 import { isCaptionTrack } from "./captions";
+import { nestingProblem } from "./schema";
 import {
   MAX_SPEED,
   MIN_SPEED,
@@ -350,6 +351,20 @@ function reaches(
   );
 }
 
+/** True when holding `inner` in `outer` would nest compounds past the limit (S7.2). */
+export function deeperThanAllowed(
+  project: Pick<Project, "sequences">,
+  outer: string,
+  inner: string,
+): boolean {
+  const sequences = project.sequences.map((s) => ({
+    id: s.id,
+    tracks:
+      s.id === outer ? [...s.tracks, { clips: [{ sequence: inner }] }] : (s.tracks as Track[]),
+  }));
+  return nestingProblem(sequences) !== null;
+}
+
 // --- tracks ---
 
 export const AddTrack = defineCommand({
@@ -424,6 +439,46 @@ export const SetTrackFlags = defineCommand({
       if (flags.magnetic !== undefined) track.magnetic = flags.magnetic;
       if (closesGaps) pack(track);
     }
+  },
+});
+
+/**
+ * Reorders tracks (owner's request, 2026-12-11). The timeline draws two groups: picture tracks
+ * (video, effect, text, captions) with the highest index on top, and audio tracks below them in
+ * index order. A move stays inside one group: `to` is the place in that group's own order (its
+ * tracks as they come in `sequence.tracks`, bottom up for pictures, top down for sound) that the
+ * first moved track takes once the moved ones are taken out. The moved tracks keep their order
+ * among themselves, and the other group's tracks keep their places in the array. Nothing else
+ * changes: clips, ids, keys, links and every reference stay as they were; only stacking does.
+ * Locked tracks move too, since locking protects a track's clips, which a move does not touch.
+ */
+export const MoveTracks = defineCommand({
+  type: "track.move",
+  payload: z.strictObject({ sequence: Id, tracks: IdList, to: z.int().min(0) }),
+  label: ({ tracks }) => `Move ${plural(tracks.length, "track")}`,
+  apply: (project, { sequence: sequenceId, tracks, to }) => {
+    const sequence = project.sequences.find((s) => s.id === sequenceId);
+    if (!sequence) throw new CommandError("not-found", `No sequence ${sequenceId}`, "sequence");
+    const moving = new Set(tracks);
+    const found = sequence.tracks.filter((t) => moving.has(t.id));
+    const missing = tracks.find((id) => !found.some((t) => t.id === id));
+    if (missing)
+      throw new CommandError("not-found", `No track ${missing} in that sequence`, "tracks");
+    const audio = found[0]?.kind === "audio";
+    if (found.some((t) => (t.kind === "audio") !== audio))
+      throw new CommandError("rejected", "Picture and sound tracks move apart", "tracks");
+    const slots: number[] = [];
+    sequence.tracks.forEach((t, i) => {
+      if ((t.kind === "audio") === audio) slots.push(i);
+    });
+    const group = slots.map((i) => sequence.tracks[i] as DTrack);
+    const rest = group.filter((t) => !moving.has(t.id));
+    if (to > rest.length)
+      throw new CommandError("rejected", `There are only ${rest.length + 1} places`, "to");
+    const order = [...rest.slice(0, to), ...found, ...rest.slice(to)];
+    const reordered = [...sequence.tracks];
+    slots.forEach((slot, i) => (reordered[slot] = order[i] as DTrack));
+    sequence.tracks.splice(0, sequence.tracks.length, ...reordered);
   },
 });
 
@@ -519,6 +574,12 @@ export const AddClips = defineCommand({
           throw new CommandError("not-found", `No sequence ${input.sequence}`, `${where}.sequence`);
         if (reaches(project, input.sequence ?? "", sequence.id))
           throw new CommandError("rejected", "would contain itself", `${where}.sequence`);
+        if (deeperThanAllowed(project, sequence.id, input.sequence ?? ""))
+          throw new CommandError(
+            "rejected",
+            "would nest compound clips more than 8 levels deep",
+            `${where}.sequence`,
+          );
       }
       const clip: Clip = {
         id: input.id,
@@ -753,6 +814,13 @@ export const SetSpeed = defineCommand({
         "rejected",
         "Freeze frames and texts have no speed to change",
         "clips",
+      );
+    // Compound clips play at a constant speed (decision 0041): curves wait for time remap.
+    if (curve && found.some(({ clip }) => clip.sequence !== undefined))
+      throw new CommandError(
+        "rejected",
+        "A compound clip plays at a constant speed; speed curves on compounds are not offered",
+        "curve",
       );
     // Right to left on each track, so a clip that grows pushes clips already done.
     found.sort((a, b) => b.clip.start - a.clip.start);
