@@ -89,8 +89,9 @@ Questions the slice had to settle:
   slope S = 1, peaking EQ with the band's Q, low cut and high cut as Butterworth high-pass and
   low-pass (Q = 1/√2, 12 dB per octave). Run in transposed direct form II in double precision, in
   the fixed order low cut, low shelf, peak 1, peak 2, high shelf, high cut; a band at 0 dB, or a
-  cut that is off, is skipped. Coefficients are worked out per 128-sample block from the values at
-  that block's start (below).
+  cut that is off, is skipped (a keyed gain band stays in, so its state never jumps). Coefficients
+  are worked out per 128-sample block from the values at that block's start (below); a change to
+  which bands run resets their state.
 - **Compressor**: feed-forward, stereo-linked (the larger of the two sides), log-domain, as in
   D. Giannoulis, M. Massberg, J. D. Reiss, *Digital Dynamic Range Compressor Design — A Tutorial
   and Analysis*, JAES 60(6), 2012: level in dB, the soft-knee static curve (their eq. 4), the
@@ -98,21 +99,26 @@ Questions the slice had to settle:
   α = exp(−1 / (τ · fs)) for attack and release, then makeup.
 - **Limiter**: true-peak aware lookahead limiter with a fixed lookahead of `L` = 64 samples
   (1.33 ms). Each input sample's needed gain is `min(1, ceiling / peak)`, where `peak` is the
-  larger of the sample and the true peak around it from the same 4× polyphase interpolator the
-  loudness meter uses (BS.1770-4 Annex 2, decision 0046). The gain is the minimum of the needed
-  gains over the next `L + 1` samples, released exponentially (attack is instant), then averaged
-  over `L + 1` samples (a box filter), and applied to the input delayed by `L`. The average of
-  values that are each no larger than the gain this sample needs is no larger than it either, so
-  every output sample is under the ceiling; the interpolated peaks between samples are held under
-  it too (checked against the loudness meter's true peak in the tests, with a 0.02 dB margin
-  inside the limiter if the tests show one is needed).
+  largest of the sample and the interpolated points on either side of it (all four phases of the
+  same 4× polyphase interpolator the loudness meter uses, BS.1770-4 Annex 2, decision 0046; the
+  interpolator's delay of 7 samples is taken from the lookahead). The gain is the minimum of the
+  needed gains over a window covering the averaging window and 6 samples either side (so a gain
+  also covers the interpolated points next to its sample), released exponentially (attack is
+  instant), then averaged over the rest of the lookahead (a box filter), and applied to the input
+  delayed by `L`. The average of values each no larger than the gain a sample needs is no larger
+  than it either, so every output sample is under the ceiling. Over hot test signals the
+  interpolated peaks came within 0.0002 dB over, so the limiter aims 0.01 dB under its ceiling
+  (`LIMITER_MARGIN_DB`); the tests hold sample and true peak at or under it.
 
 ### Determinism, history and seeks (rule 4)
 
 - Every node processes a contiguous run of samples on the timeline's own sample grid, in order,
   sample by sample, so how the run is cut into chunks never matters. Keyed values are evaluated at
-  the start of each 128-sample block of the timeline (not of the chunk), and coefficients are
-  constant within a block, as volume and pan keys already are.
+  the start of each 128-sample block of the stage's input position on the timeline (not of the
+  chunk), and coefficients are constant within a block, as volume and pan keys already are.
+- When a mixer starts, every stage is first fed what lies within its lead before the first
+  sample, from silence (`warmUp`), so the stages after a limiter start on time rather than `L`
+  samples late; both hosts make the same mixer from the same start.
 - **Declared history: a pre-roll of 1 s.** When a plan holds any audio effect, both hosts start
   every node empty at `S = max(0, P − 1 s)`, where `P` is where playback or the export starts,
   ask the decoder for the lanes from `S`, process up to `P` and discard it. When a plan holds
@@ -154,7 +160,8 @@ track sum → **track chain** → track meter → master sum → master loudness
 - The mixer keeps, per lane, a window of `chunk + D` samples (the last `D` of the previous chunk
   plus the new chunk), so every stage reads its input at its own lead and every limiter hands back
   samples exactly on time. The output, the clock, the meters and export are unchanged; at the end
-  of the sound the mixer plays `D` more samples of silence through so nothing is lost.
+  of the sound, once every lane has finished, the lanes are padded with silence so nothing is
+  lost.
 - A limiter that is switched off still delays by `L` (it passes the sound through untouched), so
   the leads only change when a limiter is added or removed. That counts as a change of what is
   decoded (like a speed change): playback restarts at the playhead. Changing any value, or
@@ -171,7 +178,9 @@ track sum → **track chain** → track meter → master sum → master loudness
   "Master effects" sections; each node is a block with on/off, remove and reorder, and its
   numbers on property rows (clip nodes with keyframe buttons). Actions in the registry:
   `audioEffects.addEq`, `audioEffects.addCompressor`, `audioEffects.addLimiter` (to the selected
-  clips) and the same for the track and the master; no default keys.
+  clips, or, given a `track` or `master` argument by the inspector's sections, to that chain); no
+  default keys. Frequencies are on linear sliders (typed values are exact); a logarithmic slider
+  would suit them better and is left for later.
 
 ## Consequences
 
