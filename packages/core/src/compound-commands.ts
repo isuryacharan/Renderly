@@ -6,7 +6,8 @@
 //   per source track holding a moved clip, in the same order, with an id derived from the source
 //   track's and the nested sequence's ids (so expand finds the way back).
 // - Clips keep their ids, components and links; their times move by the earliest start.
-// - The compound goes on the lowest video track holding a moved clip, over the moved clips' span.
+// - The compound goes on the lowest video track holding a moved clip, over the moved clips' span;
+//   magnetic tracks are packed after make and expand.
 //   It must not cover a clip left on that track.
 // - Expand takes a compound at speed 1 with no components (an identity placement; anything else
 //   would change the picture) whose clips all lie inside its window, puts each clip back on the
@@ -19,7 +20,7 @@ import { CommandError, defineCommand } from "./commands";
 import { deriveId } from "./ids";
 import { Id, nestingProblem, type Clip, type Project, type Sequence, type Track } from "./schema";
 import { clipEnd } from "./timeline";
-import { withLinked } from "./timeline-commands";
+import { magneticIndex, pack, withLinked } from "./timeline-commands";
 
 type DProject = Draft<Project>;
 type DSequence = Draft<Sequence>;
@@ -152,6 +153,9 @@ export const MakeCompound = defineCommand({
       enabled: true,
       components: [],
     });
+    // A magnetic track the clips left closes up. Since tracks can be reordered, the compound's
+    // own track need not be the magnetic main track.
+    for (const track of parent.tracks) pack(track);
     if (nestingProblem(project.sequences))
       throw new CommandError(
         "rejected",
@@ -178,6 +182,12 @@ export const ExpandCompound = defineCommand({
       throw new CommandError(
         "rejected",
         "Only a compound at speed 1 with no effects, keys or changes of its own can be expanded",
+        "clip",
+      );
+    if (nested.fps[0] * parent.fps[1] !== parent.fps[0] * nested.fps[1])
+      throw new CommandError(
+        "rejected",
+        "The compound's sequence has another frame rate; its clips would fall between frames",
         "clip",
       );
     const from = clip.in;
@@ -215,6 +225,12 @@ export const ExpandCompound = defineCommand({
         throw new CommandError("rejected", "A track the clips go back to is locked", "clip");
       for (const c of track.clips) {
         const placed = { ...(c as Clip), start: c.start + shift };
+        if (target.magnetic) {
+          // A magnetic track takes them in at the nearest clip boundary, as a drop does.
+          target.clips.splice(magneticIndex(target, placed.start), 0, placed);
+          pack(target);
+          continue;
+        }
         if (overlaps(target.clips as Clip[], placed.start, clipEnd(placed)))
           throw new CommandError(
             "rejected",
@@ -224,6 +240,10 @@ export const ExpandCompound = defineCommand({
         insertSorted(target, placed);
       }
     });
+    // Magnetic tracks stay packed: the compound's track loses it, a track the clips go back to
+    // may get them anywhere along it.
+    pack(home);
+    for (const target of new Set(targets)) pack(target as DTrack);
     const used = project.sequences.some((s) =>
       s.tracks.some((t) => t.clips.some((c) => c.sequence === nested.id)),
     );
