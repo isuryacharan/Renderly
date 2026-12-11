@@ -10,10 +10,11 @@ import { ID_PATTERN } from "./ids";
 import { textComponentProblems } from "./text";
 import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { LoudnessNormalisation } from "./loudness-schema";
+import { AUDIO_EFFECT_TYPES, AudioChain } from "./audio-effects-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 import { referenceProblems } from "./references";
 
-export const CURRENT_VERSION = 27;
+export const CURRENT_VERSION = 28;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -172,6 +173,11 @@ function trackSchema() {
      * Left out on every other track.
      */
     captions: z.literal(true).optional(),
+    /**
+     * The track's audio effects (version 26, S8.2): run in order on the sum of its clips' sound,
+     * before the master. Audio and video tracks only; absent is none.
+     */
+    audioEffects: AudioChain.optional(),
     clips: z.array(clipSchema()).default([]),
   });
 }
@@ -310,6 +316,8 @@ function sequenceSchema() {
     motionBlur: MotionBlur.default(() => ({ shutter: 180, samples: 8 })),
     /** The master's loudness normalisation (version 25, S8.1), set by `loudness.normalizeMaster`. */
     loudness: LoudnessNormalisation.optional(),
+    /** The master's audio effects (version 26, S8.2), after the master's loudness gain. */
+    masterEffects: AudioChain.optional(),
     tracks: z.array(trackSchema()).default([]),
     markers: z.array(Marker).default([]),
     /** Guides over the picture (version 20, S5.5), in the order they were added. */
@@ -485,7 +493,7 @@ function buildProjectSchema() {
               (c) => (c as { type: string }).type === "mask",
             ).length;
             clip.components.forEach((component, k) => {
-              // Several masks (version 27): each names itself, once on the clip.
+              // Several masks (version 28): each names itself, once on the clip.
               if ((component as { type: string }).type === "mask") {
                 const id = (component as { id?: string }).id;
                 if (id === undefined && masks > 1)
@@ -565,6 +573,16 @@ function buildProjectSchema() {
                         message: `refers to ${use.pack}@${use.version ?? ""}, which is not in the project's packs`,
                       });
                   }
+              }
+              if ((AUDIO_EFFECT_TYPES as readonly string[]).includes(type)) {
+                const id = (component as { id: string }).id;
+                if (effectIds.has(id))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "id"],
+                    message: "names another effect of the clip",
+                  });
+                effectIds.add(id);
               }
               if (type === "effect") {
                 const effect = component as { id: string; pack: string; version: string };

@@ -90,6 +90,7 @@ const UNITS: Record<string, "frames" | "seconds"> = {
   "export-gif": "frames",
   "export-audio": "seconds",
   "export-frame": "frames",
+  proxy: "frames",
 };
 
 function JobRow({ job }: { job: JobInfo }) {

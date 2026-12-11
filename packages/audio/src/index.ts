@@ -15,15 +15,28 @@ export {
   fadeShape,
   Mixer,
   panGains,
+  leadsOf,
   planMix,
   sameSources,
+  type Leads,
   type LaneCut,
   type MixLevels,
   type MixPlan,
   type MixVoice,
 } from "./mix";
-export { LANE_CHANNELS, LaneMix, laneRings, padTo, planFromCuts } from "./lane-mix";
+export { LANE_CHANNELS, LaneMix, laneRings, mixStart, padTo, planFromCuts } from "./lane-mix";
 export { cutEnd, toFrames } from "./cut-frames";
+export {
+  biquad,
+  chainLatency,
+  compressorCurve,
+  EffectChain,
+  eqSections,
+  LIMITER_LOOKAHEAD,
+  PREROLL_SECONDS,
+  responseDb,
+  type AudioEffectSpec,
+} from "./effects";
 export { LoudnessMeter, measureLoudness, SILENCE, type LoudnessResult } from "./loudness";
 // Where the worklet publishes the live loudness among the meter slots (S8.1).
 export { LOUDNESS_AT, LOUDNESS_SLOTS } from "./playback-core";

@@ -99,7 +99,7 @@ export interface LayerTransform {
   /** The `mask` component when it has a shape: applied after the grade, before the blend. */
   mask: MaskValues | null;
   /**
-   * Several masks (version 27, S7.5): present instead of `mask` when the clip has more than one
+   * Several masks (version 28, S7.5): present instead of `mask` when the clip has more than one
    * mask with a shape. Coverage starts at 0 and each combines in order (`MaskUse.mode`; the first
    * one's is ignored); text masks and the plain shapes only, without stroke or shadow.
    */
@@ -1033,7 +1033,7 @@ function maskValuesOf(mask: MaskComponent | undefined): MaskValues | null {
  * A clip's masks (S7.5): the first mask component as before, or, when the clip has several masks
  * with a shape (or its one shaped mask is not its first), all of them in order as `multi`, each
  * with its own keys (component field names). The first mask path is what every clip had before
- * version 27, so its pictures are unchanged.
+ * version 28, so its pictures are unchanged.
  */
 function masksOf(clip: Clip): { first: MaskComponent | undefined; multi: MaskUse[] | null } {
   const all = (clip.components as { type: string }[]).filter(

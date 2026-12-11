@@ -18,12 +18,13 @@ import {
 } from "@renderly/engine";
 import {
   createProber,
+  createProxies,
   FLICKS_PER_SECOND,
   flicksToSeconds,
   type Endpoint,
   type MediaInput,
 } from "@renderly/media";
-import { readPeaks, savePeaks } from "@renderly/storage";
+import { AnalysisCache, readPeaks, savePeaks } from "@renderly/storage";
 import { beepOnsets } from "./beeps";
 import { routeThroughProject, type ProjectCheck } from "./project-load";
 import { layerList, shortClipList, stressList } from "./stress";
@@ -298,6 +299,31 @@ async function scrubTest(from: number, span: number, seconds = 4) {
   };
 }
 
+/**
+ * Makes a proxy (S9.1) of the first `seconds` of `input` into the browser's private storage, for
+ * the benchmark's proxied rows. Returns the proxy as a file and how long it took.
+ */
+async function makeProxy(input: MediaInput, name: string, seconds?: number) {
+  const root = await navigator.storage.getDirectory();
+  const target = await root.getFileHandle(name, { create: true });
+  const proxies = createProxies();
+  const started = performance.now();
+  try {
+    const result = await proxies.make(input, target, () => {}, {
+      ...(seconds === undefined ? {} : { seconds }),
+    }).done;
+    if (!result.ok) throw new Error(result.reason === "failed" ? result.message : result.reason);
+    return {
+      file: await target.getFile(),
+      frames: result.value.frames,
+      bytes: result.value.bytes,
+      ms: Math.round(performance.now() - started),
+    };
+  } finally {
+    proxies.close();
+  }
+}
+
 const results = {
   history,
   errors,
@@ -315,10 +341,12 @@ const results = {
   exportTest,
   planMix,
   createProber,
+  AnalysisCache,
   readPeaks,
   savePeaks,
   parityTest,
   scrubTest,
+  makeProxy,
   FLICKS_PER_SECOND,
 };
 /**

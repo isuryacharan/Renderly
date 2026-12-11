@@ -513,6 +513,208 @@
             },
             "additionalProperties": false
           },
+          "masterEffects": {
+            "maxItems": 16,
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "audioEq"
+                    },
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-hjkmnp-tv-z]{16}$"
+                    },
+                    "enabled": {
+                      "default": true,
+                      "type": "boolean"
+                    },
+                    "lowCut": {
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "lowCutFrequency": {
+                      "default": 80,
+                      "type": "number",
+                      "minimum": 20,
+                      "maximum": 1000
+                    },
+                    "lowShelfGain": {
+                      "default": 0,
+                      "type": "number",
+                      "minimum": -24,
+                      "maximum": 24
+                    },
+                    "lowShelfFrequency": {
+                      "default": 100,
+                      "type": "number",
+                      "minimum": 20,
+                      "maximum": 1000
+                    },
+                    "peak1Gain": {
+                      "default": 0,
+                      "type": "number",
+                      "minimum": -24,
+                      "maximum": 24
+                    },
+                    "peak1Frequency": {
+                      "default": 400,
+                      "type": "number",
+                      "minimum": 20,
+                      "maximum": 20000
+                    },
+                    "peak1Q": {
+                      "default": 1,
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 10
+                    },
+                    "peak2Gain": {
+                      "default": 0,
+                      "type": "number",
+                      "minimum": -24,
+                      "maximum": 24
+                    },
+                    "peak2Frequency": {
+                      "default": 3000,
+                      "type": "number",
+                      "minimum": 20,
+                      "maximum": 20000
+                    },
+                    "peak2Q": {
+                      "default": 1,
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 10
+                    },
+                    "highShelfGain": {
+                      "default": 0,
+                      "type": "number",
+                      "minimum": -24,
+                      "maximum": 24
+                    },
+                    "highShelfFrequency": {
+                      "default": 8000,
+                      "type": "number",
+                      "minimum": 1000,
+                      "maximum": 20000
+                    },
+                    "highCut": {
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "highCutFrequency": {
+                      "default": 16000,
+                      "type": "number",
+                      "minimum": 1000,
+                      "maximum": 20000
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "id"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "audioCompressor"
+                    },
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-hjkmnp-tv-z]{16}$"
+                    },
+                    "enabled": {
+                      "default": true,
+                      "type": "boolean"
+                    },
+                    "threshold": {
+                      "default": -18,
+                      "type": "number",
+                      "minimum": -60,
+                      "maximum": 0
+                    },
+                    "ratio": {
+                      "default": 4,
+                      "type": "number",
+                      "minimum": 1,
+                      "maximum": 20
+                    },
+                    "knee": {
+                      "default": 6,
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 24
+                    },
+                    "attack": {
+                      "default": 10,
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 200
+                    },
+                    "release": {
+                      "default": 150,
+                      "type": "number",
+                      "minimum": 5,
+                      "maximum": 1000
+                    },
+                    "makeup": {
+                      "default": 0,
+                      "type": "number",
+                      "minimum": -12,
+                      "maximum": 24
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "id"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "audioLimiter"
+                    },
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-hjkmnp-tv-z]{16}$"
+                    },
+                    "enabled": {
+                      "default": true,
+                      "type": "boolean"
+                    },
+                    "ceiling": {
+                      "default": -1,
+                      "type": "number",
+                      "minimum": -20,
+                      "maximum": 0
+                    },
+                    "release": {
+                      "default": 50,
+                      "type": "number",
+                      "minimum": 1,
+                      "maximum": 1000
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "id"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
           "tracks": {
             "default": [],
             "type": "array",
@@ -559,6 +761,208 @@
                 "captions": {
                   "type": "boolean",
                   "const": true
+                },
+                "audioEffects": {
+                  "maxItems": 16,
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "audioEq"
+                          },
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-hjkmnp-tv-z]{16}$"
+                          },
+                          "enabled": {
+                            "default": true,
+                            "type": "boolean"
+                          },
+                          "lowCut": {
+                            "default": false,
+                            "type": "boolean"
+                          },
+                          "lowCutFrequency": {
+                            "default": 80,
+                            "type": "number",
+                            "minimum": 20,
+                            "maximum": 1000
+                          },
+                          "lowShelfGain": {
+                            "default": 0,
+                            "type": "number",
+                            "minimum": -24,
+                            "maximum": 24
+                          },
+                          "lowShelfFrequency": {
+                            "default": 100,
+                            "type": "number",
+                            "minimum": 20,
+                            "maximum": 1000
+                          },
+                          "peak1Gain": {
+                            "default": 0,
+                            "type": "number",
+                            "minimum": -24,
+                            "maximum": 24
+                          },
+                          "peak1Frequency": {
+                            "default": 400,
+                            "type": "number",
+                            "minimum": 20,
+                            "maximum": 20000
+                          },
+                          "peak1Q": {
+                            "default": 1,
+                            "type": "number",
+                            "minimum": 0.1,
+                            "maximum": 10
+                          },
+                          "peak2Gain": {
+                            "default": 0,
+                            "type": "number",
+                            "minimum": -24,
+                            "maximum": 24
+                          },
+                          "peak2Frequency": {
+                            "default": 3000,
+                            "type": "number",
+                            "minimum": 20,
+                            "maximum": 20000
+                          },
+                          "peak2Q": {
+                            "default": 1,
+                            "type": "number",
+                            "minimum": 0.1,
+                            "maximum": 10
+                          },
+                          "highShelfGain": {
+                            "default": 0,
+                            "type": "number",
+                            "minimum": -24,
+                            "maximum": 24
+                          },
+                          "highShelfFrequency": {
+                            "default": 8000,
+                            "type": "number",
+                            "minimum": 1000,
+                            "maximum": 20000
+                          },
+                          "highCut": {
+                            "default": false,
+                            "type": "boolean"
+                          },
+                          "highCutFrequency": {
+                            "default": 16000,
+                            "type": "number",
+                            "minimum": 1000,
+                            "maximum": 20000
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "id"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "audioCompressor"
+                          },
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-hjkmnp-tv-z]{16}$"
+                          },
+                          "enabled": {
+                            "default": true,
+                            "type": "boolean"
+                          },
+                          "threshold": {
+                            "default": -18,
+                            "type": "number",
+                            "minimum": -60,
+                            "maximum": 0
+                          },
+                          "ratio": {
+                            "default": 4,
+                            "type": "number",
+                            "minimum": 1,
+                            "maximum": 20
+                          },
+                          "knee": {
+                            "default": 6,
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 24
+                          },
+                          "attack": {
+                            "default": 10,
+                            "type": "number",
+                            "minimum": 0.1,
+                            "maximum": 200
+                          },
+                          "release": {
+                            "default": 150,
+                            "type": "number",
+                            "minimum": 5,
+                            "maximum": 1000
+                          },
+                          "makeup": {
+                            "default": 0,
+                            "type": "number",
+                            "minimum": -12,
+                            "maximum": 24
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "id"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "const": "audioLimiter"
+                          },
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-hjkmnp-tv-z]{16}$"
+                          },
+                          "enabled": {
+                            "default": true,
+                            "type": "boolean"
+                          },
+                          "ceiling": {
+                            "default": -1,
+                            "type": "number",
+                            "minimum": -20,
+                            "maximum": 0
+                          },
+                          "release": {
+                            "default": 50,
+                            "type": "number",
+                            "minimum": 1,
+                            "maximum": 1000
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "id"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
                 },
                 "clips": {
                   "default": [],
@@ -3310,19 +3714,6 @@
                                   "type": "string",
                                   "const": "mask"
                                 },
-                                "id": {
-                                  "type": "string",
-                                  "pattern": "^[0-9a-hjkmnp-tv-z]{16}$"
-                                },
-                                "mode": {
-                                  "default": "add",
-                                  "type": "string",
-                                  "enum": [
-                                    "add",
-                                    "subtract",
-                                    "intersect"
-                                  ]
-                                },
                                 "shape": {
                                   "default": "none",
                                   "type": "string",
@@ -3615,162 +4006,6 @@
                               },
                               "required": [
                                 "type"
-                              ],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "type": "string",
-                                  "const": "matte"
-                                },
-                                "source": {
-                                  "type": "string",
-                                  "pattern": "^[0-9a-hjkmnp-tv-z]{16}$"
-                                },
-                                "channel": {
-                                  "default": "alpha",
-                                  "type": "string",
-                                  "enum": [
-                                    "alpha",
-                                    "luma"
-                                  ]
-                                },
-                                "invert": {
-                                  "default": false,
-                                  "type": "boolean"
-                                },
-                                "keys": {
-                                  "type": "object",
-                                  "propertyNames": {
-                                    "type": "string"
-                                  },
-                                  "additionalProperties": {
-                                    "minItems": 1,
-                                    "type": "array",
-                                    "items": {
-                                      "type": "object",
-                                      "properties": {
-                                        "t": {
-                                          "type": "integer",
-                                          "minimum": -9007199254740991,
-                                          "maximum": 9007199254740991
-                                        },
-                                        "v": {
-                                          "anyOf": [
-                                            {
-                                              "type": "number"
-                                            },
-                                            {
-                                              "minItems": 1,
-                                              "maxItems": 4,
-                                              "type": "array",
-                                              "items": {
-                                                "type": "number"
-                                              }
-                                            }
-                                          ]
-                                        },
-                                        "ease": {
-                                          "default": "auto",
-                                          "type": "string",
-                                          "enum": [
-                                            "linear",
-                                            "auto",
-                                            "bezier",
-                                            "hold"
-                                          ]
-                                        },
-                                        "in": {
-                                          "type": "array",
-                                          "prefixItems": [
-                                            {
-                                              "type": "integer",
-                                              "minimum": -9007199254740991,
-                                              "maximum": 9007199254740991
-                                            },
-                                            {
-                                              "type": "number"
-                                            }
-                                          ],
-                                          "items": false,
-                                          "minItems": 2,
-                                          "maxItems": 2
-                                        },
-                                        "out": {
-                                          "type": "array",
-                                          "prefixItems": [
-                                            {
-                                              "type": "integer",
-                                              "minimum": -9007199254740991,
-                                              "maximum": 9007199254740991
-                                            },
-                                            {
-                                              "type": "number"
-                                            }
-                                          ],
-                                          "items": false,
-                                          "minItems": 2,
-                                          "maxItems": 2
-                                        },
-                                        "before": {
-                                          "type": "string",
-                                          "enum": [
-                                            "loop",
-                                            "pingPong",
-                                            "continue"
-                                          ]
-                                        },
-                                        "after": {
-                                          "type": "string",
-                                          "enum": [
-                                            "loop",
-                                            "pingPong",
-                                            "continue"
-                                          ]
-                                        },
-                                        "pathIn": {
-                                          "type": "array",
-                                          "prefixItems": [
-                                            {
-                                              "type": "number"
-                                            },
-                                            {
-                                              "type": "number"
-                                            }
-                                          ],
-                                          "items": false,
-                                          "minItems": 2,
-                                          "maxItems": 2
-                                        },
-                                        "pathOut": {
-                                          "type": "array",
-                                          "prefixItems": [
-                                            {
-                                              "type": "number"
-                                            },
-                                            {
-                                              "type": "number"
-                                            }
-                                          ],
-                                          "items": false,
-                                          "minItems": 2,
-                                          "maxItems": 2
-                                        }
-                                      },
-                                      "required": [
-                                        "t",
-                                        "v"
-                                      ],
-                                      "additionalProperties": false
-                                    }
-                                  }
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "source"
                               ],
                               "additionalProperties": false
                             },
@@ -7523,6 +7758,578 @@
                               },
                               "required": [
                                 "type"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "const": "audioEq"
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "pattern": "^[0-9a-hjkmnp-tv-z]{16}$"
+                                },
+                                "enabled": {
+                                  "default": true,
+                                  "type": "boolean"
+                                },
+                                "lowCut": {
+                                  "default": false,
+                                  "type": "boolean"
+                                },
+                                "lowCutFrequency": {
+                                  "default": 80,
+                                  "type": "number",
+                                  "minimum": 20,
+                                  "maximum": 1000
+                                },
+                                "lowShelfGain": {
+                                  "default": 0,
+                                  "type": "number",
+                                  "minimum": -24,
+                                  "maximum": 24
+                                },
+                                "lowShelfFrequency": {
+                                  "default": 100,
+                                  "type": "number",
+                                  "minimum": 20,
+                                  "maximum": 1000
+                                },
+                                "peak1Gain": {
+                                  "default": 0,
+                                  "type": "number",
+                                  "minimum": -24,
+                                  "maximum": 24
+                                },
+                                "peak1Frequency": {
+                                  "default": 400,
+                                  "type": "number",
+                                  "minimum": 20,
+                                  "maximum": 20000
+                                },
+                                "peak1Q": {
+                                  "default": 1,
+                                  "type": "number",
+                                  "minimum": 0.1,
+                                  "maximum": 10
+                                },
+                                "peak2Gain": {
+                                  "default": 0,
+                                  "type": "number",
+                                  "minimum": -24,
+                                  "maximum": 24
+                                },
+                                "peak2Frequency": {
+                                  "default": 3000,
+                                  "type": "number",
+                                  "minimum": 20,
+                                  "maximum": 20000
+                                },
+                                "peak2Q": {
+                                  "default": 1,
+                                  "type": "number",
+                                  "minimum": 0.1,
+                                  "maximum": 10
+                                },
+                                "highShelfGain": {
+                                  "default": 0,
+                                  "type": "number",
+                                  "minimum": -24,
+                                  "maximum": 24
+                                },
+                                "highShelfFrequency": {
+                                  "default": 8000,
+                                  "type": "number",
+                                  "minimum": 1000,
+                                  "maximum": 20000
+                                },
+                                "highCut": {
+                                  "default": false,
+                                  "type": "boolean"
+                                },
+                                "highCutFrequency": {
+                                  "default": 16000,
+                                  "type": "number",
+                                  "minimum": 1000,
+                                  "maximum": 20000
+                                },
+                                "keys": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "t": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        },
+                                        "v": {
+                                          "anyOf": [
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "minItems": 1,
+                                              "maxItems": 4,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "number"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "ease": {
+                                          "default": "auto",
+                                          "type": "string",
+                                          "enum": [
+                                            "linear",
+                                            "auto",
+                                            "bezier",
+                                            "hold"
+                                          ]
+                                        },
+                                        "in": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "integer",
+                                              "minimum": -9007199254740991,
+                                              "maximum": 9007199254740991
+                                            },
+                                            {
+                                              "type": "number"
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        },
+                                        "out": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "integer",
+                                              "minimum": -9007199254740991,
+                                              "maximum": 9007199254740991
+                                            },
+                                            {
+                                              "type": "number"
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        },
+                                        "before": {
+                                          "type": "string",
+                                          "enum": [
+                                            "loop",
+                                            "pingPong",
+                                            "continue"
+                                          ]
+                                        },
+                                        "after": {
+                                          "type": "string",
+                                          "enum": [
+                                            "loop",
+                                            "pingPong",
+                                            "continue"
+                                          ]
+                                        },
+                                        "pathIn": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "type": "number"
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        },
+                                        "pathOut": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "type": "number"
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        }
+                                      },
+                                      "required": [
+                                        "t",
+                                        "v"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "id"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "const": "audioCompressor"
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "pattern": "^[0-9a-hjkmnp-tv-z]{16}$"
+                                },
+                                "enabled": {
+                                  "default": true,
+                                  "type": "boolean"
+                                },
+                                "threshold": {
+                                  "default": -18,
+                                  "type": "number",
+                                  "minimum": -60,
+                                  "maximum": 0
+                                },
+                                "ratio": {
+                                  "default": 4,
+                                  "type": "number",
+                                  "minimum": 1,
+                                  "maximum": 20
+                                },
+                                "knee": {
+                                  "default": 6,
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 24
+                                },
+                                "attack": {
+                                  "default": 10,
+                                  "type": "number",
+                                  "minimum": 0.1,
+                                  "maximum": 200
+                                },
+                                "release": {
+                                  "default": 150,
+                                  "type": "number",
+                                  "minimum": 5,
+                                  "maximum": 1000
+                                },
+                                "makeup": {
+                                  "default": 0,
+                                  "type": "number",
+                                  "minimum": -12,
+                                  "maximum": 24
+                                },
+                                "keys": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "t": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        },
+                                        "v": {
+                                          "anyOf": [
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "minItems": 1,
+                                              "maxItems": 4,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "number"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "ease": {
+                                          "default": "auto",
+                                          "type": "string",
+                                          "enum": [
+                                            "linear",
+                                            "auto",
+                                            "bezier",
+                                            "hold"
+                                          ]
+                                        },
+                                        "in": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "integer",
+                                              "minimum": -9007199254740991,
+                                              "maximum": 9007199254740991
+                                            },
+                                            {
+                                              "type": "number"
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        },
+                                        "out": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "integer",
+                                              "minimum": -9007199254740991,
+                                              "maximum": 9007199254740991
+                                            },
+                                            {
+                                              "type": "number"
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        },
+                                        "before": {
+                                          "type": "string",
+                                          "enum": [
+                                            "loop",
+                                            "pingPong",
+                                            "continue"
+                                          ]
+                                        },
+                                        "after": {
+                                          "type": "string",
+                                          "enum": [
+                                            "loop",
+                                            "pingPong",
+                                            "continue"
+                                          ]
+                                        },
+                                        "pathIn": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "type": "number"
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        },
+                                        "pathOut": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "type": "number"
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        }
+                                      },
+                                      "required": [
+                                        "t",
+                                        "v"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "id"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "const": "audioLimiter"
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "pattern": "^[0-9a-hjkmnp-tv-z]{16}$"
+                                },
+                                "enabled": {
+                                  "default": true,
+                                  "type": "boolean"
+                                },
+                                "ceiling": {
+                                  "default": -1,
+                                  "type": "number",
+                                  "minimum": -20,
+                                  "maximum": 0
+                                },
+                                "release": {
+                                  "default": 50,
+                                  "type": "number",
+                                  "minimum": 1,
+                                  "maximum": 1000
+                                },
+                                "keys": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "t": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        },
+                                        "v": {
+                                          "anyOf": [
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "minItems": 1,
+                                              "maxItems": 4,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "number"
+                                              }
+                                            }
+                                          ]
+                                        },
+                                        "ease": {
+                                          "default": "auto",
+                                          "type": "string",
+                                          "enum": [
+                                            "linear",
+                                            "auto",
+                                            "bezier",
+                                            "hold"
+                                          ]
+                                        },
+                                        "in": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "integer",
+                                              "minimum": -9007199254740991,
+                                              "maximum": 9007199254740991
+                                            },
+                                            {
+                                              "type": "number"
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        },
+                                        "out": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "integer",
+                                              "minimum": -9007199254740991,
+                                              "maximum": 9007199254740991
+                                            },
+                                            {
+                                              "type": "number"
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        },
+                                        "before": {
+                                          "type": "string",
+                                          "enum": [
+                                            "loop",
+                                            "pingPong",
+                                            "continue"
+                                          ]
+                                        },
+                                        "after": {
+                                          "type": "string",
+                                          "enum": [
+                                            "loop",
+                                            "pingPong",
+                                            "continue"
+                                          ]
+                                        },
+                                        "pathIn": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "type": "number"
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        },
+                                        "pathOut": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "type": "number"
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        }
+                                      },
+                                      "required": [
+                                        "t",
+                                        "v"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "id"
                               ],
                               "additionalProperties": false
                             },

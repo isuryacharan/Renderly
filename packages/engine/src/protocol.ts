@@ -134,6 +134,11 @@ export interface RenderStats {
     /** New pictures put on screen: keyframes, exact frames and cache hits. */
     updates: number;
     keyframes: number;
+    /**
+     * Keyframe pictures that were the exact frame due at the time asked for (all of them on an
+     * all-intra source such as a proxy, decision 0048).
+     */
+    keyframesOnFrame: number;
     exact: number;
     cacheHits: number;
     /** Seek requests replaced by a newer one before they ran. */

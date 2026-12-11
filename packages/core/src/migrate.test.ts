@@ -23,7 +23,7 @@ import {
   upgrade15to16,
   upgrade16to17,
   upgrade17to18,
-  upgrade26to27,
+  upgrade27to28,
   upgradedMaskId,
   upgrade18to19,
   upgrade19to20,
@@ -166,6 +166,10 @@ describe("upgrades", () => {
     "utf8",
   );
 
+  const v27 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v27.project.json"),
+    "utf8",
+  );
   const v26 = readFileSync(
     join(import.meta.dirname, "..", "fixtures", "holiday-edit.v26.project.json"),
     "utf8",
@@ -203,7 +207,7 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 26 projects to exactly the current fixture", () => {
+  it("upgrade version 1 to 27 projects to exactly the current fixture", () => {
     for (const old of [
       v1,
       v2,
@@ -231,6 +235,7 @@ describe("upgrades", () => {
       v24,
       v25,
       v26,
+      v27,
     ]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
@@ -238,7 +243,7 @@ describe("upgrades", () => {
     }
   });
 
-  it("26 → 27 names each mask from its clip and makes it `add`, without touching the input", () => {
+  it("27 → 28 names each mask from its clip and makes it `add`, without touching the input", () => {
     const document = {
       sequences: [
         {
@@ -260,7 +265,7 @@ describe("upgrades", () => {
       ],
     };
     const before = JSON.stringify(document);
-    const next = upgrade26to27(document) as typeof document;
+    const next = upgrade27to28(document) as typeof document;
     const components = next.sequences[0]?.tracks[0]?.clips[0]?.components;
     expect(components?.[1]).toEqual({
       type: "mask",

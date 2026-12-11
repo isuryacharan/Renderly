@@ -6,6 +6,7 @@ import "./basic-commands";
 import "./reference-commands";
 import type { Command } from "./commands";
 import { evaluateSequence, frameAt, type FrameGraph } from "./evaluate";
+import { evaluateAudio } from "./evaluate-audio";
 import { applyMatrix, layerMatrix } from "./matrix";
 import { serialiseProject } from "./migrate";
 import { remapReferences } from "./references";
@@ -942,5 +943,58 @@ describe("several masks (S7.5)", () => {
       (c) => (c as { type: string }).type === "mask",
     ) as Record<string, unknown>;
     expect(mask["id"]).toBe(upgradedMaskId(id("ca"), 0));
+  });
+});
+
+describe("references with track order and sound", () => {
+  // V1 a (matted by m on V2, parented to the null n on E1).
+  const rig = () =>
+    valid([
+      track("v1", "video", [clip("a", 0, 60, { parent: id("cn"), scale: [0.5, 0.5] })]),
+      track("v2", "video", [clip("m", 0, 60)]),
+      track("e1", "effect", [nullClip("n", 0, 60, { position: [0.2, 0], rotation: 30 })]),
+    ]);
+  const withMatte = () => {
+    const p = rig();
+    const s = store(p);
+    ok(s, {
+      type: "matte.set",
+      payload: { clip: id("ca"), source: id("cm"), channel: "luma", invert: false },
+    });
+    return s;
+  };
+
+  it("track.move keeps parents and mattes, and every layer's placement and matte", () => {
+    const s = withMatte();
+    const layers = (p: Project) =>
+      frameAt(evaluateSequence(p, SEQ), 10 * FRAME)
+        .layers.map((l) => ({
+          clip: l.clip,
+          matrix: layerMatrix(l.transform, W, H).map((v) => Math.round(v * 1e6)),
+          matte: l.matte ?? null,
+          matteSource: l.matteSource ?? false,
+        }))
+        .sort((x, y) => x.clip.localeCompare(y.clip));
+    const before = layers(s.project);
+    ok(s, { type: "track.move", payload: { sequence: SEQ, tracks: [id("tv1")], to: 2 } });
+    expect(s.project.sequences[0]?.tracks.map((t) => t.id)).not.toEqual(
+      rig().sequences[0]?.tracks.map((t) => t.id),
+    );
+    expect(transformOf(clipIn(s.project, "a"))?.["parent"]).toBe(id("cn"));
+    expect(layers(s.project)).toEqual(before);
+  });
+
+  it("a null makes no sound; a matte source still does (open question for the owner)", () => {
+    const s = withMatte();
+    const p = JSON.parse(JSON.stringify(s.project)) as Project;
+    (p.media[0] as { audio?: unknown }).audio = {
+      sampleRate: 48_000,
+      channels: 2,
+      codec: "aac",
+      streams: 1,
+    };
+    const voices = evaluateAudio(projectSchema().parse(p) as Project, SEQ).voices;
+    const clips = voices.map((v) => v.clip).sort();
+    expect(clips).toEqual([id("ca"), id("cm")].sort());
   });
 });

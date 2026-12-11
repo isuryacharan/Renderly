@@ -91,6 +91,13 @@ export function effectOn(clip: DClip | Clip, id: string): Component {
   return found;
 }
 
+/** The repeatable component of `type` named `id` on a clip (an effect or an audio effect). */
+export function repeatableOn(clip: DClip | Clip, type: string, id: string): Component {
+  const found = (clip.components as Component[]).find((c) => c["type"] === type && c["id"] === id);
+  if (!found) throw new CommandError("not-found", `The clip has no ${type} ${id}`, "effect");
+  return found;
+}
+
 /** The fields keyframes act on: an effect's parameters, or a component (added when `add`). */
 function fieldTarget(
   clip: DClip,
@@ -98,14 +105,27 @@ function fieldTarget(
   effect: string | undefined,
   add: boolean,
 ): FieldTarget | null {
-  // A mask is named by its id too (version 27); without one, the first.
+  // A mask is named by its id too (version 28); without one, the first.
   if (type === "mask") {
     const mask = maskOn(clip, effect, add);
     return mask ? componentTarget(mask, type) : null;
   }
   if (effect !== undefined) {
-    if (type !== "effect")
+    if (!REPEATABLE_COMPONENTS.includes(type))
       throw new CommandError("rejected", "Only effects are named by an id", "effect");
+    if (type !== "effect") {
+      // An audio effect (S8.2): its own fields, named by its id.
+      const component = repeatableOn(clip, type, effect);
+      return {
+        component,
+        has: (field) =>
+          field !== "keys" && field !== "type" && field !== "id" && field in component,
+        get: (field) => component[field],
+        set: (field, value) => {
+          component[field] = value;
+        },
+      };
+    }
     const component = effectOn(clip, effect);
     const params = (component["params"] ??= {}) as Record<string, unknown>;
     return {

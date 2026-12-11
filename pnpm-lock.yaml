@@ -177,6 +177,9 @@ importers:
       '@renderly/core':
         specifier: workspace:*
         version: link:../core
+      '@renderly/storage':
+        specifier: workspace:*
+        version: link:../storage
       mediabunny:
         specifier: ^1.66.4
         version: 1.66.4

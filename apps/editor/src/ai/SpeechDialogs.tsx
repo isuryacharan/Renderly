@@ -19,7 +19,7 @@ import {
   type ProjectStore,
   type ViewStore,
 } from "@renderly/core";
-import type { Dir } from "@renderly/storage";
+import type { AnalysisCache } from "@renderly/storage";
 import { Button, Dialog, Icon, Select, useToast, type IconName } from "@renderly/ui/react";
 import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useActions } from "../actions/react";
@@ -116,14 +116,14 @@ export function SpeechWindows({
   view,
   status,
   jobs,
-  project,
+  cache,
 }: {
   store: ProjectStore;
   view: ViewStore;
   status: MediaStatus;
   jobs: Jobs;
-  /** The project folder, when this tab may write its analysis cache. */
-  project: Dir | null;
+  /** The project's analysis cache (decision 0049); it writes only in the writer tab. */
+  cache: AnalysisCache | null;
 }) {
   const actions = useActions();
   const toast = useToast();
@@ -177,7 +177,7 @@ export function SpeechWindows({
           store={store}
           status={status}
           jobs={jobs}
-          project={project}
+          cache={cache}
         />
       )}
       {generate && (
@@ -188,7 +188,7 @@ export function SpeechWindows({
           view={view}
           status={status}
           jobs={jobs}
-          project={project}
+          cache={cache}
         />
       )}
     </>
@@ -368,14 +368,14 @@ export function TranscribeDialog({
   store,
   status,
   jobs,
-  project,
+  cache,
 }: {
   media: string;
   onClose: () => void;
   store: ProjectStore;
   status: MediaStatus;
   jobs: Jobs;
-  project: Dir | null;
+  cache: AnalysisCache | null;
 }) {
   const models = useModels();
   const list = useJobs(jobs);
@@ -424,7 +424,7 @@ export function TranscribeDialog({
         fingerprint: item.fingerprint,
         language,
         model: chosen,
-        ...(project ? { project } : {}),
+        ...(cache ? { cache } : {}),
       }),
     );
     setRun({ state: "running", job: id });

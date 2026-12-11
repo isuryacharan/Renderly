@@ -49,6 +49,7 @@ import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { draggedEffect, draggedMedia } from "./drag";
 import { clipEffects, clipKeyTimes, moveKeysPayload, type EffectState } from "./marks";
+import { stepTracks } from "./track-order";
 import { drawLane } from "../graph/draw";
 import { chosenProperty, graphProperties } from "../graph/properties";
 import { graphState } from "../graph/state";
@@ -1277,6 +1278,41 @@ export class TimelineView {
       const left = new Set(this.sequence?.tracks.flatMap((t) => t.clips.map((c) => c.id)) ?? []);
       this.select(this.selection.filter((id) => left.has(id)));
     }
+  }
+
+  /** Tracks holding a selected clip, in track order (what "Move track up/down" moves unasked). */
+  get selectedTracks(): string[] {
+    const chosen = new Set(this.selection);
+    return (this.sequence?.tracks ?? [])
+      .filter((t) => t.clips.some((c) => chosen.has(c.id)))
+      .map((t) => t.id);
+  }
+
+  /** Whether tracks can move one place up or down on screen. */
+  canStepTracks(ids: readonly string[], direction: "up" | "down"): boolean {
+    const sequence = this.sequence;
+    return sequence !== undefined && stepTracks(sequence, ids, direction) !== null;
+  }
+
+  /** Moves tracks one place up or down on screen, as a block (one undo step). */
+  stepTracks(ids: readonly string[], direction: "up" | "down"): void {
+    const sequence = this.sequence;
+    const to = sequence ? stepTracks(sequence, ids, direction) : null;
+    if (sequence && to !== null && ids.length > 0)
+      this.dispatch({
+        type: "track.move",
+        payload: { sequence: sequence.id, tracks: [...ids], to },
+      });
+  }
+
+  /** Moves a track to place `to` in its group (a header drop; one undo step). */
+  moveTrack(trackId: string, to: number): void {
+    const sequence = this.sequence;
+    if (sequence)
+      this.dispatch({
+        type: "track.move",
+        payload: { sequence: sequence.id, tracks: [trackId], to },
+      });
   }
 
   /** Moves the playhead and lets the view follow it. */

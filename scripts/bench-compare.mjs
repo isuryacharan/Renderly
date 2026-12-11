@@ -128,6 +128,14 @@ export const MEASURES = [
     amount: 8,
   },
   {
+    key: "proxies.scrubProxy.updatesPerSecond",
+    label: "Proxied 4K scrub picture updates",
+    unit: "/s",
+    better: "higher",
+    share: 0.1,
+    amount: 6,
+  },
+  {
     key: "graded.fpsMin",
     label: "Colour 4K60, lowest fps",
     unit: "fps",

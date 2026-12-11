@@ -1,4 +1,4 @@
-// Which mask a command acts on (version 27, S7.5): a clip may hold several masks, each named by
+// Which mask a command acts on (version 28, S7.5): a clip may hold several masks, each named by
 // an id. A command that names one acts on it; one that names none acts on the first, made with
 // its defaults when the clip has none (as every clip had one mask before).
 

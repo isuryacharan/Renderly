@@ -37,7 +37,7 @@ export const isText = (clip: SourceFields) =>
   isSourceless(clip) &&
   (clip.components ?? []).some((c) => (c as { type?: unknown }).type === "text");
 
-/** A null (version 26, S7.3): no source, a `null` component, on an effect track. */
+/** A null (version 27, S7.3): no source, a `null` component, on an effect track. */
 export const isNull = (clip: SourceFields) =>
   isSourceless(clip) &&
   (clip.components ?? []).some((c) => (c as { type?: unknown }).type === "null");

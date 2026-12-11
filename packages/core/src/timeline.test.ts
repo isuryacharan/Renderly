@@ -199,6 +199,74 @@ describe("track.add / track.remove / track.set", () => {
   });
 });
 
+describe("track.move", () => {
+  const order = (store: ProjectStore) => store.project.sequences[0]?.tracks.map((t) => t.id);
+  const A2 = id("ta2");
+  const A3 = id("ta3");
+  const withAudio = () => {
+    const ctx = setup();
+    ctx.ok({ type: "track.add", payload: { sequence: SEQ, id: A2, kind: "audio" } });
+    ctx.ok({ type: "track.add", payload: { sequence: SEQ, id: A3, kind: "audio", index: 1 } });
+    return ctx; // [V1, A3, V2, A1, T1, A2]
+  };
+
+  it("moves picture tracks within their group, leaving audio tracks in their places", () => {
+    const { store, ok } = withAudio();
+    const before = store.project.sequences[0]?.tracks.flatMap((t) => t.clips);
+    // Picture group [V1, V2, T1]: V1 to the top.
+    ok({ type: "track.move", payload: { sequence: SEQ, tracks: [V1], to: 2 } });
+    expect(order(store)).toEqual([V2, A3, T1, A1, V1, A2]);
+    // T1 to the bottom.
+    ok({ type: "track.move", payload: { sequence: SEQ, tracks: [T1], to: 0 } });
+    expect(order(store)).toEqual([T1, A3, V2, A1, V1, A2]);
+    // Clips are the same objects, untouched; only the order changed.
+    const after = store.project.sequences[0]?.tracks.flatMap((t) => t.clips);
+    expect(new Set(after)).toEqual(new Set(before));
+  });
+
+  it("moves audio tracks within theirs, several at once in their own order", () => {
+    const { store, ok } = withAudio();
+    // Audio group [A3, A1, A2]: A2 and A3 (given out of order) after A1, A3 first.
+    ok({ type: "track.move", payload: { sequence: SEQ, tracks: [A2, A3], to: 1 } });
+    expect(order(store)).toEqual([V1, A1, V2, A3, T1, A2]);
+  });
+
+  it("refuses a move across groups, past the end, or of a track elsewhere", () => {
+    const { fails } = withAudio();
+    expect(
+      fails({ type: "track.move", payload: { sequence: SEQ, tracks: [V1, A1], to: 0 } })?.code,
+    ).toBe("rejected");
+    // Three picture tracks: moving one leaves two, so places 0, 1, 2.
+    expect(
+      fails({ type: "track.move", payload: { sequence: SEQ, tracks: [V1], to: 3 } })?.code,
+    ).toBe("rejected");
+    expect(
+      fails({ type: "track.move", payload: { sequence: SEQ, tracks: [id("tn1")], to: 0 } })?.code,
+    ).toBe("not-found");
+    expect(
+      fails({ type: "track.move", payload: { sequence: id("sx"), tracks: [V1], to: 0 } })?.code,
+    ).toBe("not-found");
+  });
+
+  it("moves locked and magnetic tracks; one undo step restores the bytes", () => {
+    const { store, ok } = setup();
+    ok({ type: "track.set", payload: { tracks: [V1], locked: true } });
+    const start = serialiseProject({ ...store.project, revision: 0 });
+    ok({ type: "track.move", payload: { sequence: SEQ, tracks: [V1], to: 1 } });
+    expect(order(store)).toEqual([V2, V1, A1, T1]);
+    expect(store.project.sequences[0]?.tracks[1]).toMatchObject({ magnetic: true, locked: true });
+    store.undo();
+    expect(serialiseProject({ ...store.project, revision: 0 })).toBe(start);
+  });
+
+  it("a move to the same place changes nothing", () => {
+    const { store, ok } = setup();
+    const start = serialiseProject({ ...store.project, revision: 0 });
+    ok({ type: "track.move", payload: { sequence: SEQ, tracks: [V2], to: 1 } });
+    expect(serialiseProject({ ...store.project, revision: 0 })).toBe(start);
+  });
+});
+
 describe("clip.add", () => {
   it("overwrites: a new clip inside another cuts it in two", () => {
     const { ok, layout } = setup();
@@ -819,6 +887,8 @@ const editArb = fc.tuple(
     "closeGap",
     "magnetic",
     "lock",
+    // Track order (2026-12-11): any track, to any place in its group.
+    "reorder",
     "freeze",
     "speed",
     "curve",
@@ -1124,6 +1194,16 @@ function toCommand(
         },
       };
     }
+    case "reorder": {
+      const moved = sequence.tracks[pick.b % sequence.tracks.length] as Track;
+      const group = sequence.tracks.filter(
+        (x) => (x.kind === "audio") === (moved.kind === "audio"),
+      );
+      return {
+        type: "track.move",
+        payload: { sequence: sequence.id, tracks: [moved.id], to: pick.c % group.length },
+      };
+    }
     case "lock":
       return {
         type: "track.set",
@@ -1187,6 +1267,7 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "text.setStyle",
     "compound.make",
     "compound.expand",
+    "track.move",
   ])
     expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
   // 1,500 runs take ~1.3 s alone and ~2.5 s beside the other test files; the default 5 s limit

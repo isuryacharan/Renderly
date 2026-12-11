@@ -357,6 +357,11 @@
       "name": "null",
       "tabler": "focus-2",
       "usage": "A null: a handle other clips can follow (add one, its handle in the viewer)"
+    },
+    {
+      "name": "proxy",
+      "tabler": "bolt",
+      "usage": "Proxies: small copies of large footage that the preview plays instead"
     }
   ]
 }

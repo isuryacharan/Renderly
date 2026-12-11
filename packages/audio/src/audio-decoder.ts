@@ -325,7 +325,12 @@ export function serveAudioDecoder(endpoint: Endpoint): void {
     failed = new Set();
     const results: AudioOpenResult[] = [];
     for (const input of inputs) {
-      const { result, audio } = await openAudio(input);
+      // A file that can no longer be read (a proxy deleted from the project folder, decision
+      // 0048) has no sound for us; it must not keep every other file silent.
+      const { result, audio } = await openAudio(input).catch(() => ({
+        result: { ok: false, reason: "unsupported-format" } as const,
+        audio: null,
+      }));
       results.push(result);
       sources.push(audio);
     }

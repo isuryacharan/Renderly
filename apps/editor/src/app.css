@@ -312,6 +312,7 @@ body {
   margin: 0 var(--space-8) 0 0;
 }
 .timeline__body {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -353,6 +354,27 @@ body {
   padding: 0 var(--space-4) 0 var(--space-8);
   border-bottom: 1px solid var(--border);
   box-sizing: content-box;
+}
+/* A header is dragged up or down to reorder tracks (2026-12-11). */
+.timeline__heads-list--movable > .timeline__head {
+  cursor: grab;
+}
+.timeline__head--dragging {
+  background: var(--surface-hover);
+  box-shadow: inset 2px 0 0 var(--selection);
+  cursor: grabbing;
+}
+/* Where a dragged track goes: across headers and tracks, like marks on clips. */
+.timeline__track-drop {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--selection);
+  box-shadow: 0 0 0 1px var(--selection-edge);
+  pointer-events: none;
 }
 .timeline__head--hidden .timeline__head-name {
   color: var(--text-tertiary);
@@ -1057,6 +1079,12 @@ body {
 }
 .inspector__effect-update .inspector__note {
   flex: 1;
+}
+/* Inspector: the add buttons of an audio effect chain (S8.2), wrapping in a narrow panel. */
+.inspector__audio-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
 }
 .inspector__effect-name {
   min-width: 0;

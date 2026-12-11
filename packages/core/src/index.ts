@@ -167,6 +167,7 @@ export {
   DeleteClips,
   FreezeFrame,
   MoveClips,
+  MoveTracks,
   RemoveTracks,
   RippleDeleteClips,
   SetSpeed,
@@ -198,10 +199,19 @@ export { Crossfade, DetachAudio, LinkClips, UnlinkClips } from "./audio-commands
 export { ExpandCompound, MakeCompound, nestedTrackId } from "./compound-commands";
 export * from "./loudness";
 export { LoudnessNormalisation } from "./loudness-schema";
+export * from "./audio-effects-schema";
+export {
+  AddAudioEffect,
+  AudioEffectTarget,
+  MoveAudioEffect,
+  RemoveAudioEffect,
+  SetAudioEffect,
+} from "./audio-effect-commands";
 export {
   audioGraphHash,
   audioSourcesHash,
   evaluateAudio,
+  type AudioEffectUse,
   type AudioGraph,
   type AudioTrackInfo,
   type AudioVoice,

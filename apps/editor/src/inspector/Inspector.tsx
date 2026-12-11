@@ -42,6 +42,7 @@ import { ActionButton, ActionTextButton, useActions } from "../actions/react";
 import { t } from "../i18n";
 import { behaviourState } from "./key-behaviour";
 import { AudioSection } from "./AudioSection";
+import { AudioEffectsSection } from "./AudioEffectsSection";
 import { CanvasSection } from "./CanvasSection";
 import { SpeedSection } from "./SpeedSection";
 import { AnimationSection } from "./AnimationSection";
@@ -282,7 +283,15 @@ export function Inspector({
           />
         )}
         {tab === "audio" && (
-          <AudioSection store={store} project={project} clips={sounding} readOnly={readOnly} />
+          <>
+            <AudioSection store={store} project={project} clips={sounding} readOnly={readOnly} />
+            <AudioEffectsSection
+              store={store}
+              sequence={sequence}
+              clips={sounding}
+              readOnly={readOnly}
+            />
+          </>
         )}
         {tab === "speed" && <SpeedSection store={store} clips={timed} readOnly={readOnly} />}
       </div>

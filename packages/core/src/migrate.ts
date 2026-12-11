@@ -357,23 +357,32 @@ export function upgrade24to25(document: Record<string, unknown>): Record<string,
 }
 
 /**
- * 25 → 26 (parenting and nulls, S7.3, decision 0042): nothing stored changes. A transform may now
- * name a `parent` and an effect-track clip may be a null; older projects have neither, so every
- * frame is as before.
+ * 25 → 26 (audio effect chains, S8.2): nothing stored changes. Clips may now hold `audioEq`,
+ * `audioCompressor` and `audioLimiter` components, tracks `audioEffects` and sequences
+ * `masterEffects`; older projects have none, so every mix plays exactly as before.
  */
 export function upgrade25to26(document: Record<string, unknown>): Record<string, unknown> {
   return { ...document };
 }
 
-/** The id version 27 gives a clip's `n`th mask (from 0), derived from the clip's id. */
+/**
+ * 26 → 27 (parenting and nulls, S7.3, decision 0042): nothing stored changes. A transform may now
+ * name a `parent` and an effect-track clip may be a null; older projects have neither, so every
+ * frame is as before.
+ */
+export function upgrade26to27(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
+/** The id version 28 gives a clip's `n`th mask (from 0), derived from the clip's id. */
 export const upgradedMaskId = (clip: string, n: number) => deriveId(`${clip}mask${n}`);
 
 /**
- * Version 26 → 27 (S7.5, decision 0042): masks get ids and a combining mode, and a clip may hold
+ * Version 27 → 28 (S7.5, decision 0042): masks get ids and a combining mode, and a clip may hold
  * several and a `matte`. Each existing mask gets an id derived from its clip's and the mode
  * `add`; one mask added over nothing is that mask, so every picture is as before.
  */
-export function upgrade26to27(document: Record<string, unknown>): Record<string, unknown> {
+export function upgrade27to28(document: Record<string, unknown>): Record<string, unknown> {
   return mapComponents(document, (component, clip, k) => {
     if (component["type"] !== "mask") return component;
     const list = Array.isArray(clip["components"]) ? (clip["components"] as unknown[]) : [];
@@ -413,6 +422,7 @@ const UPGRADES: Record<number, Upgrade> = {
   24: upgrade24to25,
   25: upgrade25to26,
   26: upgrade26to27,
+  27: upgrade27to28,
 };
 
 export function migrate(raw: unknown): MigrateResult {

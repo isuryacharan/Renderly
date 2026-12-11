@@ -74,8 +74,9 @@ the cut, `deriveId`). Referrers that keep the left half's id follow a clip that 
   `mode` (`add`, `subtract`, `intersect`; the first mask's mode is ignored). Coverage starts at 0
   and each mask combines in order: add `max`, subtract `c × (1 − m)`, intersect `min`. Stage
   order: source, key, grade, effects, masks × matte, opacity, blend.
-- One schema version for S7.3 (parent, null) and one for S7.5 (matte, mask ids), numbered by the
-  lead at integration. S7.5's upgrade gives each existing mask an id derived from its clip's and
+- One schema version for S7.3 (parent, null: version 27, `upgrade26to27` changes nothing stored)
+  and one for S7.5 (matte, mask ids: version 28, `upgrade27to28`), numbered after S8.2's 26 at
+  integration. S7.5's upgrade gives each existing mask an id derived from its clip's and
   `mode: "add"`, which keeps every fixture's picture (one mask "add" over 0 is that mask).
 - The whole-project check refuses: a reference to a clip that does not exist or is in another
   sequence; a cycle in the parent graph or in the matte graph; a parent chain deeper than 16; a

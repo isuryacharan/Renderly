@@ -159,7 +159,7 @@ export const SetComponentFieldMany = defineCommand({
       index: z.int().min(0).max(3).optional(),
       value: FieldValue.optional(),
       values: z.array(FieldValue).optional(),
-      /** A mask by its id (version 27); left out, the clip's first mask (made when it has none). */
+      /** A mask by its id (version 28); left out, the clip's first mask (made when it has none). */
       mask: Id.optional(),
       /**
        * Timeline time of the edit. Where the field is animated, the value goes into the key at
@@ -279,7 +279,7 @@ export const ResetComponent = defineCommand({
   payload: z.strictObject({
     clips: z.array(Id).min(1),
     component: z.string().min(1),
-    /** A mask by its id (version 27); left out, the first. */
+    /** A mask by its id (version 28); left out, the first. */
     mask: Id.optional(),
   }),
   label: ({ component }) => `Reset ${component}`,
@@ -336,7 +336,7 @@ export const SetComponentField = defineCommand({
       .min(1)
       .refine((f) => f !== "type" && f !== "keys", "cannot set `type` or `keys`"),
     value: z.union([z.number(), z.boolean(), z.string(), z.array(z.number()).min(1).max(4)]),
-    /** A mask by its id (version 27); left out, the first. */
+    /** A mask by its id (version 28); left out, the first. */
     mask: Id.optional(),
   }),
   label: ({ field }) => `Change ${field}`,

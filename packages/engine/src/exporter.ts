@@ -20,6 +20,7 @@ import {
   cutEnd,
   LaneMix,
   laneRings,
+  mixStart,
   LoudnessMeter,
   type LoudnessResult,
   OUTPUT_SAMPLE_RATE,
@@ -859,10 +860,13 @@ export function serveExporter(endpoint: Endpoint): void {
     };
     if (!sounds) return { mix: null, close, state };
     const rings = laneRings(plan, OUTPUT_SAMPLE_RATE);
+    // The lanes start the plan's declared history before `from`, as in playback (0047).
+    const first = toFrames(from, OUTPUT_SAMPLE_RATE);
+    const start = mixStart(plan, first);
     port.postMessage({
       type: "fill",
       session: 1,
-      from,
+      from: start === first ? from : (start * 705_600_000) / OUTPUT_SAMPLE_RATE,
       lanes: rings.map((ring, i) => ({
         ring: ring.buffer,
         capacity: ring.capacity,
@@ -870,7 +874,7 @@ export function serveExporter(endpoint: Endpoint): void {
       })),
     });
     return {
-      mix: new LaneMix(rings, plan, toFrames(from, OUTPUT_SAMPLE_RATE), chunk),
+      mix: new LaneMix(rings, plan, first, chunk),
       close,
       state,
     };
@@ -884,7 +888,8 @@ export function serveExporter(endpoint: Endpoint): void {
     state: { error: string | null },
     stop: () => boolean = () => false,
   ): Promise<number> {
-    while (mix.available() < frames && !mix.done && !stop()) {
+    // Audio effects' declared history (decision 0047) is mixed away first, as the lanes allow.
+    while ((!mix.prime() || mix.available() < frames) && !mix.done && !stop()) {
       if (state.error) throw new Error(`Audio: ${state.error}`);
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
