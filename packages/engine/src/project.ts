@@ -31,6 +31,8 @@ export function cutsFromGraph(
           muted: true,
           adjustment: true,
           ...(clip.keys ? { keys: clip.keys } : {}),
+          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...(clip.parents ? { parents: clip.parents } : {}),
         });
         continue;
       }
@@ -46,6 +48,8 @@ export function cutsFromGraph(
           muted: true,
           text: clip.text,
           ...(clip.keys ? { keys: clip.keys } : {}),
+          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...(clip.parents ? { parents: clip.parents } : {}),
         });
         continue;
       }
@@ -61,6 +65,8 @@ export function cutsFromGraph(
           muted: true,
           sticker: clip.sticker,
           ...(clip.keys ? { keys: clip.keys } : {}),
+          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...(clip.parents ? { parents: clip.parents } : {}),
           ...blur(clip),
           ...(clip.freeze ? { freeze: true } : {}),
           ...(clip.timing ? { timing: clip.timing } : {}),
@@ -79,6 +85,7 @@ export function cutsFromGraph(
         // A freeze frame is silent.
         muted: layer.muted || clip.freeze === true,
         ...(clip.keys ? { keys: clip.keys } : {}),
+        ...(clip.parents ? { parents: clip.parents } : {}),
         ...blur(clip),
         ...(clip.freeze ? { freeze: true } : {}),
         ...(clip.timing ? { timing: clip.timing } : {}),
@@ -105,6 +112,8 @@ export function cutsFromGraph(
           transform: clip.transform,
           muted: true,
           ...(clip.keys ? { keys: clip.keys } : {}),
+          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...(clip.parents ? { parents: clip.parents } : {}),
           ...blur(clip),
           ...(clip.freeze ? { freeze: true } : {}),
           ...(clip.origin !== undefined ? { origin: clip.origin } : {}),

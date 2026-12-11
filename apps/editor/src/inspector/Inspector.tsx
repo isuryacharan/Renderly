@@ -13,6 +13,7 @@ import {
   valueAt,
   type BlendMode,
   isAdjustment,
+  isNull,
   captionsOf,
   isCaptionTrack,
   isText,
@@ -51,6 +52,7 @@ import { ChromaKeySection, MaskSection } from "./MaskSection";
 import { TransitionSection } from "./TransitionSection";
 import { CaptionLookSection, TextSection } from "./TextSection";
 import { TextAnimationSection } from "./TextAnimationSection";
+import { ParentRow } from "./ParentRow";
 import type { ProjectLuts } from "../colour/luts";
 import type { ProjectPictures } from "../colour/pictures";
 import { inspectorTabs, rememberTab, shownTab, storedTab, type InspectorTab } from "./tabs";
@@ -151,10 +153,14 @@ export function Inspector({
   // Adjustment layers have no picture of their own: only their opacity and colour apply.
   const pictures = clips.filter((clip) => !isAdjustment(clip));
   const adjustments = clips.filter(isAdjustment);
+  // Nulls (S7.3) only place their children: a transform and nothing that draws.
+  const nulls = pictures.filter(isNull);
+  const drawn = clips.filter((clip) => !isNull(clip));
+  const drawnPictures = pictures.filter((clip) => !isNull(clip));
   // Text clips (S4.3): their Text tab, and transform, blending, mask, animation and effects; the
   // crop, key, colour and transitions are for pictures with a source.
   const texts = pictures.filter(isText);
-  const sourced = pictures.filter((clip) => !isText(clip));
+  const sourced = drawnPictures.filter((clip) => !isText(clip));
   const tabs = inspectorTabs({
     pictures: pictures.length,
     adjustments: adjustments.length,
@@ -163,6 +169,7 @@ export function Inspector({
     sounding: sounding.length,
     texts: texts.length,
     captions: captions.length,
+    nulls: nulls.length,
   });
   // The last tab chosen stays chosen while the selection has it; otherwise the first one shows.
   const tab = shownTab(tabs, wanted);
@@ -210,11 +217,14 @@ export function Inspector({
               <>
                 <TransformSection
                   store={store}
+                  project={project}
                   sequence={sequence}
                   clips={pictures}
                   readOnly={readOnly}
                 />
-                <BlendSection store={store} clips={pictures} readOnly={readOnly} />
+                {drawnPictures.length > 0 && (
+                  <BlendSection store={store} clips={drawnPictures} readOnly={readOnly} />
+                )}
                 {sourced.length > 0 && (
                   <>
                     <CropSection store={store} clips={sourced} readOnly={readOnly} />
@@ -223,7 +233,9 @@ export function Inspector({
                     <ChromaKeySection store={store} clips={sourced} readOnly={readOnly} />
                   </>
                 )}
-                <MaskSection store={store} clips={pictures} readOnly={readOnly} />
+                {drawnPictures.length > 0 && (
+                  <MaskSection store={store} clips={drawnPictures} readOnly={readOnly} />
+                )}
               </>
             )}
             {adjustments.length > 0 && pictures.length === 0 && (
@@ -244,12 +256,12 @@ export function Inspector({
             store={store}
             project={project}
             sequence={sequence}
-            clips={clips.filter((clip) => !isText(clip))}
+            clips={drawn.filter((clip) => !isText(clip))}
             readOnly={readOnly}
             luts={luts}
           />
         )}
-        {tab === "effects" && <EffectsSection store={store} clips={clips} readOnly={readOnly} />}
+        {tab === "effects" && <EffectsSection store={store} clips={drawn} readOnly={readOnly} />}
         {tab === "transition" && (
           <TransitionSection
             store={store}
@@ -358,10 +370,11 @@ function AdjustmentLayerSection({
   );
 }
 
-function clipName(project: Project, clip: Clip | undefined): string {
+export function clipName(project: Project, clip: Clip | undefined): string {
   if (!clip) return "";
   const captions = captionsOf(clip);
   if (captions) return captions.words.map((w) => w.text).join(" ") || t("inspector.tab.captions");
+  if (isNull(clip)) return t("inspector.null");
   if (isAdjustment(clip)) return t("inspector.adjustmentLayer");
   if (isText(clip)) return textLabel(clip) || t("inspector.tab.text");
   if (clip.media !== undefined)
@@ -545,11 +558,13 @@ export function useComponentEditor<T extends Fields>(
 
 function TransformSection({
   store,
+  project,
   sequence,
   clips,
   readOnly,
 }: {
   store: ProjectStore;
+  project: Project;
   sequence: Sequence;
   clips: Clip[];
   readOnly: boolean;
@@ -599,6 +614,14 @@ function TransformSection({
       resetDisabled={readOnly || isDefault}
       onReset={reset}
     >
+      <ParentRow
+        store={store}
+        project={project}
+        sequence={sequence}
+        clips={clips}
+        readOnly={readOnly}
+        name={clipName}
+      />
       <PropertyRow
         label={t("inspector.positionX")}
         keyframe={axisKeys("position", 0)}

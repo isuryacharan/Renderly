@@ -1522,6 +1522,7 @@ export function serveRenderer(scope: RendererScope): void {
         run.layer,
         JSON.stringify(run.transform),
         JSON.stringify(run.keys ?? null),
+        JSON.stringify(run.parents ?? null),
         run.freeze ?? false,
       ].join("|");
     const newIds = new Map(next.runs.map((run, id) => [key(run), id]));

@@ -4554,6 +4554,123 @@ const scenarios = {
     return `${results.join("; ")}; reload kept 150%; accessibility at 150%: ${a.controls} controls, no problems`;
   },
 
+  async "parenting: a null from the toolbar, a parent from the inspector, the null's handle; one step each"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Parenting", [["a.webm", 3, "a", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyTimeline["project"].media.length === 1);
+    const video = await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      const clip = t.sequence.tracks[0].clips[0].id;
+      // A smaller clip, so its box and the null's handle are apart.
+      t["options"].store.dispatch({
+        type: "component.setMany",
+        payload: { clips: [clip], component: "transform", field: "scale", value: [0.5, 0.5] },
+      });
+      t["options"].view.set({ playhead: S, selection: [] });
+      return clip;
+    }, SECOND);
+    const undoLabels = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.slice());
+    const undo = () => page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    const clipOf = (id) =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks.flatMap((x) => x.clips).find((c) => c.id === id),
+        id,
+      );
+    const transformOf = async (id) =>
+      (await clipOf(id))?.components.find((c) => c.type === "transform");
+    const results = [];
+
+    // 1. A null from the timeline's toolbar: one step, selected.
+    let before = (await undoLabels()).length;
+    await page.getByRole("button", { name: "Add a null: a handle other clips can follow" }).click();
+    await until(
+      page,
+      (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+      before + 1,
+    );
+    check(
+      (await undoLabels())[0] === "Add null",
+      `add null: undo step "${(await undoLabels())[0]}"`,
+    );
+    const nul = await page.evaluate(
+      () => window.renderlyTimeline["options"].view.get().selection[0],
+    );
+    await until(page, (id) => window.renderlyOverlay.nullHandlePoint(id) !== null, nul);
+    results.push("null added from the toolbar, one step");
+
+    // 2. The clip follows the null, chosen in the inspector: one step, the clip stays put.
+    await page.evaluate(
+      (clip) => window.renderlyTimeline["options"].view.set({ selection: [clip] }),
+      video,
+    );
+    await inspectorTab(page, "Video");
+    await until(page, () => window.renderlyOverlay.handleAt("move") !== null);
+    const placed = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+    before = (await undoLabels()).length;
+    await page.getByRole("combobox", { name: "Parent" }).click();
+    await page.getByRole("option", { name: /^Null at / }).click();
+    await until(
+      page,
+      (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+      before + 1,
+    );
+    check(
+      (await transformOf(video))?.parent === nul,
+      `parent: ${JSON.stringify(await transformOf(video))}`,
+    );
+    const kept = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+    check(
+      Math.hypot(kept.x - placed.x, kept.y - placed.y) < 0.5,
+      `parenting moved the clip: ${JSON.stringify(placed)} to ${JSON.stringify(kept)}`,
+    );
+    results.push(`parent from the inspector ("${(await undoLabels())[0]}"), clip kept its place`);
+    await shots(page, page.locator(".inspector"), "parenting-inspector");
+
+    // 3. The null's handle drags the clip with it: one step; undo puts both back.
+    const handle = await page.evaluate((id) => window.renderlyOverlay.nullHandlePoint(id), nul);
+    const nullWas = (await transformOf(nul)).position;
+    before = (await undoLabels()).length;
+    await page.mouse.move(handle.x, handle.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 6; i++) await page.mouse.move(handle.x + i * 10, handle.y + i * 5);
+    await page.mouse.up();
+    await until(
+      page,
+      (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+      before + 1,
+    );
+    const nullNow = (await transformOf(nul)).position;
+    check(
+      nullNow[0] > nullWas[0] && nullNow[1] > nullWas[1],
+      `null moved ${nullWas} to ${nullNow}`,
+    );
+    await page.evaluate(
+      (clip) => window.renderlyTimeline["options"].view.set({ selection: [clip] }),
+      video,
+    );
+    await until(page, () => window.renderlyOverlay.handleAt("move") !== null);
+    const followed = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+    check(
+      Math.abs(followed.x - kept.x - 60) < 1.5 && Math.abs(followed.y - kept.y - 30) < 1.5,
+      `the clip did not follow the null: ${JSON.stringify(kept)} to ${JSON.stringify(followed)}`,
+    );
+    results.push(`null dragged 60, 30 px ("${(await undoLabels())[0]}"), the clip followed`);
+    await shots(page, page, "parenting-editor");
+    await undo();
+    await until(page, () => window.renderlyOverlay.handleAt("move") !== null);
+    const back = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+    check(
+      Math.hypot(back.x - kept.x, back.y - kept.y) < 0.5,
+      `undo left the clip at ${JSON.stringify(back)}`,
+    );
+    check((await transformOf(nul)).position.join() === nullWas.join(), "undo left the null moved");
+    return results.join("; ");
+  },
   async "layout tools: align, guides, snapping, scale handles and clip markers"({ context }) {
     const folder = await projectWith(context, "Layout", [["a.webm", 3, "a", false]]);
     const page = await openEditor(context, folder);

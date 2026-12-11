@@ -129,6 +129,7 @@ export {
   snapTo,
   clipTiming,
   isAdjustment,
+  isNull,
   isSourceless,
   isSticker,
   isText,
@@ -172,6 +173,21 @@ export {
   TrimClips,
   withLinked,
 } from "./timeline-commands";
+export { AddNull, SetParent } from "./reference-commands";
+export {
+  canParent,
+  hasPlacementKeys,
+  keepPlaceUnder,
+  MAX_MATTE_DEPTH,
+  parentChain,
+  referenceProblems,
+  referenceRole,
+  referencesOf,
+  remapReferences,
+  storedPlacement,
+  type ClipReference,
+  type ReferenceRole,
+} from "./references";
 export { Crossfade, DetachAudio, LinkClips, UnlinkClips } from "./audio-commands";
 export * from "./loudness";
 export { LoudnessNormalisation } from "./loudness-schema";
@@ -277,6 +293,14 @@ export {
   transformAt,
   placementAt,
   PLACEMENT_KEYS,
+  clipsById,
+  MAX_PARENT_DEPTH,
+  nullsAt,
+  parentLinks,
+  parentOf,
+  parentPlacements,
+  withParents,
+  type ParentLink,
   type Placement,
   type EffectUse,
   type EvaluateOptions,

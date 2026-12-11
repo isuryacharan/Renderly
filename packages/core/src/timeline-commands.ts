@@ -60,6 +60,7 @@ import {
   type ClipTiming,
   type CurvePoint,
 } from "./timemap";
+import { splitReferences } from "./references";
 
 type DProject = Draft<Project>;
 type DSequence = Draft<Sequence>;
@@ -241,6 +242,13 @@ function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DCli
   delete animated(left)?.["out"];
   delete animated(right.components as Record<string, unknown>[])?.["in"];
   track.clips.splice(track.clips.indexOf(clip) + 1, 0, right);
+  // Clips that name this one as parent or matte source read the half that covers their time, so
+  // no frame changes; straddling ones are cut here too (decision 0042).
+  const sequence = project.sequences.find((s) => s.tracks.includes(track));
+  if (sequence)
+    splitReferences(sequence, clip, right as DClip, t, (on, referrer, at) =>
+      splitAt(project, on, referrer, at),
+    );
   return right as DClip;
 }
 

@@ -23,10 +23,12 @@ import {
   hasEffectKeys,
   sourceOffset,
   transformAt,
+  withParents,
   type ClipTiming,
   type EffectUse,
   type GraphText,
   type LayerTransform,
+  type ParentLink,
   type TextAnimationSlot,
   type TextAnimationUseValue,
   type TransformKeys,
@@ -97,6 +99,8 @@ export interface Cut {
   pair?: CutPair;
   /** Motion blur (S5.6, decision 0039): the clip is drawn averaged over sub-frame placements. */
   motionBlur?: MotionBlurUse;
+  /** The clip's parent chain (S7.3, decision 0042), nearest first: placed through it at each time. */
+  parents?: ParentLink[];
 }
 
 /**
@@ -150,16 +154,26 @@ export interface Run {
   hold?: Hold;
   /** See `Cut`. */
   motionBlur?: MotionBlurUse;
+  /** See `Cut`. */
+  parents?: ParentLink[];
 }
 
 /** Clip time at timeline time `t` within `run`. */
 const clipTimeOf = (run: Run, t: Flicks) => t - (run.origin ?? run.start);
 
-/** A run's transform at timeline time `t`: animated fields evaluated, the rest as set. */
+/** True when a run's parents move (their keys), so its placement changes with time. */
+const parentsMove = (run: Run) => run.parents?.some((link) => link.keys !== undefined) ?? false;
+
+/**
+ * A run's transform at timeline time `t`: animated fields evaluated, the rest as set, placed
+ * through its parents (S7.3).
+ */
 export function runTransformAt(run: Run, t: Flicks): Transform {
-  return run.keys || hasEffectKeys(run.transform)
-    ? transformAt(run.transform, run.keys, clipTimeOf(run, t))
-    : run.transform;
+  const own =
+    run.keys || hasEffectKeys(run.transform)
+      ? transformAt(run.transform, run.keys, clipTimeOf(run, t))
+      : run.transform;
+  return withParents(own, run.parents, t);
 }
 
 /**
@@ -168,6 +182,7 @@ export function runTransformAt(run: Run, t: Flicks): Transform {
  */
 export const runAnimates = (run: Run) =>
   run.keys !== undefined ||
+  parentsMove(run) ||
   run.transform.grade.grain > 0 ||
   run.transform.effects.length > 0 ||
   run.pair !== undefined;
@@ -197,6 +212,9 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       last &&
       !last.keys &&
       !cut.keys &&
+      // A parented clip is placed by its own chain at its own times.
+      !last.parents &&
+      !cut.parents &&
       !last.pair &&
       !cut.pair &&
       // Each text clip is a run of its own (its text and clip time are its own).
@@ -237,6 +255,7 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(cut.pair ? { pair: cut.pair } : {}),
         ...(hold ? { hold } : {}),
         ...(cut.motionBlur ? { motionBlur: cut.motionBlur } : {}),
+        ...(cut.parents ? { parents: cut.parents } : {}),
       });
     }
   }
@@ -396,6 +415,7 @@ export function textsChange(timeline: Timeline, a: Flicks, b: Flicks): boolean {
     return (
       run !== undefined &&
       (run.keys !== undefined ||
+        parentsMove(run) ||
         run.transform.effects.length > 0 ||
         run.text?.keys !== undefined ||
         run.text?.animation !== undefined ||
@@ -412,9 +432,17 @@ export function textsChange(timeline: Timeline, a: Flicks, b: Flicks): boolean {
  */
 export function runMotion(run: Run, t: Flicks, scale = 1): Placement[] | undefined {
   const blur = run.motionBlur;
-  if (!blur || !run.keys) return undefined;
+  if (!blur || (!run.keys && !parentsMove(run))) return undefined;
   const offsets = motionOffsets(blur.frame, blur.shutter, previewSamples(blur.samples, scale));
-  return motionPlacements(run.transform, run.keys, clipTimeOf(run, t), offsets) ?? undefined;
+  return (
+    motionPlacements(
+      run.transform,
+      run.keys,
+      clipTimeOf(run, t),
+      offsets,
+      run.parents ? { links: run.parents, time: t } : undefined,
+    ) ?? undefined
+  );
 }
 
 /**

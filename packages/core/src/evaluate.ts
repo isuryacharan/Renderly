@@ -107,6 +107,12 @@ export interface LayerTransform {
    * that direction to `rotation`; without position keys nothing changes.
    */
   orient?: number;
+  /**
+   * The clip's parents (S7.3, decision 0042), nearest first, each placed at its own (clamped) time
+   * and with no parents of its own: core `layerMatrix` composes them after the clip's own
+   * placement. Absent: placed in the frame.
+   */
+  parents?: readonly Placement[];
 }
 
 /**
@@ -349,6 +355,8 @@ export interface GraphClip {
   transform: LayerTransform;
   /** Keyframes of the transform's fields, when it is animated. */
   keys?: TransformKeys;
+  /** The clip's parent chain (S7.3), nearest first: `withParents` places it at each time. */
+  parents?: ParentLink[];
   /**
    * Motion blur is on and the clip has keys that move it (version 24, decision 0039): it is drawn
    * at the sequence's sub-frame placements (`motionPlacements`), averaged.
@@ -475,7 +483,45 @@ export function transformAt(
 export type Placement = Pick<
   LayerTransform,
   "x" | "y" | "scaleX" | "scaleY" | "rotation" | "anchorX" | "anchorY" | "flipX" | "flipY"
->;
+> & { parents?: readonly Placement[] };
+
+/**
+ * One parent of a clip (S7.3, decision 0042) as the graph keeps it: its own placement and keys,
+ * and the times it covers, so a child reads it at its nearest covered time.
+ */
+export interface ParentLink {
+  clip: string;
+  transform: LayerTransform;
+  /** The placement keys only (motion), in the parent's clip time. */
+  keys?: TransformKeys;
+  /** The parent's start, and the start of its last frame: a child reads it clamped to these. */
+  start: number;
+  last: number;
+}
+
+/**
+ * The parents' placements at timeline time `t`, nearest first. Each is read at its child's time
+ * clamped to its own span, so a grandparent sees the parent's clamped time (decision 0042: a
+ * parent's world matrix is its whole chain at the clamped time).
+ */
+export function parentPlacements(links: readonly ParentLink[], t: number): Placement[] {
+  let at = t;
+  return links.map((link) => {
+    at = Math.min(link.last, Math.max(link.start, at));
+    return placementAt(link.transform, link.keys, at - link.start);
+  });
+}
+
+/** `transform` with its parents at timeline time `t` (unchanged without parents). */
+export function withParents(
+  transform: LayerTransform,
+  links: readonly ParentLink[] | undefined,
+  t: number,
+): LayerTransform {
+  return links && links.length > 0
+    ? { ...transform, parents: parentPlacements(links, t) }
+    : transform;
+}
 
 /** The keyed fields that move a layer: what motion blur follows (decision 0039). */
 export const PLACEMENT_KEYS = [
@@ -806,6 +852,7 @@ function piece(
     ...(fits ? {} : { freeze: true as const }),
     transform: own.transform,
     ...(own.keys ? { keys: own.keys } : {}),
+    ...(own.parents ? { parents: own.parents } : {}),
     ...(own.motionBlur ? { motionBlur: true as const } : {}),
     origin: clip.start,
   };
@@ -1068,12 +1115,97 @@ function keysOf(clip: Clip): TransformKeys | undefined {
   return Object.keys(keys).length > 0 ? keys : undefined;
 }
 
-/** True when a clip's motion blur is on and keys move it (text clips are not blurred: 0039). */
-function blurs(clip: Clip, keys: TransformKeys | undefined): boolean {
+const moves = (keys: TransformKeys | undefined) =>
+  PLACEMENT_KEYS.some((field) => (keys?.[field]?.length ?? 0) > 0);
+
+/**
+ * True when a clip's motion blur is on and keys move it, its own or a parent's (text clips are
+ * not blurred: 0039).
+ */
+function blurs(clip: Clip, keys: TransformKeys | undefined, parents?: ParentLink[]): boolean {
   return (
     componentOf<TransformComponent>(clip, "transform")?.motionBlur === true &&
-    PLACEMENT_KEYS.some((field) => (keys?.[field]?.length ?? 0) > 0)
+    (moves(keys) || (parents ?? []).some((link) => moves(link.keys)))
   );
+}
+
+/** The parent a clip's transform names (S7.3), if any. */
+export const parentOf = (clip: { components: readonly unknown[] }): string | undefined =>
+  (clip.components as { type: string; parent?: string }[]).find((c) => c.type === "transform")
+    ?.parent;
+
+/** Every clip of a sequence by id. */
+export function clipsById(sequence: Pick<Sequence, "tracks">): Map<string, Clip> {
+  const byId = new Map<string, Clip>();
+  for (const track of sequence.tracks) for (const c of track.clips) byId.set(c.id, c as Clip);
+  return byId;
+}
+
+/** The deepest a parent chain may go (decision 0042). */
+export const MAX_PARENT_DEPTH = 16;
+
+/**
+ * A clip's parent chain, nearest first, as links the graph keeps (S7.3). Stops at a missing clip,
+ * a cycle or MAX_PARENT_DEPTH (a stored project has none of these).
+ */
+export function parentLinks(
+  sequence: Pick<Sequence, "tracks" | "width" | "height" | "fps">,
+  clip: Clip,
+  byId: ReadonlyMap<string, Clip> = clipsById(sequence),
+): ParentLink[] | undefined {
+  if (parentOf(clip) === undefined) return undefined;
+  const frame = flicksPerFrame(sequence.fps);
+  const links: ParentLink[] = [];
+  const seen = new Set([clip.id]);
+  for (let id = parentOf(clip); id !== undefined;) {
+    const parent = byId.get(id);
+    if (!parent || seen.has(id) || links.length >= MAX_PARENT_DEPTH) break;
+    seen.add(id);
+    const all = keysOf(parent);
+    const keys = all
+      ? (Object.fromEntries(
+          PLACEMENT_KEYS.filter((f) => all[f]).map((f) => [f, all[f]]),
+        ) as TransformKeys)
+      : undefined;
+    links.push({
+      clip: parent.id,
+      transform: transformOf(parent, [], sequence.width / sequence.height),
+      ...(keys && Object.keys(keys).length > 0 ? { keys } : {}),
+      start: parent.start,
+      last: Math.max(parent.start, parent.start + parent.duration - frame),
+    });
+    id = parentOf(parent);
+  }
+  return links.length > 0 ? links : undefined;
+}
+
+/**
+ * The nulls (S7.3) covering timeline time `t`, placed: their own keys there and their parents'.
+ * They draw nothing; the viewer shows a handle at each.
+ */
+export function nullsAt(
+  sequence: Pick<Sequence, "tracks" | "width" | "height" | "fps">,
+  t: number,
+): { clip: string; track: string; transform: LayerTransform }[] {
+  const byId = clipsById(sequence);
+  const out: { clip: string; track: string; transform: LayerTransform }[] = [];
+  for (const track of sequence.tracks) {
+    if (track.kind !== "effect") continue;
+    for (const clip of track.clips as Clip[]) {
+      if (!componentOf(clip, "null") || t < clip.start || t >= clip.start + clip.duration) continue;
+      const own = transformAt(
+        transformOf(clip, [], sequence.width / sequence.height),
+        keysOf(clip),
+        t - clip.start,
+      );
+      out.push({
+        clip: clip.id,
+        track: track.id,
+        transform: withParents(own, parentLinks(sequence, clip, byId), t),
+      });
+    }
+  }
+  return out;
 }
 
 export function evaluateSequence(
@@ -1086,11 +1218,14 @@ export function evaluateSequence(
   const available = options.available ?? (() => true);
   const layers: GraphLayer[] = [];
   const skipped: SequenceGraph["skipped"] = [];
+  const byId = clipsById(sequence);
   for (const track of sequence.tracks) {
     if (track.kind === "audio" || track.hidden) continue;
     const clips: GraphClip[] = [];
     for (const clip of track.clips) {
       if (!clip.enabled) continue;
+      const parents = parentLinks(sequence as Sequence, clip as Clip, byId);
+      const chain = parents ? { parents } : {};
       if (track.kind === "text") {
         const text = textOf(clip, project);
         if (!text) continue;
@@ -1109,9 +1244,12 @@ export function evaluateSequence(
             sequence.width / sequence.height,
           ),
           ...(keys ? { keys } : {}),
+          ...chain,
         });
         continue;
       }
+      // A null draws nothing (S7.3): it only places the clips parented to it.
+      if (track.kind === "effect" && componentOf(clip, "null")) continue;
       if (track.kind === "effect") {
         const keys = keysOf(clip);
         clips.push({
@@ -1159,7 +1297,8 @@ export function evaluateSequence(
         ),
         ...(clip.speed === 0 ? { freeze: true as const } : {}),
         ...(keys ? { keys } : {}),
-        ...(blurs(clip, keys) ? { motionBlur: true as const } : {}),
+        ...chain,
+        ...(blurs(clip, keys, parents) ? { motionBlur: true as const } : {}),
       });
     }
     const transitions =
@@ -1274,7 +1413,11 @@ export function frameAt(
           clip: other.clip,
           media: other.media,
           sourceTime: sourceTimeOf(other, t),
-          transform: transformAt(other.transform, other.keys, t - (other.origin ?? other.start)),
+          transform: withParents(
+            transformAt(other.transform, other.keys, t - (other.origin ?? other.start)),
+            other.parents,
+            t,
+          ),
         },
       };
     }
@@ -1290,7 +1433,11 @@ export function frameAt(
         : {}),
       // A text has no source: its look at a time is in `text` (and the transform, effects).
       sourceTime: clip.text ? 0 : sourceTimeOf(clip, t),
-      transform: transformAt(clip.transform, clip.keys, t - clip.start),
+      transform: withParents(
+        transformAt(clip.transform, clip.keys, t - clip.start),
+        clip.parents,
+        t,
+      ),
       clipTime: t - clip.start,
       ...(transition ? { transition } : {}),
     });
@@ -1355,6 +1502,7 @@ export function graphHash(graph: SequenceGraph): string {
         c.timing ?? null,
         c.transform,
         c.keys ?? null,
+        c.parents ?? null,
         c.motionBlur ?? false,
       ]),
       (l.transitions ?? []).map((w) => [

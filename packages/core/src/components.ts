@@ -134,7 +134,21 @@ registerComponent("transform", {
     .optional(),
   autoOrient: z.boolean().optional(),
   motionBlur: z.boolean().default(false),
+  /**
+   * The clip's parent (version 26, S7.3, decision 0042): a clip in the same sequence whose
+   * placement this clip's placement is relative to. Only placement is inherited (position, scale,
+   * rotation, anchor and flips through the parent's matrix), at the parent's nearest covered time.
+   * Absent: placed in the frame.
+   */
+  parent: z.string().regex(ID_PATTERN, "must be a 16-character id").optional(),
 });
+
+/**
+ * A null (version 26, S7.3): a sourceless clip on an effect track that draws nothing, grades
+ * nothing and runs no effects. Its transform places the clips parented to it; the viewer shows a
+ * handle for it.
+ */
+registerComponent("null", {});
 
 /**
  * Blend modes (spec §9.2, tier 1), as defined by W3C Compositing and Blending Level 1. `add` is

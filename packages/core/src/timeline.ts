@@ -37,8 +37,14 @@ export const isText = (clip: SourceFields) =>
   isSourceless(clip) &&
   (clip.components ?? []).some((c) => (c as { type?: unknown }).type === "text");
 
-/** An adjustment layer: a clip with no source and no text, on an effect track (version 6). */
-export const isAdjustment = (clip: SourceFields) => isSourceless(clip) && !isText(clip);
+/** A null (version 26, S7.3): no source, a `null` component, on an effect track. */
+export const isNull = (clip: SourceFields) =>
+  isSourceless(clip) &&
+  (clip.components ?? []).some((c) => (c as { type?: unknown }).type === "null");
+
+/** An adjustment layer: a clip with no source, no text and no null, on an effect track (version 6). */
+export const isAdjustment = (clip: SourceFields) =>
+  isSourceless(clip) && !isText(clip) && !isNull(clip);
 
 /** A sticker clip (version 12): shows a pack's sticker item. */
 export const isSticker = (clip: { sticker?: unknown }) => clip.sticker !== undefined;

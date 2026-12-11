@@ -97,16 +97,97 @@ export const matrixScale = (m: Mat3) => Math.sqrt(Math.abs(m[0] * m[4] - m[1] * 
 export function layerMatrix(
   t: Pick<
     LayerTransform,
-    "x" | "y" | "scaleX" | "scaleY" | "rotation" | "anchorX" | "anchorY" | "flipX" | "flipY"
+    | "x"
+    | "y"
+    | "scaleX"
+    | "scaleY"
+    | "rotation"
+    | "anchorX"
+    | "anchorY"
+    | "flipX"
+    | "flipY"
+    | "parents"
   >,
   width: number,
   height: number,
 ): Mat3 {
-  return composeMatrices(
+  const own = composeMatrices(
     translationMatrix((0.5 + t.x) * width, (0.5 + t.y) * height),
     rotationMatrix(t.rotation),
     scalingMatrix(t.scaleX, t.scaleY),
     translationMatrix(-t.anchorX * width, -t.anchorY * height),
     scalingMatrix(t.flipX ? -1 : 1, t.flipY ? -1 : 1),
   );
+  return t.parents ? withOuter(own, t.parents, width, height) : own;
+}
+
+/**
+ * The outer links of a layer's placement chain (decision 0042; a compound's outer placement,
+ * decision 0041, and a camera, 0043, are further links): each parent, nearest first, places the
+ * frame its child is placed in, as a frame-sized layer would be. So a parent at rest changes
+ * nothing, and a child follows its parent's move, scale, turn and flips.
+ */
+export function withOuter(
+  own: Mat3,
+  parents: readonly Parameters<typeof layerMatrix>[0][],
+  width: number,
+  height: number,
+): Mat3 {
+  let m = own;
+  const centre = translationMatrix(-width / 2, -height / 2);
+  for (const parent of parents) m = composeMatrices(layerMatrix(parent, width, height), centre, m);
+  return m;
+}
+
+/** The placement (position, scale, rotation) that, with `anchor` and flips kept, gives `m`. */
+export interface DecomposedPlacement {
+  x: number;
+  y: number;
+  scaleX: number;
+  scaleY: number;
+  rotation: number;
+  flipX: boolean;
+  flipY: boolean;
+}
+
+/**
+ * Inverts `layerMatrix` for a layer whose anchor and flips are given: the position, scale and
+ * rotation that place it by `m` (affine). A flip is toggled on the x axis when `m` mirrors where
+ * the flips given do not. Null when `m` needs a skew (its columns are not at right angles, within
+ * `tolerance`) or flattens the plane.
+ */
+export function decomposePlacement(
+  m: Mat3,
+  anchor: readonly [number, number],
+  flips: { flipX: boolean; flipY: boolean },
+  width: number,
+  height: number,
+  tolerance = 1e-9,
+): DecomposedPlacement | null {
+  let { flipX } = flips;
+  const { flipY } = flips;
+  const rest = (fx: boolean) =>
+    composeMatrices(
+      m,
+      scalingMatrix(fx ? -1 : 1, flipY ? -1 : 1),
+      translationMatrix(anchor[0] * width, anchor[1] * height),
+    );
+  let a = rest(flipX);
+  if (a[0] * a[4] - a[1] * a[3] < 0) {
+    flipX = !flipX;
+    a = rest(flipX);
+  }
+  const sx = Math.hypot(a[0], a[3]);
+  const sy = Math.hypot(a[1], a[4]);
+  if (!(sx > 0) || !(sy > 0) || !Number.isFinite(sx) || !Number.isFinite(sy)) return null;
+  if (Math.abs(a[0] * a[1] + a[3] * a[4]) / (sx * sy) > tolerance) return null;
+  return {
+    x: a[2] / width - 0.5,
+    y: a[5] / height - 0.5,
+    scaleX: sx,
+    scaleY: sy,
+    rotation: (Math.atan2(a[3], a[0]) * 180) / Math.PI,
+    flipX,
+    flipY,
+  };
 }

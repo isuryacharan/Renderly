@@ -278,7 +278,13 @@ export const ResetComponent = defineCommand({
     for (const id of clips) {
       const components = findClip(project, id).components as Record<string, unknown>[];
       const at = components.findIndex((c) => c["type"] === component);
-      if (at >= 0) components[at] = componentDefaults(component);
+      if (at < 0) continue;
+      // A reset changes the component's values, not what the clip refers to (decision 0042).
+      const parent = component === "transform" ? components[at]?.["parent"] : undefined;
+      components[at] = {
+        ...componentDefaults(component),
+        ...(parent !== undefined ? { parent } : {}),
+      };
     }
   },
 });

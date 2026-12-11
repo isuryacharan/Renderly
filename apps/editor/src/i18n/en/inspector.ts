@@ -49,6 +49,11 @@ export const inspector = {
 
   // Transform.
   "inspector.transform": "Transform",
+  // Parenting (S7.3).
+  "inspector.parent": "Parent",
+  "inspector.parent.none": "None",
+  "inspector.parent.option": "{name} at {start}",
+  "inspector.null": "Null",
   "inspector.scale": "Scale",
   "inspector.scaleX": "Scale X",
   "inspector.scaleY": "Scale Y",

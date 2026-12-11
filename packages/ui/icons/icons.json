@@ -352,6 +352,11 @@
       "name": "auto-orient",
       "tabler": "navigation",
       "usage": "Turn a clip to follow its motion path"
+    },
+    {
+      "name": "null",
+      "tabler": "focus-2",
+      "usage": "A null: a handle other clips can follow (add one, its handle in the viewer)"
     }
   ]
 }

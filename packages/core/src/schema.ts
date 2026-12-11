@@ -11,8 +11,9 @@ import { textComponentProblems } from "./text";
 import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { LoudnessNormalisation } from "./loudness-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
+import { referenceProblems } from "./references";
 
-export const CURRENT_VERSION = 25;
+export const CURRENT_VERSION = 26;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -387,6 +388,13 @@ function buildProjectSchema() {
       project.media.forEach((m, i) => claim(m.id, ["media", i]));
       project.sequences.forEach((sequence, s) => {
         claim(sequence.id, ["sequences", s]);
+        // Parents, nulls and mattes (S7.3, S7.5, decision 0042).
+        for (const problem of referenceProblems(sequence))
+          ctx.addIssue({
+            code: "custom",
+            path: ["sequences", s, ...problem.path],
+            message: problem.message,
+          });
         sequence.markers.forEach((marker, m) => claim(marker.id, ["sequences", s, "markers", m]));
         sequence.guides.forEach((guide, g) => claim(guide.id, ["sequences", s, "guides", g]));
         sequence.tracks.forEach((track, t) => {

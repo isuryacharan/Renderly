@@ -41,7 +41,9 @@ export function textMaskDraw(
   // matrix: the text is drawn there with the clip's turn, scale and mirroring, anchored at it.
   const fx = t.flipX ? -1 : 1;
   const fy = t.flipY ? -1 : 1;
-  const [cx, cy] = applyMatrix(layerMatrix(t, W, H), mask.x * box[0] * W, mask.y * box[1] * H);
+  // A parented clip's chain (S7.3) stays on the text's transform: the centre is the clip's own.
+  const own = t.parents ? { ...t, parents: [] } : t;
+  const [cx, cy] = applyMatrix(layerMatrix(own, W, H), mask.x * box[0] * W, mask.y * box[1] * H);
   const em = mask.height * box[1] * H;
   const style = TextStyle.parse({
     font: { family: mask.font.family, weight: mask.font.weight, italic: mask.font.italic },

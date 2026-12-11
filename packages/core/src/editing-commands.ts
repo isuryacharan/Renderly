@@ -25,6 +25,7 @@ import {
   speedCurveOf,
 } from "./timeline";
 import { flicksPerFrame } from "./time";
+import { repointReferences } from "./references";
 import {
   AddClips,
   RippleDeleteClips,
@@ -397,7 +398,12 @@ export const JoinClips = defineCommand({
       if (problem === null && right) pairs.push({ track, left: clip, right });
       else if (named.has(id)) throw new CommandError("rejected", problem ?? "", "clips");
     }
-    for (const { track, left, right } of pairs) join(track, left, right);
+    for (const { track, left, right } of pairs) {
+      join(track, left, right);
+      // What pointed at the right half now points at the joined clip (decision 0042).
+      const sequence = project.sequences.find((s) => s.tracks.includes(track));
+      if (sequence) repointReferences(sequence, right.id, left.id);
+    }
   },
 });
 

@@ -351,6 +351,15 @@ export function upgrade24to25(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 25 → 26 (parenting and nulls, S7.3, decision 0042): nothing stored changes. A transform may now
+ * name a `parent` and an effect-track clip may be a null; older projects have neither, so every
+ * frame is as before.
+ */
+export function upgrade25to26(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -376,6 +385,7 @@ const UPGRADES: Record<number, Upgrade> = {
   22: upgrade22to23,
   23: upgrade23to24,
   24: upgrade24to25,
+  25: upgrade25to26,
 };
 
 export function migrate(raw: unknown): MigrateResult {
