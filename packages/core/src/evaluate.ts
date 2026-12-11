@@ -59,6 +59,7 @@ import {
 } from "./text-animation";
 import type { TEXT_ALIGNS } from "./text-schema";
 import type { Rate } from "./time";
+import { clockAt, MAX_NESTING, nestAt, type ChainLink, type Clock, type Nest } from "./compound";
 
 /** How a picture of another shape fills the frame at scale 1 (the transform's `fit`). */
 export type Fit = "fit" | "fill" | "stretch";
@@ -107,6 +108,12 @@ export interface LayerTransform {
    * that direction to `rotation`; without position keys nothing changes.
    */
   orient?: number;
+  /**
+   * Inlined from a compound clip (S7.2, decision 0041): the chain of outer placements at this
+   * time and the clip planes of the enclosing compounds. Every drawing path places the layer
+   * through core `placedMatrix`, which multiplies it in.
+   */
+  nest?: Nest;
 }
 
 /**
@@ -359,6 +366,19 @@ export interface GraphClip {
    * a clip before its start or past its end): its keys and effects count clip time from here.
    */
   origin?: number;
+  /**
+   * Inlined from a compound clip (S7.2): the compound clips it is drawn through, innermost first
+   * (compound.ts). Its `start` and `duration` are then its window on the played timeline, cut to
+   * every compound's span.
+   */
+  chain?: ChainLink[];
+  /**
+   * The clip's own time at a timeline time, when it is not `t − start` (inlined from a compound):
+   * keys, effects and texts read it, and the source time is `base` plus the clip's own map of it.
+   */
+  clock?: Clock;
+  /** With `clock`: the source time at the clip's own time 0 (the stored clip's `in`). */
+  base?: number;
 }
 
 /**
@@ -663,6 +683,11 @@ export interface GraphLayer {
   clips: GraphClip[];
   /** Transitions on this layer's cuts, in order (video layers only). */
   transitions?: GraphTransition[];
+  /**
+   * A track holding compound clips is several layers (S7.2): this one's place among them, 0 at
+   * the bottom. Its clips may then be of any kind (video, sticker, text, adjustment).
+   */
+  sublayer?: number;
 }
 
 export interface SequenceGraph {
@@ -1076,6 +1101,49 @@ function blurs(clip: Clip, keys: TransformKeys | undefined): boolean {
   );
 }
 
+/** Where a sequence being lowered sits in the played one (S7.2): its compound chain and time. */
+interface LowerContext {
+  /** Links of the enclosing compounds, innermost first (empty for the played sequence). */
+  chain: ChainLink[];
+  /** This sequence's timeline time at a timeline time of the played sequence. */
+  clock: Clock;
+  /** The span of the played timeline this sequence shows in: every enclosing compound's. */
+  window: readonly [number, number];
+  /** Compound ids from the played sequence down (the path), and the sequences entered. */
+  path: string;
+  seen: ReadonlySet<string>;
+  /** The played sequence's frame rate: what effects count frames by. */
+  rate: Rate;
+}
+
+const PLAYED: Omit<LowerContext, "rate"> = {
+  chain: [],
+  clock: { from: 0, at: 0, rate: 1 },
+  window: [-Infinity, Infinity],
+  path: "",
+  seen: new Set(),
+};
+
+/**
+ * The span of the played timeline where a clip of a nested sequence, over [start, end) of that
+ * sequence's own timeline, shows, cut to the context's window; null when it does not show.
+ */
+function windowOf(ctx: LowerContext, start: number, end: number): [number, number] | null {
+  const { from, at, rate } = ctx.clock;
+  const [lo, hi] = ctx.window;
+  if (rate === 0) return start <= at && at < end && lo < hi ? [lo, hi] : null;
+  const a = Math.max(lo, from + Math.round((start - at) / rate));
+  const b = Math.min(hi, from + Math.round((end - at) / rate));
+  return a < b ? [a, b] : null;
+}
+
+/** A clock giving a nested clip's own time (it starts at `start` of its sequence's timeline). */
+const clockFrom = (ctx: LowerContext, start: number): Clock => ({
+  from: ctx.clock.from,
+  at: ctx.clock.at - start,
+  rate: ctx.clock.rate,
+});
+
 export function evaluateSequence(
   project: Project,
   sequenceId: string,
@@ -1083,95 +1151,12 @@ export function evaluateSequence(
 ): SequenceGraph {
   const sequence = project.sequences.find((s) => s.id === sequenceId);
   if (!sequence) throw new RangeError(`No sequence ${sequenceId}`);
-  const available = options.available ?? (() => true);
-  const layers: GraphLayer[] = [];
   const skipped: SequenceGraph["skipped"] = [];
-  for (const track of sequence.tracks) {
-    if (track.kind === "audio" || track.hidden) continue;
-    const clips: GraphClip[] = [];
-    for (const clip of track.clips) {
-      if (!clip.enabled) continue;
-      if (track.kind === "text") {
-        const text = textOf(clip, project);
-        if (!text) continue;
-        const keys = keysOf(clip);
-        clips.push({
-          clip: clip.id,
-          media: "",
-          in: 0,
-          out: clip.duration,
-          start: clip.start,
-          duration: clip.duration,
-          text,
-          transform: transformOf(
-            clip,
-            effectsOf(clip, project, sequence.fps),
-            sequence.width / sequence.height,
-          ),
-          ...(keys ? { keys } : {}),
-        });
-        continue;
-      }
-      if (track.kind === "effect") {
-        const keys = keysOf(clip);
-        clips.push({
-          clip: clip.id,
-          media: "",
-          in: 0,
-          out: clip.duration,
-          start: clip.start,
-          duration: clip.duration,
-          adjustment: true,
-          transform: transformOf(
-            clip,
-            effectsOf(clip, project, sequence.fps),
-            sequence.width / sequence.height,
-          ),
-          ...(keys ? { keys } : {}),
-        });
-        continue;
-      }
-      const sticker = clip.sticker ? effectItemKey(clip.sticker) : undefined;
-      if (clip.media === undefined && sticker === undefined) {
-        skipped.push({ clip: clip.id, reason: "compound" });
-        continue;
-      }
-      if (clip.media !== undefined && !available(clip.media)) {
-        skipped.push({ clip: clip.id, reason: "unavailable" });
-        continue;
-      }
-      const keys = keysOf(clip);
-      const timing = clipTiming(clip);
-      const timed = clip.speed > 0 && (timing.curve || timing.span !== clip.duration);
-      clips.push({
-        clip: clip.id,
-        media: clip.media ?? "",
-        ...(sticker ? { sticker } : {}),
-        in: clip.in,
-        out: clip.in + (clip.speed === 0 ? clip.duration : sourceSpan(clip)),
-        start: clip.start,
-        duration: clip.duration,
-        ...(timed ? { timing } : {}),
-        transform: transformOf(
-          clip,
-          effectsOf(clip, project, sequence.fps),
-          sequence.width / sequence.height,
-        ),
-        ...(clip.speed === 0 ? { freeze: true as const } : {}),
-        ...(keys ? { keys } : {}),
-        ...(blurs(clip, keys) ? { motionBlur: true as const } : {}),
-      });
-    }
-    const transitions =
-      track.kind === "video" ? transitionsOf(project, sequence as Sequence, track, clips) : [];
-    layers.push({
-      track: track.id,
-      kind: track.kind === "effect" ? "adjustment" : track.kind === "text" ? "text" : "video",
-      muted: track.muted,
-      clips,
-      ...(transitions.length > 0 ? { transitions } : {}),
-    });
-  }
+  const layers = lowerSequence(project, sequence as Sequence, options, skipped, {
+    ...PLAYED,
+    seen: new Set([sequence.id]),
+    rate: sequence.fps,
+  });
   return {
     sequence: sequence.id,
     width: sequence.width,
@@ -1183,6 +1168,240 @@ export function evaluateSequence(
     duration: sequenceDuration(sequence as Sequence),
     skipped,
   };
+}
+
+/** A nested clip's own clip, as a graph clip on the played timeline (its window, its clock). */
+function nested(own: GraphClip, ctx: LowerContext, clip: Clip): GraphClip | null {
+  if (ctx.chain.length === 0) return own;
+  const span = windowOf(ctx, clip.start, clipEnd(clip));
+  if (!span) return null;
+  const clock = clockFrom(ctx, clip.start);
+  const [a, b] = span;
+  const out: GraphClip = {
+    ...own,
+    start: a,
+    duration: b - a,
+    chain: ctx.chain,
+    clock,
+    base: own.in,
+  };
+  // A text, an adjustment layer: no source. A freeze frame, or a compound frozen: one source time.
+  if (own.text || own.adjustment) return { ...out, in: 0, out: b - a };
+  const sourceAt = (t: number) => sourceTimeOf(out, t);
+  if (own.freeze || ctx.clock.rate === 0) {
+    const s = own.freeze ? own.in : sourceAt(a);
+    const still: GraphClip = { ...out, in: s, out: s + (b - a), freeze: true };
+    delete still.timing;
+    return still;
+  }
+  const first = sourceAt(a);
+  const last = Math.max(first + 1, Math.min(own.out, sourceAt(b)));
+  return { ...out, in: first, out: last };
+}
+
+/** A sequence's drawing layers, bottom first (see `evaluateSequence`). */
+function lowerSequence(
+  project: Project,
+  sequence: Sequence,
+  options: EvaluateOptions,
+  skipped: SequenceGraph["skipped"],
+  ctx: LowerContext,
+): GraphLayer[] {
+  const available = options.available ?? (() => true);
+  const layers: GraphLayer[] = [];
+  const aspect = sequence.width / sequence.height;
+  for (const track of sequence.tracks) {
+    if (track.kind === "audio" || track.hidden) continue;
+    const clips: GraphClip[] = [];
+    // Layers of the compound clips on this track, by compound (S7.2).
+    const inlined: GraphLayer[][] = [];
+    const push = (own: GraphClip, clip: Clip) => {
+      const placed = nested(own, ctx, clip);
+      if (placed) clips.push(placed);
+    };
+    for (const clip of track.clips) {
+      if (!clip.enabled) continue;
+      if (track.kind === "text") {
+        const text = textOf(clip, project);
+        if (!text) continue;
+        const keys = keysOf(clip);
+        push(
+          {
+            clip: clip.id,
+            media: "",
+            in: 0,
+            out: clip.duration,
+            start: clip.start,
+            duration: clip.duration,
+            text,
+            transform: transformOf(clip, effectsOf(clip, project, ctx.rate), aspect),
+            ...(keys ? { keys } : {}),
+          },
+          clip,
+        );
+        continue;
+      }
+      if (track.kind === "effect") {
+        const keys = keysOf(clip);
+        push(
+          {
+            clip: clip.id,
+            media: "",
+            in: 0,
+            out: clip.duration,
+            start: clip.start,
+            duration: clip.duration,
+            adjustment: true,
+            transform: transformOf(clip, effectsOf(clip, project, ctx.rate), aspect),
+            ...(keys ? { keys } : {}),
+          },
+          clip,
+        );
+        continue;
+      }
+      const sticker = clip.sticker ? effectItemKey(clip.sticker) : undefined;
+      if (clip.media === undefined && sticker === undefined) {
+        const layers = compoundLayers(project, sequence, clip, options, skipped, ctx);
+        if (layers) inlined.push(layers);
+        continue;
+      }
+      if (clip.media !== undefined && !available(clip.media)) {
+        skipped.push({ clip: clip.id, reason: "unavailable" });
+        continue;
+      }
+      const keys = keysOf(clip);
+      const timing = clipTiming(clip);
+      const timed = clip.speed > 0 && (timing.curve || timing.span !== clip.duration);
+      push(
+        {
+          clip: clip.id,
+          media: clip.media ?? "",
+          ...(sticker ? { sticker } : {}),
+          in: clip.in,
+          out: clip.in + (clip.speed === 0 ? clip.duration : sourceSpan(clip)),
+          start: clip.start,
+          duration: clip.duration,
+          ...(timed ? { timing } : {}),
+          transform: transformOf(clip, effectsOf(clip, project, ctx.rate), aspect),
+          ...(clip.speed === 0 ? { freeze: true as const } : {}),
+          ...(keys ? { keys } : {}),
+          ...(blurs(clip, keys) ? { motionBlur: true as const } : {}),
+        },
+        clip,
+      );
+    }
+    // Transitions inside a compound are kept where it plays at speed 1 (their times shift).
+    const transitions =
+      track.kind === "video" && (ctx.chain.length === 0 || ctx.clock.rate === 1)
+        ? shiftTransitions(transitionsOf(project, sequence, track, clips), ctx)
+        : [];
+    const kind = track.kind === "effect" ? "adjustment" : track.kind === "text" ? "text" : "video";
+    if (inlined.length === 0) {
+      layers.push({
+        track: track.id,
+        kind,
+        muted: track.muted,
+        clips,
+        ...(transitions.length > 0 ? { transitions } : {}),
+      });
+      continue;
+    }
+    // A track holding compounds is as many layers as its deepest compound needs (its sublayers):
+    // nested layer k of each compound on sublayer k, the track's own clips on the bottom one.
+    const count = Math.max(1, ...inlined.map((l) => l.length));
+    for (let k = 0; k < count; k++) {
+      const own = k === 0 ? clips : [];
+      const merged = [...own, ...inlined.flatMap((l) => l[k]?.clips ?? [])].sort(
+        (a, b) => a.start - b.start,
+      );
+      const moved = [
+        ...(k === 0 ? transitions : []),
+        ...inlined.flatMap((l) => l[k]?.transitions ?? []),
+      ].sort((a, b) => a.start - b.start);
+      layers.push({
+        track: track.id,
+        kind: "video",
+        muted: track.muted,
+        clips: merged,
+        ...(moved.length > 0 ? { transitions: moved } : {}),
+        sublayer: k,
+      });
+    }
+  }
+  return layers;
+}
+
+/** A track's transitions moved onto the played timeline (a nested one at speed 1, inside it). */
+function shiftTransitions(list: GraphTransition[], ctx: LowerContext): GraphTransition[] {
+  if (ctx.chain.length === 0) return list;
+  const shift = ctx.clock.from - ctx.clock.at;
+  const [lo, hi] = ctx.window;
+  return list
+    .map((w) => ({
+      ...w,
+      start: w.start + shift,
+      at: w.at + shift,
+      end: w.end + shift,
+      pieces: w.pieces.map((p) => ({
+        ...p,
+        start: p.start + shift,
+        origin: (p.origin ?? p.start) + shift,
+        chain: ctx.chain,
+      })),
+    }))
+    .filter((w) => w.start >= lo && w.end <= hi);
+}
+
+/**
+ * A compound clip's nested layers on the played timeline (S7.2), or null when it draws nothing:
+ * nested too deep, part of a cycle, or a missing sequence.
+ */
+function compoundLayers(
+  project: Project,
+  sequence: Sequence,
+  clip: Clip,
+  options: EvaluateOptions,
+  skipped: SequenceGraph["skipped"],
+  ctx: LowerContext,
+): GraphLayer[] | null {
+  const inner = project.sequences.find((s) => s.id === clip.sequence);
+  if (!inner || ctx.seen.has(inner.id) || ctx.chain.length >= MAX_NESTING) {
+    skipped.push({ clip: clip.id, reason: "compound" });
+    return null;
+  }
+  const span = windowOf(ctx, clip.start, clipEnd(clip));
+  if (!span) return null;
+  const keys = keysOf(clip);
+  const own = clockFrom(ctx, clip.start);
+  // The nested sequence's time: the compound's `in` plus its own time at its constant speed (a
+  // freeze shows `in` throughout). Speed curves on compounds wait for time remap (S9.6).
+  const speed = clip.speed;
+  const clock: Clock =
+    speed === 0 || own.rate === 0
+      ? { from: 0, at: speed === 0 ? clip.in : clip.in + Math.round(speed * own.at), rate: 0 }
+      : { from: own.from, at: clip.in + speed * own.at, rate: own.rate * speed };
+  const link: ChainLink = {
+    id: `${ctx.path}/${clip.id}`,
+    transform: transformOf(
+      clip,
+      effectsOf(clip, project, ctx.rate),
+      sequence.width / sequence.height,
+    ),
+    ...(keys ? { keys } : {}),
+    clock: own,
+    frame: [sequence.width, sequence.height],
+    nested: [inner.width, inner.height],
+    start: span[0],
+    end: span[1],
+  };
+  return lowerSequence(project, inner as Sequence, options, skipped, {
+    chain: [link, ...ctx.chain],
+    clock,
+    window: span,
+    path: link.id,
+    seen: new Set([...ctx.seen, inner.id]),
+    rate: ctx.rate,
+  });
 }
 
 export interface FrameLayer {
@@ -1231,8 +1450,24 @@ export interface FrameGraph {
 /** Source time a graph clip shows at timeline time `t`. */
 export function sourceTimeOf(clip: GraphClip, t: number): number {
   if (clip.freeze) return clip.in;
+  if (clip.clock) {
+    const own = clockAt(clip.clock, t);
+    const base = clip.base ?? clip.in;
+    return base + (clip.timing ? Math.round(sourceOffset(clip.timing, own)) : own);
+  }
   if (clip.timing) return clip.in + Math.round(sourceOffset(clip.timing, t - clip.start));
   return clip.in + (t - clip.start);
+}
+
+/** A graph clip's own time (what its keys, effects and text read) at timeline time `t`. */
+export const clipTimeOf = (clip: GraphClip, t: number) =>
+  clip.clock ? clockAt(clip.clock, t) : t - clip.start;
+
+/** A graph clip's transform at timeline time `t`: its keys evaluated, its chain multiplied in. */
+export function clipTransformAt(clip: GraphClip, t: number): LayerTransform {
+  const own = transformAt(clip.transform, clip.keys, clipTimeOf(clip, t));
+  const nest = nestAt(clip.chain, t);
+  return nest ? { ...own, nest } : own;
 }
 
 /** The clip on a layer at time `t`: start <= t < end. */
@@ -1274,7 +1509,11 @@ export function frameAt(
           clip: other.clip,
           media: other.media,
           sourceTime: sourceTimeOf(other, t),
-          transform: transformAt(other.transform, other.keys, t - (other.origin ?? other.start)),
+          transform: withNest(
+            transformAt(other.transform, other.keys, t - (other.origin ?? other.start)),
+            other.chain,
+            t,
+          ),
         },
       };
     }
@@ -1286,12 +1525,20 @@ export function frameAt(
       ...(clip.motionBlur || other?.motionBlur ? { motionBlur: true as const } : {}),
       ...(clip.sticker ? { sticker: clip.sticker } : {}),
       ...(clip.text
-        ? { text: frameTextAt(clip.text, t - clip.start, graph.width, graph.height, captionStyle) }
+        ? {
+            text: frameTextAt(
+              clip.text,
+              clipTimeOf(clip, t),
+              graph.width,
+              graph.height,
+              captionStyle,
+            ),
+          }
         : {}),
       // A text has no source: its look at a time is in `text` (and the transform, effects).
       sourceTime: clip.text ? 0 : sourceTimeOf(clip, t),
-      transform: transformAt(clip.transform, clip.keys, t - clip.start),
-      clipTime: t - clip.start,
+      transform: clipTransformAt(clip, t),
+      clipTime: clipTimeOf(clip, t),
       ...(transition ? { transition } : {}),
     });
   });
@@ -1331,6 +1578,11 @@ export function frameAt(
   return { t, width: graph.width, height: graph.height, layers, sources, hash };
 }
 
+const withNest = (t: LayerTransform, chain: ChainLink[] | undefined, at: number) => {
+  const nest = nestAt(chain, at);
+  return nest ? { ...t, nest } : t;
+};
+
 /** A content hash of the whole graph: changes exactly when what the sequence plays changes. */
 export function graphHash(graph: SequenceGraph): string {
   return stableHash([
@@ -1356,6 +1608,10 @@ export function graphHash(graph: SequenceGraph): string {
         c.transform,
         c.keys ?? null,
         c.motionBlur ?? false,
+        // Inlined from compounds (S7.2): their placements and clocks.
+        c.chain ?? null,
+        c.clock ?? null,
+        c.base ?? null,
       ]),
       (l.transitions ?? []).map((w) => [
         w.start,
@@ -1370,6 +1626,7 @@ export function graphHash(graph: SequenceGraph): string {
           p.freeze ?? false,
           p.origin ?? null,
           p.motionBlur ?? false,
+          p.chain ?? null,
         ]),
       ]),
     ]),

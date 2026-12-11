@@ -347,7 +347,111 @@ async function benchEffects(ids: string[]) {
   });
 }
 
-Object.assign(window, { previewResults: results, preview, benchEffects });
+/**
+ * Benchmark (S7.2): a real project, evaluated by core, with a compound clip of three 1080p layers
+ * (a full-frame one and two smaller, overlapping, one multiplied) over a full-frame 1080p layer;
+ * the compound is turned, cropped and at 85% opacity, so it is drawn isolated through its
+ * intermediate. Returns the edit list the evaluator lowers it to, for `preview.load`.
+ */
+async function benchCompound(seconds: number): Promise<Cut[]> {
+  const core = await import("@renderly/core");
+  const { cutsFromGraph } = await import("@renderly/engine");
+  const id = (p: string) => p.padEnd(16, "0");
+  const S = 705_600_000;
+  // Every layer reads inside the one-minute test file: the last from 25 s for at most 32 s.
+  const length = Math.round((seconds + 2) * 60) * (S / 60);
+  const clip = (name: string, inFrame: number, transform: Record<string, unknown> = {}) => ({
+    id: id(`c${name}`),
+    media: id("mb"),
+    start: 0,
+    duration: length,
+    in: inFrame * (S / 60),
+    speed: 1,
+    enabled: true,
+    components: Object.keys(transform).length ? [{ type: "transform", ...transform }] : [],
+  });
+  const project = core.projectSchema().parse({
+    format: "renderly",
+    version: core.CURRENT_VERSION,
+    id: id("pj"),
+    name: "Bench",
+    revision: 0,
+    media: [
+      {
+        id: id("mb"),
+        name: "b.mp4",
+        link: "handle",
+        path: "b.mp4",
+        fingerprint: { size: 1, modified: 1, head: "x" },
+        duration: 60 * S,
+        video: { width: 1920, height: 1080, fps: [60, 1], codec: "avc" },
+      },
+    ],
+    sequences: [
+      {
+        id: id("sq"),
+        name: "Main",
+        width: 1920,
+        height: 1080,
+        fps: [60, 1],
+        tracks: [
+          { id: id("tv1"), kind: "video", clips: [clip("base", 0)] },
+          {
+            id: id("tv2"),
+            kind: "video",
+            clips: [
+              {
+                id: id("ck"),
+                sequence: id("nq"),
+                start: 0,
+                duration: length,
+                in: 0,
+                speed: 1,
+                enabled: true,
+                components: [
+                  {
+                    type: "transform",
+                    position: [0.1, 0.05],
+                    scale: [0.7, 0.7],
+                    rotation: 6,
+                    opacity: 0.85,
+                  },
+                  { type: "crop", left: 0.05, top: 0.05, right: 0.05, bottom: 0.05 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: id("nq"),
+        name: "Nest",
+        width: 1920,
+        height: 1080,
+        fps: [60, 1],
+        tracks: [
+          { id: id("tn1"), kind: "video", clips: [clip("n1", 360)] },
+          {
+            id: id("tn2"),
+            kind: "video",
+            clips: [clip("n2", 900, { position: [-0.2, -0.15], scale: [0.5, 0.5] })],
+          },
+          {
+            id: id("tn3"),
+            kind: "video",
+            clips: [clip("n3", 1500, { position: [0.15, 0.1], scale: [0.55, 0.55] })].map((c) => ({
+              ...c,
+              components: [...c.components, { type: "blend", mode: "multiply" }],
+            })),
+          },
+        ],
+      },
+    ],
+  });
+  return cutsFromGraph(core.evaluateSequence(project, id("sq")), () => 0);
+}
+
+Object.assign(window, { previewResults: results, preview, benchEffects, benchCompound });
 
 $("open").addEventListener("click", () => void open());
 $("play").addEventListener("click", () => preview.play(playhead));

@@ -852,6 +852,51 @@ const scenarios = {
   },
 
   /**
+   * Compound clips (S7.2): a compound of three 1080p60 layers (one multiplied) over a 1080p60
+   * layer, turned, cropped and at 85% opacity, so it is drawn isolated through an intermediate
+   * every frame. Built as a real project and lowered by core, then played: 60 fps, nothing refused.
+   */
+  async compound(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 10 : 30;
+    const result = await page.evaluate(
+      async ({ seconds }) => {
+        const R = window.previewResults;
+        const cuts = await window.benchCompound(seconds);
+        await window.preview.load([{ url: "/__test-media/file/b_1080p60_h264_1min.mp4" }], cuts);
+        window.preview.setPreviewScale(1);
+        await new Promise((r) => setTimeout(r, 1000));
+        R.history.length = 0;
+        window.preview.play(0);
+        await new Promise((r) => setTimeout(r, seconds * 1000));
+        const h = R.history;
+        const l = h.at(-1);
+        await R.pause();
+        const playing = h.slice(2).filter((x) => x.playing);
+        const ticks = playing.map((x) => x.tickMeanMs).sort((a, b) => a - b);
+        return {
+          layers: cuts.length,
+          presented: l.presented,
+          dropped: l.dropped,
+          late: l.late,
+          fpsMin: Math.min(...playing.map((x) => x.fps)),
+          outOfSync: l.sync.outOfSync,
+          tickMedianMs: ticks[Math.floor(ticks.length / 2)] ?? null,
+          gpuPeakMB: l.memory.peakMB,
+          refused: l.memory.refused ?? null,
+        };
+      },
+      { seconds },
+    );
+    await page.close();
+    return {
+      seconds,
+      ...result,
+      droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+    };
+  },
+
+  /**
    * Many layers (S7.1): 150 stickers and 150 texts over a 1080p60 clip, each small, the stickers
    * moving on keys. The frame rate should be as with one layer; GPU memory stays under the
    * ceiling because only the pixels each layer covers are drawn and stickers' pictures are kept
@@ -1309,6 +1354,18 @@ function compare(r) {
               )
               .join("; "),
             r.motionBlur["16 samples"].fpsMin >= 59,
+          ),
+        ]
+      : []),
+    ...(r.compound
+      ? [
+          row(
+            "Compound of three 1080p60 layers over 1080p60, isolated (S7.2)",
+            "60 fps, < 0.5% dropped, nothing refused",
+            `${r.compound.fpsMin} fps min, ${r.compound.droppedPercent}% dropped, ` +
+              `render ${r.compound.tickMedianMs} ms median, GPU ${r.compound.gpuPeakMB} MB peak, ` +
+              `${r.compound.refused} refused`,
+            r.compound.fpsMin >= 59 && r.compound.droppedPercent < 0.5 && r.compound.refused === 0,
           ),
         ]
       : []),

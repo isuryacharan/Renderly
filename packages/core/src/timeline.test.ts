@@ -7,10 +7,18 @@ import "./keyframe-commands";
 import "./audio-commands";
 import "./editing-commands";
 import "./text-commands";
+import "./compound-commands";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
-import { CURRENT_VERSION, projectSchema, type Clip, type Project, type Track } from "./schema";
+import {
+  CURRENT_VERSION,
+  nestingProblem,
+  projectSchema,
+  type Clip,
+  type Project,
+  type Track,
+} from "./schema";
 import { ProjectStore } from "./store";
 import {
   checkTimeline,
@@ -831,6 +839,11 @@ const editArb = fc.tuple(
     "text",
     "textContent",
     "textStyle",
+    // Compound clips (S7.2): made, expanded, and nested again (cycles and depth are refused).
+    "compound",
+    "expand",
+    "expand",
+    "nest",
     "undo",
   ),
   pickArb,
@@ -1068,6 +1081,49 @@ function toCommand(
           : { clips: [target.id], style: { fill: { color: "#ff0000" } } },
       };
     }
+    case "compound":
+      return {
+        type: "compound.make",
+        payload: {
+          clips: some(),
+          sequence: id(`w${serial.toString(32).replace(/[ilou]/g, "x")}`),
+          clip: id(`y${serial.toString(32).replace(/[ilou]/g, "x")}`),
+          linked: flag,
+        },
+      };
+    case "expand": {
+      const compounds = project.sequences
+        .flatMap((q) => q.tracks.flatMap((x) => x.clips))
+        .filter((c) => c.sequence !== undefined)
+        // Mostly ones that can expand (others are refused, which is checked too, less often).
+        .filter((c) => !flag || (c.speed === 1 && c.components.length === 0));
+      const target = compounds[pick.b % Math.max(1, compounds.length)];
+      if (!target) return "undo";
+      return { type: "compound.expand", payload: { clip: target.id } };
+    }
+    case "nest": {
+      // A compound of any sequence, this one included, into any sequence's video track: the
+      // commands must refuse cycles and nesting past 8 levels.
+      const into = project.sequences[pick.a % project.sequences.length] as Project["sequences"][0];
+      const of = project.sequences[pick.c % project.sequences.length] as Project["sequences"][0];
+      const videoTrack = into.tracks.find((x) => x.kind === "video");
+      if (!videoTrack) return "undo";
+      return {
+        type: "clip.add",
+        payload: {
+          track: videoTrack.id,
+          mode: flag ? "insert" : "overwrite",
+          clips: [
+            {
+              id: id(`n${serial.toString(32).replace(/[ilou]/g, "x")}`),
+              sequence: of.id,
+              start: t,
+              duration: F * (1 + (pick.b % 40)),
+            },
+          ],
+        },
+      };
+    }
     case "lock":
       return {
         type: "track.set",
@@ -1094,6 +1150,8 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
         }
         const problems = checkTimeline(store.project);
         if (problems.length > 0) throw new Error(`${JSON.stringify(edit)}: ${problems.join("; ")}`);
+        const nesting = nestingProblem(store.project.sequences);
+        if (nesting) throw new Error(`${JSON.stringify(edit)}: ${nesting.message}`);
       });
       while (store.undo().ok);
       expect(serialiseProject({ ...store.project, revision: 0 })).toBe(original);
@@ -1127,6 +1185,8 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "text.add",
     "text.setContent",
     "text.setStyle",
+    "compound.make",
+    "compound.expand",
   ])
     expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
   // 1,500 runs take ~1.3 s alone and ~2.5 s beside the other test files; the default 5 s limit
