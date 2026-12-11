@@ -299,6 +299,8 @@ export const ICONS = {
   "straight-path": [["path",{"d":"M4 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"}],["path",{"d":"M16 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"}],["path",{"d":"M7.5 16.5l9 -9"}]],
   /** Turn a clip to follow its motion path. Tabler: navigation. */
   "auto-orient": [["path",{"d":"M12 18.5l7.265 2.463c.196 .077 .42 .032 .57 -.116a.548 .548 0 0 0 .134 -.572l-7.969 -17.275l-7.97 17.275c-.07 .2 -.017 .424 .135 .572c.15 .148 .374 .193 .57 .116l7.265 -2.463"}]],
+  /** Proxies: small copies of large footage that the preview plays instead. Tabler: bolt. */
+  "proxy": [["path",{"d":"M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"}]],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

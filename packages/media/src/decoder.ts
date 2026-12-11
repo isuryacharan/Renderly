@@ -16,6 +16,10 @@ import {
 import { CreditGate } from "./credits";
 import { createExactSeeker, type ExactSeeker } from "./exact-seek";
 import { decodeRange } from "./range-decode";
+import { isAllIntra } from "./proxy";
+
+/** Packets read when a file opens to tell whether it is all-intra. */
+const INTRA_PACKETS = 60;
 import type {
   DecodeStats,
   FromWorker,
@@ -67,6 +71,18 @@ export function serveDecoder(endpoint: Endpoint): void {
     file = null;
   }
 
+  /** Whether the first packets are all key packets (metadata only: no media is read). */
+  async function allIntra(packets: EncodedPacketSink): Promise<boolean> {
+    const keys: boolean[] = [];
+    let packet = await packets.getFirstPacket({ metadataOnly: true });
+    while (packet && keys.length < INTRA_PACKETS) {
+      keys.push(packet.type === "key");
+      if (packet.type !== "key") break;
+      packet = await packets.getNextPacket(packet, { metadataOnly: true });
+    }
+    return isAllIntra(keys);
+  }
+
   async function open(input: MediaInput, maxFramesInFlight: number): Promise<OpenResult> {
     closeFile();
     const source = input instanceof Blob ? new BlobSource(input) : new UrlSource(input.url);
@@ -99,6 +115,7 @@ export function serveDecoder(endpoint: Endpoint): void {
       };
       return {
         ok: true,
+        intra: await allIntra(packets),
         duration: secondsToFlicks(end - first),
         width: await video.getDisplayWidth(),
         height: await video.getDisplayHeight(),

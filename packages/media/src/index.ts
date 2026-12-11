@@ -29,3 +29,18 @@ export {
 export type { Budgets, DeviceInfo, DeviceTier } from "./device";
 export { HEARTBEAT, serveHeartbeat, superviseWorker, testHeartbeatMs } from "./supervise";
 export type { Supervised, SuperviseOptions } from "./supervise";
+export {
+  isAllIntra,
+  LONG_GOP_SECONDS,
+  longestKeyGap,
+  needsProxy,
+  PROXY_BOX,
+  PROXY_SETTINGS,
+  proxyBitrate,
+  proxyEncoderConfigs,
+  proxySize,
+} from "./proxy";
+export { ProxyCancelled, transcodeProxy } from "./proxy-transcode";
+export type { ProxyOptions, ProxyProgress, ProxyResult } from "./proxy-transcode";
+export { createProxies } from "./proxies";
+export type { ProxyJobResult, Proxies, ProxyTask } from "./proxies";

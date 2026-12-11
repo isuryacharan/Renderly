@@ -21,6 +21,7 @@ import { effectLibrary } from "../effects/library";
 import { itemLibrary } from "../items/library";
 import { captionStyles } from "../captions/caption-styles";
 import { onTextFontFeed, textFontFeed } from "../fonts/text-fonts";
+import { onProjectProxies, projectProxies } from "../proxies/proxies";
 import { transitionLibrary } from "../effects/transitions";
 import {
   audioGraphHash,
@@ -78,6 +79,8 @@ const START_TIMEOUT_REFRESHES = 120;
 
 export class EngineLink {
   private readonly sources = new Map<File, number>();
+  /** The files the pictures last sent were decoded from (originals or proxies). */
+  private pictureFiles: File[] = [];
   /** Why a source's sound cannot play, by source index (none: it plays, or has no sound). */
   private readonly soundReasons = new Map<number, string>();
   private sourceCount = 0;
@@ -285,6 +288,16 @@ export class EngineLink {
       effectLibrary.reportTimes(stats.effects);
     });
     this.cleanup.push(store.subscribe(() => this.sync()));
+    // Proxies switched on or off, made or removed: the pictures' files change (decision 0047).
+    let unsubscribeProxies: (() => void) | null = null;
+    this.cleanup.push(
+      onProjectProxies((proxies) => {
+        unsubscribeProxies?.();
+        unsubscribeProxies = proxies?.subscribe(() => void this.sync()) ?? null;
+        void this.sync();
+      }),
+    );
+    this.cleanup.push(() => unsubscribeProxies?.());
     this.cleanup.push(status.subscribe(() => this.sync()));
     this.cleanup.push(
       view.select(
@@ -631,6 +644,12 @@ export class EngineLink {
       const state = this.status.get(media);
       return state?.status === "online" && !state.unsupported ? state.file : null;
     };
+    // Pictures come from the item's proxy when proxies are on and it has one (decision 0047);
+    // sound always from the original. The original must be online either way.
+    const pictureFileOf = (media: string) => {
+      const file = fileOf(media);
+      return file ? (projectProxies?.pictureFile(media) ?? file) : null;
+    };
     // Caption styles (S4.8) are text items, sent by key; one not loaded yet starts loading here.
     captionStyles.ensure(project);
     const graph = evaluateSequence(project, sequence.id, {
@@ -642,14 +661,13 @@ export class EngineLink {
     });
     // Hash the files too: a relinked item is a different file under the same media id.
     const files = [
-      ...graph.layers.flatMap((l) => l.clips.map((c) => fileOf(c.media))),
+      ...graph.layers.flatMap((l) => l.clips.map((c) => pictureFileOf(c.media))),
       ...sound.voices.map((v) => fileOf(v.media)),
     ];
     const hash = `${graphHash(graph)}:${audioGraphHash(sound)}:${files.map((f) => (f ? this.indexOf(f, false) : -1)).join(",")}`;
     if (hash === this.sentHash) return;
     const added: File[] = [];
-    const source = (media: string) => {
-      const file = fileOf(media);
+    const indexFor = (file: File | null) => {
       if (!file) return null;
       let index = this.indexOf(file, false);
       if (index < 0) {
@@ -658,7 +676,13 @@ export class EngineLink {
       }
       return index;
     };
-    const cuts = cutsFromGraph(graph, source);
+    const source = (media: string) => indexFor(fileOf(media));
+    const pictureFiles = new Set<File>();
+    const cuts = cutsFromGraph(graph, (media) => {
+      const file = pictureFileOf(media);
+      if (file) pictureFiles.add(file);
+      return indexFor(file);
+    });
     // The mix plays the sequence's sound, every track of it (S2.4), over the same sources.
     const mix = planMix(sound, source, OUTPUT_SAMPLE_RATE);
     this.mix = mix;
@@ -679,6 +703,7 @@ export class EngineLink {
     this.lastUpdateMs = performance.now() - started;
     this.updates++;
     this.sentHash = hash;
+    this.pictureFiles = [...pictureFiles];
     // Why each new source's sound cannot play, if it cannot.
     loaded.audio.forEach((result, i) => {
       const file = added[i];
@@ -692,6 +717,11 @@ export class EngineLink {
     // Layers may have moved: the matte view follows the selected clip, the hover preview its clip.
     this.sendMatte();
     this.sendOverride();
+  }
+
+  /** Dev builds and tests: the names and sizes of the files the pictures are decoded from. */
+  pictureSources(): { name: string; size: number }[] {
+    return this.pictureFiles.map((file) => ({ name: file.name, size: file.size }));
   }
 
   /** Marks each media item whose file the engine has with why its sound cannot play, or not. */
