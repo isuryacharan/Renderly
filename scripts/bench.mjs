@@ -1035,6 +1035,116 @@ const scenarios = {
     return result;
   },
 
+  /**
+   * Proxies (S9.1, decision 0047): a proxy of the first 200 s of the 4K long-GOP file, then the
+   * scrub scenario's drag over the original and over the proxy (how many pictures a second, and
+   * how many were the frame asked for), and the 4K speed runs with pictures from the proxy and
+   * sound from the original, as the editor plays them.
+   */
+  async proxies(context) {
+    const page = await openPage(context, PREVIEW);
+    const timelineSeconds = quick ? 5 : 10;
+    const result = await page.evaluate(
+      async ({ F, timelineSeconds }) => {
+        const R = window.previewResults;
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const original = { url: "/__test-media/file/a_4k60_h264_120mbps_7min.mp4" };
+        const proxy = await R.makeProxy(original, "bench-proxy.mp4", 200);
+        const drag = async (input) => {
+          await window.preview.open(input);
+          await sleep(1000);
+          await R.scrubTest(100 * F, 10 * F, 1);
+          const test = await R.scrubTest(150 * F, 30 * F, 4);
+          await sleep(1200);
+          const s = R.history.at(-1).scrub;
+          return {
+            requestsPerSecond: Math.round((test.requests / 4) * 10) / 10,
+            updatesPerSecond: Math.round((s.updates / 4) * 10) / 10,
+            keyframes: s.keyframes,
+            keyframesOnFrame: s.keyframesOnFrame,
+            maxUiFrameMs: test.maxUiFrameMs,
+            restingExact: test.exact,
+          };
+        };
+        const scrubOriginal = await drag(original);
+        const scrubProxy = await drag(proxy.file);
+        const runs = [];
+        for (const speed of [0.25, 2, 4]) {
+          const duration = timelineSeconds * F;
+          const span = Math.round(duration * speed);
+          const timing = { duration, span };
+          // Pictures from the proxy (source 1), sound from the original (source 0).
+          const cuts = [
+            { source: 1, in: 0, out: 2 * F, start: 0 },
+            { source: 1, in: 4 * F, out: 4 * F + span, start: 2 * F, timing },
+          ];
+          const voice = { track: 0, media: "o", stream: 0, gain: 0, pan: 0, channels: "stereo" };
+          const fades = { fadeIn: 0, fadeOut: 0, fadeInCurve: "linear", fadeOutCurve: "linear" };
+          const graph = {
+            sequence: "s",
+            tracks: [{ id: "t0", name: "", kind: "video" }],
+            voices: [
+              { clip: "lead", ...voice, ...fades, in: 0, start: 0, end: 2 * F },
+              {
+                clip: "fast",
+                ...voice,
+                ...fades,
+                in: 4 * F,
+                start: 2 * F,
+                end: 2 * F + duration,
+                timing,
+                keepPitch: true,
+              },
+            ],
+            duration: 2 * F + duration,
+          };
+          const size = { width: 3840, height: 2160 };
+          await window.preview.load([original, proxy.file], cuts, size);
+          await window.preview.update(
+            [],
+            cuts,
+            size,
+            undefined,
+            R.planMix(graph, () => 0, 48_000),
+          );
+          R.history.length = 0;
+          window.preview.audio.resetDiagnostics();
+          window.preview.play(0);
+          await sleep((timelineSeconds + 2) * 1000 + 1500);
+          const h = R.history.filter((x) => x.presented > 0);
+          const l = h.at(-1);
+          await R.pause();
+          const fps = h
+            .slice(2)
+            .filter((x) => x.playing)
+            .map((x) => x.fps);
+          runs.push({
+            speed,
+            presented: l.presented,
+            dropped: l.dropped,
+            late: l.late,
+            fpsMin: Math.min(...fps),
+            outOfSync: l.sync.outOfSync,
+            syncChecks: l.sync.checks,
+            underruns: window.preview.audio.diagnostics().underruns,
+          });
+        }
+        const root = await navigator.storage.getDirectory();
+        await root.removeEntry("bench-proxy.mp4").catch(() => {});
+        return {
+          proxy: { frames: proxy.frames, bytes: proxy.bytes, ms: proxy.ms },
+          scrubOriginal,
+          scrubProxy,
+          runs,
+        };
+      },
+      { F, timelineSeconds },
+    );
+    for (const run of result.runs) log(`  proxied 4K at ${run.speed}×: ${JSON.stringify(run)}`);
+    await page.close();
+    return { timelineSeconds, ...result };
+  },
+
   /** Export speed and parity. */
   async export(context) {
     const page = await openPage(context, PREVIEW);
@@ -1389,6 +1499,17 @@ function compare(r) {
           x.underruns === 0 && (x.outOfSync === 0 || (x.file.startsWith("a_4k") && x.speed > 1)),
       ),
     ),
+    r.proxies
+      ? row(
+          "Proxied 4K long-GOP scrubs frame-exact and plays at other speeds (S9.1)",
+          "scrub ≥ 60 pictures a second, every one the frame asked for; 4K60 at 0.25×, 2× and 4× from the proxy: 0 refreshes out of sync",
+          `scrub ${r.proxies.scrubProxy.updatesPerSecond}/s with ${r.proxies.scrubProxy.keyframesOnFrame} of ${r.proxies.scrubProxy.keyframes} on frame (original ${r.proxies.scrubOriginal.updatesPerSecond}/s, ${r.proxies.scrubOriginal.keyframesOnFrame} of ${r.proxies.scrubOriginal.keyframes}); ` +
+            r.proxies.runs.map((x) => `${x.speed}×: ${x.outOfSync}/${x.syncChecks} off`).join("; "),
+          r.proxies.scrubProxy.updatesPerSecond >= 60 &&
+            r.proxies.scrubProxy.keyframesOnFrame === r.proxies.scrubProxy.keyframes &&
+            r.proxies.runs.every((x) => x.outOfSync === 0 && x.underruns === 0),
+        )
+      : na("Proxied 4K long-GOP scrub and speeds (S9.1)", "see the proxies scenario", "not run"),
     ...speechRows(r.speech),
     row(
       "Cold start to interactive",

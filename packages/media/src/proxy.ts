@@ -76,12 +76,18 @@ export function isAllIntra(keys: readonly boolean[]): boolean {
  */
 export function longestKeyGap(packets: readonly { timestamp: number; key: boolean }[]): number {
   const keys = packets.filter((p) => p.key).map((p) => p.timestamp);
-  if (packets.length === 0) return 0;
-  const last = Math.max(...packets.map((p) => p.timestamp));
-  if (keys.length < 2) return last - (keys[0] ?? packets[0]!.timestamp);
+  const times = packets.map((p) => p.timestamp);
+  if (times.length === 0) return 0;
+  const last = Math.max(...times);
+  const [firstKey] = keys;
+  if (firstKey === undefined || keys.length < 2) return last - (firstKey ?? times[0] ?? 0);
   let gap = 0;
-  for (let i = 1; i < keys.length; i++) gap = Math.max(gap, keys[i]! - keys[i - 1]!);
-  return Math.max(gap, last - keys[keys.length - 1]!);
+  let previous = firstKey;
+  for (const key of keys.slice(1)) {
+    gap = Math.max(gap, key - previous);
+    previous = key;
+  }
+  return Math.max(gap, last - previous);
 }
 
 /** Over this many seconds between keyframes, footage is long-GOP. */

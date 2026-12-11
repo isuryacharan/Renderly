@@ -28,9 +28,8 @@ export function parseProxySettings(text: string | null): ProxySettings {
 
 /** The settings with `project` switched on or off (a new object). */
 export function withProxies(settings: ProxySettings, project: string, on: boolean): ProxySettings {
-  const next = { ...settings.on };
+  const next = Object.fromEntries(Object.entries(settings.on).filter(([id]) => id !== project));
   if (on) next[project] = true;
-  else delete next[project];
   return { version: 1, on: next };
 }
 

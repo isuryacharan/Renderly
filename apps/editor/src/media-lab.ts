@@ -579,9 +579,14 @@ const mediaLab = {
       await video.add(i / fps, 1 / fps);
     }
     const rate = 48_000;
-    const buffer = new AudioBuffer({ length: rate * seconds, numberOfChannels: 1, sampleRate: rate });
+    const buffer = new AudioBuffer({
+      length: rate * seconds,
+      numberOfChannels: 1,
+      sampleRate: rate,
+    });
     const samples = buffer.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) samples[i] = 0.2 * Math.sin((2 * Math.PI * 440 * i) / rate);
+    for (let i = 0; i < samples.length; i++)
+      samples[i] = 0.2 * Math.sin((2 * Math.PI * 440 * i) / rate);
     await audio.add(buffer);
     await output.finalize();
     const bytes = target.buffer;
