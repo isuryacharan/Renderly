@@ -442,6 +442,46 @@ export const SetTrackFlags = defineCommand({
   },
 });
 
+/**
+ * Reorders tracks (owner's request, 2026-12-11). The timeline draws two groups: picture tracks
+ * (video, effect, text, captions) with the highest index on top, and audio tracks below them in
+ * index order. A move stays inside one group: `to` is the place in that group's own order (its
+ * tracks as they come in `sequence.tracks`, bottom up for pictures, top down for sound) that the
+ * first moved track takes once the moved ones are taken out. The moved tracks keep their order
+ * among themselves, and the other group's tracks keep their places in the array. Nothing else
+ * changes: clips, ids, keys, links and every reference stay as they were; only stacking does.
+ * Locked tracks move too, since locking protects a track's clips, which a move does not touch.
+ */
+export const MoveTracks = defineCommand({
+  type: "track.move",
+  payload: z.strictObject({ sequence: Id, tracks: IdList, to: z.int().min(0) }),
+  label: ({ tracks }) => `Move ${plural(tracks.length, "track")}`,
+  apply: (project, { sequence: sequenceId, tracks, to }) => {
+    const sequence = project.sequences.find((s) => s.id === sequenceId);
+    if (!sequence) throw new CommandError("not-found", `No sequence ${sequenceId}`, "sequence");
+    const moving = new Set(tracks);
+    const found = sequence.tracks.filter((t) => moving.has(t.id));
+    const missing = tracks.find((id) => !found.some((t) => t.id === id));
+    if (missing)
+      throw new CommandError("not-found", `No track ${missing} in that sequence`, "tracks");
+    const audio = found[0]?.kind === "audio";
+    if (found.some((t) => (t.kind === "audio") !== audio))
+      throw new CommandError("rejected", "Picture and sound tracks move apart", "tracks");
+    const slots: number[] = [];
+    sequence.tracks.forEach((t, i) => {
+      if ((t.kind === "audio") === audio) slots.push(i);
+    });
+    const group = slots.map((i) => sequence.tracks[i] as DTrack);
+    const rest = group.filter((t) => !moving.has(t.id));
+    if (to > rest.length)
+      throw new CommandError("rejected", `There are only ${rest.length + 1} places`, "to");
+    const order = [...rest.slice(0, to), ...found, ...rest.slice(to)];
+    const reordered = [...sequence.tracks];
+    slots.forEach((slot, i) => (reordered[slot] = order[i] as DTrack));
+    sequence.tracks.splice(0, sequence.tracks.length, ...reordered);
+  },
+});
+
 // --- clips ---
 
 const NewClip = z
