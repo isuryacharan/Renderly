@@ -2,8 +2,11 @@
 // the shortcuts list (?) shows this whole table.
 
 import {
+  canMatte,
   createId,
   cutPoints,
+  newMaskId,
+  referenceRole,
   evaluateSequence,
   flicksPerFrame,
   FLICKS_PER_SECOND,
@@ -916,6 +919,32 @@ export const EDITOR_ACTIONS: Action[] = [
       });
       if (result.ok) ctx.view.set({ selection: [id] });
       else ctx.notify?.(result.error.message);
+    },
+  },
+  {
+    id: "masks.add",
+    label: "Add a mask to the selected clip",
+    group: "Edit",
+    icon: "add",
+    enabled: (ctx) => {
+      const picked = selectedClips(ctx);
+      const only = picked.length === 1 ? picked[0] : undefined;
+      return (
+        writable(ctx) &&
+        only !== undefined &&
+        !only.track.locked &&
+        canMatte(referenceRole(only.track, only.clip))
+      );
+    },
+    run: (ctx) => {
+      const picked = selectedClips(ctx)[0];
+      if (!picked) return;
+      // A second mask joins the first by adding to it; the first keeps its place.
+      const result = ctx.store.dispatch({
+        type: "mask.add",
+        payload: { clip: picked.clip.id, id: newMaskId(picked.clip), shape: "rectangle" },
+      });
+      if (!result.ok) ctx.notify?.(result.error.message);
     },
   },
   {

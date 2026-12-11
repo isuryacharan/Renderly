@@ -17,6 +17,7 @@ import {
   type AdjustField,
   type BlendMode,
   type EffectParamValue,
+  type MaskMode,
   type MaskShape,
   MASK_TEXT_FONT,
 } from "./components";
@@ -96,6 +97,12 @@ export interface LayerTransform {
   key: KeyValues | null;
   /** The `mask` component when it has a shape: applied after the grade, before the blend. */
   mask: MaskValues | null;
+  /**
+   * Several masks (version 27, S7.5): present instead of `mask` when the clip has more than one
+   * mask with a shape. Coverage starts at 0 and each combines in order (`MaskUse.mode`; the first
+   * one's is ignored); text masks and the plain shapes only, without stroke or shadow.
+   */
+  masks?: MaskUse[];
   /**
    * The clip's enabled pack effects (version 9), in the clip's order. The engine runs them in
    * slot order, keeping this order within a slot.
@@ -224,6 +231,15 @@ export interface MaskValues {
   shadowX: number;
   shadowY: number;
   shadowBlur: number;
+}
+
+/** One of a clip's several masks (S7.5): its id, how it combines, its values and own keys. */
+export interface MaskUse {
+  id: string;
+  mode: MaskMode;
+  values: MaskValues;
+  /** Keys by the mask component's field names (`position`, `size`, …), in clip time. */
+  keys?: Record<string, Key[]>;
 }
 
 /** A mask's values with every field at the component's default but its shape. */
@@ -357,6 +373,10 @@ export interface GraphClip {
   keys?: TransformKeys;
   /** The clip's parent chain (S7.3), nearest first: `withParents` places it at each time. */
   parents?: ParentLink[];
+  /** The clip's track matte (S7.5): its source clip and that clip's span on the timeline. */
+  matte?: GraphMatte;
+  /** Another clip's matte source (S7.5): decoded and drawn into that matte, never composited. */
+  matteSource?: true;
   /**
    * Motion blur is on and the clip has keys that move it (version 24, decision 0039): it is drawn
    * at the sequence's sub-frame placements (`motionPlacements`), averaged.
@@ -367,6 +387,16 @@ export interface GraphClip {
    * a clip before its start or past its end): its keys and effects count clip time from here.
    */
   origin?: number;
+}
+
+/** A track matte as the graph keeps it (S7.5, decision 0042). */
+export interface GraphMatte {
+  source: string;
+  channel: "alpha" | "luma";
+  invert: boolean;
+  /** The source clip's span on the timeline: outside it the matte is empty. */
+  start: number;
+  end: number;
 }
 
 /**
@@ -392,13 +422,13 @@ export function transformAt(
   keys: TransformKeys | undefined,
   t: number,
 ): LayerTransform {
-  if (!keys) return hasEffectKeys(transform) ? effectsAt(transform, t) : transform;
+  const masksMove = transform.masks?.some((use) => use.keys !== undefined) ?? false;
+  if (!keys && !masksMove) return hasEffectKeys(transform) ? effectsAt(transform, t) : transform;
+  keys ??= {};
   const at = (field: keyof TransformKeys): number | number[] | undefined => {
     const list = keys[field];
     return list && list.length > 0 ? valueAt(list, t) : undefined;
   };
-  const pair = (value: number | number[] | undefined, fallback: [number, number]) =>
-    Array.isArray(value) ? [value[0] ?? fallback[0], value[1] ?? fallback[1]] : fallback;
   const placement = placementAt(transform, keys, t);
   const opacity = at("opacity");
   let grade = transform.grade;
@@ -432,34 +462,21 @@ export function transformAt(
     spill: edge("keySpill", transform.key.spill),
     smoothing: edge("keySmoothing", transform.key.smoothing),
   };
-  let mask = transform.mask;
-  if (mask) {
-    const at2 = pair(at("maskPosition"), [mask.x, mask.y]);
-    const size = pair(at("maskSize"), [mask.width, mask.height]);
-    const turn = at("maskRotation");
-    mask = {
-      ...mask,
-      x: at2[0] ?? mask.x,
-      y: at2[1] ?? mask.y,
-      width: Math.max(0, size[0] ?? mask.width),
-      height: Math.max(0, size[1] ?? mask.height),
-      rotation: typeof turn === "number" ? turn : mask.rotation,
-      feather: edge("maskFeather", mask.feather),
-      expand: edge("maskExpand", mask.expand, -1, 1),
-      radius: edge("maskRadius", mask.radius),
-      inner: edge("maskInner", mask.inner, 0.05, 1),
-      strokeWidth: edge("maskStrokeWidth", mask.strokeWidth),
-      shadowOpacity: edge("maskShadowOpacity", mask.shadowOpacity),
-      shadowBlur: edge("maskShadowBlur", mask.shadowBlur),
-    };
-    const offset = at("maskShadowOffset");
-    if (Array.isArray(offset)) {
-      const clampOffset = (v: number | undefined, fallback: number) =>
-        Math.min(1, Math.max(-1, v ?? fallback));
-      mask.shadowX = clampOffset(offset[0], mask.shadowX);
-      mask.shadowY = clampOffset(offset[1], mask.shadowY);
-    }
-  }
+  const maskName = new Map<string, keyof TransformKeys>(MASK_KEYS);
+  const mask =
+    transform.mask &&
+    animateMask(transform.mask, (field) => at(maskName.get(field) as keyof TransformKeys));
+  const masks = transform.masks?.map((use) =>
+    use.keys
+      ? {
+          ...use,
+          values: animateMask(use.values, (field) => {
+            const list = use.keys?.[field];
+            return list && list.length > 0 ? valueAt(list, t) : undefined;
+          }),
+        }
+      : use,
+  );
   return {
     ...transform,
     ...placement,
@@ -475,6 +492,7 @@ export function transformAt(
         : transform.lutIntensity,
     key,
     mask,
+    ...(masks ? { masks } : {}),
     effects: hasEffectKeys(transform) ? effectsAt(transform, t).effects : transform.effects,
   };
 }
@@ -760,6 +778,9 @@ interface KeyComponent extends Partial<KeyValues> {
 }
 
 interface MaskComponent {
+  id?: string;
+  mode?: MaskMode;
+  keys?: Record<string, Key[]>;
   shape?: MaskShape;
   position?: [number, number];
   size?: [number, number];
@@ -945,6 +966,111 @@ function textOf(clip: Clip, project: Project): GraphText | undefined {
   };
 }
 
+/** A mask component's values, or null when it has no shape. */
+function maskValuesOf(mask: MaskComponent | undefined): MaskValues | null {
+  return mask?.shape && mask.shape !== "none"
+    ? {
+        shape: mask.shape,
+        x: mask.position?.[0] ?? 0,
+        y: mask.position?.[1] ?? 0,
+        width: mask.size?.[0] ?? 0.5,
+        height: mask.size?.[1] ?? 0.5,
+        rotation: mask.rotation ?? 0,
+        feather: mask.feather ?? 0,
+        expand: mask.expand ?? 0,
+        radius: mask.radius ?? 0,
+        invert: mask.invert ?? false,
+        points: mask.points ?? 5,
+        inner: mask.inner ?? 0.5,
+        text: mask.text ?? "TEXT",
+        font: {
+          family: mask.fontFamily ?? MASK_TEXT_FONT.family,
+          weight: mask.fontWeight ?? MASK_TEXT_FONT.weight,
+          italic: mask.fontItalic ?? MASK_TEXT_FONT.italic,
+        },
+        strokeWidth: mask.strokeWidth ?? 0,
+        strokeColor: mask.strokeColor ?? "#ffffff",
+        shadowOpacity: mask.shadowOpacity ?? 0,
+        shadowColor: mask.shadowColor ?? "#000000",
+        shadowX: mask.shadowOffset?.[0] ?? 0,
+        shadowY: mask.shadowOffset?.[1] ?? 0,
+        shadowBlur: mask.shadowBlur ?? 0,
+      }
+    : null;
+}
+
+/**
+ * A clip's masks (S7.5): the first mask component as before, or, when the clip has several masks
+ * with a shape (or its one shaped mask is not its first), all of them in order as `multi`, each
+ * with its own keys (component field names). The first mask path is what every clip had before
+ * version 27, so its pictures are unchanged.
+ */
+function masksOf(clip: Clip): { first: MaskComponent | undefined; multi: MaskUse[] | null } {
+  const all = (clip.components as { type: string }[]).filter(
+    (c) => c.type === "mask",
+  ) as MaskComponent[];
+  const first = all[0];
+  const shaped = all.filter((m) => m.shape !== undefined && m.shape !== "none");
+  if (shaped.length === 0 || (shaped.length === 1 && shaped[0] === first))
+    return { first, multi: null };
+  return {
+    first,
+    multi: shaped.map((m) => {
+      const keys = Object.fromEntries(
+        Object.entries(m.keys ?? {}).filter(([, list]) => list.length > 0),
+      );
+      return {
+        id: m.id ?? "",
+        mode: m.mode ?? "add",
+        values: maskValuesOf(m) as MaskValues,
+        ...(Object.keys(keys).length > 0 ? { keys } : {}),
+      };
+    }),
+  };
+}
+
+/** The keyframable mask fields (component names), as `MASK_ANIMATABLE` lists them. */
+type MaskField = (typeof MASK_KEYS)[number][0];
+
+/** `mask` with its keyed fields at their values: `read` gives a field's value at the time. */
+function animateMask(
+  mask: MaskValues,
+  read: (field: MaskField) => number | number[] | undefined,
+): MaskValues {
+  const pair = (value: number | number[] | undefined, fallback: [number, number]) =>
+    Array.isArray(value) ? [value[0] ?? fallback[0], value[1] ?? fallback[1]] : fallback;
+  const edge = (field: MaskField, fallback: number, low = 0, high = 1) => {
+    const value = read(field);
+    return typeof value === "number" ? Math.min(high, Math.max(low, value)) : fallback;
+  };
+  const at2 = pair(read("position"), [mask.x, mask.y]);
+  const size = pair(read("size"), [mask.width, mask.height]);
+  const turn = read("rotation");
+  const out: MaskValues = {
+    ...mask,
+    x: at2[0] ?? mask.x,
+    y: at2[1] ?? mask.y,
+    width: Math.max(0, size[0] ?? mask.width),
+    height: Math.max(0, size[1] ?? mask.height),
+    rotation: typeof turn === "number" ? turn : mask.rotation,
+    feather: edge("feather", mask.feather),
+    expand: edge("expand", mask.expand, -1, 1),
+    radius: edge("radius", mask.radius),
+    inner: edge("inner", mask.inner, 0.05, 1),
+    strokeWidth: edge("strokeWidth", mask.strokeWidth),
+    shadowOpacity: edge("shadowOpacity", mask.shadowOpacity),
+    shadowBlur: edge("shadowBlur", mask.shadowBlur),
+  };
+  const offset = read("shadowOffset");
+  if (Array.isArray(offset)) {
+    const clampOffset = (v: number | undefined, fallback: number) =>
+      Math.min(1, Math.max(-1, v ?? fallback));
+    out.shadowX = clampOffset(offset[0], mask.shadowX);
+    out.shadowY = clampOffset(offset[1], mask.shadowY);
+  }
+  return out;
+}
+
 /** `aspect` is the frame's width over its height (for auto-orient). */
 function transformOf(clip: Clip, effects: EffectUse[], aspect: number): LayerTransform {
   const c = componentOf<TransformComponent>(clip, "transform");
@@ -953,7 +1079,7 @@ function transformOf(clip: Clip, effects: EffectUse[], aspect: number): LayerTra
   const adjust = componentOf<Partial<GradeValues>>(clip, "adjust");
   const lut = componentOf<{ lut?: string; intensity?: number }>(clip, "lut");
   const key = componentOf<KeyComponent>(clip, "chromaKey");
-  const mask = componentOf<MaskComponent>(clip, "mask");
+  const masks = masksOf(clip);
   return {
     x: c?.position?.[0] ?? 0,
     y: c?.position?.[1] ?? 0,
@@ -998,36 +1124,8 @@ function transformOf(clip: Clip, effects: EffectUse[], aspect: number): LayerTra
           smoothing: key.smoothing ?? 0,
         }
       : null,
-    mask:
-      mask?.shape && mask.shape !== "none"
-        ? {
-            shape: mask.shape,
-            x: mask.position?.[0] ?? 0,
-            y: mask.position?.[1] ?? 0,
-            width: mask.size?.[0] ?? 0.5,
-            height: mask.size?.[1] ?? 0.5,
-            rotation: mask.rotation ?? 0,
-            feather: mask.feather ?? 0,
-            expand: mask.expand ?? 0,
-            radius: mask.radius ?? 0,
-            invert: mask.invert ?? false,
-            points: mask.points ?? 5,
-            inner: mask.inner ?? 0.5,
-            text: mask.text ?? "TEXT",
-            font: {
-              family: mask.fontFamily ?? MASK_TEXT_FONT.family,
-              weight: mask.fontWeight ?? MASK_TEXT_FONT.weight,
-              italic: mask.fontItalic ?? MASK_TEXT_FONT.italic,
-            },
-            strokeWidth: mask.strokeWidth ?? 0,
-            strokeColor: mask.strokeColor ?? "#ffffff",
-            shadowOpacity: mask.shadowOpacity ?? 0,
-            shadowColor: mask.shadowColor ?? "#000000",
-            shadowX: mask.shadowOffset?.[0] ?? 0,
-            shadowY: mask.shadowOffset?.[1] ?? 0,
-            shadowBlur: mask.shadowBlur ?? 0,
-          }
-        : null,
+    mask: masks.multi ? null : maskValuesOf(masks.first),
+    ...(masks.multi ? { masks: masks.multi } : {}),
     effects,
     ...(c?.autoOrient ? { orient: aspect } : {}),
   };
@@ -1102,10 +1200,13 @@ function keysOf(clip: Clip): TransformKeys | undefined {
   }
   const intensity = componentOf<{ keys?: Record<string, Key[]> }>(clip, "lut")?.keys?.["intensity"];
   if (intensity && intensity.length > 0) keys.lutIntensity = intensity;
+  const multi = masksOf(clip).multi !== null;
   for (const [type, fields] of [
     ["chromaKey", KEY_KEYS],
     ["mask", MASK_KEYS],
   ] as const) {
+    // Several masks keep their keys with them (`LayerTransform.masks`).
+    if (type === "mask" && multi) continue;
     const own = componentOf<{ keys?: Record<string, Key[]> }>(clip, type)?.keys;
     for (const [field, name] of fields) {
       const list = own?.[field];
@@ -1139,6 +1240,23 @@ export function clipsById(sequence: Pick<Sequence, "tracks">): Map<string, Clip>
   const byId = new Map<string, Clip>();
   for (const track of sequence.tracks) for (const c of track.clips) byId.set(c.id, c as Clip);
   return byId;
+}
+
+/** A clip's track matte as the graph keeps it, when its source is a clip of the sequence. */
+function matteOf(clip: Clip, byId: ReadonlyMap<string, Clip>): GraphMatte | undefined {
+  const matte = componentOf<{ source?: string; channel?: "alpha" | "luma"; invert?: boolean }>(
+    clip,
+    "matte",
+  );
+  const source = matte?.source !== undefined ? byId.get(matte.source) : undefined;
+  if (!matte || !source) return undefined;
+  return {
+    source: source.id,
+    channel: matte.channel ?? "alpha",
+    invert: matte.invert ?? false,
+    start: source.start,
+    end: source.start + source.duration,
+  };
 }
 
 /** The deepest a parent chain may go (decision 0042). */
@@ -1219,13 +1337,24 @@ export function evaluateSequence(
   const layers: GraphLayer[] = [];
   const skipped: SequenceGraph["skipped"] = [];
   const byId = clipsById(sequence);
+  const sources = new Set<string>();
+  for (const track of sequence.tracks)
+    for (const clip of track.clips) {
+      const source = componentOf<{ source?: string }>(clip as Clip, "matte")?.source;
+      if (source !== undefined) sources.add(source);
+    }
   for (const track of sequence.tracks) {
     if (track.kind === "audio" || track.hidden) continue;
     const clips: GraphClip[] = [];
     for (const clip of track.clips) {
       if (!clip.enabled) continue;
       const parents = parentLinks(sequence as Sequence, clip as Clip, byId);
-      const chain = parents ? { parents } : {};
+      const matte = matteOf(clip as Clip, byId);
+      const chain = {
+        ...(parents ? { parents } : {}),
+        ...(matte ? { matte } : {}),
+        ...(sources.has(clip.id) ? { matteSource: true as const } : {}),
+      };
       if (track.kind === "text") {
         const text = textOf(clip, project);
         if (!text) continue;
@@ -1341,6 +1470,13 @@ export interface FrameLayer {
   /** Time since the clip started, in flicks: what its effects animate with. */
   clipTime: number;
   /**
+   * The clip's track matte (S7.5): its source clip, read at this time; `empty` when the source
+   * does not cover the time (the clip is hidden there, shown when inverted).
+   */
+  matte?: { source: string; channel: "alpha" | "luma"; invert: boolean; empty: boolean };
+  /** Another clip's matte source: drawn into that matte, never composited itself. */
+  matteSource?: true;
+  /**
    * In a transition's window (S3.3): the transition, its frame and eased progress, and the other
    * clip it reads (the incoming one before the cut, the outgoing one after it).
    */
@@ -1440,6 +1576,17 @@ export function frameAt(
       ),
       clipTime: t - clip.start,
       ...(transition ? { transition } : {}),
+      ...(clip.matte
+        ? {
+            matte: {
+              source: clip.matte.source,
+              channel: clip.matte.channel,
+              invert: clip.matte.invert,
+              empty: t < clip.matte.start || t >= clip.matte.end,
+            },
+          }
+        : {}),
+      ...(clip.matteSource ? { matteSource: true as const } : {}),
     });
   });
   const sources = [
@@ -1460,6 +1607,16 @@ export function frameAt(
       l.sourceTime,
       l.transform,
       l.transform.effects.length > 0 ? l.clipTime : null,
+      // A matte reads its source's layer (S7.5); a source is not drawn itself.
+      l.matte
+        ? [
+            l.matte.channel,
+            l.matte.invert,
+            l.matte.empty,
+            layers.find((s) => s.clip === l.matte?.source)?.layer ?? null,
+          ]
+        : null,
+      l.matteSource ?? null,
       // Motion blur samples the keys around the time, under the sequence's shutter.
       l.motionBlur ? [l.clipTime, graph.motionBlur] : null,
       l.transition
@@ -1504,6 +1661,9 @@ export function graphHash(graph: SequenceGraph): string {
         c.keys ?? null,
         c.parents ?? null,
         c.motionBlur ?? false,
+        // S7.5: a track matte, and which clips are matte sources (and so are not drawn).
+        c.matte ?? null,
+        c.matteSource ? c.clip : null,
       ]),
       (l.transitions ?? []).map((w) => [
         w.start,

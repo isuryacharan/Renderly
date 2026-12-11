@@ -153,8 +153,8 @@ export const PasteAttributes = defineCommand({
       .array(z.looseObject({ type: z.string().min(1) }))
       .min(1)
       .refine((c) => {
-        // Effects may repeat (a clip can have several); other components may not.
-        const types = c.map((x) => x.type).filter((type) => type !== "effect");
+        // Effects and masks may repeat (a clip can have several); other components may not.
+        const types = c.map((x) => x.type).filter((type) => type !== "effect" && type !== "mask");
         return new Set(types).size === types.length;
       }, "lists a component twice")
       .refine((c) => c.every((x) => x.type !== "link"), "cannot paste a link")
@@ -171,13 +171,14 @@ export const PasteAttributes = defineCommand({
     for (const id of clips) {
       const { clip } = unlockedClip(project, id);
       const list = clip.components as Record<string, unknown>[];
-      // Pasted effects replace the clip's effects, all of them, in the copied order.
-      if (components.some((c) => c.type === "effect"))
-        for (let i = list.length - 1; i >= 0; i--)
-          if (list[i]?.["type"] === "effect") list.splice(i, 1);
+      // Pasted effects (and masks) replace the clip's, all of them, in the copied order.
+      for (const many of ["effect", "mask"])
+        if (components.some((c) => c.type === many))
+          for (let i = list.length - 1; i >= 0; i--)
+            if (list[i]?.["type"] === many) list.splice(i, 1);
       for (const component of components) {
         if (component.type === "speed") continue;
-        if (component.type === "effect") {
+        if (component.type === "effect" || component.type === "mask") {
           list.push(JSON.parse(JSON.stringify(component)) as Record<string, unknown>);
           continue;
         }

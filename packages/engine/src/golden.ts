@@ -208,6 +208,8 @@ export async function renderGoldenReady(
 }
 
 /** A transition's incoming clip goes on layer PIECES + i, out of the way of the real layers. */
+/** Where track mattes' sources are uploaded (S7.5), eight layers per clip. */
+const MATTES = 2000;
 const PIECES = 1000;
 
 /** A picture as a float texture, its rows flipped into GL's bottom-first order. */
@@ -275,12 +277,29 @@ function uploadFrame(
     ...(seed === undefined ? {} : { seed }),
     ...(clipTime === undefined ? {} : { clipTime }),
   });
+  // A track matte's source (S7.5) gets a layer of its own, as the editor's timeline gives it, and
+  // its draw goes with the clip it mattes (timeline.ts `withMattes`).
+  const withMatte = (layer: number, l: ReferenceLayer, slot: number): LayerDraw => {
+    const own = draw(layer, l);
+    if (!l.matte) return own;
+    // An offline source has no picture: the compositor leaves the clip unmatted.
+    if (!l.matte.offline) upload(slot, l.matte.source);
+    return {
+      ...own,
+      matte: {
+        source: withMatte(slot, l.matte.source, slot + 1),
+        channel: l.matte.channel,
+        invert: l.matte.invert,
+      },
+    };
+  };
   layers.forEach((l, layer) => {
     upload(layer, l);
     if (l.transition) upload(PIECES + layer, l.transition.to);
   });
   return layers.map((l, layer) => {
     const tr = l.transition;
+    if (l.matte) return withMatte(layer, l, MATTES + layer * 8);
     if (!tr || l.adjustment) return draw(layer, l);
     return {
       ...draw(layer, l),

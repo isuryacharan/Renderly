@@ -4671,6 +4671,162 @@ const scenarios = {
     check((await transformOf(nul)).position.join() === nullWas.join(), "undo left the null moved");
     return results.join("; ");
   },
+  async "mattes and masks: a track matte, a second mask and its mode from the inspector; one step each; preview equals export"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Mattes", [
+      ["a.webm", 3, "a", false],
+      ["b.webm", 3, "b", false],
+    ]);
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyTimeline["project"].media.length === 2);
+    const T = Math.round(1.2 * SECOND);
+    // Two clips on two tracks: "a" below, full size; "b" above it, smaller and turned, which
+    // becomes the source of a's matte.
+    const { a, b } = await page.evaluate(
+      ({ T }) => {
+        const t = window.renderlyTimeline;
+        const media = t["project"].media;
+        t.addMedia(
+          media.find((m) => m.name.startsWith("a")),
+          0,
+          null,
+        );
+        t.addMedia(
+          media.find((m) => m.name.startsWith("b")),
+          0,
+          null,
+        );
+        const clips = t.sequence.tracks.flatMap((x) => x.clips);
+        const a = clips[0].id;
+        const b = clips[1].id;
+        t["options"].store.dispatch({
+          type: "component.setMany",
+          payload: { clips: [b], component: "transform", field: "scale", value: [0.6, 0.6] },
+        });
+        t["options"].store.dispatch({
+          type: "component.setMany",
+          payload: { clips: [b], component: "transform", field: "rotation", value: 15 },
+        });
+        t["options"].view.set({ playhead: T, selection: [a] });
+        return { a, b };
+      },
+      { T },
+    );
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const label = () => page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels[0]);
+    const oneMore = (n) =>
+      until(page, (n) => window.renderlyTimeline["options"].store.undoLabels.length === n + 1, n);
+    const clipOf = (id) =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks.flatMap((x) => x.clips).find((c) => c.id === id),
+        id,
+      );
+    // The preview's frame at T once two reads in a row agree, kept under `name`.
+    const frame = (name) =>
+      page.evaluate(
+        async ({ T, name }) => {
+          let last = null;
+          const started = performance.now();
+          while (performance.now() - started < 30_000) {
+            await window.renderlyViewer.settled();
+            const bytes = await window.renderlyViewer.preview.readFrame(T);
+            if (last && last.length === bytes.length && last.every((v, i) => v === bytes[i])) {
+              window[name] = bytes;
+              return bytes.length;
+            }
+            last = bytes;
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          throw new Error("the preview never settled");
+        },
+        { T, name },
+      );
+    const differs = (x, y) =>
+      page.evaluate(
+        ({ x, y }) => {
+          let max = 0;
+          for (let i = 0; i < window[x].length; i++)
+            max = Math.max(max, Math.abs(window[x][i] - window[y][i]));
+          return max;
+        },
+        { x, y },
+      );
+    const results = [];
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await frame("plain");
+
+    // 1. a's matte is b's alpha, chosen in the inspector: one step; b is no longer drawn.
+    await inspectorTab(page, "Video");
+    let before = await steps();
+    await page.getByRole("combobox", { name: "Source" }).click();
+    await page.getByRole("option", { name: /^b/ }).click();
+    await oneMore(before);
+    const matte = (await clipOf(a)).components.find((c) => c.type === "matte");
+    check(matte?.source === b && matte.channel === "alpha", `matte ${JSON.stringify(matte)}`);
+    await frame("matted");
+    const matteDiff = await differs("plain", "matted");
+    check(matteDiff > 20, `the matte changed the frame by only ${matteDiff} steps`);
+    results.push(`matte from the inspector ("${await label()}") changed the frame by ${matteDiff}`);
+
+    // 2. A second mask from the mask list: one step; then it subtracts: one step.
+    before = await steps();
+    await page.getByRole("button", { name: /^Add mask/ }).click();
+    await oneMore(before);
+    before = await steps();
+    await page.getByRole("button", { name: /^Add mask/ }).click();
+    await oneMore(before);
+    const masks = (await clipOf(a)).components.filter((c) => c.type === "mask");
+    check(masks.length === 2 && masks.every((m) => m.id), `masks ${JSON.stringify(masks)}`);
+    before = await steps();
+    await page.getByRole("combobox", { name: "Combine" }).click();
+    await page.getByRole("option", { name: "Subtract" }).click();
+    await oneMore(before);
+    const second = (await clipOf(a)).components.filter((c) => c.type === "mask")[1];
+    check(second?.mode === "subtract", `second mask ${JSON.stringify(second)}`);
+    // A smaller second mask, so it cuts a hole in the first (set through the command; its size
+    // row is the existing mask row, checked elsewhere).
+    await page.evaluate(
+      ({ a, mask }) =>
+        window.renderlyTimeline["options"].store.dispatch({
+          type: "component.setMany",
+          payload: { clips: [a], component: "mask", mask, field: "size", value: [0.25, 0.3] },
+        }),
+      { a, mask: second.id },
+    );
+    await frame("masked");
+    const maskDiff = await differs("matted", "masked");
+    check(maskDiff > 20, `the masks changed the frame by only ${maskDiff} steps`);
+    results.push(`two masks, the second subtracting, one step each (${maskDiff})`);
+    await page.getByRole("combobox", { name: "Source" }).scrollIntoViewIfNeeded();
+    await shots(page, page, "mattes-editor");
+    await page.getByRole("group", { name: "Masks" }).scrollIntoViewIfNeeded();
+    await shots(page, page, "mattes-mask-list");
+
+    // 3. Preview equals export.
+    const versus = await page.evaluate(async (T) => {
+      const exported = await window.renderlyExports.exportPixels(T);
+      const shown = window.masked;
+      let max = 0;
+      for (let i = 0; i < shown.length; i++) max = Math.max(max, Math.abs(shown[i] - exported[i]));
+      return { max, sizes: [shown.length, exported.length] };
+    }, T);
+    check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+    check(versus.max === 0, `export differs from the preview by up to ${versus.max} steps`);
+
+    // 4. Undo every step: the plain frame again, byte for byte.
+    await page.evaluate(() => {
+      const store = window.renderlyTimeline["options"].store;
+      for (let i = 0; i < 5; i++) store.undo();
+    });
+    await frame("undone");
+    const back = await differs("plain", "undone");
+    check(back === 0, `undo left the frame up to ${back} steps off`);
+    results.push("preview equals export (max 0); undo restores the frame byte for byte");
+    return results.join("; ");
+  },
   async "layout tools: align, guides, snapping, scale handles and clip markers"({ context }) {
     const folder = await projectWith(context, "Layout", [["a.webm", 3, "a", false]]);
     const page = await openEditor(context, folder);

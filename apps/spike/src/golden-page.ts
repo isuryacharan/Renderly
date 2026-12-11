@@ -494,6 +494,77 @@ const outlived = runTransformAt(
   2.5 * S,
 );
 
+/**
+ * Track mattes and several masks (S7.5, decision 0042): the negative pattern over the base,
+ * matted by a turned, smaller source; masks combined in order, with and without a matte.
+ */
+function matteCases(): Record<string, Case> {
+  const clipped = toTransform({ x: 0.03, scaleX: 0.9, scaleY: 0.85, rotation: -6 });
+  // The part-transparent pattern (a soft disc on a 35% field), turned: its alpha is the matte.
+  const soft: ReferenceLayer = {
+    image: overlay,
+    transform: toTransform({ x: -0.05, y: 0.04, scaleX: 0.8, scaleY: 0.7, rotation: 14 }),
+  };
+  // The opaque pattern, smaller and turned: its brightness is the matte.
+  const bright: ReferenceLayer = {
+    image: base,
+    transform: toTransform({ x: 0.08, scale: 0.75, rotation: -20, flipX: true }),
+  };
+  const matted = (
+    source: ReferenceLayer,
+    channel: "alpha" | "luma",
+    invert = false,
+    transform = clipped,
+  ): Case => ({
+    layers: [
+      { image: base, transform: toTransform({}) },
+      { image: negative, transform, matte: { source, channel, invert } },
+    ],
+  });
+  const three = [
+    { id: "", mode: "add" as const, values: mask("ellipse", { width: 0.7, height: 0.6, x: -0.1 }) },
+    {
+      id: "",
+      mode: "subtract" as const,
+      values: mask("rectangle", { width: 0.25, height: 0.9, rotation: 20, feather: 0.04 }),
+    },
+    {
+      id: "",
+      mode: "intersect" as const,
+      values: mask("circle", { width: 0.75, x: 0.05, feather: 0.1 }),
+    },
+  ];
+  return {
+    "matte: alpha of a turned, part-transparent source": matted(soft, "alpha"),
+    "matte: luma of a turned, mirrored source": matted(bright, "luma"),
+    "matte: inverted luma": matted(bright, "luma", true),
+    "matte: an offline source leaves the clip unmatted": {
+      layers: [
+        { image: base, transform: toTransform({}) },
+        {
+          image: negative,
+          transform: clipped,
+          matte: { source: bright, channel: "luma", invert: false, offline: true },
+        },
+      ],
+    },
+    "matte: a source matted itself (two deep)": matted(
+      { ...bright, matte: { source: soft, channel: "alpha", invert: false } },
+      "luma",
+    ),
+    "masks: add, subtract and intersect": {
+      layers: [
+        { image: base, transform: toTransform({}) },
+        { image: negative, transform: { ...clipped, masks: three } },
+      ],
+    },
+    "masks: add, subtract and intersect, with a luma matte": matted(bright, "luma", false, {
+      ...clipped,
+      masks: three,
+    }),
+  };
+}
+
 /** A mask with every field given (the rest at their defaults). */
 const mask = (shape: MaskValues["shape"], fields: Partial<MaskValues> = {}): MaskValues => ({
   ...DEFAULT_MASK_VALUES,
@@ -842,6 +913,7 @@ const CASES: Record<string, Case> = {
       { image: overlay, transform: outlived },
     ],
   },
+  ...matteCases(),
   "motion path: a curved path with auto-orient, 1.3 s into the clip": {
     layers: [
       { image: base, transform: toTransform({}) },

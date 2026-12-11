@@ -13,7 +13,7 @@ import { LoudnessNormalisation } from "./loudness-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 import { referenceProblems } from "./references";
 
-export const CURRENT_VERSION = 26;
+export const CURRENT_VERSION = 27;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -480,7 +480,28 @@ function buildProjectSchema() {
               });
             }
             const effectIds = new Set<string>();
+            const maskIds = new Set<string>();
+            const masks = clip.components.filter(
+              (c) => (c as { type: string }).type === "mask",
+            ).length;
             clip.components.forEach((component, k) => {
+              // Several masks (version 27): each names itself, once on the clip.
+              if ((component as { type: string }).type === "mask") {
+                const id = (component as { id?: string }).id;
+                if (id === undefined && masks > 1)
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "id"],
+                    message: "needs an id: the clip has more than one mask",
+                  });
+                else if (id !== undefined && maskIds.has(id))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "id"],
+                    message: "names another mask of the clip",
+                  });
+                if (id !== undefined) maskIds.add(id);
+              }
               const lut = (component as { type: string; lut?: string }).lut;
               if ((component as { type: string }).type === "lut" && lut && !lutIds.has(lut))
                 ctx.addIssue({

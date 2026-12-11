@@ -4,6 +4,7 @@
 import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
+import { maskOn } from "./mask-target";
 import { getPath, hasPath, pathParts, setPath } from "./paths";
 import {
   componentDefaults,
@@ -130,6 +131,14 @@ function componentOf(
   return target;
 }
 
+/** Mattes change only through `matte.set`; a mask id goes only with the mask component. */
+function refuseMatte(component: string, mask: string | undefined): void {
+  if (component === "matte")
+    throw new CommandError("rejected", "Mattes change through matte.set", "component");
+  if (mask !== undefined && component !== "mask")
+    throw new CommandError("rejected", "Only masks are named by a mask id", "mask");
+}
+
 /**
  * Sets one field of a component on several clips in one step (the inspector and the viewer's
  * handles). Clips without the component get it, with its defaults. `value` goes to every clip, or
@@ -150,6 +159,8 @@ export const SetComponentFieldMany = defineCommand({
       index: z.int().min(0).max(3).optional(),
       value: FieldValue.optional(),
       values: z.array(FieldValue).optional(),
+      /** A mask by its id (version 27); left out, the clip's first mask (made when it has none). */
+      mask: Id.optional(),
       /**
        * Timeline time of the edit. Where the field is animated, the value goes into the key at
        * that time (added without changing the motion, if there is none); elsewhere it is the value.
@@ -174,11 +185,12 @@ export const SetComponentFieldMany = defineCommand({
     }),
   label: ({ field, clips }) =>
     `Change ${field}${clips.length > 1 ? ` on ${clips.length} clips` : ""}`,
-  apply: (project, { clips, component, field, index, value, values, time, record }) => {
+  apply: (project, { clips, component, field, index, value, values, time, record, mask }) => {
     if (!componentTypes().includes(component))
       throw new CommandError("not-found", `No component type ${component}`, "component");
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
+    refuseMatte(component, mask);
     if (MEASURED_COMPONENTS.includes(component))
       throw new CommandError(
         "rejected",
@@ -194,7 +206,9 @@ export const SetComponentFieldMany = defineCommand({
       );
     clips.forEach((id, i) => {
       const clip = findClip(project, id);
-      const target = componentOf(clip, component) as Record<string, unknown> & {
+      const target = (
+        component === "mask" ? maskOn(clip, mask, true) : componentOf(clip, component)
+      ) as Record<string, unknown> & {
         keys?: Record<string, Key[]>;
       };
       const next = values ? values[i] : value;
@@ -262,9 +276,14 @@ export const SetComponentFieldMany = defineCommand({
 /** Puts a component back to its defaults on several clips (keyframes go too). */
 export const ResetComponent = defineCommand({
   type: "component.reset",
-  payload: z.strictObject({ clips: z.array(Id).min(1), component: z.string().min(1) }),
+  payload: z.strictObject({
+    clips: z.array(Id).min(1),
+    component: z.string().min(1),
+    /** A mask by its id (version 27); left out, the first. */
+    mask: Id.optional(),
+  }),
   label: ({ component }) => `Reset ${component}`,
-  apply: (project, { clips, component }) => {
+  apply: (project, { clips, component, mask }) => {
     if (!componentTypes().includes(component))
       throw new CommandError("not-found", `No component type ${component}`, "component");
     if (REPEATABLE_COMPONENTS.includes(component))
@@ -275,8 +294,22 @@ export const ResetComponent = defineCommand({
         "Loudness changes through the loudness commands",
         "component",
       );
+    refuseMatte(component, mask);
     for (const id of clips) {
-      const components = findClip(project, id).components as Record<string, unknown>[];
+      const clip = findClip(project, id);
+      const components = clip.components as Record<string, unknown>[];
+      if (component === "mask") {
+        // A mask keeps its id and how it combines; its values go back to the defaults.
+        const target = maskOn(clip, mask, false);
+        const at = target ? components.indexOf(target) : -1;
+        if (at >= 0)
+          components[at] = {
+            ...componentDefaults("mask"),
+            ...(target?.["id"] !== undefined ? { id: target["id"] } : {}),
+            mode: target?.["mode"] ?? "add",
+          };
+        continue;
+      }
       const at = components.findIndex((c) => c["type"] === component);
       if (at < 0) continue;
       // A reset changes the component's values, not what the clip refers to (decision 0042).
@@ -303,9 +336,12 @@ export const SetComponentField = defineCommand({
       .min(1)
       .refine((f) => f !== "type" && f !== "keys", "cannot set `type` or `keys`"),
     value: z.union([z.number(), z.boolean(), z.string(), z.array(z.number()).min(1).max(4)]),
+    /** A mask by its id (version 27); left out, the first. */
+    mask: Id.optional(),
   }),
   label: ({ field }) => `Change ${field}`,
-  apply: (project, { clip, component, field, value }) => {
+  apply: (project, { clip, component, field, value, mask }) => {
+    refuseMatte(component, mask);
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
     if (MEASURED_COMPONENTS.includes(component))
@@ -314,8 +350,12 @@ export const SetComponentField = defineCommand({
         "Loudness changes through the loudness commands",
         "component",
       );
-    const components = findClip(project, clip).components as Record<string, unknown>[];
-    const target = components.find((c) => c["type"] === component);
+    const owner = findClip(project, clip);
+    const components = owner.components as Record<string, unknown>[];
+    const target =
+      component === "mask"
+        ? (maskOn(owner, mask, false) ?? undefined)
+        : components.find((c) => c["type"] === component);
     if (!target)
       throw new CommandError(
         "not-found",

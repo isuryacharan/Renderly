@@ -11,6 +11,7 @@ export {
   FADE_CURVES,
   KEY_ANIMATABLE,
   MASK_ANIMATABLE,
+  MASK_MODES,
   MASK_SHAPES,
   MASK_BOX_SHAPES,
   MASK_TEXT_FONT,
@@ -30,6 +31,7 @@ export {
   type ChannelMap,
   type EffectParamValue as EffectParam,
   type FadeCurve,
+  type MaskMode,
   type MaskShape,
 } from "./components";
 export {
@@ -173,12 +175,15 @@ export {
   TrimClips,
   withLinked,
 } from "./timeline-commands";
-export { AddNull, SetParent } from "./reference-commands";
+export { AddMask, AddNull, MoveMask, RemoveMask, SetMatte, SetParent } from "./reference-commands";
+export { maskOn, newMaskId } from "./mask-target";
 export {
+  canMatte,
   canParent,
   hasPlacementKeys,
   keepPlaceUnder,
   MAX_MATTE_DEPTH,
+  matteChain,
   parentChain,
   referenceProblems,
   referenceRole,
@@ -315,6 +320,8 @@ export {
   type KeyValues,
   type LayerTransform,
   type MaskValues,
+  type MaskUse,
+  type GraphMatte,
   type SequenceGraph,
   type TransformKeys,
 } from "./evaluate";

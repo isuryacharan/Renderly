@@ -4,6 +4,12 @@
 import { flicksPerFrame, type GraphClip, type SequenceGraph } from "@renderly/core";
 import type { Cut, MotionBlurUse } from "./timeline";
 
+/** A clip's track matte (S7.5), and its id when it is a matte's source (found by it). */
+const refsOf = (clip: GraphClip): Pick<Cut, "clip" | "matte" | "matteSource"> => ({
+  ...(clip.matte ? { matte: clip.matte } : {}),
+  ...(clip.matteSource ? { clip: clip.clip, matteSource: true as const } : {}),
+});
+
 /**
  * One cut per clip on every drawing layer; layer numbers are the graph's (0 is the bottom), and
  * layer 0's sound is muted when its track is. `source` gives a media item's index in the engine's
@@ -32,7 +38,7 @@ export function cutsFromGraph(
           adjustment: true,
           ...(clip.keys ? { keys: clip.keys } : {}),
           ...(clip.parents ? { parents: clip.parents } : {}),
-          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...refsOf(clip),
         });
         continue;
       }
@@ -49,7 +55,7 @@ export function cutsFromGraph(
           text: clip.text,
           ...(clip.keys ? { keys: clip.keys } : {}),
           ...(clip.parents ? { parents: clip.parents } : {}),
-          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...refsOf(clip),
         });
         continue;
       }
@@ -66,7 +72,7 @@ export function cutsFromGraph(
           sticker: clip.sticker,
           ...(clip.keys ? { keys: clip.keys } : {}),
           ...(clip.parents ? { parents: clip.parents } : {}),
-          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...refsOf(clip),
           ...blur(clip),
           ...(clip.freeze ? { freeze: true } : {}),
           ...(clip.timing ? { timing: clip.timing } : {}),
@@ -86,6 +92,7 @@ export function cutsFromGraph(
         muted: layer.muted || clip.freeze === true,
         ...(clip.keys ? { keys: clip.keys } : {}),
         ...(clip.parents ? { parents: clip.parents } : {}),
+        ...refsOf(clip),
         ...blur(clip),
         ...(clip.freeze ? { freeze: true } : {}),
         ...(clip.timing ? { timing: clip.timing } : {}),
@@ -112,7 +119,6 @@ export function cutsFromGraph(
           transform: clip.transform,
           muted: true,
           ...(clip.keys ? { keys: clip.keys } : {}),
-          ...(clip.parents ? { parents: clip.parents } : {}),
           ...(clip.parents ? { parents: clip.parents } : {}),
           ...blur(clip),
           ...(clip.freeze ? { freeze: true } : {}),

@@ -70,6 +70,9 @@ export function referenceRole(
 export const canParent = (role: ReferenceRole) =>
   role === "picture" || role === "text" || role === "null";
 
+/** Whether a clip of this role may take a track matte or be one (S7.5): pictures and texts. */
+export const canMatte = (role: ReferenceRole) => role === "picture" || role === "text";
+
 /** A reference a clip holds: its parent, or its matte's source (S7.5). */
 export interface ClipReference {
   kind: "parent" | "matte";
@@ -123,7 +126,8 @@ export function parentChain(
   return { chain, cycle: false };
 }
 
-function matteChain(byId: ReadonlyMap<string, { clip: AnyClip }>, id: string) {
+/** The matte sources above `id`, nearest first; `cycle` when the chain comes back. */
+export function matteChain(byId: ReadonlyMap<string, { clip: AnyClip }>, id: string) {
   const chain: string[] = [];
   const seen = new Set([id]);
   for (

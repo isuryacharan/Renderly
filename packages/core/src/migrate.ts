@@ -2,6 +2,7 @@
 // step, then validate. Never half-loads: the result is a valid current project or a list of
 // problems, each with a path and a reason.
 
+import { deriveId } from "./ids";
 import { CURRENT_VERSION, formatPath, MARKER_COLORS, projectSchema, type Project } from "./schema";
 
 export interface Problem {
@@ -28,7 +29,11 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 /** Applies `change` to every component of every clip, returning a new document. */
 function mapComponents(
   document: Record<string, unknown>,
-  change: (component: Record<string, unknown>) => Record<string, unknown>,
+  change: (
+    component: Record<string, unknown>,
+    clip: Record<string, unknown>,
+    index: number,
+  ) => Record<string, unknown>,
 ): Record<string, unknown> {
   const list = (value: unknown) => (Array.isArray(value) ? value : []);
   return {
@@ -48,8 +53,8 @@ function mapComponents(
                         ? clip
                         : {
                             ...clip,
-                            components: list(clip["components"]).map((c: unknown) =>
-                              isObject(c) ? change(c) : c,
+                            components: list(clip["components"]).map((c: unknown, k: number) =>
+                              isObject(c) ? change(c, clip, k) : c,
                             ),
                           },
                     ),
@@ -360,6 +365,27 @@ export function upgrade25to26(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/** The id version 27 gives a clip's `n`th mask (from 0), derived from the clip's id. */
+export const upgradedMaskId = (clip: string, n: number) => deriveId(`${clip}mask${n}`);
+
+/**
+ * Version 26 → 27 (S7.5, decision 0042): masks get ids and a combining mode, and a clip may hold
+ * several and a `matte`. Each existing mask gets an id derived from its clip's and the mode
+ * `add`; one mask added over nothing is that mask, so every picture is as before.
+ */
+export function upgrade26to27(document: Record<string, unknown>): Record<string, unknown> {
+  return mapComponents(document, (component, clip, k) => {
+    if (component["type"] !== "mask") return component;
+    const list = Array.isArray(clip["components"]) ? (clip["components"] as unknown[]) : [];
+    const n = list.slice(0, k).filter((c) => isObject(c) && c["type"] === "mask").length;
+    return {
+      ...component,
+      id: component["id"] ?? upgradedMaskId(String(clip["id"]), n),
+      mode: component["mode"] ?? "add",
+    };
+  });
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -386,6 +412,7 @@ const UPGRADES: Record<number, Upgrade> = {
   23: upgrade23to24,
   24: upgrade24to25,
   25: upgrade25to26,
+  26: upgrade26to27,
 };
 
 export function migrate(raw: unknown): MigrateResult {

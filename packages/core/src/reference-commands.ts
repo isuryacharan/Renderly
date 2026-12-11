@@ -1,11 +1,21 @@
-// Commands for clip references (S7.3, decision 0042): parenting and nulls.
+// Commands for clip references (decision 0042): parenting and nulls (S7.3), mattes and several
+// masks (S7.5).
 
 import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
-import { componentDefaults } from "./components";
+import { componentDefaults, MASK_MODES, MASK_SHAPES } from "./components";
+import { newMaskId } from "./mask-target";
 import { MAX_PARENT_DEPTH } from "./evaluate";
-import { canParent, keepPlaceUnder, parentChain, referenceRole } from "./references";
+import {
+  canParent,
+  keepPlaceUnder,
+  matteChain,
+  MAX_MATTE_DEPTH,
+  canMatte,
+  parentChain,
+  referenceRole,
+} from "./references";
 import { Flicks, Id, type Clip, type Project, type Sequence } from "./schema";
 import { flicksPerFrame } from "./time";
 import { AddClips, AddTrack } from "./timeline-commands";
@@ -177,5 +187,154 @@ export const AddNull = defineCommand({
         ],
       }),
     );
+  },
+});
+
+/** Picture and text clips take mattes and masks, and are matte sources (decision 0042). */
+const matteable = canMatte;
+
+/**
+ * Sets a clip's track matte (S7.5): `source`, another picture or text clip of its sequence, read
+ * by its `channel`, or none (`null`). Cycles and chains past 4 are refused with the chain named.
+ */
+export const SetMatte = defineCommand({
+  type: "matte.set",
+  payload: z.strictObject({
+    clip: Id,
+    source: Id.nullable(),
+    channel: z.enum(["alpha", "luma"]).default("alpha"),
+    invert: z.boolean().default(false),
+  }),
+  label: ({ source }) => (source === null ? "Remove matte" : "Set matte"),
+  apply: (project, { clip: id, source, channel, invert }) => {
+    const { sequence, track, clip } = locate(project, id, "clip");
+    if (track.locked) throw new CommandError("rejected", `Track ${track.id} is locked`, "clip");
+    if (!matteable(referenceRole(track, clip)))
+      throw new CommandError("rejected", "Only picture and text clips take a matte", "clip");
+    const components = clip.components as Record<string, unknown>[];
+    const at = components.findIndex((c) => c["type"] === "matte");
+    if (source === null) {
+      if (at >= 0) components.splice(at, 1);
+      return;
+    }
+    if (source === id)
+      throw new CommandError("rejected", "A clip cannot be its own matte", "source");
+    const target = sequence.tracks
+      .flatMap((t) => t.clips.map((c) => ({ t, c })))
+      .find(({ c }) => c.id === source);
+    if (!target)
+      throw new CommandError("not-found", `No clip ${source} in the clip's sequence`, "source");
+    if (!matteable(referenceRole(target.t, target.c)))
+      throw new CommandError("rejected", "A matte comes from a picture or text clip", "source");
+    const above = matteChain(places(sequence), source);
+    if (above.chain.includes(id) || above.cycle)
+      throw new CommandError(
+        "rejected",
+        `That would make a cycle of mattes: ${[id, source, ...above.chain.slice(0, above.chain.indexOf(id) + 1)].join(" → ")}`,
+        "source",
+      );
+    const depth = above.chain.length + 1 + matteDepthBelow(sequence, id);
+    if (depth > MAX_MATTE_DEPTH)
+      throw new CommandError(
+        "rejected",
+        `That would make a chain of ${depth} mattes (at most ${MAX_MATTE_DEPTH})`,
+        "source",
+      );
+    const matte = { type: "matte", source, channel, invert };
+    if (at >= 0) components[at] = matte;
+    else components.push(matte);
+  },
+});
+
+/** How deep the clips matted by `id` go (0 when none uses it). */
+function matteDepthBelow(sequence: DSequence, id: string, seen = new Set<string>()): number {
+  if (seen.has(id)) return 0;
+  seen.add(id);
+  let deepest = 0;
+  for (const track of sequence.tracks)
+    for (const clip of track.clips) {
+      const matte = (clip.components as Record<string, unknown>[]).find(
+        (c) => c["type"] === "matte",
+      );
+      if (matte?.["source"] === id)
+        deepest = Math.max(deepest, 1 + matteDepthBelow(sequence, clip.id, seen));
+    }
+  return deepest;
+}
+
+/** A clip's mask components, in order. */
+const masksOf = (clip: { components: unknown[] }) =>
+  (clip.components as Record<string, unknown>[]).filter((c) => c["type"] === "mask");
+
+/** An unlocked picture or text clip that can hold masks. */
+function maskable(project: DProject, id: string) {
+  const { track, clip } = locate(project, id, "clip");
+  if (track.locked) throw new CommandError("rejected", `Track ${track.id} is locked`, "clip");
+  if (!matteable(referenceRole(track, clip)))
+    throw new CommandError("rejected", "Only picture and text clips have masks", "clip");
+  return clip;
+}
+
+/**
+ * Adds a mask after a clip's others (S7.5), with its id (made by the caller) and how it combines.
+ * A clip's one unnamed mask is named first, so every mask of a clip with several has an id.
+ */
+export const AddMask = defineCommand({
+  type: "mask.add",
+  payload: z.strictObject({
+    clip: Id,
+    id: Id,
+    shape: z.enum(MASK_SHAPES).exclude(["none"]).default("rectangle"),
+    mode: z.enum(MASK_MODES).default("add"),
+  }),
+  label: () => "Add mask",
+  apply: (project, { clip: clipId, id, shape, mode }) => {
+    const clip = maskable(project, clipId);
+    const masks = masksOf(clip);
+    if (masks.some((m) => m["id"] === id))
+      throw new CommandError("rejected", `The clip already has a mask ${id}`, "id");
+    for (const mask of masks) if (mask["id"] === undefined) mask["id"] = newMaskId(clip);
+    // A clip whose only mask has no shape yet takes the new one in its place.
+    const empty = masks.length === 1 && (masks[0]?.["shape"] ?? "none") === "none";
+    const made = { ...componentDefaults("mask"), id, mode, shape };
+    const components = clip.components as Record<string, unknown>[];
+    if (empty) components[components.indexOf(masks[0] as Record<string, unknown>)] = made;
+    else components.push(made);
+  },
+});
+
+/** Removes one of a clip's masks by its id (S7.5). */
+export const RemoveMask = defineCommand({
+  type: "mask.remove",
+  payload: z.strictObject({ clip: Id, mask: Id }),
+  label: () => "Remove mask",
+  apply: (project, { clip: clipId, mask }) => {
+    const clip = maskable(project, clipId);
+    const components = clip.components as Record<string, unknown>[];
+    const at = components.findIndex((c) => c["type"] === "mask" && c["id"] === mask);
+    if (at < 0) throw new CommandError("not-found", `The clip has no mask ${mask}`, "mask");
+    components.splice(at, 1);
+  },
+});
+
+/** Moves one of a clip's masks to place `to` among its masks (S7.5): masks combine in order. */
+export const MoveMask = defineCommand({
+  type: "mask.move",
+  payload: z.strictObject({ clip: Id, mask: Id, to: z.int().min(0) }),
+  label: () => "Move mask",
+  apply: (project, { clip: clipId, mask, to }) => {
+    const clip = maskable(project, clipId);
+    const components = clip.components as Record<string, unknown>[];
+    const masks = masksOf(clip);
+    const from = masks.findIndex((m) => m["id"] === mask);
+    if (from < 0) throw new CommandError("not-found", `The clip has no mask ${mask}`, "mask");
+    if (to >= masks.length)
+      throw new CommandError("rejected", `The clip has ${masks.length} masks`, "to");
+    // The masks' slots in the component list stay; the masks move between them.
+    const slots = masks.map((m) => components.indexOf(m));
+    const order = [...masks];
+    const [moved] = order.splice(from, 1);
+    order.splice(to, 0, moved as Record<string, unknown>);
+    slots.forEach((slot, i) => (components[slot] = order[i] as Record<string, unknown>));
   },
 });

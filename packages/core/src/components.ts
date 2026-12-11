@@ -377,7 +377,20 @@ const maskColour = (fallback: string) =>
  *   `shadowColor`, moved by `shadowOffset` (shares of the picture's shorter side, x right, y
  *   down) and softened over `shadowBlur` of the shorter side.
  */
+/** How a mask combines with the masks before it (version 27, decision 0042). */
+export const MASK_MODES = ["add", "subtract", "intersect"] as const;
+export type MaskMode = (typeof MASK_MODES)[number];
+
+/**
+ * A clip's mask. A clip may hold several (version 27, S7.5): each has an `id` (unique on the clip;
+ * a clip with more than one mask names every one) and a `mode` saying how it combines with the
+ * masks before it: coverage starts at 0, `add` takes the larger, `subtract` takes this mask's
+ * share away, `intersect` the smaller. The first mask's mode is ignored. A command that names no
+ * mask acts on the first.
+ */
 registerComponent("mask", {
+  id: z.string().regex(ID_PATTERN, "must be a 16-character id").optional(),
+  mode: z.enum(MASK_MODES).default("add"),
   shape: z.enum(MASK_SHAPES).default("none"),
   position: z.tuple([z.number(), z.number()]).default([0, 0]),
   size: z.tuple([z.number().min(0), z.number().min(0)]).default([0.5, 0.5]),
@@ -398,6 +411,20 @@ registerComponent("mask", {
   shadowColor: maskColour("#000000"),
   shadowOffset: z.tuple([z.number().min(-1).max(1), z.number().min(-1).max(1)]).default([0, 0]),
   shadowBlur: z.number().min(0).max(1).default(0),
+});
+
+/**
+ * A track matte (version 27, S7.5, decision 0042): the clip shows only where `source`, another
+ * picture or text clip of the same sequence, is opaque (`alpha`) or bright (`luma`, BT.709 of its
+ * picture over black), or the opposite with `invert`. The source is read at the same time through
+ * its own chain, key, grade, effects and masks (not its opacity or blend) and is never drawn
+ * itself. Where the source does not cover the time the matte is empty; a source that cannot be
+ * drawn now (offline, a pack or font missing) leaves the clip unmatted. Set by `matte.set`.
+ */
+registerComponent("matte", {
+  source: z.string().regex(ID_PATTERN, "must be a 16-character id"),
+  channel: z.enum(["alpha", "luma"]).default("alpha"),
+  invert: z.boolean().default(false),
 });
 
 /** The mask's keyframable fields. */
