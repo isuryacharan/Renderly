@@ -34,7 +34,10 @@ export function withProxies(settings: ProxySettings, project: string, on: boolea
   return { version: 1, on: next };
 }
 
-export function proxiesOn(project: string, storage: Pick<Storage, "getItem"> = localStorage): boolean {
+export function proxiesOn(
+  project: string,
+  storage: Pick<Storage, "getItem"> = localStorage,
+): boolean {
   return parseProxySettings(storage.getItem(PROXY_SETTINGS_KEY)).on[project] === true;
 }
 

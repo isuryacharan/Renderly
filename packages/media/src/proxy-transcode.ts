@@ -48,6 +48,8 @@ export class ProxyCancelled extends Error {
 export interface ProxyOptions {
   report?: (progress: ProxyProgress) => void;
   cancelled?: () => boolean;
+  /** While true the transcode waits between frames (the preview plays on a low-spec device). */
+  held?: () => boolean;
   /** Stop after this many seconds of the source (benchmarks); the whole file when left out. */
   seconds?: number;
 }
@@ -65,6 +67,7 @@ export async function transcodeProxy(
   options: ProxyOptions = {},
 ): Promise<ProxyResult> {
   const cancelled = options.cancelled ?? (() => false);
+  const held = options.held ?? (() => false);
   const media = new Input({
     source: input instanceof Blob ? new BlobSource(input) : new UrlSource(input.url),
     formats: ALL_FORMATS,
@@ -128,9 +131,11 @@ export async function transcodeProxy(
         }
         bytes += chunk.byteLength;
         const packet = EncodedPacket.fromEncodedChunk(chunk).clone(time);
-        writing = writing.then(() => source.add(packet, meta)).catch((error: unknown) => {
-          failure ??= error;
-        });
+        writing = writing
+          .then(() => source.add(packet, meta))
+          .catch((error: unknown) => {
+            failure ??= error;
+          });
         done++;
         options.report?.({ done, total });
       },
@@ -150,6 +155,8 @@ export async function transcodeProxy(
     for await (const sample of sink.samples()) {
       try {
         if (failure) throw failure;
+        if (cancelled()) throw new ProxyCancelled();
+        while (held() && !cancelled()) await new Promise((resolve) => setTimeout(resolve, 50));
         if (cancelled()) throw new ProxyCancelled();
         if (sample.timestamp >= until) break;
         // The coded picture, unturned and unscaled by any metadata, scaled into the proxy.

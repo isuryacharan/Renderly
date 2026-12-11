@@ -1,6 +1,6 @@
 # 0047. Proxies
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-11
 - Slice: S9.1 (proxies)
 

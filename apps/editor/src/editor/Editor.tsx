@@ -280,6 +280,18 @@ function Frame({
     };
   }, [proxies]);
   useEffect(() => {
+    // Low-spec devices: proxy jobs wait while the preview plays (decision 0047).
+    const lowTier = budgets().tier === "low";
+    if (!lowTier) return;
+    let playing = view.get().playing;
+    proxies.playing(playing, lowTier);
+    return view.subscribe(() => {
+      if (view.get().playing === playing) return;
+      playing = view.get().playing;
+      proxies.playing(playing, lowTier);
+    });
+  }, [proxies, view]);
+  useEffect(() => {
     // Dev builds only: how outside changes are noticed (decision 0026), for the checks.
     if (!import.meta.env.DEV) return;
     window.renderlyChangeDetection = () => session.changeDetection;

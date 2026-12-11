@@ -1108,8 +1108,25 @@ const scenarios = {
       `a missing proxy left the pictures on ${JSON.stringify(fallback)}`,
     );
 
-    // Made again, then removed: the file goes and the original plays.
-    await page.evaluate(() => window.renderlyProxies.make());
+    // Made again, while held as on a low-spec device playing: no frame is made until it lets go.
+    // Then removed: the file goes and the original plays.
+    await page.evaluate(() => {
+      window.renderlyProxies.playing(true, true);
+      window.renderlyProxies.make();
+    });
+    const heldAt = await page.evaluate(async () => {
+      // A fixed wait is the check itself here: nothing may happen during it.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const job = window.renderlyExports.jobs
+        .list()
+        .find((j) => j.kind === "proxy" && j.state === "running");
+      return { state: job?.state ?? null, done: job?.progress?.done ?? 0 };
+    });
+    check(
+      heldAt.state === "running" && heldAt.done === 0,
+      `a held proxy job went on: ${JSON.stringify(heldAt)}`,
+    );
+    await page.evaluate(() => window.renderlyProxies.playing(false, true));
     await until(page, (m) => window.renderlyProxies.state(m)?.file != null, media, {
       timeout: 120_000,
     });

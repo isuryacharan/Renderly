@@ -16,6 +16,8 @@ export type ProxyRequest =
       seconds?: number;
     }
   | { id: number; kind: "cancel" }
+  /** Holds every transcode between frames, or lets them go on (decision 0047, low tier). */
+  | { id: number; kind: "hold"; held: boolean }
   | { id: number; kind: "gop"; file: Blob };
 
 export type ProxyResponse =
@@ -31,6 +33,7 @@ const GOP_PACKETS = 240;
 serveHeartbeat(self);
 
 const cancelled = new Set<number>();
+let held = false;
 const post = (response: ProxyResponse) => postMessage(response);
 
 async function measureGop(file: Blob): Promise<{ intra: boolean; longestGap: number }> {
@@ -60,6 +63,10 @@ addEventListener("message", (event: MessageEvent<ProxyRequest>) => {
     cancelled.add(request.id);
     return;
   }
+  if (request.kind === "hold") {
+    held = request.held;
+    return;
+  }
   if (request.kind === "gop") {
     void measureGop(request.file).then(
       (gop) => post({ id: request.id, kind: "gop", ...gop }),
@@ -74,6 +81,7 @@ addEventListener("message", (event: MessageEvent<ProxyRequest>) => {
       let lastReport = 0;
       const result = await transcodeProxy(file, writable, {
         cancelled: () => cancelled.has(id),
+        held: () => held,
         ...(seconds === undefined ? {} : { seconds }),
         report: ({ done, total }) => {
           const now = performance.now();
@@ -85,7 +93,12 @@ addEventListener("message", (event: MessageEvent<ProxyRequest>) => {
       post({ id, kind: "made", result });
     } catch (error) {
       if (error instanceof ProxyCancelled) post({ id, kind: "cancelled" });
-      else post({ id, kind: "failed", message: error instanceof Error ? error.message : String(error) });
+      else
+        post({
+          id,
+          kind: "failed",
+          message: error instanceof Error ? error.message : String(error),
+        });
     } finally {
       cancelled.delete(id);
     }

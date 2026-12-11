@@ -298,6 +298,14 @@ export class ProjectProxies {
     return removed;
   }
 
+  /**
+   * The preview started or stopped playing. On the low tier (decision 0022) jobs wait between
+   * frames while it plays, so the transcode does not take the decoder and GPU time playback needs.
+   */
+  playing(playing: boolean, lowTier: boolean): void {
+    this.worker.hold(playing && lowTier);
+  }
+
   // --- suggestion ---
 
   private mediaOnTimeline(): Set<string> {

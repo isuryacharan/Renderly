@@ -30,6 +30,8 @@ export interface Proxies {
   ): ProxyTask;
   /** Whether a file is all-intra, and its longest keyframe gap in seconds (first packets). */
   gop(file: Blob): Promise<{ intra: boolean; longestGap: number }>;
+  /** Holds transcodes between frames while true (the preview plays on a low-spec device). */
+  hold(held: boolean): void;
   close(): void;
 }
 
@@ -44,6 +46,7 @@ export function createProxies(): Proxies {
   let worker: Worker | null = null;
   let watch: Supervised | null = null;
   let closed = false;
+  let held = false;
   const pending = new Map<number, Pending>();
   /** Transcodes run one after another. */
   let queue: Promise<unknown> = Promise.resolve();
@@ -82,6 +85,7 @@ export function createProxies(): Proxies {
       job.resolve(response);
     });
     worker = w;
+    if (held) w.postMessage({ id: 0, kind: "hold", held } satisfies ProxyRequest);
     return w;
   };
 
@@ -122,7 +126,11 @@ export function createProxies(): Proxies {
           case "failed":
             return { ok: false, reason: "failed", message: response.message };
           default:
-            return { ok: false, reason: "failed", message: "Unexpected answer from the proxy worker." };
+            return {
+              ok: false,
+              reason: "failed",
+              message: "Unexpected answer from the proxy worker.",
+            };
         }
       })) as Promise<ProxyJobResult>;
       return {
@@ -138,6 +146,11 @@ export function createProxies(): Proxies {
       return response.kind === "gop"
         ? { intra: response.intra, longestGap: response.longestGap }
         : { intra: false, longestGap: 0 };
+    },
+    hold(value) {
+      if (value === held) return;
+      held = value;
+      worker?.postMessage({ id: 0, kind: "hold", held } satisfies ProxyRequest);
     },
     close() {
       closed = true;
