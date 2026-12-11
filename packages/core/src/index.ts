@@ -163,6 +163,7 @@ export {
   DeleteClips,
   FreezeFrame,
   MoveClips,
+  MoveTracks,
   RemoveTracks,
   RippleDeleteClips,
   SetSpeed,
