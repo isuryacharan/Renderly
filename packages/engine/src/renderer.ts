@@ -331,7 +331,14 @@ export function serveRenderer(scope: RendererScope): void {
   const settleWaiters: (() => void)[] = [];
   let scrubJobs: LatestWins<{ t: number; exact: boolean }>[] = [];
   let lastKeyframeSeek: number[] = [];
-  const newScrubStats = () => ({ requests: 0, updates: 0, keyframes: 0, exact: 0, cacheHits: 0 });
+  const newScrubStats = () => ({
+    requests: 0,
+    updates: 0,
+    keyframes: 0,
+    keyframesOnFrame: 0,
+    exact: 0,
+    cacheHits: 0,
+  });
   let scrubStats = newScrubStats();
   /** Audio session this playback follows; 0 when it runs on the display refresh. */
   let audioSession = 0;
@@ -815,7 +822,11 @@ export function serveRenderer(scope: RendererScope): void {
   function scrubJob(layerIndex: number) {
     return async ({ t: requested, exact }: { t: number; exact: boolean }) => {
       let t = requested;
-      if (!exact) {
+      // An all-intra source (a proxy, decision 0047) is not spaced: its keyframe at the playhead
+      // is the exact frame and decodes cheaply, so a drag gets one per display frame.
+      const intraId = runIdAt(timeline, layerIndex, t);
+      const intra = intraId >= 0 && sources[runOf(intraId).source]?.info?.intra === true;
+      if (!exact && !intra) {
         // Space keyframe seeks: a 4K keyframe decode on every display frame keeps the GPU busy
         // enough to delay the page's own frames. Then take the newest target.
         const wait =
@@ -839,16 +850,19 @@ export function serveRenderer(scope: RendererScope): void {
       }
       const run = runOf(id);
       if (slot.source !== run.source && !(await openOn(slot, run.source)).ok) return;
-      const decoded = await slot.client.seek(sourceTime(run, t), exact ? "exact" : "keyframe");
+      const asked = sourceTime(run, t);
+      const decoded = await slot.client.seek(asked, exact ? "exact" : "keyframe");
       if (!decoded) return;
       if (!scrubbing) {
         decoded.release();
         return;
       }
       if (!exact) {
+        const onFrame = decoded.time <= asked && asked < decoded.time + decoded.duration;
         if (showFast(layerIndex, decoded, id)) {
           scrubStats.updates++;
           scrubStats.keyframes++;
+          if (onFrame) scrubStats.keyframesOnFrame++;
         }
         return;
       }

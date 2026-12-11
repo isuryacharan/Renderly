@@ -5,6 +5,7 @@
 // refer to the media id), so every clip using the item comes back with it.
 
 import type { MediaItem } from "@renderly/core";
+import { PROXY_SETTINGS } from "@renderly/media";
 import { remove, subdir, type Dir } from "./fs";
 import { access, recallMediaHandle, rememberMediaHandle } from "./locations";
 
@@ -136,6 +137,45 @@ export async function readPeaks(
     return new Uint8Array(bytes, 8);
   } catch {
     return null;
+  }
+}
+
+// --- proxies (cache/proxies: safe to delete, made again on request; S9.1, decision 0047) ---
+
+/**
+ * A media item's proxy file name: its fingerprint (as the peaks key) and the proxy settings, so
+ * the same file gives the same proxy in any project, and changed settings leave old proxies unused.
+ */
+export function proxyKey(item: Pick<MediaItem, "fingerprint">): string {
+  const { size, modified, head } = item.fingerprint;
+  return `${size}-${modified}-${head.replace(/[^A-Za-z0-9]/g, "")}-${PROXY_SETTINGS}.mp4`;
+}
+
+/** The handle a proxy is written to (created empty if it is not there). */
+export async function proxyTarget(project: Dir, key: string): Promise<FileSystemFileHandle> {
+  const dir = await subdir(await subdir(project, "cache"), "proxies");
+  return dir.getFileHandle(key, { create: true });
+}
+
+/** A proxy's file, or null when there is none or it is empty (a write that never finished). */
+export async function readProxy(project: Dir, key: string): Promise<File | null> {
+  try {
+    const dir = await subdir(await subdir(project, "cache", false), "proxies", false);
+    const file = await (await dir.getFileHandle(key)).getFile();
+    return file.size > 0 ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Deletes a proxy; false when there was none. */
+export async function removeProxy(project: Dir, key: string): Promise<boolean> {
+  try {
+    const dir = await subdir(await subdir(project, "cache", false), "proxies", false);
+    await dir.removeEntry(key);
+    return true;
+  } catch {
+    return false;
   }
 }
 

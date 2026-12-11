@@ -1,6 +1,7 @@
 // The editor route: opens the project in a session (writer or read-only follower), shows its save
 // status, and lays out the four panels. The panels are empty frames until M2 fills them.
 
+import { ProjectProxies, setProjectProxies } from "../proxies/proxies";
 import { ViewStore, type Project } from "@renderly/core";
 import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/storage";
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
@@ -259,6 +260,25 @@ function Frame({
       if (window.renderlyExports === exports) delete window.renderlyExports;
     };
   }, [exports]);
+  // Proxies (S9.1, decision 0047): made in the session's jobs list, read by the preview only.
+  const proxies = useMemo(
+    () =>
+      new ProjectProxies(
+        session.dir,
+        session.store,
+        status,
+        exports.jobs,
+        () => session.role === "writer",
+      ),
+    [session, status, exports],
+  );
+  useEffect(() => {
+    setProjectProxies(proxies);
+    return () => {
+      setProjectProxies(null);
+      proxies.dispose();
+    };
+  }, [proxies]);
   useEffect(() => {
     // Dev builds only: how outside changes are noticed (decision 0026), for the checks.
     if (!import.meta.env.DEV) return;

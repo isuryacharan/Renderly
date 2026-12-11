@@ -26,10 +26,25 @@ import {
   EncodedPacketSink,
   Input,
   Output,
+  Mp4OutputFormat,
   QUALITY_LOW,
   VideoSampleSink,
   WebMOutputFormat,
 } from "mediabunny";
+
+/** S9.1: bars of the frame number drawn across the top quarter of a test picture. */
+const CODE_BITS = 12;
+
+/** Reads the frame number drawn by `makeLongGop` from a picture drawn at `width` × `height`. */
+function readCode(ctx: OffscreenCanvasRenderingContext2D, width: number, height: number): number {
+  let code = 0;
+  for (let bit = 0; bit < CODE_BITS; bit++) {
+    const x = Math.floor(((bit + 0.5) * width) / CODE_BITS);
+    const pixel = ctx.getImageData(x, Math.floor(height / 8), 1, 1).data;
+    if ((pixel[0] ?? 0) > 128) code |= 1 << bit;
+  }
+  return code;
+}
 /** Corner colours of the beeps clip's frames, in turn (test media only, not interface colours). */ const CORNER_COLOURS =
   ["#ff0000", "#00ff00", "#0000ff", "#ffffff", "#000000"];
 
@@ -525,6 +540,138 @@ const mediaLab = {
   /** S4.8: the text of outside/<path> (a subtitle file written next to an export). */
   async readText(path: string): Promise<string> {
     return (await (await outsideFile(path)).getFile()).text();
+  },
+
+  /**
+   * S9.1: a long-GOP H.264 MP4 (a keyframe every `gop` seconds) at `width` × `height` and `fps`,
+   * each frame's number drawn as bars across its top quarter, with a 440 Hz tone, into
+   * outside/<path>. Returns its size in bytes.
+   */
+  async makeLongGop(
+    path: string,
+    options: { seconds: number; width: number; height: number; fps: number; gop: number },
+  ): Promise<number> {
+    const { seconds, width, height, fps, gop } = options;
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("No 2D context");
+    const target = new BufferTarget();
+    const output = new Output({ format: new Mp4OutputFormat(), target });
+    const video = new CanvasSource(canvas, {
+      codec: "avc",
+      bitrate: 8_000_000,
+      keyFrameInterval: gop,
+    });
+    const audio = new AudioBufferSource({ codec: "opus", bitrate: QUALITY_LOW });
+    output.addVideoTrack(video, { frameRate: fps });
+    output.addAudioTrack(audio);
+    await output.start();
+    for (let i = 0; i < seconds * fps; i++) {
+      ctx.fillStyle = `hsl(${(i * 5) % 360} 50% 40%)`;
+      ctx.fillRect(0, 0, width, height);
+      for (let bit = 0; bit < CODE_BITS; bit++) {
+        ctx.fillStyle = i & (1 << bit) ? "#ffffff" : "#000000";
+        ctx.fillRect((bit * width) / CODE_BITS, 0, width / CODE_BITS, height / 4);
+      }
+      ctx.fillStyle = "white";
+      ctx.font = `${Math.round(height / 6)}px sans-serif`;
+      ctx.fillText(String(i), width / 10, (height * 2) / 3);
+      await video.add(i / fps, 1 / fps);
+    }
+    const rate = 48_000;
+    const buffer = new AudioBuffer({ length: rate * seconds, numberOfChannels: 1, sampleRate: rate });
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = 0.2 * Math.sin((2 * Math.PI * 440 * i) / rate);
+    await audio.add(buffer);
+    await output.finalize();
+    const bytes = target.buffer;
+    if (!bytes) throw new Error("Encoding produced nothing");
+    const parts = path.split("/");
+    const dir = await outside(parts.slice(0, -1).join("/"));
+    const writable = await (
+      await dir.getFileHandle(parts.at(-1) ?? "", { create: true })
+    ).createWritable();
+    await writable.write(bytes);
+    await writable.close();
+    return bytes.byteLength;
+  },
+
+  /**
+   * S9.1: compares outside/<source> with a proxy at `proxyPath` (from the browser storage root):
+   * frame counts, each frame's time since the first against the source's, key packets, size,
+   * rotation, and the frame number read from every proxy frame against the source frame's.
+   */
+  async compareProxy(source: string, proxyPath: string) {
+    let dir = await navigator.storage.getDirectory();
+    const parts = proxyPath.split("/");
+    for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
+    const proxyFile = await (await dir.getFileHandle(parts.at(-1) ?? "")).getFile();
+    const sourceFile = await (await outsideFile(source)).getFile();
+    const open = async (file: Blob) => {
+      const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+      const video = await input.getPrimaryVideoTrack();
+      if (!video) throw new Error("no video");
+      const first = await video.getFirstTimestamp();
+      const times: number[] = [];
+      let keys = 0;
+      for await (const packet of new EncodedPacketSink(video).packets(undefined, undefined, {
+        metadataOnly: true,
+      })) {
+        times.push(packet.timestamp - first);
+        if (packet.type === "key") keys++;
+      }
+      times.sort((a, b) => a - b);
+      return { input, video, times, keys };
+    };
+    const a = await open(sourceFile);
+    const b = await open(proxyFile);
+    let maxTimeDiff = 0;
+    for (let i = 0; i < Math.min(a.times.length, b.times.length); i++)
+      maxTimeDiff = Math.max(maxTimeDiff, Math.abs((a.times[i] ?? 0) - (b.times[i] ?? 0)));
+    // Frame numbers: every proxy frame read at its own size.
+    const width = b.video.codedWidth;
+    const height = b.video.codedHeight;
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new Error("No 2D context");
+    let index = 0;
+    let codesWrong = 0;
+    for await (const sample of new VideoSampleSink(b.video).samples()) {
+      const frame = sample.toVideoFrame();
+      ctx.drawImage(frame, 0, 0, width, height);
+      frame.close();
+      sample.close();
+      if (readCode(ctx, width, height) !== index % (1 << CODE_BITS)) codesWrong++;
+      index++;
+    }
+    const result = {
+      sourceFrames: a.times.length,
+      proxyFrames: b.times.length,
+      decoded: index,
+      maxTimeDiff,
+      proxyKeys: b.keys,
+      sourceKeys: a.keys,
+      width,
+      height,
+      sourceRotation: await a.video.getRotation(),
+      proxyRotation: await b.video.getRotation(),
+      sourceTimescale: await a.video.getTimeResolution(),
+      proxyTimescale: await b.video.getTimeResolution(),
+      codesWrong,
+      bytes: proxyFile.size,
+      sourceBytes: sourceFile.size,
+    };
+    a.input.dispose();
+    b.input.dispose();
+    return result;
+  },
+
+  /** S9.1: SHA-256 of outside/<path> in hex (byte-identical exports). */
+  async sha256(path: string): Promise<string> {
+    const file = await (await outsideFile(path)).getFile();
+    // Test files only: small exports, read whole to hash.
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+    return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
   },
 
   dispatch(command: Command) {

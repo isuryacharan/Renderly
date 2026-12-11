@@ -28,6 +28,11 @@ export interface MediaInfo {
   /** The video codec, e.g. "avc" or "hevc". */
   codec: string;
   tracks: TrackInfo[];
+  /**
+   * Every packet among the first is a key packet (a proxy, decision 0047): any frame is one decode
+   * away, so a keyframe seek is an exact one. Optional for results made elsewhere.
+   */
+  intra?: boolean;
 }
 
 export type OpenFailure =
