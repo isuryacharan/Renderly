@@ -1,6 +1,6 @@
 # 0041. Compound clips: inlined layers, footprint intermediates, one decoder budget
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slice: S7.2 (post-1.0 plan, phase 2, M7 Nesting and rigging)
 

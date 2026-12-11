@@ -1,6 +1,6 @@
 # 0038. Motion paths: spatial tangents on pair keys, and auto-orient
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slice: S5.4 Motion paths (post-1.0 plan, M5 Motion foundations)
 

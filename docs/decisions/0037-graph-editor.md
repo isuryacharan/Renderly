@@ -1,6 +1,6 @@
 # 0037. Graph editor: a view of the stored curves, and pairs keyed per axis
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-11)
 - Date: 2026-12-10
 - Slice: S5.3 Graph editor (post-1.0 plan, M5 Motion foundations)
 
