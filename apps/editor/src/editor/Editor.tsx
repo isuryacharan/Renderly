@@ -203,7 +203,7 @@ function Frame({
   // declared before the panels' and fonts' so its clean-up runs first, while they are still there.
   const cover = useRef<CoverKeeper | null>(null);
   useEffect(() => () => void cover.current?.leave(), [session]);
-  // The analysis cache's index is written when the project is left (decision 0047).
+  // The analysis cache's index is written when the project is left (decision 0049).
   useEffect(
     () => () =>
       void analysisCacheFor(session)
@@ -269,7 +269,7 @@ function Frame({
       if (window.renderlyExports === exports) delete window.renderlyExports;
     };
   }, [exports]);
-  // Proxies (S9.1, decision 0047): made in the session's jobs list, read by the preview only.
+  // Proxies (S9.1, decision 0048): made in the session's jobs list, read by the preview only.
   const proxies = useMemo(
     () =>
       new ProjectProxies(
@@ -289,7 +289,7 @@ function Frame({
     };
   }, [proxies]);
   useEffect(() => {
-    // Low-spec devices: proxy jobs wait while the preview plays (decision 0047).
+    // Low-spec devices: proxy jobs wait while the preview plays (decision 0048).
     const lowTier = budgets().tier === "low";
     if (!lowTier) return;
     let playing = view.get().playing;

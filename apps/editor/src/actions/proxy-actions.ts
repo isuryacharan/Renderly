@@ -1,4 +1,4 @@
-// Actions for proxies (S9.1, decision 0047): play proxies in the preview, make and remove them for
+// Actions for proxies (S9.1, decision 0048): play proxies in the preview, make and remove them for
 // one item or for all footage that needs them. The project's proxies live in the editor's session
 // (`projectProxies`); export never reads them.
 

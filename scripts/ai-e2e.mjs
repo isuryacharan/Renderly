@@ -997,7 +997,7 @@ const scenarios = {
       "a range is answered from the whole file's transcript",
     );
 
-    // Kept as one analysis cache entry (decision 0047), with the index.
+    // Kept as one analysis cache entry (decision 0049), with the index.
     const kept = await page.evaluate(() => aiLab.cacheFiles());
     check(
       kept.includes("cache/analysis/index.json") &&

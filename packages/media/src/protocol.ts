@@ -29,7 +29,7 @@ export interface MediaInfo {
   codec: string;
   tracks: TrackInfo[];
   /**
-   * Every packet among the first is a key packet (a proxy, decision 0047): any frame is one decode
+   * Every packet among the first is a key packet (a proxy, decision 0048): any frame is one decode
    * away, so a keyframe seek is an exact one. Optional for results made elsewhere.
    */
   intra?: boolean;

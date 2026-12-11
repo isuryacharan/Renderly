@@ -1,4 +1,4 @@
-# 0047. Analysis cache: one keyed store for model outputs and detections
+# 0049. Analysis cache: one keyed store for model outputs and detections
 
 - Status: Proposed
 - Date: 2026-12-11

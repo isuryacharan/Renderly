@@ -1,4 +1,4 @@
-// A project's proxies (S9.1, decision 0047): which media items have one in `cache/proxies/`, the
+// A project's proxies (S9.1, decision 0048): which media items have one in `cache/proxies/`, the
 // jobs making them (the session's jobs list, one transcode at a time), removal, the per-project
 // toggle (view state in this browser), and the suggestion to make them.
 //
@@ -373,7 +373,7 @@ export function onProjectProxies(listener: (proxies: ProjectProxies | null) => v
 
 /**
  * Watches the engine's once-a-second stats for footage the preview cannot keep up with: a second
- * with 3 or more dropped or late frames, in two different plays (decision 0047). Auto quality
+ * with 3 or more dropped or late frames, in two different plays (decision 0048). Auto quality
  * stepping down counts at once; this covers a fixed quality setting.
  */
 export class LagWatch {

@@ -16,7 +16,7 @@ export type ProxyRequest =
       seconds?: number;
     }
   | { id: number; kind: "cancel" }
-  /** Holds every transcode between frames, or lets them go on (decision 0047, low tier). */
+  /** Holds every transcode between frames, or lets them go on (decision 0048, low tier). */
   | { id: number; kind: "hold"; held: boolean }
   | { id: number; kind: "gop"; file: Blob };
 

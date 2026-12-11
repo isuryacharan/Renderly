@@ -1,4 +1,4 @@
-// The proxies' place in the viewer (decision 0047): a toggle beside the quality menu, shown once the
+// The proxies' place in the viewer (decision 0048): a toggle beside the quality menu, shown once the
 // project has footage large enough to need a proxy, and the suggestion to make them.
 
 import { Icon } from "@renderly/ui/react";

@@ -1,4 +1,4 @@
-// Whether proxies are on (S9.1, decision 0047): view state, kept per project in this browser,
+// Whether proxies are on (S9.1, decision 0048): view state, kept per project in this browser,
 // never in the project. `{ version: 1, on: { [projectId]: true } }` under `renderly:proxies:v1`;
 // anything else reads as every project off.
 

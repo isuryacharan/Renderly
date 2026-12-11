@@ -822,7 +822,7 @@ export function serveRenderer(scope: RendererScope): void {
   function scrubJob(layerIndex: number) {
     return async ({ t: requested, exact }: { t: number; exact: boolean }) => {
       let t = requested;
-      // An all-intra source (a proxy, decision 0047) is not spaced: its keyframe at the playhead
+      // An all-intra source (a proxy, decision 0048) is not spaced: its keyframe at the playhead
       // is the exact frame and decodes cheaply, so a drag gets one per display frame.
       const intraId = runIdAt(timeline, layerIndex, t);
       const intra = intraId >= 0 && sources[runOf(intraId).source]?.info?.intra === true;

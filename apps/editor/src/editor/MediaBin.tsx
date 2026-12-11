@@ -274,7 +274,7 @@ export function MediaBin({
   };
 
   const actions = useActions();
-  // Proxies (decision 0047): the bin shows which items have one or are having one made.
+  // Proxies (decision 0048): the bin shows which items have one or are having one made.
   const [proxies, setProxies] = useState<ProjectProxies | null>(null);
   const [, setProxyRevision] = useState(0);
   useEffect(() => onProjectProxies(setProxies), []);

@@ -1,4 +1,4 @@
-// Transcripts in the project's analysis cache (decision 0047): what a model heard in a media
+// Transcripts in the project's analysis cache (decision 0049): what a model heard in a media
 // file, kept so asking again is instant. The key is the media's fingerprint and stream, the model
 // and its content hash (another copy or version never reuses old words), the language asked for
 // and the range of media time. Only finished transcripts are kept: a cancelled or failed job

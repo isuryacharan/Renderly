@@ -1230,7 +1230,7 @@ const scenarios = {
       `tracks not soloed are silent: ${JSON.stringify(meters)}`,
     );
 
-    // Reopening reads the waveforms from the project's analysis cache (decision 0047).
+    // Reopening reads the waveforms from the project's analysis cache (decision 0049).
     await page.reload();
     await until(page, () => window.renderlyTimeline?.sequence !== undefined, null, {
       timeout: 20_000,

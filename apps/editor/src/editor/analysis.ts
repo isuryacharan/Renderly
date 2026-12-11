@@ -1,4 +1,4 @@
-// The open project's analysis cache (S9.2, decision 0047): one per session, shared by the
+// The open project's analysis cache (S9.2, decision 0049): one per session, shared by the
 // timeline's waveforms and speech recognition. Only the writer tab writes; the media the project
 // uses are evicted last.
 

@@ -1,4 +1,4 @@
-// The analysis cache (S9.2, decision 0047): one store in the project's cache/ folder for what an
+// The analysis cache (S9.2, decision 0049): one store in the project's cache/ folder for what an
 // analysis found in a media file (waveform peaks, transcripts, later beats and detections), so
 // asking again is a file read. Not project data: safe to delete, worked out again when missing.
 //
@@ -485,7 +485,7 @@ export class AnalysisCache {
     want?: Payload,
   ): Promise<{ type: Payload; bytes: Uint8Array } | null> {
     // A hit is one file read. A miss in the writer tab first loads the index, which moves any old
-    // cache in (decision 0047), and looks again.
+    // cache in (decision 0049), and looks again.
     if (this.index || !this.writable()) return this.readEntry(key, want, true);
     const found = await this.readEntry(key, want, false);
     if (found) return found;

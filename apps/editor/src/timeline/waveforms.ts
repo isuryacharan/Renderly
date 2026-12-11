@@ -2,7 +2,7 @@
 // they were computed before (instant on reopen); otherwise the probe workers compute them by
 // streaming the file's sound, and the timeline draws each chunk as it arrives, so a long file's
 // waveform fills in progressively. Complete peaks are kept in the project's analysis cache
-// (decision 0047), keyed by the file's fingerprint.
+// (decision 0049), keyed by the file's fingerprint.
 //
 // Drawing reads a level of detail: level 0 has PEAKS_PER_SECOND peaks a second, each next level
 // one sixteenth as many (the loudest of sixteen), so a zoomed-out clip reads a few entries per

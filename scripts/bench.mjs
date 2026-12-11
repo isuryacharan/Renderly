@@ -1081,7 +1081,7 @@ const scenarios = {
   },
 
   /**
-   * Proxies (S9.1, decision 0047): a proxy of the first 200 s of the 4K long-GOP file, then the
+   * Proxies (S9.1, decision 0048): a proxy of the first 200 s of the 4K long-GOP file, then the
    * scrub scenario's drag over the original and over the proxy (how many pictures a second, and
    * how many were the frame asked for), and the 4K speed runs with pictures from the proxy and
    * sound from the original, as the editor plays them.
