@@ -1,8 +1,8 @@
 // Waveform peaks for the timeline (S2.4). A media item's peaks come from the project's cache when
 // they were computed before (instant on reopen); otherwise the probe workers compute them by
 // streaming the file's sound, and the timeline draws each chunk as it arrives, so a long file's
-// waveform fills in progressively. Complete peaks are saved to the cache, keyed by the file's
-// fingerprint.
+// waveform fills in progressively. Complete peaks are kept in the project's analysis cache
+// (decision 0047), keyed by the file's fingerprint.
 //
 // Drawing reads a level of detail: level 0 has PEAKS_PER_SECOND peaks a second, each next level
 // one sixteenth as many (the loudest of sixteen), so a zoomed-out clip reads a few entries per
@@ -10,7 +10,7 @@
 
 import type { MediaItem } from "@renderly/core";
 import { createProber, PEAKS_PER_SECOND, type PeaksJob, type Prober } from "@renderly/media";
-import { peaksKey, readPeaks, savePeaks, type Dir } from "@renderly/storage";
+import { readPeaks, savePeaks, type AnalysisCache } from "@renderly/storage";
 
 /** How many level-n peaks make one peak of level n + 1. */
 export const LEVEL_FACTOR = 16;
@@ -91,12 +91,12 @@ export class Waveforms {
   /** Waveforms read from the cache, and computed (tests). */
   cacheHits = 0;
   computed = 0;
+  /** How long each cache read took, ms (tests). */
+  readonly cacheMs: number[] = [];
 
   constructor(
-    /** The project folder, for the cache; null to compute every time. */
-    private readonly project: Dir | null,
-    /** Whether this tab may write the cache (it is the project's writer). */
-    private readonly writable: () => boolean,
+    /** The project's analysis cache (it writes only in the writer tab); null to compute every time. */
+    private readonly cache: AnalysisCache | null,
     /** The file to read for a media item, or null when it is offline or still being checked. */
     private readonly file: (media: string) => File | null,
     private readonly onUpdate: () => void,
@@ -122,8 +122,10 @@ export class Waveforms {
   }
 
   private async load(entry: Entry, item: MediaItem, stream: number, file: File): Promise<void> {
-    const key = peaksKey(item, stream);
-    const cached = this.project ? await readPeaks(this.project, key, PEAKS_PER_SECOND) : null;
+    const reading = performance.now();
+    const cached = this.cache
+      ? await readPeaks(this.cache, item.fingerprint, stream, PEAKS_PER_SECOND)
+      : null;
     if (this.closed) return;
     if (cached) {
       const peaks = new Peaks(cached.length);
@@ -131,6 +133,7 @@ export class Waveforms {
       peaks.complete = true;
       entry.peaks = peaks;
       this.cacheHits++;
+      this.cacheMs.push(performance.now() - reading);
       this.changed();
       return;
     }
@@ -153,10 +156,11 @@ export class Waveforms {
       entry.peaks = peaks;
       this.computed++;
       this.changed();
-      if (this.project && this.writable())
+      if (this.cache)
         await savePeaks(
-          this.project,
-          key,
+          this.cache,
+          item.fingerprint,
+          stream,
           PEAKS_PER_SECOND,
           (peaks.levels[0] as Uint8Array).subarray(0, peaks.filled),
         );

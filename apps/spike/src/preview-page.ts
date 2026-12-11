@@ -23,7 +23,7 @@ import {
   type Endpoint,
   type MediaInput,
 } from "@renderly/media";
-import { readPeaks, savePeaks } from "@renderly/storage";
+import { AnalysisCache, readPeaks, savePeaks } from "@renderly/storage";
 import { beepOnsets } from "./beeps";
 import { routeThroughProject, type ProjectCheck } from "./project-load";
 import { layerList, shortClipList, stressList } from "./stress";
@@ -315,6 +315,7 @@ const results = {
   exportTest,
   planMix,
   createProber,
+  AnalysisCache,
   readPeaks,
   savePeaks,
   parityTest,

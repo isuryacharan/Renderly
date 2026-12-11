@@ -15,7 +15,7 @@ export {
 } from "./catalogue";
 export {
   readTranscript,
-  transcriptPath,
+  transcriptKey,
   writeTranscript,
   type MediaFingerprint,
   type TranscriptKey,

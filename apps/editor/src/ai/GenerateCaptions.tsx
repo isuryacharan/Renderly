@@ -15,7 +15,7 @@ import {
   type ProjectStore,
   type ViewStore,
 } from "@renderly/core";
-import type { Dir } from "@renderly/storage";
+import type { AnalysisCache } from "@renderly/storage";
 import { Button, Dialog, Icon, Select, useToast } from "@renderly/ui/react";
 import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import { useActions } from "../actions/react";
@@ -90,7 +90,7 @@ export function GenerateCaptionsDialog({
   view,
   status,
   jobs,
-  project,
+  cache,
 }: {
   request: GenerateRequest;
   onClose: () => void;
@@ -98,7 +98,7 @@ export function GenerateCaptionsDialog({
   view: ViewStore;
   status: MediaStatus;
   jobs: Jobs;
-  project: Dir | null;
+  cache: AnalysisCache | null;
 }) {
   const actions = useActions();
   const toast = useToast();
@@ -218,7 +218,7 @@ export function GenerateCaptionsDialog({
       transcribeSources(planned, {
         language,
         model: chosenModel,
-        ...(project ? { project } : {}),
+        ...(cache ? { cache } : {}),
         transcribe: (options) => speech.transcribe(options),
       }),
     );
