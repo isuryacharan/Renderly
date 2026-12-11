@@ -293,7 +293,7 @@ function openRange(project: DProject, track: DTrack, at: number, length: number)
 const sortClips = (track: DTrack) => track.clips.sort((a, b) => a.start - b.start);
 
 /** Closes every gap on a magnetic track, keeping clip order. */
-function pack(track: DTrack): void {
+export function pack(track: DTrack): void {
   if (!track.magnetic) return;
   sortClips(track);
   let t = 0;
@@ -304,7 +304,11 @@ function pack(track: DTrack): void {
 }
 
 /** Where a clip placed at time `t` goes on a magnetic track: after every clip whose middle is before t. */
-function magneticIndex(track: DTrack, t: number, skip: ReadonlySet<string> = new Set()): number {
+export function magneticIndex(
+  track: DTrack,
+  t: number,
+  skip: ReadonlySet<string> = new Set(),
+): number {
   return track.clips.filter((c) => !skip.has(c.id) && c.start + c.duration / 2 < t).length;
 }
 

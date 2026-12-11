@@ -4,6 +4,7 @@ import "./timeline-commands";
 import "./compound-commands";
 import "./audio-commands";
 import "./reference-commands";
+import "./sequence-commands";
 import { nestedTrackId } from "./compound-commands";
 import { deeperThanAllowed } from "./timeline-commands";
 import { MAX_NESTING, nestAt, placedMatrix } from "./compound";
@@ -11,6 +12,7 @@ import { evaluateAudio } from "./evaluate-audio";
 import { evaluateSequence, frameAt, sourceTimeOf, type GraphClip } from "./evaluate";
 import { applyMatrix, layerMatrix } from "./matrix";
 import { serialiseProject } from "./migrate";
+import { checkTimeline } from "./timeline";
 import {
   CURRENT_VERSION,
   nestingProblem,
@@ -95,6 +97,85 @@ const editProject = () =>
 const bytes = (p: Project) => serialiseProject({ ...p, revision: 0 });
 
 describe("compound.make and compound.expand", () => {
+  // Regression (fuzz seeds 761152121 and -1370012303, 2026-12-11): once tracks can be reordered,
+  // the lowest video track need not be the magnetic one, so make left a hole on the magnetic
+  // track the clips came from, and expand could put clips back along it with a hole before them.
+  it("keeps a magnetic track packed when it is not the compound's track", () => {
+    const store = new ProjectStore(
+      make([
+        sequence(SEQ, [
+          track("v2", "video", [clip("c", 4, 2, { in: s(20) })]),
+          track("v1", "video", [clip("a", 0, 2), clip("b", 2, 3, { in: s(10) })], {
+            magnetic: true,
+          }),
+        ]),
+      ]),
+    );
+    const made = store.dispatch({
+      type: "compound.make",
+      payload: { clips: [id("ca"), id("cc")], sequence: NEST, clip: id("kk") },
+    });
+    expect(made.ok ? "ok" : made.error.message).toBe("ok");
+    expect(checkTimeline(store.project)).toEqual([]);
+    const [v2, v1] = store.project.sequences[0]?.tracks ?? [];
+    // The compound sits on V2 over a and c's span; b closes up to 0 on the magnetic V1.
+    expect(v2?.clips.map((c) => [c.id, c.start, c.duration])).toEqual([[id("kk"), 0, s(6)]]);
+    expect(v1?.clips.map((c) => [c.id, c.start])).toEqual([[id("cb"), 0]]);
+    // Expanded, a goes back on V1 at 0 s and the track is packed (a, then b).
+    const expanded = store.dispatch({ type: "compound.expand", payload: { clip: id("kk") } });
+    expect(expanded.ok ? "ok" : expanded.error.message).toBe("ok");
+    expect(checkTimeline(store.project)).toEqual([]);
+    const after = store.project.sequences[0]?.tracks ?? [];
+    expect(after[1]?.clips.map((c) => [c.id, c.start])).toEqual([
+      [id("ca"), 0],
+      [id("cb"), s(2)],
+    ]);
+    expect(after[0]?.clips.map((c) => [c.id, c.start])).toEqual([[id("cc"), s(4)]]);
+  });
+
+  // Regression (fuzz seed 1943891986): a frame-rate change after make left the nested clips on
+  // the old grid, and expand put them off the new one.
+  it("expand refuses a compound whose sequence has another frame rate", () => {
+    const store = new ProjectStore(editProject());
+    store.dispatch({
+      type: "compound.make",
+      payload: { clips: [id("cc")], sequence: NEST, clip: id("kk") },
+    });
+    expect(
+      store.dispatch({ type: "sequence.set", payload: { sequence: SEQ, fps: [25, 1] } }).ok,
+    ).toBe(true);
+    const result = store.dispatch({ type: "compound.expand", payload: { clip: id("kk") } });
+    expect(result.ok ? "ok" : result.error.message).toMatch(/another frame rate/);
+    expect(checkTimeline(store.project)).toEqual([]);
+  });
+
+  it("expand onto a magnetic track that has room later keeps it packed", () => {
+    const store = new ProjectStore(
+      make([
+        sequence(SEQ, [
+          track("v2", "video", [clip("c", 8, 2)]),
+          track("v1", "video", [clip("a", 0, 2)], { magnetic: true }),
+        ]),
+      ]),
+    );
+    expect(
+      store.dispatch({
+        type: "compound.make",
+        payload: { clips: [id("cc")], sequence: NEST, clip: id("kk") },
+      }).ok,
+    ).toBe(true);
+    // The compound moves later on V2; its nested track goes back to V2, made a magnetic track
+    // in between, so the clip lands at 9 s and closes up to 0.
+    store.dispatch({ type: "clip.move", payload: { clips: [id("kk")], delta: s(1) } });
+    store.dispatch({ type: "track.set", payload: { tracks: [id("tv2")], magnetic: true } });
+    const expanded = store.dispatch({ type: "compound.expand", payload: { clip: id("kk") } });
+    expect(expanded.ok ? "ok" : expanded.error.message).toBe("ok");
+    expect(checkTimeline(store.project)).toEqual([]);
+    expect(store.project.sequences[0]?.tracks[0]?.clips.map((c) => [c.id, c.start])).toEqual([
+      [id("cc"), 0],
+    ]);
+  });
+
   it("make moves clips into a new sequence and puts a compound in their place", () => {
     const store = new ProjectStore(editProject());
     const result = store.dispatch({

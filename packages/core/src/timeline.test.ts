@@ -931,6 +931,15 @@ function toCommand(
   const tracks = sequence.tracks.filter((t) => t.kind === "video" || t.kind === "audio");
   const track = tracks[pick.a % tracks.length] as Track;
   const clips = sequence.tracks.flatMap((t) => t.clips);
+  const makeCompound = (): Command => ({
+    type: "compound.make",
+    payload: {
+      clips: some(),
+      sequence: id(`w${serial.toString(32).replace(/[ilou]/g, "x")}`),
+      clip: id(`y${serial.toString(32).replace(/[ilou]/g, "x")}`),
+      linked: flag,
+    },
+  });
   const some = () => {
     if (clips.length === 0) return [id("cnnne")];
     const first = clips[pick.b % clips.length] as Clip;
@@ -1152,15 +1161,7 @@ function toCommand(
       };
     }
     case "compound":
-      return {
-        type: "compound.make",
-        payload: {
-          clips: some(),
-          sequence: id(`w${serial.toString(32).replace(/[ilou]/g, "x")}`),
-          clip: id(`y${serial.toString(32).replace(/[ilou]/g, "x")}`),
-          linked: flag,
-        },
-      };
+      return makeCompound();
     case "expand": {
       const compounds = project.sequences
         .flatMap((q) => q.tracks.flatMap((x) => x.clips))
@@ -1168,7 +1169,8 @@ function toCommand(
         // Mostly ones that can expand (others are refused, which is checked too, less often).
         .filter((c) => !flag || (c.speed === 1 && c.components.length === 0));
       const target = compounds[pick.b % Math.max(1, compounds.length)];
-      if (!target) return "undo";
+      // Nothing to expand yet: make one, so a later expand has a compound to take apart.
+      if (!target) return makeCompound();
       return { type: "compound.expand", payload: { clip: target.id } };
     }
     case "nest": {
@@ -1236,7 +1238,8 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
       while (store.undo().ok);
       expect(serialiseProject({ ...store.project, revision: 0 })).toBe(original);
     }),
-    { numRuns: 1500 },
+    // FUZZ_SEED replays a failing run's seed.
+    { numRuns: 1500, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
   );
   // Most edits should succeed; a fuzz test that only exercises refusals proves little. Each type
   // must succeed often enough to matter (closing a gap is the rarest: about 40-60 per 1,500 runs
