@@ -211,7 +211,11 @@ export function clipSubject(
     graph: {
       sequence: graph.sequence,
       // One track without the track's effects: the clip is measured alone.
-      tracks: graph.tracks.slice(0, 1).map(({ effects: _, ...track }) => track),
+      tracks: graph.tracks.slice(0, 1).map((track) => {
+        const copy = { ...track };
+        delete copy.effects;
+        return copy;
+      }),
       voices: [alone],
       duration: voice.end,
     },
