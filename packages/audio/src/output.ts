@@ -14,7 +14,7 @@ import {
 } from "./audio-decoder";
 import { ClockBuffer } from "./clock";
 import { toFrames } from "./cut-frames";
-import { laneRings } from "./lane-mix";
+import { laneRings, mixStart } from "./lane-mix";
 import type { MixPlan } from "./mix";
 import { METER_SLOTS } from "./playback-core";
 import processorUrl from "./processor?worker&url";
@@ -143,11 +143,13 @@ export async function createAudioOutput(options: AudioOutputOptions = {}): Promi
       const rings = laneRings(plan, OUTPUT_SAMPLE_RATE);
       const lanes = rings.map((ring) => ({ ring: ring.buffer, capacity: ring.capacity }));
       const first = toFrames(from, OUTPUT_SAMPLE_RATE);
+      // Audio effects need their declared history: the lanes start that far before (0047).
+      const start = mixStart(plan, first);
       toProcessor({ type: "start", session, lanes, plan, first });
       toDecoder({
         type: "fill",
         session,
-        from,
+        from: start === first ? from : (start * 705_600_000) / OUTPUT_SAMPLE_RATE,
         lanes: lanes.map((lane, i) => ({ ...lane, cuts: plan.lanes[i] ?? [] })),
       });
     },

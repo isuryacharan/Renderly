@@ -1302,10 +1302,50 @@ const scenarios = {
    * keeps until the end: about 25-30 MB per hour of audio, measured (2026-11-29).
    */
   async mix(context) {
+    return mixScenario(context, false);
+  },
+
+  /**
+   * S8.2: the same hour of twelve tracks with audio effect chains everywhere: an equaliser and a
+   * compressor on every clip, a compressor and a limiter on every track, an equaliser and a
+   * limiter on the master (decision 0047). Must stay far above real time.
+   */
+  async mixChains(context) {
+    return mixScenario(context, true);
+  },
+};
+
+async function mixScenario(context, chains) {
+  {
     const page = await openPage(context, PREVIEW);
     const seconds = quick ? 300 : 3600;
     const result = await page.evaluate(
-      async ({ seconds, F }) => {
+      async ({ seconds, F, chains }) => {
+        const n = (i) => `0000000000000${i}`.slice(-16).replace(/[^0-9]/g, "0");
+        const eq = (i) => ({
+          type: "audioEq",
+          id: n(i),
+          enabled: true,
+          values: {
+            lowCut: true,
+            lowCutFrequency: 90,
+            peak1Gain: 4,
+            peak2Gain: -3,
+            highShelfGain: 2,
+          },
+        });
+        const comp = (i) => ({
+          type: "audioCompressor",
+          id: n(i),
+          enabled: true,
+          values: { threshold: -28, ratio: 4, knee: 6, attack: 5, release: 120, makeup: 4 },
+        });
+        const limiter = (i) => ({
+          type: "audioLimiter",
+          id: n(i),
+          enabled: true,
+          values: { ceiling: -1, release: 50 },
+        });
         const R = window.previewResults;
         const sources = [
           { url: "/__test-media/file/e_1080p60_h264_12min.mp4" },
@@ -1339,15 +1379,22 @@ const scenarios = {
               fadeOut: 2 * F,
               fadeInCurve: "equalPower",
               fadeOutCurve: "sCurve",
+              ...(chains ? { effects: [eq(1), comp(2)] } : {}),
             });
           }
         }
         voices.sort((a, b) => a.start - b.start || a.track - b.track);
         const graph = {
           sequence: "s",
-          tracks: Array.from({ length: 12 }, (_, i) => ({ id: `t${i}`, name: "", kind: "audio" })),
+          tracks: Array.from({ length: 12 }, (_, i) => ({
+            id: `t${i}`,
+            name: "",
+            kind: "audio",
+            ...(chains ? { effects: [comp(3), limiter(4)] } : {}),
+          })),
           voices,
           duration: seconds * F,
+          ...(chains ? { masterEffects: [eq(5), limiter(6)] } : {}),
         };
         const mix = R.planMix(graph, (media) => (media === "e" ? 0 : 1), 48_000);
         const settings = {
@@ -1390,7 +1437,7 @@ const scenarios = {
           memoryMB: samples,
         };
       },
-      { seconds, F },
+      { seconds, F, chains },
     );
     await page.close();
     return {
@@ -1398,8 +1445,8 @@ const scenarios = {
       ...result,
       timesRealTime: Math.round((seconds / result.exportSeconds) * 10) / 10,
     };
-  },
-};
+  }
+}
 
 /** Spec §6.4 targets, with what each result is compared against. */
 function compare(r) {
@@ -1543,6 +1590,17 @@ function compare(r) {
       r.mix.ok &&
         r.mix.memoryEndMB !== null &&
         r.mix.memoryEndMB <= r.mix.memoryEarlyMB + (40 * r.mix.mixSeconds) / 3600,
+    ),
+    row(
+      "One-hour mix of 12 tracks with audio effect chains everywhere (S8.2)",
+      "far above real time (≥ 10×), memory as flat as without chains",
+      r.mixChains?.ok
+        ? `${r.mixChains.lanes} lanes, ${r.mixChains.timesRealTime}× real time (without chains ${r.mix?.timesRealTime ?? "?"}×); JS memory ${r.mixChains.memoryEarlyMB} → ${r.mixChains.memoryEndMB} MB`
+        : `failed: ${r.mixChains?.error ?? "not run"}`,
+      !!r.mixChains?.ok &&
+        r.mixChains.timesRealTime >= 10 &&
+        r.mixChains.memoryEndMB !== null &&
+        r.mixChains.memoryEndMB <= r.mixChains.memoryEarlyMB + (40 * r.mixChains.mixSeconds) / 3600,
     ),
     row(
       "Clips at 0.25×, 2× and 4× stay in sync after a cut (S2.5)",

@@ -56,6 +56,10 @@
   display: flex;
   align-items: center;
 }
+/* A property that cannot be keyed where it is shown: an empty slot as wide as the diamond. */
+.r-keyframe-control--none {
+  width: var(--control-sm);
+}
 .r-keyframe-control__step {
   display: grid;
   place-items: center;

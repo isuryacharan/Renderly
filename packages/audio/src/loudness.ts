@@ -103,7 +103,9 @@ function truePeakPhases(): Float64Array[] {
   });
 }
 
-const PHASES = truePeakPhases();
+/** The true-peak interpolator's phases (also the limiter's, decision 0047). */
+export const TRUE_PEAK_PHASES: readonly Float64Array[] = truePeakPhases();
+const PHASES = TRUE_PEAK_PHASES;
 
 /** What a measurement found. Loudness in LUFS, range in LU, peaks in dBTP and dBFS. */
 export interface LoudnessResult {

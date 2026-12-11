@@ -4563,6 +4563,207 @@ const scenarios = {
     return `null test: ${compared.frames} samples on ${compared.lanes} lanes, largest difference ${compared.maxDifference}; 12 clips, 0 underruns`;
   },
 
+  async "audio effects: chains on clips, tracks and the master; preview and export mix the same samples"({
+    context,
+  }) {
+    // S8.2 (decision 0047): EQ, compressor and limiter nodes on two clips (one keyed), on two
+    // tracks and on the master; the AudioWorklet's mix equals export's, sample for sample.
+    const page = await playbackProject(context, "Chains");
+    const dispatch = (command) =>
+      page.evaluate((c) => {
+        const result = window.renderlyTimeline["options"].store.dispatch(c);
+        if (!result.ok) throw new Error(JSON.stringify(result.error));
+      }, command);
+    const undoCount = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const ids = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      return {
+        sequence: t.sequence.id,
+        media: t["project"].media.map((m) => m.id),
+        lower: t.sequence.tracks[0].id,
+        upper: t.sequence.tracks[1].clips[0].id,
+      };
+    });
+    const id = (n) => `f${String(n).padStart(2, "0")}`.padEnd(16, "0");
+    await dispatch({
+      type: "track.add",
+      payload: { sequence: ids.sequence, id: id(0), kind: "audio" },
+    });
+    await dispatch({
+      type: "clip.add",
+      payload: {
+        track: id(0),
+        clips: [
+          { id: id(1), media: ids.media[1], start: 0.5 * SECOND, duration: 2 * SECOND, in: SECOND },
+        ],
+      },
+    });
+
+    // One equaliser added through the inspector's Audio tab: one undo step.
+    await page.evaluate(
+      (clip) => window.renderlyTimeline["options"].view.set({ selection: [clip] }),
+      id(1),
+    );
+    await inspectorTab(page, "Audio");
+    const clipSection = page.getByRole("region", { name: "Clip effects" });
+    const steps = await undoCount();
+    await clipSection.getByRole("button", { name: "EQ", exact: true }).click();
+    await until(
+      page,
+      (clip) =>
+        window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === clip)
+          ?.components.some((c) => c.type === "audioEq"),
+      id(1),
+    );
+    check((await undoCount()) === steps + 1, "adding an equaliser is one undo step");
+    const eq = await page.evaluate(
+      (clip) =>
+        window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === clip)
+          .components.find((c) => c.type === "audioEq").id,
+      id(1),
+    );
+    const target = (t) => (typeof t === "string" ? { clips: [t] } : t);
+    const set = (on, node, values, time) =>
+      dispatch({
+        type: "audioEffect.set",
+        payload: { target: target(on), id: node, values, ...(time === undefined ? {} : { time }) },
+      });
+    const add = (on, type, node, values = {}) =>
+      dispatch({
+        type: "audioEffect.add",
+        payload: { target: target(on), type, id: node, values },
+      });
+    await set(id(1), eq, { peak1Gain: 8, peak1Frequency: 900, lowCut: true, highShelfGain: -5 });
+    // The peak's gain keyed from +8 dB to -10 dB across the clip.
+    await dispatch({
+      type: "keyframe.add",
+      payload: {
+        clips: [id(1)],
+        component: "audioEq",
+        effect: eq,
+        fields: ["peak1Gain"],
+        time: Math.round(0.6 * SECOND),
+      },
+    });
+    await set(id(1), eq, { peak1Gain: -10 }, Math.round(2.3 * SECOND));
+    await add(id(1), "audioCompressor", id(2), { threshold: -30, ratio: 8, attack: 2, makeup: 6 });
+    await add(ids.upper, "audioLimiter", id(3), { ceiling: -12 });
+    await add({ track: ids.lower }, "audioCompressor", id(4), { threshold: -26, ratio: 4 });
+    await add({ track: id(0) }, "audioLimiter", id(5), { ceiling: -9 });
+    await add({ track: id(0) }, "audioEq", id(6), { highCut: true, highCutFrequency: 6000 });
+    await add({ master: ids.sequence }, "audioEq", id(7), { peak2Gain: 4 });
+    await add({ master: ids.sequence }, "audioLimiter", id(8), { ceiling: -6 });
+
+    const compared = await Promise.race([
+      (async () => {
+        await until(page, () => window.renderlyViewer.updates > 0);
+        return page.evaluate((from) => window.renderlyViewer.compareMix(from, 2), 0.7 * SECOND);
+      })(),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("compareMix took over 30 s")), 30_000),
+      ),
+    ]);
+    check(compared.lanes >= 3, `three clips sound at once: ${compared.lanes} lanes`);
+    check(compared.peak > 0.05, `the mix is not silent: peak ${compared.peak}`);
+    check(
+      compared.peak <= Math.pow(10, -6 / 20),
+      `the master limiter holds -6 dBTP: peak ${compared.peak}`,
+    );
+    check(
+      compared.maxDifference <= 1e-6,
+      `preview and export mix the same samples with chains on: largest difference ${compared.maxDifference}`,
+    );
+
+    // Screenshots of the Audio tab with the clip's chain, its track's and the master's.
+    await page.evaluate(
+      (clip) => window.renderlyTimeline["options"].view.set({ selection: [clip] }),
+      id(1),
+    );
+    await inspectorTab(page, "Audio");
+    await page.getByRole("region", { name: "Clip effects" }).waitFor();
+    const trackName = await page.evaluate(
+      (track) => window.renderlyTimeline.sequence.tracks.find((t) => t.id === track).name,
+      id(0),
+    );
+    // Frequencies are on logarithmic sliders: 3 kHz sits at log(3000/20)/log(1000) of the way.
+    const master = page.getByRole("region", { name: "Master effects" });
+    const peakAt = await master.getByRole("slider", { name: "Peak at" }).nth(1).inputValue();
+    const expected = Math.round((1000 * Math.log(3000 / 20)) / Math.log(1000));
+    check(Number(peakAt) === expected, `3 kHz sits at ${peakAt} of 1000 (expected ${expected})`);
+    // Track and master rows cannot be keyed: no keyframe controls there; clip rows have them.
+    const keyControls = (region) =>
+      page
+        .getByRole("region", { name: region })
+        .getByRole("button", { name: /keyframe/i })
+        .count();
+    check((await keyControls("Master effects")) === 0, "master effect rows show no keyframes");
+    check((await keyControls("Clip effects")) > 0, "clip effect rows show keyframes");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+      for (const [region, name] of [
+        ["Clip effects", "clip"],
+        [trackName ? `Track effects: ${trackName}` : "Track effects", "track"],
+        ["Master effects", "master"],
+      ])
+        await page
+          .getByRole("region", { name: region })
+          .screenshot({ path: `test-results/audio-effects-${name}-${theme}.png` });
+    }
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+
+    // Compounds (S7.2): the keyed clip and the limited clip go into a compound, which plays twice
+    // at once (a second copy on a new track); each nested clip keeps a chain per compound.
+    const span = await page.evaluate(
+      (clips) => {
+        const all = window.renderlyTimeline.sequence.tracks.flatMap((t) => t.clips);
+        const picked = all.filter((c) => clips.includes(c.id));
+        const start = Math.min(...picked.map((c) => c.start));
+        return { start, end: Math.max(...picked.map((c) => c.start + c.duration)) };
+      },
+      [id(1), ids.upper],
+    );
+    await dispatch({
+      type: "compound.make",
+      payload: { clips: [id(1), ids.upper], sequence: id(10), clip: id(11), linked: false },
+    });
+    await dispatch({
+      type: "track.add",
+      payload: { sequence: ids.sequence, id: id(12), kind: "video" },
+    });
+    await dispatch({
+      type: "clip.add",
+      payload: {
+        track: id(12),
+        clips: [
+          { id: id(13), sequence: id(10), start: span.start, duration: span.end - span.start },
+        ],
+      },
+    });
+    const nested = await Promise.race([
+      (async () => {
+        await until(page, () => window.renderlyViewer.updates > 0);
+        return page.evaluate((from) => window.renderlyViewer.compareMix(from, 2), 0.7 * SECOND);
+      })(),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("compareMix took over 30 s")), 30_000),
+      ),
+    ]);
+    check(nested.lanes >= 4, `two compounds of two clips sound at once: ${nested.lanes} lanes`);
+    check(nested.peak > 0.05, `the compounds' mix is not silent: peak ${nested.peak}`);
+    check(
+      nested.maxDifference <= 1e-6,
+      `preview and export mix the same samples with chains inside two compounds: largest difference ${nested.maxDifference}`,
+    );
+    return `chains on 2 clips, 2 tracks and the master: ${compared.frames} samples on ${compared.lanes} lanes, largest difference ${compared.maxDifference}, peak ${compared.peak.toFixed(3)}; the two clips in two compounds at once: ${nested.lanes} lanes, largest difference ${nested.maxDifference}, peak ${nested.peak.toFixed(3)}`;
+  },
+
   async "compositing: blend, crop and fit, a 9:16 canvas stays centred, blur fill, freeze, mirror, rotate"({
     context,
   }) {

@@ -1053,6 +1053,12 @@ body {
 .inspector__effect-update .inspector__note {
   flex: 1;
 }
+/* Inspector: the add buttons of an audio effect chain (S8.2), wrapping in a narrow panel. */
+.inspector__audio-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
 .inspector__effect-name {
   min-width: 0;
   overflow: hidden;

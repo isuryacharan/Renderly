@@ -165,7 +165,20 @@ export interface PropertyRowProps {
   disabled?: boolean;
   /** The property's keyframes; left out, the keyframe slot is inactive. */
   keyframe?: KeyframeState | undefined;
+  /**
+   * False for a property that can never be keyed where it is shown: the slot stays, empty, so
+   * the row lines up with keyed rows.
+   */
+  keyable?: boolean;
+  /**
+   * "log" spreads the slider (and a label drag) evenly over ratios, for ranges that span decades
+   * such as frequencies; `min` must be above 0. Typed and stored values are unchanged.
+   */
+  scale?: "linear" | "log";
 }
+
+/** Slider positions of a logarithmic row (the range input works in these). */
+const LOG_STEPS = 1000;
 
 /** Label (drag to scrub), slider, numeric field, keyframe slot, reset — on one line. */
 export function PropertyRow({
@@ -184,11 +197,19 @@ export function PropertyRow({
   onCancel,
   disabled = false,
   keyframe,
+  keyable = true,
+  scale = "linear",
 }: PropertyRowProps) {
   const drag = useRef<{ last: number } | null>(null);
   const clamp = (n: number) => Math.min(max, Math.max(min, n));
-  const shown = value ?? (min + max) / 2;
-  const share = max === min ? 0 : ((shown - min) / (max - min)) * 100;
+  const log = scale === "log" && min > 0 && max > min;
+  const snap = (n: number) => clamp(Math.round(n / step) * step);
+  /** Slider position (0-1) of a value, and back. */
+  const toShare = (v: number) =>
+    max === min ? 0 : log ? Math.log(v / min) / Math.log(max / min) : (v - min) / (max - min);
+  const fromShare = (f: number) => snap(log ? min * Math.pow(max / min, f) : min + f * (max - min));
+  const shown = value ?? (log ? Math.sqrt(min * max) : (min + max) / 2);
+  const share = Math.min(1, Math.max(0, toShare(shown))) * 100;
 
   const begin = (start: number) => {
     drag.current = { last: start };
@@ -229,11 +250,16 @@ export function PropertyRow({
           const stop = begin(startValue);
           // One pixel moves one step, or 1/2000 of the range when steps are finer than that
           // (a 1920 px wide position then moves about 4 px a pixel); Shift is ten times finer.
+          // A logarithmic row moves 1/500 of its slider a pixel.
           const coarse = Math.max(step, (max - min) / 2000);
           const move = (e: PointerEvent) => {
-            const perPixel = coarse * (e.shiftKey ? 0.1 : 1);
-            const raw = startValue + (e.clientX - startX) * perPixel;
-            preview(clamp(Math.round(raw / step) * step));
+            const fine = e.shiftKey ? 0.1 : 1;
+            if (log) {
+              preview(fromShare(toShare(startValue) + ((e.clientX - startX) / 500) * fine));
+              return;
+            }
+            const raw = startValue + (e.clientX - startX) * coarse * fine;
+            preview(snap(raw));
           };
           const up = () => {
             target.removeEventListener("pointermove", move);
@@ -253,10 +279,15 @@ export function PropertyRow({
         type="range"
         className={`r-slider${value === null ? " r-slider--mixed" : ""}`}
         aria-label={value === null ? `${label}, mixed values` : label}
-        min={min}
-        max={max}
-        step={step}
-        value={shown}
+        min={log ? 0 : min}
+        max={log ? LOG_STEPS : max}
+        step={log ? 1 : step}
+        value={log ? Math.round(toShare(shown) * LOG_STEPS) : shown}
+        {...(log && value !== null
+          ? {
+              "aria-valuetext": `${Number((value * display).toFixed(precision))}${unit ? ` ${unit}` : ""}`,
+            }
+          : {})}
         disabled={disabled}
         style={{ "--value": `${share}%` } as CSSProperties}
         onPointerDown={(event) => {
@@ -272,7 +303,9 @@ export function PropertyRow({
           addEventListener("pointercancel", up, true);
         }}
         onChange={(event) => {
-          const next = Number(event.target.value);
+          const next = log
+            ? fromShare(Number(event.target.value) / LOG_STEPS)
+            : Number(event.target.value);
           // A drag previews; a key on the focused slider commits at once.
           if (drag.current) preview(next);
           else onCommit(next);
@@ -290,7 +323,11 @@ export function PropertyRow({
         {...(unit ? { unit } : {})}
         onChange={(typed) => onCommit(clamp(typed / display))}
       />
-      <KeyframeControl label={label} keyframe={keyframe} disabled={disabled} />
+      {keyable ? (
+        <KeyframeControl label={label} keyframe={keyframe} disabled={disabled} />
+      ) : (
+        <span className="r-keyframe-control r-keyframe-control--none" aria-hidden="true" />
+      )}
       <IconButton
         icon="reset"
         label={`Reset ${label}`}

@@ -3,6 +3,7 @@
 
 import { AI_ACTIONS } from "./ai-actions";
 import { APP_ACTIONS } from "./app-actions";
+import { AUDIO_EFFECT_ACTIONS } from "./audio-effect-actions";
 import { EDITOR_ACTIONS } from "./editor-actions";
 import { FONT_ACTIONS } from "./font-actions";
 import { GRAPH_ACTIONS } from "./graph-actions";
@@ -25,5 +26,6 @@ export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   LAYOUT_TOOL_ACTIONS,
   SCOPE_ACTIONS,
   LOUDNESS_ACTIONS,
+  AUDIO_EFFECT_ACTIONS,
   PROXY_ACTIONS,
 ];

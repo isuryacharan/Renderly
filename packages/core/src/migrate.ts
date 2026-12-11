@@ -351,6 +351,15 @@ export function upgrade24to25(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 25 → 26 (audio effect chains, S8.2): nothing stored changes. Clips may now hold `audioEq`,
+ * `audioCompressor` and `audioLimiter` components, tracks `audioEffects` and sequences
+ * `masterEffects`; older projects have none, so every mix plays exactly as before.
+ */
+export function upgrade25to26(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -376,6 +385,7 @@ const UPGRADES: Record<number, Upgrade> = {
   22: upgrade22to23,
   23: upgrade23to24,
   24: upgrade24to25,
+  25: upgrade25to26,
 };
 
 export function migrate(raw: unknown): MigrateResult {

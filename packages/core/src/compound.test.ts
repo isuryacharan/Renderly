@@ -389,6 +389,21 @@ describe("a compound's sound", () => {
     expect(graph.voices[0]?.outer).toHaveLength(1);
   });
 
+  it("gives a nested voice its path id, so two compounds keep it apart (S8.2)", () => {
+    const p = make([
+      sequence(SEQ, [
+        track("v1", "video", [clip("k", 1, 2, { media: undefined, sequence: NEST })]),
+        track("v2", "video", [clip("j", 1, 2, { media: undefined, sequence: NEST })]),
+      ]),
+      sequence(NEST, [track("na", "audio", [clip("e", 0, 6)])]),
+    ]);
+    const ids = evaluateAudio(p, SEQ).voices.map((v) => [v.clip, v.id]);
+    expect(ids).toEqual([
+      [id("ce"), `${id("ck")}/${id("ce")}`],
+      [id("ce"), `${id("cj")}/${id("ce")}`],
+    ]);
+  });
+
   it("maps a constant speed into the voice's timing", () => {
     const voice = evaluateAudio(project(2), SEQ).voices[0];
     expect(voice).toMatchObject({ in: s(40.5), start: s(1), end: s(3), keyRate: 2 });
