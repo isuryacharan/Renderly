@@ -120,6 +120,10 @@ uniform int uDrawSerial; // a new value on every draw (Compositor.passesFor); ne
 // samples averaged; a layer drawn once has one, uLayerFromFrame.
 uniform int uSamples;
 uniform mat3 uSampleFromFrame[${MAX_MOTION_SAMPLES}];
+// Several masks and a track matte (S7.5, decision 0042): their coverage, worked out in the frame
+// before the draw (COVER_MASK, COVER_MATTE), multiplies the clip before its opacity.
+uniform int uCoverOn;
+uniform sampler2D tCover;
 // Compounds (S7.2, decision 0041): an inlined layer keeps what lies inside every enclosing
 // compound's box: each plane (a, b, c) keeps a x + b y + c >= 0, in frame pixels from the top-left.
 uniform int uPlanes;
@@ -157,6 +161,7 @@ bool layerAt(out vec4 color) {
     vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
     color = texture(tProcessed, vUv);
     if (uMaskOn == 1) color *= maskAt(picture, uBox * uSize);
+    if (uCoverOn == 1) color *= texture(tCover, vUv).r;
     color *= uOpacity;
     return color.a > 0.0;
   }
@@ -187,6 +192,7 @@ bool layerAt(out vec4 color) {
   if (!hit) return false;
   // One sample divides by 1: exact, so a layer drawn once is unchanged.
   color = sum / float(uSamples);
+  if (uCoverOn == 1) color *= texture(tCover, vUv).r;
   if (uMatte == 1) {
     color = vec4(vec3(color.a), 1.0);
     return true;
@@ -246,13 +252,14 @@ bool layerAt(out vec4 color) {
     if (processed || inside || c.a > 0.0) hit = true;
     sum += c;
   }
+  float cover = uCoverOn == 1 ? texture(tCover, vUv).r : 1.0;
   if (processed) {
-    color = sum * uOpacity;
+    color = sum * cover * uOpacity;
     return color.a > 0.0;
   }
   if (!hit) return false;
   // One sample divides by 1: exact, so a layer drawn once is unchanged.
-  color = sum / float(n);
+  color = sum / float(n) * cover;
   if (uMatte == 1) {
     color = vec4(vec3(color.a), 1.0);
     return true;
@@ -422,6 +429,11 @@ export interface LayerDraw {
    */
   motion?: readonly Placement[];
   /**
+   * A track matte (S7.5, timeline.ts `withMattes`): the source's draw, drawn whole into a picture
+   * of its own and read by its alpha or luma; the clip is multiplied by it before its opacity.
+   */
+  matte?: { source: LayerDraw; channel: "alpha" | "luma"; invert: boolean };
+  /**
    * A compound drawn isolated (S7.2, decision 0041): its members drawn into an intermediate
    * picture of the frame, which is then drawn 1:1 with the compound's grade, effects, mask,
    * opacity and blend (`transform` is the compound's).
@@ -450,10 +462,71 @@ function mappingUniforms(): Record<string, THREE.IUniform> {
     uSampleFromFrame: {
       value: Array.from({ length: MAX_MOTION_SAMPLES }, () => new THREE.Matrix3()),
     },
+    uCoverOn: { value: 0 },
+    tCover: { value: null },
     uPlanes: { value: 0 },
     uPlane: { value: Array.from({ length: MAX_CLIP_PLANES }, () => new THREE.Vector3()) },
   };
 }
+
+/**
+ * One of a clip's several masks (S7.5) combined into its coverage in the frame: coverage starts
+ * at 0 and each mask combines in order, add the larger, subtract `c × (1 − m)`, intersect the
+ * smaller. The mask is the shape's edge only (no stroke or shadow), measured as the clip's own
+ * mask is, through the frame's placement; a text mask reads its words placed in the frame.
+ */
+const COVER_MASK = /* glsl */ `
+${matteGlsl(true)}
+uniform sampler2D tPrev;
+uniform int uHasPrev;
+uniform int uMode;        // 0 add, 1 subtract, 2 intersect
+uniform mat3 uLayerFromFrame;
+uniform vec2 uSize;
+uniform vec2 uBox;
+in vec2 vUv;
+out vec4 fragColor;
+void main() {
+  vec2 d = vec2(vUv.x, 1.0 - vUv.y);
+  vec3 h = uLayerFromFrame * vec3(d * uSize, 1.0);
+  vec2 p = h.xy / (h.z * uSize) + 0.5;
+  vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
+  vec2 px = uBox * uSize;
+  float m;
+  if (uMaskShape == 9) {
+    m = textureLod(tMaskText, vUv, 0.0).a;
+  } else {
+    float shorter = min(px.x, px.y);
+    m = smoothstep(0.0, 1.0, 0.5 - maskDistance(picture, px) / max(uMaskParams.x * shorter, 1.0));
+  }
+  if (uMaskParams.w > 0.5) m = 1.0 - m;
+  float c = uHasPrev == 1 ? texture(tPrev, vUv).r : 0.0;
+  float o = uMode == 1 ? c * (1.0 - m) : uMode == 2 ? min(c, m) : max(c, m);
+  fragColor = vec4(o, o, o, 1.0);
+}`;
+
+/**
+ * A track matte (S7.5) times the coverage so far (1 without masks): the source drawn whole in the
+ * frame, read by its alpha or its BT.709 luma (of the premultiplied colour: over black), or the
+ * opposite when inverted.
+ */
+const COVER_MATTE = /* glsl */ `
+uniform sampler2D tPrev;
+uniform int uHasPrev;
+uniform sampler2D tSource;
+uniform int uLuma;
+uniform int uInvert;
+in vec2 vUv;
+out vec4 fragColor;
+void main() {
+  vec4 s = texture(tSource, vUv);
+  float m = clamp(uLuma == 1 ? dot(s.rgb, vec3(0.2126, 0.7152, 0.0722)) : s.a, 0.0, 1.0);
+  if (uInvert == 1) m = 1.0 - m;
+  float o = (uHasPrev == 1 ? texture(tPrev, vUv).r : 1.0) * m;
+  fragColor = vec4(o, o, o, 1.0);
+}`;
+
+/** How deep track mattes nest (decision 0042): each level has targets of its own. */
+const MATTE_LEVELS = 4;
 
 /** Every draw of a list and of the compounds in it (bottom first). */
 function flatDraws(draws: readonly LayerDraw[]): LayerDraw[] {
@@ -497,6 +570,28 @@ export class Compositor {
   /** A text mask's words placed in the frame, for the layer drawn now (version 18). */
   private maskText: THREE.WebGLRenderTarget | null = null;
   private maskTextFor: LayerDraw | null = null;
+  /** Coverage targets per matte level (S7.5): two to combine into, one for the matte's source. */
+  private readonly covers: (
+    [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null
+  )[] = [];
+  /** The coverage `setMapping` binds for one draw (S7.5): its masks times its matte. */
+  private boundCover: { draw: LayerDraw; texture: THREE.Texture } | null = null;
+  private readonly coverMask = new Pass(COVER_MASK, {
+    ...matteUniforms(),
+    tPrev: { value: null },
+    uHasPrev: { value: 0 },
+    uMode: { value: 0 },
+    uLayerFromFrame: { value: new THREE.Matrix3() },
+    uSize: { value: new THREE.Vector2(2, 2) },
+    uBox: { value: new THREE.Vector2(1, 1) },
+  });
+  private readonly coverMatte = new Pass(COVER_MATTE, {
+    tPrev: { value: null },
+    uHasPrev: { value: 0 },
+    tSource: { value: null },
+    uLuma: { value: 0 },
+    uInvert: { value: 0 },
+  });
   private readonly pick = new Pass(PICK, {
     tImage: { value: null },
     uAt: { value: new THREE.Vector2() },
@@ -696,6 +791,7 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.releaseMaskText();
+    this.releaseCovers();
     this.releaseGroups();
     this.effects.releaseTargetsAll();
     this.scripted?.releaseTargetsAll();
@@ -842,6 +938,9 @@ export class Compositor {
   /** An isolated compound's intermediate over the composite (see `drawGroup`). */
   private drawGroupPicture(draw: LayerDraw, picture: THREE.WebGLRenderTarget): void {
     const t = draw.transform;
+    // The compound's own track matte and masks (S7.5): its coverage, in frame space as the
+    // intermediate is.
+    this.bindCover(draw, 0);
     const steps: EffectStep[] = [];
     const color = this.effects.program(BUILTIN_COLOR_KEY);
     if (color && colorIsOn(this.grades, t))
@@ -916,6 +1015,7 @@ export class Compositor {
     const target = this.layers.get(draw.layer);
     const t = draw.transform;
     if (!target || !this.output || t.opacity <= 0) return;
+    this.bindCover(draw, 0);
     this.prepareMask(draw);
     const processed = this.runClipEffects(target, draw);
     const mode = blendIndex(t.blend);
@@ -937,6 +1037,7 @@ export class Compositor {
     const text = draw.text;
     const t = draw.transform;
     if (!text || !this.output || t.opacity <= 0) return;
+    this.bindCover(draw, 0);
     // The mask's words first: the text runtime draws the clip's own text into the same picture.
     this.prepareMask(draw);
     const steps = this.packSteps(draw);
@@ -978,6 +1079,7 @@ export class Compositor {
     (pass.uniforms["tProcessed"] as THREE.IUniform).value = processed;
     if (!own) {
       (pass.uniforms["uMaskOn"] as THREE.IUniform).value = 0;
+      (pass.uniforms["uCoverOn"] as THREE.IUniform).value = 0;
       (pass.uniforms["uOpacity"] as THREE.IUniform).value = 1;
     }
     if (spare) {
@@ -1053,19 +1155,30 @@ export class Compositor {
     this.drawPicture(target, draw, result, a === tr.to.transform.blend ? blendIndex(a) : 0, false);
   }
 
-  /** Draws one clip whole (effects, mask, opacity; no blend) into a cleared picture of the frame. */
-  private drawWhole(draw: LayerDraw, into: THREE.WebGLRenderTarget): boolean {
+  /**
+   * Draws one clip whole (effects, masks, matte, opacity; no blend) into a cleared picture of the
+   * frame. `level` is how deep in track mattes the draw is; `opaque` leaves out the opacity (a
+   * matte's source is read without it, decision 0042).
+   */
+  private drawWhole(
+    draw: LayerDraw,
+    into: THREE.WebGLRenderTarget,
+    level = 0,
+    opaque = false,
+  ): boolean {
     const r = this.renderer;
     const target = this.layers.get(draw.layer);
+    this.bindCover(draw, level);
     this.prepareMask(draw);
     const processed = target ? this.runClipEffects(target, draw) : null;
     r.setRenderTarget(into);
     r.setClearColor(new THREE.Color(0, 0, 0), 0);
     r.clear(true, false, false);
-    if (!target || draw.transform.opacity <= 0) return true;
+    if (!target || (!opaque && draw.transform.opacity <= 0)) return true;
     const pass = this.passesFor(draw).normal;
     const u = pass.uniforms;
     this.setMapping(u, target, draw);
+    if (opaque) (u["uOpacity"] as THREE.IUniform).value = 1;
     bindColor(this.grades, u, draw.transform, draw.seed ?? 0);
     (u["uMatte"] as THREE.IUniform).value = 0;
     (u["uProcessed"] as THREE.IUniform).value = processed ? 1 : 0;
@@ -1120,6 +1233,7 @@ export class Compositor {
     r.clear(true, false, false);
     const target = draw && this.layers.get(draw.layer);
     if (!draw || !target || !this.output) return;
+    this.bindCover(draw, 0);
     this.prepareMask(draw);
     r.setRenderTarget(this.output);
     const pass = this.passesFor(draw).normal;
@@ -1199,8 +1313,9 @@ export class Compositor {
     const u = this.normal.uniforms;
     this.setMapping(u, target, draw);
     bindColor(this.grades, u, draw.transform, draw.seed ?? 0);
-    // Only the key and the colour: the mask and the opacity come after the effects.
+    // Only the key and the colour: the masks, matte and opacity come after the effects.
     (u["uMaskOn"] as THREE.IUniform).value = 0;
+    (u["uCoverOn"] as THREE.IUniform).value = 0;
     (u["uOpacity"] as THREE.IUniform).value = 1;
     (u["uMatte"] as THREE.IUniform).value = 0;
     (u["uProcessed"] as THREE.IUniform).value = 0;
@@ -1298,6 +1413,136 @@ export class Compositor {
       t.mask,
       this.maskTextFor === draw ? (this.maskText?.texture ?? null) : null,
     );
+    const cover = this.boundCover?.draw === draw ? this.boundCover.texture : null;
+    (u["uCoverOn"] as THREE.IUniform).value = cover ? 1 : 0;
+    (u["tCover"] as THREE.IUniform).value = cover;
+  }
+
+  /** Works out `draw`'s coverage (several masks, a track matte) for `setMapping` to bind. */
+  private bindCover(draw: LayerDraw, level: number): void {
+    const texture = this.coverFor(draw, level);
+    this.boundCover = texture ? { draw, texture } : null;
+  }
+
+  /**
+   * A clip's coverage in the frame (S7.5, decision 0042): its several masks combined in order,
+   * times its track matte. Null when it has neither, or when no target can hold it (then the
+   * clip draws without them, as a missing matte leaves a clip unmatted).
+   */
+  private coverFor(draw: LayerDraw, level: number): THREE.Texture | null {
+    const masks = draw.transform.masks ?? [];
+    const matte = draw.matte;
+    if (masks.length === 0 && !matte) return null;
+    const targets = level < MATTE_LEVELS ? this.coverTargets(level) : null;
+    if (!targets) return null;
+    // The source first: it may use the deeper levels and the text mask's picture.
+    const source = matte ? this.drawSource(matte.source, targets[2], level + 1) : false;
+    let current: THREE.WebGLRenderTarget | null = null;
+    const next = () => (current === targets[0] ? targets[1] : targets[0]);
+    const box = this.boxes.get(draw.layer) ?? [1, 1];
+    const r = this.renderer;
+    for (const [i, use] of masks.entries()) {
+      const u = this.coverMask.uniforms;
+      let words: THREE.Texture | null = null;
+      if (use.values.shape === "text") {
+        const target = this.maskTextTarget();
+        const placed = target && textMaskDraw(use.values, draw.transform, box, this.size);
+        const picture = placed && this.texts.draw(placed.text, 0, placed.transform, this.size);
+        if (target && picture) {
+          (this.copy.uniforms["tImage"] as THREE.IUniform).value = picture.texture;
+          this.copy.run(r, target);
+          words = target.texture;
+        } else if (target) {
+          r.setRenderTarget(target);
+          r.setClearColor(new THREE.Color(0, 0, 0), 0);
+          r.clear(true, false, false);
+          words = target.texture;
+        }
+        this.maskTextFor = null;
+      }
+      applyMatte(u, null, use.values, words);
+      (u["uLayerFromFrame"]?.value as THREE.Matrix3).set(
+        ...layerFromFrame(draw.transform, this.size.width, this.size.height),
+      );
+      (u["uSize"]?.value as THREE.Vector2).set(this.size.width, this.size.height);
+      (u["uBox"]?.value as THREE.Vector2).set(box[0], box[1]);
+      (u["tPrev"] as THREE.IUniform).value = current?.texture ?? null;
+      (u["uHasPrev"] as THREE.IUniform).value = current ? 1 : 0;
+      // The first mask's mode is ignored: coverage starts at 0.
+      (u["uMode"] as THREE.IUniform).value =
+        i === 0 ? 0 : use.mode === "subtract" ? 1 : use.mode === "intersect" ? 2 : 0;
+      const out = next();
+      this.coverMask.run(r, out);
+      current = out;
+    }
+    if (matte && source) {
+      const u = this.coverMatte.uniforms;
+      (u["tPrev"] as THREE.IUniform).value = current?.texture ?? null;
+      (u["uHasPrev"] as THREE.IUniform).value = current ? 1 : 0;
+      (u["tSource"] as THREE.IUniform).value = targets[2].texture;
+      (u["uLuma"] as THREE.IUniform).value = matte.channel === "luma" ? 1 : 0;
+      (u["uInvert"] as THREE.IUniform).value = matte.invert ? 1 : 0;
+      const out = next();
+      this.coverMatte.run(r, out);
+      current = out;
+    }
+    return current?.texture ?? null;
+  }
+
+  /**
+   * A matte's source drawn whole into `into` at its own chain, key, grade, effects, masks and
+   * matte, without its opacity or blend (decision 0042). False when it cannot be drawn now (its
+   * picture is not there, or no memory): the clip it mattes is then unmatted.
+   */
+  private drawSource(source: LayerDraw, into: THREE.WebGLRenderTarget, level: number): boolean {
+    if (source.sticker && !this.drawSticker(source)) return false;
+    if (source.text) {
+      // A text source: its words placed in the frame (its own masks and effects are not applied).
+      const picture = this.texts.draw(
+        source.text.text,
+        source.text.time,
+        source.transform,
+        this.size,
+      );
+      if (!picture) return false;
+      (this.copy.uniforms["tImage"] as THREE.IUniform).value = picture.texture;
+      this.copy.run(this.renderer, into);
+      return true;
+    }
+    if (!this.layers.has(source.layer)) return false;
+    return this.drawWhole(source, into, level, true);
+  }
+
+  /** The coverage targets of a matte level, made on first use; null past the memory ceiling. */
+  private coverTargets(
+    level: number,
+  ): [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null {
+    const existing = this.covers[level];
+    if (existing) return existing;
+    const { width, height } = this.size;
+    if (
+      !this.budget.reserve(`${this.name}cover ${level}`, 3 * halfFloatTargetBytes(width, height))
+    ) {
+      this.refused++;
+      return null;
+    }
+    const made: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] = [
+      makeTarget(width, height),
+      makeTarget(width, height),
+      makeTarget(width, height),
+    ];
+    this.covers[level] = made;
+    return made;
+  }
+
+  private releaseCovers(): void {
+    this.covers.forEach((targets, level) => {
+      if (!targets) return;
+      for (const target of targets) target.dispose();
+      this.budget.release(`${this.name}cover ${level}`);
+    });
+    this.covers.length = 0;
+    this.boundCover = null;
   }
 
   /**
@@ -1456,6 +1701,7 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.releaseMaskText();
+    this.releaseCovers();
     this.releaseGroups();
     this.backgroundImages.dispose();
     this.effects.dispose();
@@ -1473,6 +1719,8 @@ export class Compositor {
       this.pick,
       this.mix,
       this.backgroundImage,
+      this.coverMask,
+      this.coverMatte,
       this.full?.normal,
       this.full?.blended,
     ])

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import "./timeline-commands";
 import "./compound-commands";
 import "./audio-commands";
+import "./reference-commands";
 import { nestedTrackId } from "./compound-commands";
 import { deeperThanAllowed } from "./timeline-commands";
 import { MAX_NESTING, nestAt, placedMatrix } from "./compound";
@@ -434,5 +435,153 @@ describe("a compound's sound", () => {
     expect(evaluateAudio(project(1, [{ type: "audio", enabled: false }]), SEQ).voices).toHaveLength(
       0,
     );
+  });
+});
+
+describe("parents and mattes inside compounds (S7.3, S7.5 with S7.2)", () => {
+  const transform = (extra: Record<string, unknown>) => ({ type: "transform", ...extra });
+  // Nested: P a parent whose position moves over 2 s, C its child, U matted by S (luma).
+  const nestedTracks = () => [
+    track("np", "video", [
+      clip("p", 0, 4, {
+        components: [
+          transform({
+            rotation: 20,
+            keys: {
+              position: [
+                { t: 0, v: [0, 0], ease: "linear" },
+                { t: s(2), v: [0.2, -0.1], ease: "linear" },
+              ],
+            },
+          }),
+        ],
+      }),
+    ]),
+    track("nc", "video", [
+      clip("k", 0, 4, { components: [transform({ parent: id("cp"), scale: [0.5, 0.5] })] }),
+    ]),
+    track("ns", "video", [clip("s", 0, 2)]),
+    track("nv", "video", [
+      clip("v", 0, 4, { components: [{ type: "matte", source: id("cs"), channel: "luma" }] }),
+    ]),
+  ];
+  // The compound twice, from 1 s into the nested sequence: at 3 s (moved) and at 10 s.
+  const played = (compound: Record<string, unknown>[] = []) =>
+    make([
+      sequence(SEQ, [
+        track("v1", "video", [
+          clip("y", 3, 3, { media: undefined, sequence: NEST, in: s(1), components: compound }),
+        ]),
+        track("v2", "video", [clip("z", 10, 3, { media: undefined, sequence: NEST, in: s(1) })]),
+      ]),
+      sequence(NEST, nestedTracks()),
+    ]);
+
+  it("places a nested child through its parent at the nested sequence's time, inside the chain", () => {
+    const project = played([transform({ position: [0.1, 0.05], scale: [0.8, 0.8] })]);
+    const graph = evaluateSequence(project, SEQ);
+    const alone = evaluateSequence(project, NEST);
+    // 3.5 s played is 1.5 s of the nested sequence (the compound starts at 3 s, from 1 s in).
+    const at = frameAt(graph, s(3.5)).layers.find((l) => l.clip === id("ck"));
+    const own = frameAt(alone, s(1.5)).layers.find((l) => l.clip === id("ck"));
+    expect(at?.transform.nest).toBeDefined();
+    expect(at?.transform.parents).toHaveLength(1);
+    // Inside the chain the child is placed exactly as in the nested sequence on its own.
+    const inner = layerMatrix(at!.transform, 1920, 1080);
+    const plain = layerMatrix(own!.transform, 1920, 1080);
+    inner.forEach((v, i) => expect(v).toBeCloseTo(plain[i] as number, 9));
+    // And the chain is outside it: O · F · P · L.
+    const placed = placedMatrix(at!.transform, 1920, 1080);
+    const nest = at!.transform.nest!;
+    const [x, y] = applyMatrix(placed, 100, 50);
+    const [ix, iy] = applyMatrix(inner, 100, 50);
+    const [ox, oy] = applyMatrix(nest.outer, ix, iy);
+    expect(x).toBeCloseTo(ox, 6);
+    expect(y).toBeCloseTo(oy, 6);
+  });
+
+  it("names a nested matte source by its compound's path, so two uses keep their mattes apart", () => {
+    const graph = evaluateSequence(played(), SEQ);
+    const first = frameAt(graph, s(3.5));
+    const second = frameAt(graph, s(10.5));
+    for (const [frame, compound] of [
+      [first, id("cy")],
+      [second, id("cz")],
+    ] as const) {
+      const user = frame.layers.find((l) => l.clip === id("cv"));
+      const source = frame.layers.find((l) => l.clip === id("cs"));
+      expect(user?.matte?.source).toBe(`/${compound}/${id("cs")}`);
+      expect(user?.matte?.empty).toBe(false);
+      expect(source?.matteSource).toBe(true);
+      expect(source?.ref).toBe(`/${compound}/${id("cs")}`);
+    }
+    // S covers the nested sequence's first 2 s: 1 s of it from the compound's in-point, so from
+    // 4 s played the user's matte is empty.
+    const later = frameAt(graph, s(4.5)).layers.find((l) => l.clip === id("cv"));
+    expect(later?.matte?.empty).toBe(true);
+    expect(frameAt(graph, s(4.5)).layers.some((l) => l.clip === id("cs"))).toBe(false);
+  });
+
+  it("places a compound through its own parent, and carries its own matte on its link", () => {
+    const base = played();
+    const main = base.sequences[0]!;
+    // A null on an effect track moves the compound; S2 on V3 mattes it.
+    const withRefs = make([
+      sequence(SEQ, [
+        ...main.tracks.map((t) =>
+          t.id === id("tv1")
+            ? {
+                ...t,
+                clips: t.clips.map((c) => ({
+                  ...c,
+                  components: [
+                    transform({ parent: id("cn") }),
+                    { type: "matte", source: id("cw"), channel: "alpha" },
+                  ],
+                })),
+              }
+            : t,
+        ),
+        track("v3", "video", [clip("w", 0, 20)]),
+        track("e1", "effect", [
+          clip("n", 0, 20, {
+            media: undefined,
+            components: [{ type: "null" }, transform({ position: [0.25, 0] })],
+          }),
+        ]),
+      ]),
+      base.sequences[1],
+    ]);
+    const graph = evaluateSequence(withRefs, SEQ);
+    const layer = frameAt(graph, s(3.5)).layers.find((l) => l.clip === id("ck"));
+    const link = layer?.transform.nest;
+    const plain = frameAt(evaluateSequence(base, SEQ), s(3.5)).layers.find(
+      (l) => l.clip === id("ck"),
+    );
+    // The null moves the whole compound a quarter of the frame to the right.
+    const [x] = applyMatrix(placedMatrix(layer!.transform, 1920, 1080), 0, 0);
+    const [px] = applyMatrix(placedMatrix(plain!.transform, 1920, 1080), 0, 0);
+    expect(link).toBeDefined();
+    expect(x - px).toBeCloseTo(0.25 * 1920, 6);
+    const chain = graph.layers.flatMap((l) => l.clips).find((c) => c.clip === id("ck"))?.chain;
+    expect(chain?.[0]?.matte).toMatchObject({ source: id("cw"), channel: "alpha" });
+  });
+
+  it("refuses a compound as a matte source", () => {
+    const store = new ProjectStore(
+      make([
+        sequence(SEQ, [
+          track("v1", "video", [clip("y", 0, 3, { media: undefined, sequence: NEST })]),
+          track("v2", "video", [clip("a", 0, 3)]),
+        ]),
+        sequence(NEST, [track("nv", "video", [clip("b", 0, 3)])]),
+      ]),
+    );
+    const result = store.dispatch({
+      type: "matte.set",
+      payload: { clip: id("ca"), source: id("cy"), channel: "alpha", invert: false },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toMatch(/compound clip cannot be a matte source/);
   });
 });

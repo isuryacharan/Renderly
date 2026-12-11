@@ -264,6 +264,18 @@ export interface ReferenceLayer {
   /** Motion blur (decision 0039): the placements of the frame's samples, averaged. */
   motion?: readonly Placement[];
   /**
+   * A track matte (S7.5, decision 0042): `source` drawn whole (without its opacity or blend),
+   * read by its alpha or luma, multiplies the clip before its opacity, with its several masks.
+   */
+  matte?: {
+    source: ReferenceLayer;
+    channel: "alpha" | "luma";
+    invert: boolean;
+    /** The source cannot be drawn now (offline): the clip is unmatted (golden frames give the
+     * compositor no picture for it). */
+    offline?: boolean;
+  };
+  /**
    * A compound drawn isolated (S7.2): its layers composited into a transparent picture of the
    * frame, which is then drawn as a clip already placed (`placed`), with the compound's effects,
    * mask, opacity and blend. `box` is its nested frame's share of its layer.
@@ -951,6 +963,75 @@ function compositeOnto(
   }
 }
 
+/**
+ * A clip's coverage in the frame (S7.5), as the compositor's cover passes work it out: its
+ * several masks combined in order (add the larger, subtract `c × (1 − m)`, intersect the smaller;
+ * the first one's mode ignored; shapes only), times its track matte. Null without either.
+ */
+function coverageOf(
+  width: number,
+  height: number,
+  layer: ReferenceLayer,
+  effect: ReferenceEffect | undefined,
+): Float32Array | null {
+  const { transform, box } = layer;
+  const masks = transform.masks ?? [];
+  const matte = layer.matte?.offline ? undefined : layer.matte;
+  if (masks.length === 0 && !matte) return null;
+  const share = box ?? [1, 1];
+  const size: [number, number] = [share[0] * width, share[1] * height];
+  const cover = new Float32Array(width * height).fill(1);
+  if (masks.length > 0)
+    for (let py = 0; py < height; py++)
+      for (let px = 0; px < width; px++) {
+        const at = layerPosition(transform, width, height, px, py);
+        const pos: [number, number] = [
+          (at[0] - (0.5 - 0.5 * share[0])) / share[0],
+          (at[1] - (0.5 - 0.5 * share[1])) / share[1],
+        ];
+        let c = 0;
+        masks.forEach((use, i) => {
+          const m = maskReference(use.values, pos, size, 0);
+          c =
+            i === 0 || use.mode === "add"
+              ? Math.max(c, m)
+              : use.mode === "subtract"
+                ? c * (1 - m)
+                : Math.min(c, m);
+        });
+        cover[py * width + px] = c;
+      }
+  if (matte) {
+    const source = matte.source;
+    const picture = source.text
+      ? source.text.scene
+        ? textPicture(source.text.scene, width, height).data
+        : null
+      : new Float32Array(width * height * 4);
+    if (picture && !source.text)
+      drawLayer(
+        picture,
+        width,
+        height,
+        { ...source, transform: { ...source.transform, opacity: 1, blend: "normal" } },
+        effect,
+      );
+    // A source that cannot be drawn leaves the clip unmatted (decision 0042).
+    if (picture)
+      for (let i = 0; i < width * height; i++) {
+        const o = i * 4;
+        const luma =
+          0.2126 * (picture[o] ?? 0) +
+          0.7152 * (picture[o + 1] ?? 0) +
+          0.0722 * (picture[o + 2] ?? 0);
+        let m = clamp01(matte.channel === "luma" ? luma : (picture[o + 3] ?? 0));
+        if (matte.invert) m = 1 - m;
+        cover[i] = (cover[i] ?? 1) * m;
+      }
+  }
+  return cover;
+}
+
 /** Puts one clip's layer over `data` (a frame of `width` × `height`), as the compositor does. */
 function drawLayer(
   data: Float32Array,
@@ -961,6 +1042,7 @@ function drawLayer(
 ): void {
   const { image, transform, box } = layer;
   if (transform.opacity <= 0) return;
+  const cover = coverageOf(width, height, layer, effect);
   const grading = graded(layer);
   const share = box ?? [1, 1];
   const size: [number, number] = [share[0] * width, share[1] * height];
@@ -1005,10 +1087,11 @@ function drawLayer(
           (at[1] - (0.5 - 0.5 * share[1])) / share[1],
         ];
         const sampled = mask(Array.from(processed.data.subarray(o, o + 4)), pos, o);
+        const c = cover ? (cover[o / 4] ?? 1) : 1;
         combine(
           data,
           o,
-          sampled.map((v) => v * transform.opacity),
+          sampled.map((v) => v * c * transform.opacity),
           transform.blend,
         );
         continue;
@@ -1046,10 +1129,11 @@ function drawLayer(
         for (let c = 0; c < 4; c++) sum[c] = (sum[c] ?? 0) + (sampled[c] ?? 0);
       }
       if (!hit) continue;
+      const c = cover ? (cover[o / 4] ?? 1) : 1;
       combine(
         data,
         o,
-        sum.map((v) => (v / samples.length) * transform.opacity),
+        sum.map((v) => (v / samples.length) * c * transform.opacity),
         transform.blend,
       );
     }

@@ -22,6 +22,7 @@ import {
   type BackgroundSettings,
   type KeyValues,
   type MaskValues,
+  type ParentLink,
 } from "@renderly/core";
 import {
   compare,
@@ -422,6 +423,152 @@ const onPath = runTransformAt(
   1.3 * S,
 );
 
+/** A parent link (S7.3) over [0, 3 s) unless given: its own transform and placement keys. */
+const link = (
+  transform: Parameters<typeof toTransform>[0],
+  keys?: ParentLink["keys"],
+  start = 0,
+  last = 3 * S,
+): ParentLink => ({
+  clip: "golden",
+  transform: toTransform(transform),
+  ...(keys ? { keys } : {}),
+  start,
+  last,
+});
+
+/** A child of a three-deep chain (S7.3), 1.3 s in: each parent turned, scaled per axis, flipped. */
+const chained = runTransformAt(
+  {
+    source: 0,
+    in: 0,
+    out: 3 * S,
+    start: 0,
+    end: 3 * S,
+    layer: 1,
+    transform: toTransform({ x: 0.12, scaleX: 0.5, scaleY: 0.6, rotation: 15, anchorX: 0.1 }),
+    parents: [
+      link({ x: -0.05, y: 0.04, scaleX: 1.1, scaleY: 0.9, rotation: -25, flipY: true }),
+      link(
+        { scaleX: 0.9, scaleY: 1.2, flipX: true },
+        {
+          rotation: [
+            { t: 0, v: 0, ease: "linear" },
+            { t: 3 * S, v: 30, ease: "linear" },
+          ],
+        },
+      ),
+      link({ x: 0.05, y: -0.03, scaleX: 0.95, scaleY: 0.85, rotation: 8 }),
+    ],
+  },
+  1.3 * S,
+);
+
+/**
+ * A child at 2.5 s of a parent that ended at 1 s (S7.3): the parent's placement at its last frame,
+ * its keys going on to where they would be at 2.5 s if it were read there.
+ */
+const outlived = runTransformAt(
+  {
+    source: 0,
+    in: 0,
+    out: 3 * S,
+    start: 0,
+    end: 3 * S,
+    layer: 1,
+    transform: toTransform({ x: 0.2, scale: 0.45 }),
+    parents: [
+      link(
+        {},
+        {
+          rotation: [
+            { t: 0, v: 0, ease: "linear" },
+            { t: 2 * S, v: 120, ease: "linear" },
+          ],
+          position: [
+            { t: 0, v: [0, 0], ease: "linear" },
+            { t: 2 * S, v: [-0.3, 0.2], ease: "linear" },
+          ],
+        },
+        0,
+        S - S / 30,
+      ),
+    ],
+  },
+  2.5 * S,
+);
+
+/**
+ * Track mattes and several masks (S7.5, decision 0042): the negative pattern over the base,
+ * matted by a turned, smaller source; masks combined in order, with and without a matte.
+ */
+function matteCases(): Record<string, Case> {
+  const clipped = toTransform({ x: 0.03, scaleX: 0.9, scaleY: 0.85, rotation: -6 });
+  // The part-transparent pattern (a soft disc on a 35% field), turned: its alpha is the matte.
+  const soft: ReferenceLayer = {
+    image: overlay,
+    transform: toTransform({ x: -0.05, y: 0.04, scaleX: 0.8, scaleY: 0.7, rotation: 14 }),
+  };
+  // The opaque pattern, smaller and turned: its brightness is the matte.
+  const bright: ReferenceLayer = {
+    image: base,
+    transform: toTransform({ x: 0.08, scale: 0.75, rotation: -20, flipX: true }),
+  };
+  const matted = (
+    source: ReferenceLayer,
+    channel: "alpha" | "luma",
+    invert = false,
+    transform = clipped,
+  ): Case => ({
+    layers: [
+      { image: base, transform: toTransform({}) },
+      { image: negative, transform, matte: { source, channel, invert } },
+    ],
+  });
+  const three = [
+    { id: "", mode: "add" as const, values: mask("ellipse", { width: 0.7, height: 0.6, x: -0.1 }) },
+    {
+      id: "",
+      mode: "subtract" as const,
+      values: mask("rectangle", { width: 0.25, height: 0.9, rotation: 20, feather: 0.04 }),
+    },
+    {
+      id: "",
+      mode: "intersect" as const,
+      values: mask("circle", { width: 0.75, x: 0.05, feather: 0.1 }),
+    },
+  ];
+  return {
+    "matte: alpha of a turned, part-transparent source": matted(soft, "alpha"),
+    "matte: luma of a turned, mirrored source": matted(bright, "luma"),
+    "matte: inverted luma": matted(bright, "luma", true),
+    "matte: an offline source leaves the clip unmatted": {
+      layers: [
+        { image: base, transform: toTransform({}) },
+        {
+          image: negative,
+          transform: clipped,
+          matte: { source: bright, channel: "luma", invert: false, offline: true },
+        },
+      ],
+    },
+    "matte: a source matted itself (two deep)": matted(
+      { ...bright, matte: { source: soft, channel: "alpha", invert: false } },
+      "luma",
+    ),
+    "masks: add, subtract and intersect": {
+      layers: [
+        { image: base, transform: toTransform({}) },
+        { image: negative, transform: { ...clipped, masks: three } },
+      ],
+    },
+    "masks: add, subtract and intersect, with a luma matte": matted(bright, "luma", false, {
+      ...clipped,
+      masks: three,
+    }),
+  };
+}
+
 /** A mask with every field given (the rest at their defaults). */
 const mask = (shape: MaskValues["shape"], fields: Partial<MaskValues> = {}): MaskValues => ({
   ...DEFAULT_MASK_VALUES,
@@ -758,6 +905,19 @@ const CASES: Record<string, Case> = {
       { image: overlay, transform: animated },
     ],
   },
+  "parents: a three-deep chain, turned, scaled per axis and flipped": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      { image: overlay, transform: chained },
+    ],
+  },
+  "parents: a child outliving its parent keeps the parent's last placement": {
+    layers: [
+      { image: base, transform: toTransform({}) },
+      { image: overlay, transform: outlived },
+    ],
+  },
+  ...matteCases(),
   "motion path: a curved path with auto-orient, 1.3 s into the clip": {
     layers: [
       { image: base, transform: toTransform({}) },

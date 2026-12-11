@@ -14,7 +14,10 @@ import { ADJUST_FIELDS, type BlendMode } from "./components";
 import {
   placementAt,
   transformAt,
+  withParents,
   type Fit,
+  type GraphMatte,
+  type ParentLink,
   type LayerTransform,
   type Placement,
   type TransformKeys,
@@ -58,6 +61,16 @@ export interface ChainLink {
   /** The compound clip's transform (placement, crop, opacity, blend, effects, mask...). */
   transform: LayerTransform;
   keys?: TransformKeys;
+  /**
+   * The compound clip's parents (S7.3, decision 0042), in its own sequence, their times counted
+   * from its start: it is placed through them at its own time, inside the links outside it.
+   */
+  parents?: ParentLink[];
+  /**
+   * The compound clip's track matte (S7.5), its span on the played timeline: the compound is
+   * then drawn isolated and the matte applied to its picture (decision 0041).
+   */
+  matte?: GraphMatte;
   /** The compound clip's own time at a timeline time of the played sequence. */
   clock: Clock;
   /** The frame the compound sits in (its parent sequence's size) and the nested sequence's. */
@@ -135,7 +148,11 @@ function quadPlanes(corners: readonly (readonly [number, number])[]): number[] {
 
 /** A link's transform at time `t` of the played sequence (keys evaluated at its clip time). */
 export const linkTransformAt = (link: ChainLink, t: number): LayerTransform =>
-  transformAt(link.transform, link.keys, clockAt(link.clock, t));
+  withParents(
+    transformAt(link.transform, link.keys, clockAt(link.clock, t)),
+    link.parents,
+    clockAt(link.clock, t),
+  );
 
 /** The chain's placement at timeline time `t` (see `Nest`); undefined for an empty chain. */
 export function nestAt(chain: readonly ChainLink[] | undefined, t: number): Nest | undefined {
@@ -175,7 +192,7 @@ const frameScale = (nest: Nest, width: number, height: number) =>
  * layer the size of the frame drawn into, as every layer program reads it) to frame pixels.
  */
 export function placedMatrix(
-  t: Pick<LayerTransform, keyof Placement | "nest">,
+  t: Pick<LayerTransform, keyof Placement | "nest" | "parents">,
   width: number,
   height: number,
 ): Mat3 {
@@ -351,7 +368,8 @@ function build<D>(
     const members = shallow.map((m) =>
       isGroup(m) ? { blend: "normal" as const, adjustment: false, group: true } : member(m),
     );
-    if (needsIsolation(at, members, remaining)) {
+    // A compound with a track matte of its own is a picture the matte multiplies (0041).
+    if (link.matte !== undefined || needsIsolation(at, members, remaining)) {
       // Isolated: its members test only the planes of links inside it (its picture is clipped
       // by its own box and the outer ones when drawn).
       const inner =

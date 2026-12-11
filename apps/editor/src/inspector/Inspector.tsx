@@ -13,6 +13,7 @@ import {
   valueAt,
   type BlendMode,
   isAdjustment,
+  isNull,
   captionsOf,
   isCaptionTrack,
   isText,
@@ -52,6 +53,8 @@ import { ChromaKeySection, MaskSection } from "./MaskSection";
 import { TransitionSection } from "./TransitionSection";
 import { CaptionLookSection, TextSection } from "./TextSection";
 import { TextAnimationSection } from "./TextAnimationSection";
+import { ParentRow } from "./ParentRow";
+import { MatteSection } from "./MatteSection";
 import type { ProjectLuts } from "../colour/luts";
 import type { ProjectPictures } from "../colour/pictures";
 import { inspectorTabs, rememberTab, shownTab, storedTab, type InspectorTab } from "./tabs";
@@ -152,10 +155,14 @@ export function Inspector({
   // Adjustment layers have no picture of their own: only their opacity and colour apply.
   const pictures = clips.filter((clip) => !isAdjustment(clip));
   const adjustments = clips.filter(isAdjustment);
+  // Nulls (S7.3) only place their children: a transform and nothing that draws.
+  const nulls = pictures.filter(isNull);
+  const drawn = clips.filter((clip) => !isNull(clip));
+  const drawnPictures = pictures.filter((clip) => !isNull(clip));
   // Text clips (S4.3): their Text tab, and transform, blending, mask, animation and effects; the
   // crop, key, colour and transitions are for pictures with a source.
   const texts = pictures.filter(isText);
-  const sourced = pictures.filter((clip) => !isText(clip));
+  const sourced = drawnPictures.filter((clip) => !isText(clip));
   const tabs = inspectorTabs({
     pictures: pictures.length,
     adjustments: adjustments.length,
@@ -164,6 +171,7 @@ export function Inspector({
     sounding: sounding.length,
     texts: texts.length,
     captions: captions.length,
+    nulls: nulls.length,
   });
   // The last tab chosen stays chosen while the selection has it; otherwise the first one shows.
   const tab = shownTab(tabs, wanted);
@@ -211,11 +219,14 @@ export function Inspector({
               <>
                 <TransformSection
                   store={store}
+                  project={project}
                   sequence={sequence}
                   clips={pictures}
                   readOnly={readOnly}
                 />
-                <BlendSection store={store} clips={pictures} readOnly={readOnly} />
+                {drawnPictures.length > 0 && (
+                  <BlendSection store={store} clips={drawnPictures} readOnly={readOnly} />
+                )}
                 {sourced.length > 0 && (
                   <>
                     <CropSection store={store} clips={sourced} readOnly={readOnly} />
@@ -224,7 +235,19 @@ export function Inspector({
                     <ChromaKeySection store={store} clips={sourced} readOnly={readOnly} />
                   </>
                 )}
-                <MaskSection store={store} clips={pictures} readOnly={readOnly} />
+                {drawnPictures.length > 0 && (
+                  <MaskSection store={store} clips={drawnPictures} readOnly={readOnly} />
+                )}
+                {drawnPictures.length === 1 && (
+                  <MatteSection
+                    store={store}
+                    project={project}
+                    sequence={sequence}
+                    clip={drawnPictures[0] as Clip}
+                    readOnly={readOnly}
+                    name={clipName}
+                  />
+                )}
               </>
             )}
             {adjustments.length > 0 && pictures.length === 0 && (
@@ -245,12 +268,12 @@ export function Inspector({
             store={store}
             project={project}
             sequence={sequence}
-            clips={clips.filter((clip) => !isText(clip))}
+            clips={drawn.filter((clip) => !isText(clip))}
             readOnly={readOnly}
             luts={luts}
           />
         )}
-        {tab === "effects" && <EffectsSection store={store} clips={clips} readOnly={readOnly} />}
+        {tab === "effects" && <EffectsSection store={store} clips={drawn} readOnly={readOnly} />}
         {tab === "transition" && (
           <TransitionSection
             store={store}
@@ -367,10 +390,11 @@ function AdjustmentLayerSection({
   );
 }
 
-function clipName(project: Project, clip: Clip | undefined): string {
+export function clipName(project: Project, clip: Clip | undefined): string {
   if (!clip) return "";
   const captions = captionsOf(clip);
   if (captions) return captions.words.map((w) => w.text).join(" ") || t("inspector.tab.captions");
+  if (isNull(clip)) return t("inspector.null");
   if (isAdjustment(clip)) return t("inspector.adjustmentLayer");
   if (isText(clip)) return textLabel(clip) || t("inspector.tab.text");
   if (clip.media !== undefined)
@@ -395,18 +419,32 @@ export function useComponentEditor<T extends Fields>(
   component: string,
   animatable: readonly string[],
   readOnly: boolean,
+  /** One of the clips' several masks (S7.5), by id; left out, the first. */
+  mask?: string,
 ) {
   const toast = useToast();
   const actions = useActions();
   const view = actions.ctx.view;
   const gesture = useRef<Gesture | null>(null);
+  // The mask id travels as `mask` in component commands and as `effect` in keyframe ones.
+  const named = mask !== undefined && component === "mask";
+  const maskField = named ? { mask } : {};
+  const keyTarget = named ? { effect: mask } : {};
   // Values follow the playhead, so an animated clip shows what is on screen.
   const playhead = useSyncExternalStore(
     (listener) => view.select((s) => s.playhead, listener),
     () => view.get().playhead,
   );
   const ids = clips.map((c) => c.id);
-  const stored = clips.map((clip) => componentOf<T>(clip, component));
+  const stored = clips.map((clip) =>
+    named
+      ? ((clip.components.find(
+          (c) =>
+            (c as { type?: string; id?: string }).type === "mask" &&
+            (c as { id?: string }).id === mask,
+        ) as T | undefined) ?? componentOf<T>(clip, component))
+      : componentOf<T>(clip, component),
+  );
   const all = stored.map((c, i) => atTime(c, animatable, playhead - (clips[i]?.start ?? 0)));
   const pick = <V,>(get: (t: T) => V) => shared(all.map(get));
 
@@ -414,6 +452,7 @@ export function useComponentEditor<T extends Fields>(
   const payload = (field: string, value: unknown, index?: number) => ({
     clips: ids,
     component,
+    ...maskField,
     field,
     ...(index === undefined ? {} : { index }),
     value,
@@ -494,7 +533,7 @@ export function useComponentEditor<T extends Fields>(
         report(
           store.dispatch({
             type: on ? "keyframe.remove" : "keyframe.add",
-            payload: { clips: inside.map((c) => c.id), component, fields, time },
+            payload: { clips: inside.map((c) => c.id), component, ...keyTarget, fields, time },
           }),
         );
       },
@@ -504,7 +543,7 @@ export function useComponentEditor<T extends Fields>(
         report(
           store.dispatch({
             type: "keyframe.ease",
-            payload: { clips: ids, component, fields, time: playhead, preset },
+            payload: { clips: ids, component, ...keyTarget, fields, time: playhead, preset },
           }),
         ),
       // Before the first key and after the last (S5.2): the first keyed clip's, set on all.
@@ -517,7 +556,7 @@ export function useComponentEditor<T extends Fields>(
           report(
             store.dispatch({
               type: "keyframe.behaviour",
-              payload: { clips: keyed, component, fields, ...change },
+              payload: { clips: keyed, component, ...keyTarget, fields, ...change },
             }),
           ),
       ),
@@ -531,6 +570,7 @@ export function useComponentEditor<T extends Fields>(
               payload: {
                 clips: ids,
                 component,
+                ...keyTarget,
                 fields,
                 time: playhead,
                 bezier: curve.def.bezier ?? [0, 0, 1, 1],
@@ -543,22 +583,32 @@ export function useComponentEditor<T extends Fields>(
   const setNow = (field: string, value: unknown) =>
     report(store.dispatch({ type: "component.setMany", payload: payload(field, value) }));
   const reset = () =>
-    report(store.dispatch({ type: "component.reset", payload: { clips: ids, component } }));
+    report(
+      store.dispatch({ type: "component.reset", payload: { clips: ids, component, ...maskField } }),
+    );
   const defaults = componentDefaults(component) as T;
-  // Default: no keys, and every field as a new component has it.
-  const isDefault = stored.every(
-    (c) => !c.keys && JSON.stringify({ ...defaults, ...c }) === JSON.stringify(defaults),
-  );
+  // Default: no keys, and every field as a new component has it (a mask's id and mode aside).
+  const isDefault = stored.every((c) => {
+    if (c.keys) return false;
+    const own: Record<string, unknown> = { ...c };
+    const base: Record<string, unknown> = { ...defaults };
+    delete own["id"];
+    delete own["mode"];
+    delete base["mode"];
+    return JSON.stringify({ ...base, ...own }) === JSON.stringify(base);
+  });
   return { ids, all, pick, handlers, keyframe, setNow, reset, report, defaults, isDefault };
 }
 
 function TransformSection({
   store,
+  project,
   sequence,
   clips,
   readOnly,
 }: {
   store: ProjectStore;
+  project: Project;
   sequence: Sequence;
   clips: Clip[];
   readOnly: boolean;
@@ -608,6 +658,14 @@ function TransformSection({
       resetDisabled={readOnly || isDefault}
       onReset={reset}
     >
+      <ParentRow
+        store={store}
+        project={project}
+        sequence={sequence}
+        clips={clips}
+        readOnly={readOnly}
+        name={clipName}
+      />
       <PropertyRow
         label={t("inspector.positionX")}
         keyframe={axisKeys("position", 0)}

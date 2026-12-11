@@ -23,6 +23,8 @@ import {
   upgrade15to16,
   upgrade16to17,
   upgrade17to18,
+  upgrade27to28,
+  upgradedMaskId,
   upgrade18to19,
   upgrade19to20,
   upgrade20to21,
@@ -164,6 +166,14 @@ describe("upgrades", () => {
     "utf8",
   );
 
+  const v27 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v27.project.json"),
+    "utf8",
+  );
+  const v26 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v26.project.json"),
+    "utf8",
+  );
   const v25 = readFileSync(
     join(import.meta.dirname, "..", "fixtures", "holiday-edit.v25.project.json"),
     "utf8",
@@ -197,7 +207,7 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 25 projects to exactly the current fixture", () => {
+  it("upgrade version 1 to 27 projects to exactly the current fixture", () => {
     for (const old of [
       v1,
       v2,
@@ -224,11 +234,52 @@ describe("upgrades", () => {
       v23,
       v24,
       v25,
+      v26,
+      v27,
     ]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
       expect(serialiseProject(result.project)).toBe(fixture);
     }
+  });
+
+  it("27 → 28 names each mask from its clip and makes it `add`, without touching the input", () => {
+    const document = {
+      sequences: [
+        {
+          tracks: [
+            {
+              clips: [
+                {
+                  id: "0000000000000001",
+                  components: [
+                    { type: "transform" },
+                    { type: "mask", shape: "ellipse" },
+                    { type: "mask", shape: "rectangle", id: "0000000000000009", mode: "subtract" },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const before = JSON.stringify(document);
+    const next = upgrade27to28(document) as typeof document;
+    const components = next.sequences[0]?.tracks[0]?.clips[0]?.components;
+    expect(components?.[1]).toEqual({
+      type: "mask",
+      shape: "ellipse",
+      id: upgradedMaskId("0000000000000001", 0),
+      mode: "add",
+    });
+    expect(components?.[2]).toEqual({
+      type: "mask",
+      shape: "rectangle",
+      id: "0000000000000009",
+      mode: "subtract",
+    });
+    expect(JSON.stringify(document)).toBe(before);
   });
 
   it("15 → 16 changes nothing stored, without touching the input", () => {

@@ -304,6 +304,7 @@ export function Timeline({
             <ActionButton id="timeline.addVideoTrack" />
             <ActionButton id="timeline.addAudioTrack" />
             <ActionButton id="timeline.addAdjustmentLayer" />
+            <ActionButton id="timeline.addNull" />
             {/* Text (S4.3): at the playhead, plain or in a style preset. */}
             <ActionButton id="text.add" />
             <MenuButton

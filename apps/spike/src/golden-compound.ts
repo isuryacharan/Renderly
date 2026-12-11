@@ -9,6 +9,7 @@ import {
   type ChainLink,
   type DrawGroup,
   type Nest,
+  type Placement,
 } from "@renderly/core";
 import { toTransform, type Image, type ReferenceLayer, type Transform } from "@renderly/engine";
 
@@ -99,6 +100,18 @@ export function compoundCases(
   const a = link("a", { rotation: 6, scale: 0.85 }, size);
   const b = link("a/b", { x: 0.08, cropRight: 0.15, opacity: 0.6 }, size);
   const c = link("a/b/c", { scale: 0.9, rotation: -12 }, size);
+  const turned = link("turn", { scale: 0.85, rotation: 9, x: 0.04 }, size);
+  // A compound with a matte of its own (its link carries it, so it is drawn isolated).
+  const mattedLink: ChainLink = {
+    ...link("matted", { scale: 0.9, rotation: -5 }, size),
+    matte: { source: "src", channel: "alpha", invert: false, start: 0, end: 705_600_000 },
+  };
+  // A parent's placement at the frame's time (what core's `withParents` gives the layer).
+  const parent = (input: TransformInput): Placement => {
+    const t = toTransform(input);
+    const { x, y, scaleX, scaleY, rotation, anchorX, anchorY, flipX, flipY } = t;
+    return { x, y, scaleX, scaleY, rotation, anchorX, anchorY, flipX, flipY };
+  };
   return {
     // The layer inside is sampled once, at its final size: like the same layer placed directly.
     "compound: a picture under an 800% zoom, as the same layer un-nested": {
@@ -128,6 +141,65 @@ export function compoundCases(
         { layer: layer(overlay, { x: -0.15, scale: 0.8 }), chain: [cropped] },
         { layer: layer(negative, { x: 0.3, scale: 0.5 }), chain: [cropped] },
       ]),
+    },
+    // S7.3 inside S7.2: the world matrix is O · F · P · L, the parent inside the chain.
+    "compound: a parented clip inside a turned compound": {
+      layers: frame([
+        { layer: layer(base) },
+        {
+          layer: {
+            image: overlay,
+            transform: {
+              ...toTransform({ x: 0.1, scaleX: 0.5, scaleY: 0.6, rotation: 12 }),
+              parents: [parent({ x: -0.08, y: 0.05, scale: 1.2, rotation: -30, flipX: true })],
+            },
+          },
+          chain: [turned],
+        },
+      ]),
+    },
+    // S7.5 inside S7.2: the source is inlined through the same chain and not drawn itself.
+    "compound: a luma matte inside a turned compound": {
+      layers: frame([
+        { layer: layer(base) },
+        {
+          layer: {
+            image: negative,
+            transform: toTransform({ x: 0.03, scaleX: 0.9, scaleY: 0.85, rotation: -6 }),
+            matte: {
+              source: {
+                image: base,
+                transform: {
+                  ...toTransform({ x: 0.08, scale: 0.75, rotation: -20, flipX: true }),
+                  nest: nestAt([turned], 0) as Nest,
+                },
+              },
+              channel: "luma",
+              invert: false,
+            },
+          },
+          chain: [turned],
+        },
+      ]),
+    },
+    // A compound's own matte isolates it (decision 0041): the group is matted as a whole.
+    "compound: a compound's own alpha matte, isolated": {
+      layers: frame([
+        { layer: layer(base) },
+        { layer: layer(overlay, { x: -0.1, scale: 0.7 }), chain: [mattedLink] },
+        { layer: layer(negative, { x: 0.15, scale: 0.6, rotation: 10 }), chain: [mattedLink] },
+      ]).map((l) =>
+        l.group
+          ? {
+              ...l,
+              matte: {
+                source: layer(overlay, { x: 0.05, scaleX: 0.8, scaleY: 0.7, rotation: 14 }),
+                channel: "alpha" as const,
+                invert: false,
+              },
+            }
+          : l,
+      ),
     },
     "compound: three levels of nesting": {
       layers: frame([

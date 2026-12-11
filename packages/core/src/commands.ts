@@ -8,6 +8,7 @@
 import type { Draft } from "immer";
 import type { z } from "./zod";
 import type { Project } from "./schema";
+import { settleReferences } from "./references";
 
 export interface Command<T extends string = string, P = unknown> {
   type: T;
@@ -81,8 +82,18 @@ const registry = new Map<string, CommandDefinition<unknown>>();
 export function defineCommand<P>(definition: CommandDefinition<P>): CommandDefinition<P> {
   if (registry.has(definition.type))
     throw new Error(`Command "${definition.type}" is already registered`);
-  registry.set(definition.type, definition as CommandDefinition<unknown>);
-  return definition;
+  // Every command releases the references it leaves dangling (decision 0042): a deleted parent's
+  // children move up its chain, a deleted matte source's users lose their matte. Commands that
+  // call another's `apply` settle twice, which changes nothing the second time.
+  const settled: CommandDefinition<P> = {
+    ...definition,
+    apply: (project, payload) => {
+      definition.apply(project, payload);
+      settleReferences(project);
+    },
+  };
+  registry.set(definition.type, settled as CommandDefinition<unknown>);
+  return settled;
 }
 
 export function getCommand(type: string): CommandDefinition<unknown> | undefined {

@@ -2,8 +2,11 @@
 // the shortcuts list (?) shows this whole table.
 
 import {
+  canMatte,
   createId,
   cutPoints,
+  newMaskId,
+  referenceRole,
   evaluateSequence,
   flicksPerFrame,
   FLICKS_PER_SECOND,
@@ -883,6 +886,65 @@ export const EDITOR_ACTIONS: Action[] = [
         }).ok;
       });
       if (ok) ctx.view.set({ selection: [id] });
+    },
+  },
+  {
+    id: "timeline.addNull",
+    label: "Add a null: a handle other clips can follow",
+    group: "Timeline",
+    icon: "null",
+    enabled: writable,
+    run: (ctx) => {
+      const sequence = sequenceOf(ctx);
+      if (!sequence) return;
+      const frame = flicksPerFrame(sequence.fps);
+      // Over the selected clips (which then follow it), else five seconds from the playhead.
+      const picked = selectedClips(ctx).map(({ clip }) => clip);
+      const start = picked.length
+        ? Math.min(...picked.map((c) => c.start))
+        : Math.round(ctx.view.get().playhead / frame) * frame;
+      const end = picked.length
+        ? Math.max(...picked.map((c) => c.start + c.duration))
+        : start + 5 * FLICKS_PER_SECOND;
+      const id = createId();
+      const result = ctx.store.dispatch({
+        type: "null.add",
+        payload: {
+          sequence: sequence.id,
+          id,
+          track: createId(),
+          start,
+          duration: Math.max(frame, end - start),
+        },
+      });
+      if (result.ok) ctx.view.set({ selection: [id] });
+      else ctx.notify?.(result.error.message);
+    },
+  },
+  {
+    id: "masks.add",
+    label: "Add a mask to the selected clip",
+    group: "Edit",
+    icon: "add",
+    enabled: (ctx) => {
+      const picked = selectedClips(ctx);
+      const only = picked.length === 1 ? picked[0] : undefined;
+      return (
+        writable(ctx) &&
+        only !== undefined &&
+        !only.track.locked &&
+        canMatte(referenceRole(only.track, only.clip))
+      );
+    },
+    run: (ctx) => {
+      const picked = selectedClips(ctx)[0];
+      if (!picked) return;
+      // A second mask joins the first by adding to it; the first keeps its place.
+      const result = ctx.store.dispatch({
+        type: "mask.add",
+        payload: { clip: picked.clip.id, id: newMaskId(picked.clip), shape: "rectangle" },
+      });
+      if (!result.ok) ctx.notify?.(result.error.message);
     },
   },
   {

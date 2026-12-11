@@ -17,6 +17,8 @@ import {
   frameAt,
   isCaptionTrack,
   MASK_BOX_SHAPES,
+  nullsAt,
+  withOuter,
   type FrameLayer,
   type Gesture,
   type LayerTransform,
@@ -56,6 +58,30 @@ const ROTATE_OFFSET = 28;
 /** A circle mask's radius in picture pixels: its diameter is `width` of the shorter side. */
 const circleRadius = (mask: MaskValues, size: [number, number]) =>
   (mask.width * Math.min(size[0], size[1])) / 2;
+
+/** The matrix that places a parented clip's frame (S7.3): its parents, nearest first. */
+const outerOf = (t: LayerTransform) =>
+  t.parents && t.parents.length > 0
+    ? withOuter([1, 0, 0, 0, 1, 0, 0, 0, 1], t.parents, 1, 1)
+    : null;
+
+/** A move of (dx, dy) screen-frame pixels as a move in a parented clip's own frame. */
+function parentDelta(t: LayerTransform, dx: number, dy: number): [number, number] {
+  const m = outerOf(t);
+  if (!m) return [dx, dy];
+  const det = m[0] * m[4] - m[1] * m[3];
+  if (Math.abs(det) < 1e-12) return [0, 0];
+  return [(m[4] * dx - m[1] * dy) / det, (-m[3] * dx + m[0] * dy) / det];
+}
+
+/** -1 when a clip's parents mirror its frame (S7.3), else 1. */
+function parentTurn(t: LayerTransform): number {
+  const m = outerOf(t);
+  return m && m[0] * m[4] - m[1] * m[3] < 0 ? -1 : 1;
+}
+
+/** How near a null's handle a press grabs it, in CSS pixels. */
+const NULL_RADIUS = 9;
 
 export interface OverlayOptions {
   store: ProjectStore;
@@ -107,6 +133,8 @@ interface Drag {
   /** Screen position of the primary clip's anchor at the start. */
   anchor: Point;
   payload: unknown;
+  /** A null's handle (S7.3): moved freely, without snapping to boxes (a null has none). */
+  free?: boolean;
 }
 
 /** A drag of a motion path's tangent handle (S5.4). */
@@ -445,6 +473,7 @@ export class ViewerOverlay {
     if (this.layout.pointerDown(e, point)) return;
     // While a text is being edited, a press on it places the caret; elsewhere it ends the edit.
     if (this.text.active && this.text.pointerDown(e, point)) return;
+    if (this.startNullDrag(e, point)) return;
     const layers = this.layers();
     let selected = this.selectedLayers(layers);
     if (this.startPathDrag(e, point, selected)) return;
@@ -495,6 +524,82 @@ export class ViewerOverlay {
     // What the move snaps to is worked out from where everything is before it starts.
     if (handle === "move") this.layout.beginMove(this.drag.clips);
     else if (handle.startsWith("scale-")) this.layout.beginScale(primary.clip);
+  }
+
+  /** The nulls at the playhead (S7.3) and where their handles sit on screen. */
+  private nullHandles(): { clip: string; transform: LayerTransform; at: Point }[] {
+    const sequence = this.sequence;
+    if (!sequence || this.options.view.get().source) return [];
+    return nullsAt(sequence, this.options.view.get().playhead).flatMap((n) => {
+      const at = this.toScreen(n.transform, n.transform.anchorX, n.transform.anchorY);
+      return at ? [{ clip: n.clip, transform: n.transform, at }] : [];
+    });
+  }
+
+  /** Starts dragging a null's handle under `point`, selecting it (S7.3): one undo step. */
+  private startNullDrag(e: PointerEvent, point: Point): boolean {
+    const hit = this.nullHandles()
+      .reverse()
+      .find((n) => Math.hypot(n.at.x - point.x, n.at.y - point.y) <= NULL_RADIUS + 3);
+    if (!hit) return false;
+    let gesture: Gesture;
+    try {
+      gesture = this.options.store.beginGesture("viewer:null", "component.setMany");
+    } catch (error) {
+      this.options.onError(error instanceof Error ? error.message : String(error));
+      return true;
+    }
+    e.stopPropagation();
+    e.preventDefault();
+    if (!this.options.view.get().selection.includes(hit.clip))
+      this.options.view.set({ selection: [hit.clip] });
+    if (this.options.view.get().playing) this.options.pause();
+    this.canvas.setPointerCapture(e.pointerId);
+    this.drag = {
+      handle: "move",
+      start: point,
+      gesture,
+      clips: [hit.clip],
+      from: [hit.transform],
+      anchor: hit.at,
+      payload: null,
+      free: true,
+    };
+    return true;
+  }
+
+  /** Each null's handle: a ring with a cross, filled when the null is selected. */
+  private drawNulls(ctx: CanvasRenderingContext2D, c: (typeof colors)[keyof typeof colors]): void {
+    const selection = new Set(this.options.view.get().selection);
+    for (const { clip, at } of this.nullHandles()) {
+      const on = selection.has(clip);
+      ctx.beginPath();
+      ctx.arc(at.x, at.y, NULL_RADIUS, 0, Math.PI * 2);
+      if (on) {
+        ctx.fillStyle = c.selection;
+        ctx.globalAlpha = 0.35;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = c.selectionEdge;
+      ctx.stroke();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = c.selection;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(at.x - NULL_RADIUS - 4, at.y);
+      ctx.lineTo(at.x + NULL_RADIUS + 4, at.y);
+      ctx.moveTo(at.x, at.y - NULL_RADIUS - 4);
+      ctx.lineTo(at.x, at.y + NULL_RADIUS + 4);
+      ctx.stroke();
+    }
+  }
+
+  /** Test hook: where the handle of null `clip` is, in page pixels, or null. */
+  nullHandlePoint(clip: string): Point | null {
+    const hit = this.nullHandles().find((n) => n.clip === clip);
+    return hit ? windowPoint(this.canvas, hit.at.x, hit.at.y) : null;
   }
 
   /** Starts dragging a motion path's tangent handle under `point`, if there is one (S5.4). */
@@ -548,7 +653,7 @@ export class ViewerOverlay {
     if (drag.handle === "move") {
       let dx = (point.x - drag.start.x) / p.width;
       let dy = (point.y - drag.start.y) / p.height;
-      if (!e.altKey) {
+      if (!e.altKey && !drag.free) {
         // Snap the moved clips' box (edges and centre) to the frame, the guides and the other
         // clips' edges and centres (S5.5).
         const snapped = this.layout.snapMove(dx, dy);
@@ -563,7 +668,12 @@ export class ViewerOverlay {
         time: this.options.view.get().playhead,
         ...this.recording(),
         field: "position",
-        values: drag.from.map((t) => [t.x + dx, t.y + dy]),
+        // A parented clip (S7.3) moves in its parent's frame: the screen move taken back
+        // through its parents.
+        values: drag.from.map((t) => {
+          const [lx, ly] = parentDelta(t, dx * p.width, dy * p.height);
+          return [t.x + lx / p.width, t.y + ly / p.height];
+        }),
       };
     } else if (drag.handle === "rotate") {
       const angle = (q: Point) => Math.atan2(q.y - drag.anchor.y, q.x - drag.anchor.x);
@@ -578,7 +688,8 @@ export class ViewerOverlay {
         time: this.options.view.get().playhead,
         ...this.recording(),
         field: "rotation",
-        values: drag.from.map((t) => Math.round((t.rotation + delta) * 10) / 10),
+        // Under a mirroring parent (S7.3) a turn on screen is the other way round in its frame.
+        values: drag.from.map((t) => Math.round((t.rotation + delta * parentTurn(t)) * 10) / 10),
       };
     } else {
       // Scale in the clip's own axes: corners scale both (keeping the ratio), edges one.
@@ -797,6 +908,8 @@ export class ViewerOverlay {
     const area = { width: this.width, height: this.height };
     this.layout.drawGuides(ctx, c, p, area);
 
+    // Nulls (S7.3): a handle each, under the clips' handles.
+    if (!this.text.active) this.drawNulls(ctx, c);
     // While a text is being edited, its caret and selection replace the clips' handles.
     const selected = this.text.active ? [] : this.selectedLayers();
     this.text.draw(ctx, c);

@@ -74,8 +74,9 @@ the cut, `deriveId`). Referrers that keep the left half's id follow a clip that 
   `mode` (`add`, `subtract`, `intersect`; the first mask's mode is ignored). Coverage starts at 0
   and each mask combines in order: add `max`, subtract `c × (1 − m)`, intersect `min`. Stage
   order: source, key, grade, effects, masks × matte, opacity, blend.
-- One schema version for S7.3 (parent, null) and one for S7.5 (matte, mask ids), numbered by the
-  lead at integration. S7.5's upgrade gives each existing mask an id derived from its clip's and
+- One schema version for S7.3 (parent, null: version 27, `upgrade26to27` changes nothing stored)
+  and one for S7.5 (matte, mask ids: version 28, `upgrade27to28`), numbered after S8.2's 26 at
+  integration. S7.5's upgrade gives each existing mask an id derived from its clip's and
   `mode: "add"`, which keeps every fixture's picture (one mask "add" over 0 is that mask).
 - The whole-project check refuses: a reference to a clip that does not exist or is in another
   sequence; a cycle in the parent graph or in the matte graph; a parent chain deeper than 16; a
@@ -111,8 +112,10 @@ The same rules hold for every reference kind: parent, matte source and link sour
   point at the right half; referrers that straddle `c` are split at `c` too, the left half
   keeping the left and the right half pointing at the right. (For a link with delay `d` the
   referrer's split falls at `c + d`, decision 0044.) Splitting a referrer that is itself
-  referenced cascades by the same rule; the chain limits bound it. The picture at every frame is
-  unchanged.
+  referenced cascades by the same rule; the chain limits bound it. A half of a matte source that
+  no clip reads as its matte any more is disabled (`enabled: false`) in the same undo step, so it
+  is not drawn where the whole source was hidden (owner, 2026-12-11). The picture at every frame
+  is unchanged.
 - **Split of a referrer**: both halves keep the reference.
 - **Delete of a referenced clip** (`clip.delete`, ripple delete, `track.remove`,
   `media.remove withClips`), in the same undo step:

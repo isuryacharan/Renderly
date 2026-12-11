@@ -27,6 +27,7 @@ import {
   speedCurveOf,
 } from "./timeline";
 import { flicksPerFrame } from "./time";
+import { repointReferences } from "./references";
 import {
   AddClips,
   RippleDeleteClips,
@@ -140,6 +141,13 @@ export const PasteClips = defineCommand({
 });
 
 /**
+ * Components a clip may hold several of, as paste attributes sees them: the repeatable ones and
+ * masks (S7.5). Masks stay out of `REPEATABLE_COMPONENTS`, whose commands refuse them: a mask is
+ * edited through `component.setMany` and the keyframe commands by its id.
+ */
+const PASTE_REPEATABLE: readonly string[] = [...REPEATABLE_COMPONENTS, "mask"];
+
+/**
  * Copies components from one clip's copy onto other clips: each listed component replaces the
  * target's component of that type (keys included; key times are clip times, so they land on the
  * same moments from each clip's start). A `speed` component changes the targets' speed as
@@ -154,8 +162,8 @@ export const PasteAttributes = defineCommand({
       .array(z.looseObject({ type: z.string().min(1) }))
       .min(1)
       .refine((c) => {
-        // Effects may repeat (a clip can have several); other components may not.
-        const types = c.map((x) => x.type).filter((type) => !REPEATABLE_COMPONENTS.includes(type));
+        // Effects, audio effects and masks may repeat (a clip can have several); others may not.
+        const types = c.map((x) => x.type).filter((type) => !PASTE_REPEATABLE.includes(type));
         return new Set(types).size === types.length;
       }, "lists a component twice")
       .refine((c) => c.every((x) => x.type !== "link"), "cannot paste a link")
@@ -173,14 +181,15 @@ export const PasteAttributes = defineCommand({
       const { clip } = unlockedClip(project, id);
       const list = clip.components as Record<string, unknown>[];
       // Pasted effects replace the clip's effects, all of them, in the copied order; pasted
-      // audio effects (S8.2) replace its whole audio chain the same way.
-      for (const group of [["effect"], AUDIO_EFFECT_TYPES as readonly string[]])
+      // audio effects (S8.2) replace its whole audio chain and pasted masks (S7.5) all its masks
+      // the same way.
+      for (const group of [["effect"], ["mask"], AUDIO_EFFECT_TYPES as readonly string[]])
         if (components.some((c) => group.includes(c.type)))
           for (let i = list.length - 1; i >= 0; i--)
             if (group.includes(list[i]?.["type"] as string)) list.splice(i, 1);
       for (const component of components) {
         if (component.type === "speed") continue;
-        if (REPEATABLE_COMPONENTS.includes(component.type)) {
+        if (PASTE_REPEATABLE.includes(component.type)) {
           list.push(JSON.parse(JSON.stringify(component)) as Record<string, unknown>);
           continue;
         }
@@ -401,7 +410,12 @@ export const JoinClips = defineCommand({
       if (problem === null && right) pairs.push({ track, left: clip, right });
       else if (named.has(id)) throw new CommandError("rejected", problem ?? "", "clips");
     }
-    for (const { track, left, right } of pairs) join(track, left, right);
+    for (const { track, left, right } of pairs) {
+      join(track, left, right);
+      // What pointed at the right half now points at the joined clip (decision 0042).
+      const sequence = project.sequences.find((s) => s.tracks.includes(track));
+      if (sequence) repointReferences(sequence, right.id, left.id);
+    }
   },
 });
 

@@ -1044,6 +1044,33 @@ body {
   gap: var(--space-4);
   min-height: var(--control-sm);
 }
+/* S7.5: a clip's masks in the order they combine, and the button that adds one. */
+.inspector__masks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding-bottom: var(--space-4);
+}
+.inspector__masks > .inspector__effect-header {
+  align-self: stretch;
+}
+/* A mask's name takes the room the row's controls leave, cut short in a narrow inspector. */
+.inspector__mask-choose {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.inspector__mask-choose > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* The mask the rows below edit. */
+.inspector__masks .r-button[aria-pressed="true"] {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}
 /* S3.5: a newer installed version of the effect's pack, and the button that moves this clip to it. */
 .inspector__effect-update {
   display: flex;
