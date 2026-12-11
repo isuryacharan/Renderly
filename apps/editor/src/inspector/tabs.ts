@@ -43,6 +43,8 @@ export interface SelectionCounts {
   texts?: number;
   /** Caption clips: counted apart from everything else. */
   captions?: number;
+  /** Nulls (S7.3): counted as pictures and clips, but they have only a transform. */
+  nulls?: number;
 }
 
 /**
@@ -52,18 +54,20 @@ export interface SelectionCounts {
  * Text clips (S4.3) put their Text tab first; they have Video (transform, blending, mask),
  * Animation (their in, out and loop animations) and Effects, but no Colour or Transition.
  * Caption clips have their Captions tab (their look over their caption style) before all.
+ * Nulls (S7.3) have Video (their transform) and Animation only.
  */
 export function inspectorTabs(counts: SelectionCounts): InspectorTab[] {
   const tabs: InspectorTab[] = [];
   const texts = counts.texts ?? 0;
+  const nulls = counts.nulls ?? 0;
   if ((counts.captions ?? 0) > 0) tabs.push("captions");
   if (texts > 0) tabs.push("text");
   if (counts.pictures > 0 || counts.adjustments > 0) tabs.push("video");
   // Animation presets (S3.10) move a picture.
   if (counts.pictures > 0) tabs.push("animation");
-  if (counts.clips > texts) tabs.push("colour");
-  if (counts.clips > 0) tabs.push("effects");
-  if (counts.pictures > texts) tabs.push("transition");
+  if (counts.clips > texts + nulls) tabs.push("colour");
+  if (counts.clips > nulls) tabs.push("effects");
+  if (counts.pictures > texts + nulls) tabs.push("transition");
   if (counts.sounding > 0) tabs.push("audio");
   if (counts.timed > 0) tabs.push("speed");
   return tabs;

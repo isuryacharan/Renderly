@@ -15,6 +15,7 @@ import {
   IconButton,
   MenuButton,
   Splitter,
+  localPoint,
   useToast,
   type IconName,
 } from "@renderly/ui/react";
@@ -22,13 +23,21 @@ import { ActionButton, ActionSegment, actionItem, useActions } from "../actions/
 import { t } from "../i18n";
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { MediaStatus } from "../editor/media-status";
-import { layoutRows, RULER_HEIGHT, TRACK_MAX_HEIGHT, TRACK_MIN_HEIGHT } from "./geometry";
+import {
+  edgeScroll,
+  layoutRows,
+  RULER_HEIGHT,
+  TRACK_MAX_HEIGHT,
+  TRACK_MIN_HEIGHT,
+} from "./geometry";
+import { trackDrop, type TrackDrop } from "./track-order";
 import { TimelineView } from "./view";
 import { applyEffect, applyOnNewAdjustment, currentSequence } from "../effects/apply";
 import { transitionLibrary } from "../effects/transitions";
 import { transitionFields } from "../actions/transition-actions";
 import { addStyledId } from "../actions/text-actions";
 import { Waveforms } from "./waveforms";
+import { analysisCacheFor } from "../editor/analysis";
 import { LevelMeter } from "../viewer/LevelMeter";
 
 declare global {
@@ -71,8 +80,7 @@ export function Timeline({
     if (!host.current) return;
     let draw = () => {};
     const waveforms = new Waveforms(
-      session.dir,
-      () => !latest.current.readOnly,
+      analysisCacheFor(session),
       (media) => {
         const state = status.get(media);
         return state?.status === "online" && !state.unsupported ? state.file : null;
@@ -169,6 +177,76 @@ export function Timeline({
   const scrollY = timeline?.scrollY ?? 0;
   const empty = rows.length === 0;
 
+  // Dragging a header up or down reorders tracks (owner, 2026-12-11): a line shows where the track
+  // goes, held inside its own group; Escape cancels; the drop is one `track.move`.
+  const headsScroll = useRef<HTMLDivElement>(null);
+  const [dragging, setDragging] = useState<{ track: string; drop: TrackDrop } | null>(null);
+  const startHeadDrag = (event: React.PointerEvent, trackId: string) => {
+    const area = headsScroll.current;
+    if (event.button !== 0 || readOnly || !timeline || !area) return;
+    if ((event.target as Element).closest("button, .r-splitter, [role=separator]")) return;
+    event.preventDefault();
+    const startY = event.clientY;
+    let pointerY = 0;
+    let live = false;
+    let drop: TrackDrop | null = null;
+    let frame = 0;
+    const update = () => {
+      drop = trackDrop(timeline.rows, trackId, pointerY + timeline.scrollY);
+      setDragging(drop ? { track: trackId, drop } : null);
+    };
+    const tick = () => {
+      const dy = edgeScroll(pointerY, 0, area.clientHeight);
+      if (dy !== 0) {
+        timeline.scrollRowsBy(dy);
+        update();
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    const end = () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", key, true);
+      setDragging(null);
+    };
+    const move = (e: PointerEvent) => {
+      pointerY = localPoint(area, e).y;
+      if (!live && Math.abs(e.clientY - startY) < 4) return;
+      if (!live) {
+        live = true;
+        frame = requestAnimationFrame(tick);
+      }
+      update();
+    };
+    const up = () => {
+      const chosen = live ? drop : null;
+      end();
+      if (chosen?.moves) timeline.moveTrack(trackId, chosen.to);
+    };
+    const cancel = () => end();
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      end();
+    };
+    pointerY = localPoint(area, event).y;
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", key, true);
+  };
+  const stepItem = (track: Track, direction: "up" | "down") => {
+    const item = actionItem(
+      actions,
+      direction === "up" ? "timeline.moveThisTrackUp" : "timeline.moveThisTrackDown",
+      { track: track.id },
+    );
+    return { ...item, disabled: readOnly || !timeline?.canStepTracks([track.id], direction) };
+  };
+
   return (
     <section className="r-panel timeline" aria-label={t("timeline.title")}>
       <div className="r-panel__header timeline__toolbar">
@@ -213,11 +291,20 @@ export function Timeline({
         <ActionButton id="timeline.fit" />
       </div>
       <div className="timeline__body">
+        {dragging && (
+          <div
+            className="timeline__track-drop"
+            data-testid="track-drop"
+            aria-hidden="true"
+            style={{ top: RULER_HEIGHT + dragging.drop.lineY - scrollY }}
+          />
+        )}
         <div className="timeline__heads">
           <div className="timeline__corner" style={{ height: RULER_HEIGHT }}>
             <ActionButton id="timeline.addVideoTrack" />
             <ActionButton id="timeline.addAudioTrack" />
             <ActionButton id="timeline.addAdjustmentLayer" />
+            <ActionButton id="timeline.addNull" />
             {/* Text (S4.3): at the playhead, plain or in a style preset. */}
             <ActionButton id="text.add" />
             <MenuButton
@@ -233,10 +320,11 @@ export function Timeline({
           </div>
           <div
             className="timeline__heads-scroll"
+            ref={headsScroll}
             onWheel={(event) => timeline?.scrollRowsBy(event.deltaY)}
           >
             <ul
-              className="timeline__heads-list"
+              className={`timeline__heads-list${readOnly ? "" : " timeline__heads-list--movable"}`}
               aria-label={t("timeline.tracks")}
               style={{ transform: `translateY(${-scrollY}px)` }}
             >
@@ -246,8 +334,12 @@ export function Timeline({
                 return (
                   <li
                     key={track.id}
-                    className={`timeline__head${track.hidden ? " timeline__head--hidden" : ""}`}
+                    className={`timeline__head${track.hidden ? " timeline__head--hidden" : ""}${
+                      dragging?.track === track.id ? " timeline__head--dragging" : ""
+                    }`}
                     style={{ height }}
+                    data-track={track.id}
+                    onPointerDown={(event) => startHeadDrag(event, track.id)}
                   >
                     <div className="timeline__head-resize">
                       <Splitter
@@ -279,6 +371,8 @@ export function Timeline({
                         className="r-button r-button--icon r-button--sm"
                         disabled={readOnly}
                         items={[
+                          stepItem(track, "up"),
+                          stepItem(track, "down"),
                           actionItem(actions, "timeline.deleteTrack", { track: track.id }, true),
                         ]}
                       />

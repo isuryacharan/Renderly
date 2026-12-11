@@ -208,6 +208,8 @@ export async function renderGoldenReady(
 }
 
 /** A transition's incoming clip goes on layer PIECES + i, out of the way of the real layers. */
+/** Where track mattes' sources are uploaded (S7.5), eight layers per clip. */
+const MATTES = 2000;
 const PIECES = 1000;
 
 /** A picture as a float texture, its rows flipped into GL's bottom-first order. */
@@ -275,21 +277,54 @@ function uploadFrame(
     ...(seed === undefined ? {} : { seed }),
     ...(clipTime === undefined ? {} : { clipTime }),
   });
-  layers.forEach((l, layer) => {
-    upload(layer, l);
-    if (l.transition) upload(PIECES + layer, l.transition.to);
-  });
-  return layers.map((l, layer) => {
-    const tr = l.transition;
-    if (!tr || l.adjustment) return draw(layer, l);
+  // A track matte's source (S7.5) gets a layer of its own, as the editor's timeline gives it, and
+  // its draw goes with the clip it mattes (timeline.ts `withMattes`); an isolated compound's
+  // matte goes with its group draw.
+  let slots = MATTES;
+  const withMatte = (own: LayerDraw, l: ReferenceLayer): LayerDraw => {
+    if (!l.matte) return own;
+    const slot = slots;
+    slots += 8;
+    // An offline source has no picture: the compositor leaves the clip unmatted.
+    if (!l.matte.offline) upload(slot, l.matte.source);
     return {
-      ...draw(layer, l),
-      transition: {
-        from: draw(layer, l),
-        to: draw(PIECES + layer, tr.to),
-        pair: tr.pair,
-        t: tr.t,
+      ...own,
+      matte: {
+        source: withMatte(draw(slot, l.matte.source), l.matte.source),
+        channel: l.matte.channel,
+        invert: l.matte.invert,
       },
     };
-  });
+  };
+  // Compounds drawn isolated (S7.2) hold their members: every drawing layer gets its own number.
+  let next = 0;
+  const build = (list: readonly ReferenceLayer[]): LayerDraw[] =>
+    list.map((l) => {
+      if (l.group) {
+        const members = build(l.group.layers);
+        return withMatte(
+          {
+            ...draw(members[0]?.layer ?? next, l),
+            group: { box: l.box ?? [1, 1], depth: l.group.depth, members },
+          },
+          l,
+        );
+      }
+      const layer = next++;
+      upload(layer, l);
+      if (l.transition) upload(PIECES + layer, l.transition.to);
+      const tr = l.transition;
+      if (l.matte) return withMatte(draw(layer, l), l);
+      if (!tr || l.adjustment) return draw(layer, l);
+      return {
+        ...draw(layer, l),
+        transition: {
+          from: draw(layer, l),
+          to: draw(PIECES + layer, tr.to),
+          pair: tr.pair,
+          t: tr.t,
+        },
+      };
+    });
+  return build(layers);
 }

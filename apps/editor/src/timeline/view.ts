@@ -13,6 +13,7 @@ import {
   flicksPerFrame,
   FLICKS_PER_SECOND,
   isAdjustment,
+  isNull,
   isText,
   captionsOf,
   captionTimeOf,
@@ -48,6 +49,7 @@ import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { draggedEffect, draggedMedia } from "./drag";
 import { clipEffects, clipKeyTimes, moveKeysPayload, type EffectState } from "./marks";
+import { stepTracks } from "./track-order";
 import { drawLane } from "../graph/draw";
 import { chosenProperty, graphProperties } from "../graph/properties";
 import { graphState } from "../graph/state";
@@ -1278,6 +1280,41 @@ export class TimelineView {
     }
   }
 
+  /** Tracks holding a selected clip, in track order (what "Move track up/down" moves unasked). */
+  get selectedTracks(): string[] {
+    const chosen = new Set(this.selection);
+    return (this.sequence?.tracks ?? [])
+      .filter((t) => t.clips.some((c) => chosen.has(c.id)))
+      .map((t) => t.id);
+  }
+
+  /** Whether tracks can move one place up or down on screen. */
+  canStepTracks(ids: readonly string[], direction: "up" | "down"): boolean {
+    const sequence = this.sequence;
+    return sequence !== undefined && stepTracks(sequence, ids, direction) !== null;
+  }
+
+  /** Moves tracks one place up or down on screen, as a block (one undo step). */
+  stepTracks(ids: readonly string[], direction: "up" | "down"): void {
+    const sequence = this.sequence;
+    const to = sequence ? stepTracks(sequence, ids, direction) : null;
+    if (sequence && to !== null && ids.length > 0)
+      this.dispatch({
+        type: "track.move",
+        payload: { sequence: sequence.id, tracks: [...ids], to },
+      });
+  }
+
+  /** Moves a track to place `to` in its group (a header drop; one undo step). */
+  moveTrack(trackId: string, to: number): void {
+    const sequence = this.sequence;
+    if (sequence)
+      this.dispatch({
+        type: "track.move",
+        payload: { sequence: sequence.id, tracks: [trackId], to },
+      });
+  }
+
   /** Moves the playhead and lets the view follow it. */
   movePlayhead(t: number): void {
     this.follow = true;
@@ -2299,11 +2336,13 @@ export class TimelineView {
         ? `Captions · ${pagesOf(captions.words).length}`
         : text
           ? textWords(clip) || "Text"
-          : isAdjustment(clip)
-            ? "Adjustment layer"
-            : clip.sticker
-              ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
-              : (media?.name ?? this.sequenceName(clip) ?? "");
+          : isNull(clip)
+            ? "Null"
+            : isAdjustment(clip)
+              ? "Adjustment layer"
+              : clip.sticker
+                ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
+                : (media?.name ?? this.sequenceName(clip) ?? "");
       // Clips at another speed say so after their name.
       const pace =
         clip.speed === 0

@@ -5,6 +5,7 @@
 import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
+import { maskOn } from "./mask-target";
 import {
   componentDefaults,
   componentTypes,
@@ -60,6 +61,7 @@ export function componentOn(clip: DClip, type: string): Component {
     throw new CommandError("rejected", `Name the ${type} by its id`, "effect");
   if (MEASURED_COMPONENTS.includes(type))
     throw new CommandError("rejected", "Loudness is never keyed", "component");
+  if (type === "mask") return maskOn(clip, undefined, true) as Component;
   const components = clip.components as Component[];
   let found = components.find((c) => c["type"] === type);
   if (!found) {
@@ -89,6 +91,13 @@ export function effectOn(clip: DClip | Clip, id: string): Component {
   return found;
 }
 
+/** The repeatable component of `type` named `id` on a clip (an effect or an audio effect). */
+export function repeatableOn(clip: DClip | Clip, type: string, id: string): Component {
+  const found = (clip.components as Component[]).find((c) => c["type"] === type && c["id"] === id);
+  if (!found) throw new CommandError("not-found", `The clip has no ${type} ${id}`, "effect");
+  return found;
+}
+
 /** The fields keyframes act on: an effect's parameters, or a component (added when `add`). */
 function fieldTarget(
   clip: DClip,
@@ -96,9 +105,27 @@ function fieldTarget(
   effect: string | undefined,
   add: boolean,
 ): FieldTarget | null {
+  // A mask is named by its id too (version 28); without one, the first.
+  if (type === "mask") {
+    const mask = maskOn(clip, effect, add);
+    return mask ? componentTarget(mask, type) : null;
+  }
   if (effect !== undefined) {
-    if (type !== "effect")
+    if (!REPEATABLE_COMPONENTS.includes(type))
       throw new CommandError("rejected", "Only effects are named by an id", "effect");
+    if (type !== "effect") {
+      // An audio effect (S8.2): its own fields, named by its id.
+      const component = repeatableOn(clip, type, effect);
+      return {
+        component,
+        has: (field) =>
+          field !== "keys" && field !== "type" && field !== "id" && field in component,
+        get: (field) => component[field],
+        set: (field, value) => {
+          component[field] = value;
+        },
+      };
+    }
     const component = effectOn(clip, effect);
     const params = (component["params"] ??= {}) as Record<string, unknown>;
     return {
@@ -114,6 +141,11 @@ function fieldTarget(
     ? componentOn(clip, type)
     : (clip.components as Component[]).find((c) => c["type"] === type);
   if (!component) return null;
+  return componentTarget(component, type);
+}
+
+/** A component's own fields as a keyframe target. */
+function componentTarget(component: Component, type: string): FieldTarget {
   // One axis of a separated pair ("position.x", S5.3) reads and writes the pair's element.
   const axis = (field: string) => {
     const found = axisOf(field);

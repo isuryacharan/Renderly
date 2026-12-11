@@ -28,9 +28,10 @@ import {
   ActionTextButton,
   useActions,
 } from "../actions/react";
-import { formatDuration } from "../format";
+import { formatBytes, formatDuration } from "../format";
 import { t } from "../i18n";
 import { startMediaDrag } from "../timeline/drag";
+import { onProjectProxies, proxyEligible, type ProjectProxies } from "../proxies/proxies";
 import {
   useMediaStates,
   useSoundProblems,
@@ -273,6 +274,15 @@ export function MediaBin({
   };
 
   const actions = useActions();
+  // Proxies (decision 0048): the bin shows which items have one or are having one made.
+  const [proxies, setProxies] = useState<ProjectProxies | null>(null);
+  const [, setProxyRevision] = useState(0);
+  useEffect(() => onProjectProxies(setProxies), []);
+  useEffect(() => {
+    if (!proxies) return;
+    const stop = proxies.subscribe(() => setProxyRevision((n) => n + 1));
+    return () => void stop();
+  }, [proxies]);
   /** The bin's operations as of the last render, for actions that run between renders. */
   const latest = useRef<{
     importFiles(): void;
@@ -484,6 +494,8 @@ export function MediaBin({
                 ? codecName(item.audio.codec)
                 : "";
             const thumb = thumbs.get(item.id);
+            const proxyState = proxies?.state(item.id);
+            const proxyable = proxies !== null && proxyEligible(item);
             return (
               <li
                 key={item.id}
@@ -525,6 +537,21 @@ export function MediaBin({
                       <span className="r-badge" title={t("bin.item.usedBy", { count: used })}>
                         <Icon name="check" />
                         {t("bin.badge.inTimeline")}
+                      </span>
+                    )}
+                    {proxyState?.file && (
+                      <span
+                        className="r-badge"
+                        title={t("bin.proxy.badgeTip", { size: formatBytes(proxyState.file.size) })}
+                      >
+                        <Icon name="proxy" />
+                        {t("bin.proxy.badge")}
+                      </span>
+                    )}
+                    {proxyState?.job != null && (
+                      <span className="r-badge">
+                        <Icon name="proxy" />
+                        {t("bin.proxy.making")}
                       </span>
                     )}
                     {state.status === "offline" && (
@@ -570,6 +597,11 @@ export function MediaBin({
                           ? [actionItem(actions, "media.reconnect")]
                           : state.status === "offline" && picker.showOpenFilePicker
                             ? [actionItem(actions, "media.relink", { media: item.id })]
+                            : []),
+                        ...(proxyable && (proxyState?.file || proxyState?.job != null)
+                          ? [actionItem(actions, "proxies.remove", { media: item.id })]
+                          : proxyable && state.status === "online"
+                            ? [actionItem(actions, "proxies.make", { media: item.id })]
                             : []),
                         actionItem(actions, "media.remove", { media: item.id }, true),
                       ]}

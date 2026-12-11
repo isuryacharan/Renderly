@@ -172,7 +172,7 @@ export interface LoudnessSubject {
 
 /**
  * What a clip is measured over: its own sound alone at volume 0 dB (no volume keys, pan, fades
- * or normalisation), over its span, muted or soloed tracks or not. Null when it has no sound that
+ * or normalisation; its own audio effects on, its track's off), over its span, muted or soloed tracks or not. Null when it has no sound that
  * plays (a picture without sound, a freeze frame, media that cannot be read, sound turned off).
  */
 export function clipSubject(
@@ -204,11 +204,18 @@ export function clipSubject(
     fadeOut: 0,
     fadeInCurve: "linear" as const,
     fadeOutCurve: "linear" as const,
+    // Its own audio effects stay on (decision 0047): normalisation is a gain after them.
+    ...(voice.effects ? { effects: voice.effects } : {}),
   };
   return {
     graph: {
       sequence: graph.sequence,
-      tracks: graph.tracks.slice(0, 1),
+      // One track without the track's effects: the clip is measured alone.
+      tracks: graph.tracks.slice(0, 1).map((track) => {
+        const copy = { ...track };
+        delete copy.effects;
+        return copy;
+      }),
       voices: [alone],
       duration: voice.end,
     },
@@ -219,7 +226,7 @@ export function clipSubject(
 
 /**
  * What the master is measured over: the sequence as it plays, with the clips' normalisations and
- * without the master's, over its marked range (what an export renders by default).
+ * without the master's own gain and audio effects, over its marked range (what an export renders by default).
  */
 export function masterSubject(
   project: Project,
@@ -228,7 +235,11 @@ export function masterSubject(
 ): LoudnessSubject {
   const sequence = project.sequences.find((s) => s.id === sequenceId);
   if (!sequence) throw new RangeError(`No sequence ${sequenceId}`);
-  const graph = evaluateAudio(project, sequenceId, { ...options, loudness: "clips" });
+  const graph = evaluateAudio(project, sequenceId, {
+    ...options,
+    loudness: "clips",
+    masterEffects: false,
+  });
   const { from, to } = markedRange(sequence);
   return { graph, from, to };
 }

@@ -852,6 +852,51 @@ const scenarios = {
   },
 
   /**
+   * Compound clips (S7.2): a compound of three 1080p60 layers (one multiplied) over a 1080p60
+   * layer, turned, cropped and at 85% opacity, so it is drawn isolated through an intermediate
+   * every frame. Built as a real project and lowered by core, then played: 60 fps, nothing refused.
+   */
+  async compound(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 10 : 30;
+    const result = await page.evaluate(
+      async ({ seconds }) => {
+        const R = window.previewResults;
+        const cuts = await window.benchCompound(seconds);
+        await window.preview.load([{ url: "/__test-media/file/b_1080p60_h264_1min.mp4" }], cuts);
+        window.preview.setPreviewScale(1);
+        await new Promise((r) => setTimeout(r, 1000));
+        R.history.length = 0;
+        window.preview.play(0);
+        await new Promise((r) => setTimeout(r, seconds * 1000));
+        const h = R.history;
+        const l = h.at(-1);
+        await R.pause();
+        const playing = h.slice(2).filter((x) => x.playing);
+        const ticks = playing.map((x) => x.tickMeanMs).sort((a, b) => a - b);
+        return {
+          layers: cuts.length,
+          presented: l.presented,
+          dropped: l.dropped,
+          late: l.late,
+          fpsMin: Math.min(...playing.map((x) => x.fps)),
+          outOfSync: l.sync.outOfSync,
+          tickMedianMs: ticks[Math.floor(ticks.length / 2)] ?? null,
+          gpuPeakMB: l.memory.peakMB,
+          refused: l.memory.refused ?? null,
+        };
+      },
+      { seconds },
+    );
+    await page.close();
+    return {
+      seconds,
+      ...result,
+      droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+    };
+  },
+
+  /**
    * Many layers (S7.1): 150 stickers and 150 texts over a 1080p60 clip, each small, the stickers
    * moving on keys. The frame rate should be as with one layer; GPU memory stays under the
    * ceiling because only the pixels each layer covers are drawn and stickers' pictures are kept
@@ -1035,6 +1080,116 @@ const scenarios = {
     return result;
   },
 
+  /**
+   * Proxies (S9.1, decision 0048): a proxy of the first 200 s of the 4K long-GOP file, then the
+   * scrub scenario's drag over the original and over the proxy (how many pictures a second, and
+   * how many were the frame asked for), and the 4K speed runs with pictures from the proxy and
+   * sound from the original, as the editor plays them.
+   */
+  async proxies(context) {
+    const page = await openPage(context, PREVIEW);
+    const timelineSeconds = quick ? 5 : 10;
+    const result = await page.evaluate(
+      async ({ F, timelineSeconds }) => {
+        const R = window.previewResults;
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const original = { url: "/__test-media/file/a_4k60_h264_120mbps_7min.mp4" };
+        const proxy = await R.makeProxy(original, "bench-proxy.mp4", 200);
+        const drag = async (input) => {
+          await window.preview.open(input);
+          await sleep(1000);
+          await R.scrubTest(100 * F, 10 * F, 1);
+          const test = await R.scrubTest(150 * F, 30 * F, 4);
+          await sleep(1200);
+          const s = R.history.at(-1).scrub;
+          return {
+            requestsPerSecond: Math.round((test.requests / 4) * 10) / 10,
+            updatesPerSecond: Math.round((s.updates / 4) * 10) / 10,
+            keyframes: s.keyframes,
+            keyframesOnFrame: s.keyframesOnFrame,
+            maxUiFrameMs: test.maxUiFrameMs,
+            restingExact: test.exact,
+          };
+        };
+        const scrubOriginal = await drag(original);
+        const scrubProxy = await drag(proxy.file);
+        const runs = [];
+        for (const speed of [0.25, 2, 4]) {
+          const duration = timelineSeconds * F;
+          const span = Math.round(duration * speed);
+          const timing = { duration, span };
+          // Pictures from the proxy (source 1), sound from the original (source 0).
+          const cuts = [
+            { source: 1, in: 0, out: 2 * F, start: 0 },
+            { source: 1, in: 4 * F, out: 4 * F + span, start: 2 * F, timing },
+          ];
+          const voice = { track: 0, media: "o", stream: 0, gain: 0, pan: 0, channels: "stereo" };
+          const fades = { fadeIn: 0, fadeOut: 0, fadeInCurve: "linear", fadeOutCurve: "linear" };
+          const graph = {
+            sequence: "s",
+            tracks: [{ id: "t0", name: "", kind: "video" }],
+            voices: [
+              { clip: "lead", ...voice, ...fades, in: 0, start: 0, end: 2 * F },
+              {
+                clip: "fast",
+                ...voice,
+                ...fades,
+                in: 4 * F,
+                start: 2 * F,
+                end: 2 * F + duration,
+                timing,
+                keepPitch: true,
+              },
+            ],
+            duration: 2 * F + duration,
+          };
+          const size = { width: 3840, height: 2160 };
+          await window.preview.load([original, proxy.file], cuts, size);
+          await window.preview.update(
+            [],
+            cuts,
+            size,
+            undefined,
+            R.planMix(graph, () => 0, 48_000),
+          );
+          R.history.length = 0;
+          window.preview.audio.resetDiagnostics();
+          window.preview.play(0);
+          await sleep((timelineSeconds + 2) * 1000 + 1500);
+          const h = R.history.filter((x) => x.presented > 0);
+          const l = h.at(-1);
+          await R.pause();
+          const fps = h
+            .slice(2)
+            .filter((x) => x.playing)
+            .map((x) => x.fps);
+          runs.push({
+            speed,
+            presented: l.presented,
+            dropped: l.dropped,
+            late: l.late,
+            fpsMin: Math.min(...fps),
+            outOfSync: l.sync.outOfSync,
+            syncChecks: l.sync.checks,
+            underruns: window.preview.audio.diagnostics().underruns,
+          });
+        }
+        const root = await navigator.storage.getDirectory();
+        await root.removeEntry("bench-proxy.mp4").catch(() => {});
+        return {
+          proxy: { frames: proxy.frames, bytes: proxy.bytes, ms: proxy.ms },
+          scrubOriginal,
+          scrubProxy,
+          runs,
+        };
+      },
+      { F, timelineSeconds },
+    );
+    for (const run of result.runs) log(`  proxied 4K at ${run.speed}×: ${JSON.stringify(run)}`);
+    await page.close();
+    return { timelineSeconds, ...result };
+  },
+
   /** Export speed and parity. */
   async export(context) {
     const page = await openPage(context, PREVIEW);
@@ -1115,9 +1270,11 @@ const scenarios = {
         for (const part of parts) peaks.set(part.peaks, part.start);
         const root = await navigator.storage.getDirectory();
         const dir = await root.getDirectoryHandle("bench-peaks", { create: true });
-        await R.savePeaks(dir, "two-hours", 200, peaks);
+        // Kept in the analysis cache, then read back through a new one, as on reopening.
+        const fingerprint = { size: file.size ?? 0, modified: 0, head: "sha256-bench" };
+        await R.savePeaks(new R.AnalysisCache(dir), fingerprint, 0, 200, peaks);
         const reading = performance.now();
-        const read = await R.readPeaks(dir, "two-hours", 200);
+        const read = await R.readPeaks(new R.AnalysisCache(dir), fingerprint, 0, 200);
         const reopenMs = performance.now() - reading;
         await root.removeEntry("bench-peaks", { recursive: true });
         return {
@@ -1145,10 +1302,50 @@ const scenarios = {
    * keeps until the end: about 25-30 MB per hour of audio, measured (2026-11-29).
    */
   async mix(context) {
+    return mixScenario(context, false);
+  },
+
+  /**
+   * S8.2: the same hour of twelve tracks with audio effect chains everywhere: an equaliser and a
+   * compressor on every clip, a compressor and a limiter on every track, an equaliser and a
+   * limiter on the master (decision 0047). Must stay far above real time.
+   */
+  async mixChains(context) {
+    return mixScenario(context, true);
+  },
+};
+
+async function mixScenario(context, chains) {
+  {
     const page = await openPage(context, PREVIEW);
     const seconds = quick ? 300 : 3600;
     const result = await page.evaluate(
-      async ({ seconds, F }) => {
+      async ({ seconds, F, chains }) => {
+        const n = (i) => `0000000000000${i}`.slice(-16).replace(/[^0-9]/g, "0");
+        const eq = (i) => ({
+          type: "audioEq",
+          id: n(i),
+          enabled: true,
+          values: {
+            lowCut: true,
+            lowCutFrequency: 90,
+            peak1Gain: 4,
+            peak2Gain: -3,
+            highShelfGain: 2,
+          },
+        });
+        const comp = (i) => ({
+          type: "audioCompressor",
+          id: n(i),
+          enabled: true,
+          values: { threshold: -28, ratio: 4, knee: 6, attack: 5, release: 120, makeup: 4 },
+        });
+        const limiter = (i) => ({
+          type: "audioLimiter",
+          id: n(i),
+          enabled: true,
+          values: { ceiling: -1, release: 50 },
+        });
         const R = window.previewResults;
         const sources = [
           { url: "/__test-media/file/e_1080p60_h264_12min.mp4" },
@@ -1182,15 +1379,22 @@ const scenarios = {
               fadeOut: 2 * F,
               fadeInCurve: "equalPower",
               fadeOutCurve: "sCurve",
+              ...(chains ? { effects: [eq(1), comp(2)] } : {}),
             });
           }
         }
         voices.sort((a, b) => a.start - b.start || a.track - b.track);
         const graph = {
           sequence: "s",
-          tracks: Array.from({ length: 12 }, (_, i) => ({ id: `t${i}`, name: "", kind: "audio" })),
+          tracks: Array.from({ length: 12 }, (_, i) => ({
+            id: `t${i}`,
+            name: "",
+            kind: "audio",
+            ...(chains ? { effects: [comp(3), limiter(4)] } : {}),
+          })),
           voices,
           duration: seconds * F,
+          ...(chains ? { masterEffects: [eq(5), limiter(6)] } : {}),
         };
         const mix = R.planMix(graph, (media) => (media === "e" ? 0 : 1), 48_000);
         const settings = {
@@ -1233,7 +1437,7 @@ const scenarios = {
           memoryMB: samples,
         };
       },
-      { seconds, F },
+      { seconds, F, chains },
     );
     await page.close();
     return {
@@ -1241,8 +1445,8 @@ const scenarios = {
       ...result,
       timesRealTime: Math.round((seconds / result.exportSeconds) * 10) / 10,
     };
-  },
-};
+  }
+}
 
 /** Spec §6.4 targets, with what each result is compared against. */
 function compare(r) {
@@ -1312,6 +1516,18 @@ function compare(r) {
           ),
         ]
       : []),
+    ...(r.compound
+      ? [
+          row(
+            "Compound of three 1080p60 layers over 1080p60, isolated (S7.2)",
+            "60 fps, < 0.5% dropped, nothing refused",
+            `${r.compound.fpsMin} fps min, ${r.compound.droppedPercent}% dropped, ` +
+              `render ${r.compound.tickMedianMs} ms median, GPU ${r.compound.gpuPeakMB} MB peak, ` +
+              `${r.compound.refused} refused`,
+            r.compound.fpsMin >= 59 && r.compound.droppedPercent < 0.5 && r.compound.refused === 0,
+          ),
+        ]
+      : []),
     ...(r.manyLayers
       ? [
           row(
@@ -1376,6 +1592,17 @@ function compare(r) {
         r.mix.memoryEndMB <= r.mix.memoryEarlyMB + (40 * r.mix.mixSeconds) / 3600,
     ),
     row(
+      "One-hour mix of 12 tracks with audio effect chains everywhere (S8.2)",
+      "far above real time (≥ 10×), memory as flat as without chains",
+      r.mixChains?.ok
+        ? `${r.mixChains.lanes} lanes, ${r.mixChains.timesRealTime}× real time (without chains ${r.mix?.timesRealTime ?? "?"}×); JS memory ${r.mixChains.memoryEarlyMB} → ${r.mixChains.memoryEndMB} MB`
+        : `failed: ${r.mixChains?.error ?? "not run"}`,
+      !!r.mixChains?.ok &&
+        r.mixChains.timesRealTime >= 10 &&
+        r.mixChains.memoryEndMB !== null &&
+        r.mixChains.memoryEndMB <= r.mixChains.memoryEarlyMB + (40 * r.mixChains.mixSeconds) / 3600,
+    ),
+    row(
       "Clips at 0.25×, 2× and 4× stay in sync after a cut (S2.5)",
       "1080p60 at all three and 4K60 at 0.25×: 0 refreshes out of sync; no audio drop-outs anywhere; 4K60 (120 Mbps) at 2× and 4× reported (decode-bound; proxies, M6)",
       r.speed.runs
@@ -1389,6 +1616,17 @@ function compare(r) {
           x.underruns === 0 && (x.outOfSync === 0 || (x.file.startsWith("a_4k") && x.speed > 1)),
       ),
     ),
+    r.proxies
+      ? row(
+          "Proxied 4K long-GOP scrubs frame-exact and plays at other speeds (S9.1)",
+          "scrub ≥ 60 pictures a second, every one the frame asked for; 4K60 at 0.25×, 2× and 4× from the proxy: 0 refreshes out of sync",
+          `scrub ${r.proxies.scrubProxy.updatesPerSecond}/s with ${r.proxies.scrubProxy.keyframesOnFrame} of ${r.proxies.scrubProxy.keyframes} on frame (original ${r.proxies.scrubOriginal.updatesPerSecond}/s, ${r.proxies.scrubOriginal.keyframesOnFrame} of ${r.proxies.scrubOriginal.keyframes}); ` +
+            r.proxies.runs.map((x) => `${x.speed}×: ${x.outOfSync}/${x.syncChecks} off`).join("; "),
+          r.proxies.scrubProxy.updatesPerSecond >= 60 &&
+            r.proxies.scrubProxy.keyframesOnFrame === r.proxies.scrubProxy.keyframes &&
+            r.proxies.runs.every((x) => x.outOfSync === 0 && x.underruns === 0),
+        )
+      : na("Proxied 4K long-GOP scrub and speeds (S9.1)", "see the proxies scenario", "not run"),
     ...speechRows(r.speech),
     row(
       "Cold start to interactive",

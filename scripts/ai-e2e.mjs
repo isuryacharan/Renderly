@@ -997,6 +997,44 @@ const scenarios = {
       "a range is answered from the whole file's transcript",
     );
 
+    // Kept as one analysis cache entry (decision 0049), with the index.
+    const kept = await page.evaluate(() => aiLab.cacheFiles());
+    check(
+      kept.includes("cache/analysis/index.json") &&
+        kept.some((f) => /^cache\/analysis\/speech\/[^/]+\/[0-9a-f]{32}\.entry$/.test(f)) &&
+        !kept.some((f) => f.endsWith(".json") && f.includes("/speech/")),
+      `the transcript is a cache entry: ${kept.join(", ")}`,
+    );
+    // A transcript kept the old way (before S9.2) is moved into the cache and answers at once.
+    await page.evaluate(() => aiLab.clearCache());
+    await page.evaluate(
+      (transcript) =>
+        aiLab.writeOldTranscript({
+          name: "en-short.wav",
+          model: "whisper-base",
+          language: "auto",
+          transcript,
+        }),
+      {
+        language: first.result.language,
+        device: first.result.device,
+        words: first.result.words,
+        model: first.result.model,
+      },
+    );
+    const moved = await page.evaluate(() =>
+      aiLab.transcribe({ name: "en-short.wav", model: "whisper-base", language: "auto" }),
+    );
+    const movedFiles = await page.evaluate(() => aiLab.cacheFiles());
+    check(
+      moved.result.cached === true &&
+        JSON.stringify(moved.result.words) === JSON.stringify(first.result.words) &&
+        !movedFiles.some((f) => f.endsWith(".json") && f.includes("/speech/")),
+      `the old transcript was moved in: cached ${moved.result.cached}, files ${movedFiles.join(", ")}`,
+    );
+    const stats = await page.evaluate(() => aiLab.cacheStats());
+    check(stats?.migrated === 1, `one old transcript moved: ${JSON.stringify(stats)}`);
+
     // Cancelled half way: nothing kept, the model is free again, and it still works after.
     const before = await page.evaluate(() => aiLab.cacheFiles());
     const cancelled = await page.evaluate(() =>
@@ -1030,7 +1068,7 @@ const scenarios = {
       }),
     );
     check(third.result.words?.length > 100, "a transcription after the cancel works");
-    return `${webgpu ? "WebGPU" : "WASM"}: ${first.result.words.length} words in ${(first.ms / 1000).toFixed(1)} s, WER ${(score.rate * 100).toFixed(1)}%, cache ${again.ms.toFixed(1)} ms, cancelled after 40 s of 655 with no new cache file (${after.length} before and after)`;
+    return `${webgpu ? "WebGPU" : "WASM"}: ${first.result.words.length} words in ${(first.ms / 1000).toFixed(1)} s, WER ${(score.rate * 100).toFixed(1)}%, cache ${again.ms.toFixed(1)} ms, an old transcript moved in and read in ${moved.ms.toFixed(1)} ms, cancelled after 40 s of 655 with no new cache file (${after.length} before and after)`;
   },
 
   async "transcribe memory: a model too big for this browser, in plain words"({ context }) {

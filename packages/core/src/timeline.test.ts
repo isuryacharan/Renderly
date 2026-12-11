@@ -7,10 +7,18 @@ import "./keyframe-commands";
 import "./audio-commands";
 import "./editing-commands";
 import "./text-commands";
+import "./compound-commands";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
-import { CURRENT_VERSION, projectSchema, type Clip, type Project, type Track } from "./schema";
+import {
+  CURRENT_VERSION,
+  nestingProblem,
+  projectSchema,
+  type Clip,
+  type Project,
+  type Track,
+} from "./schema";
 import { ProjectStore } from "./store";
 import {
   checkTimeline,
@@ -188,6 +196,74 @@ describe("track.add / track.remove / track.set", () => {
       ["d", 2, 3, 0],
     ]);
     expect(fails({ type: "track.set", payload: { tracks: [V2] } })?.code).toBe("invalid-payload");
+  });
+});
+
+describe("track.move", () => {
+  const order = (store: ProjectStore) => store.project.sequences[0]?.tracks.map((t) => t.id);
+  const A2 = id("ta2");
+  const A3 = id("ta3");
+  const withAudio = () => {
+    const ctx = setup();
+    ctx.ok({ type: "track.add", payload: { sequence: SEQ, id: A2, kind: "audio" } });
+    ctx.ok({ type: "track.add", payload: { sequence: SEQ, id: A3, kind: "audio", index: 1 } });
+    return ctx; // [V1, A3, V2, A1, T1, A2]
+  };
+
+  it("moves picture tracks within their group, leaving audio tracks in their places", () => {
+    const { store, ok } = withAudio();
+    const before = store.project.sequences[0]?.tracks.flatMap((t) => t.clips);
+    // Picture group [V1, V2, T1]: V1 to the top.
+    ok({ type: "track.move", payload: { sequence: SEQ, tracks: [V1], to: 2 } });
+    expect(order(store)).toEqual([V2, A3, T1, A1, V1, A2]);
+    // T1 to the bottom.
+    ok({ type: "track.move", payload: { sequence: SEQ, tracks: [T1], to: 0 } });
+    expect(order(store)).toEqual([T1, A3, V2, A1, V1, A2]);
+    // Clips are the same objects, untouched; only the order changed.
+    const after = store.project.sequences[0]?.tracks.flatMap((t) => t.clips);
+    expect(new Set(after)).toEqual(new Set(before));
+  });
+
+  it("moves audio tracks within theirs, several at once in their own order", () => {
+    const { store, ok } = withAudio();
+    // Audio group [A3, A1, A2]: A2 and A3 (given out of order) after A1, A3 first.
+    ok({ type: "track.move", payload: { sequence: SEQ, tracks: [A2, A3], to: 1 } });
+    expect(order(store)).toEqual([V1, A1, V2, A3, T1, A2]);
+  });
+
+  it("refuses a move across groups, past the end, or of a track elsewhere", () => {
+    const { fails } = withAudio();
+    expect(
+      fails({ type: "track.move", payload: { sequence: SEQ, tracks: [V1, A1], to: 0 } })?.code,
+    ).toBe("rejected");
+    // Three picture tracks: moving one leaves two, so places 0, 1, 2.
+    expect(
+      fails({ type: "track.move", payload: { sequence: SEQ, tracks: [V1], to: 3 } })?.code,
+    ).toBe("rejected");
+    expect(
+      fails({ type: "track.move", payload: { sequence: SEQ, tracks: [id("tn1")], to: 0 } })?.code,
+    ).toBe("not-found");
+    expect(
+      fails({ type: "track.move", payload: { sequence: id("sx"), tracks: [V1], to: 0 } })?.code,
+    ).toBe("not-found");
+  });
+
+  it("moves locked and magnetic tracks; one undo step restores the bytes", () => {
+    const { store, ok } = setup();
+    ok({ type: "track.set", payload: { tracks: [V1], locked: true } });
+    const start = serialiseProject({ ...store.project, revision: 0 });
+    ok({ type: "track.move", payload: { sequence: SEQ, tracks: [V1], to: 1 } });
+    expect(order(store)).toEqual([V2, V1, A1, T1]);
+    expect(store.project.sequences[0]?.tracks[1]).toMatchObject({ magnetic: true, locked: true });
+    store.undo();
+    expect(serialiseProject({ ...store.project, revision: 0 })).toBe(start);
+  });
+
+  it("a move to the same place changes nothing", () => {
+    const { store, ok } = setup();
+    const start = serialiseProject({ ...store.project, revision: 0 });
+    ok({ type: "track.move", payload: { sequence: SEQ, tracks: [V2], to: 1 } });
+    expect(serialiseProject({ ...store.project, revision: 0 })).toBe(start);
   });
 });
 
@@ -811,6 +887,8 @@ const editArb = fc.tuple(
     "closeGap",
     "magnetic",
     "lock",
+    // Track order (2026-12-11): any track, to any place in its group.
+    "reorder",
     "freeze",
     "speed",
     "curve",
@@ -831,6 +909,11 @@ const editArb = fc.tuple(
     "text",
     "textContent",
     "textStyle",
+    // Compound clips (S7.2): made, expanded, and nested again (cycles and depth are refused).
+    "compound",
+    "expand",
+    "expand",
+    "nest",
     "undo",
   ),
   pickArb,
@@ -848,6 +931,15 @@ function toCommand(
   const tracks = sequence.tracks.filter((t) => t.kind === "video" || t.kind === "audio");
   const track = tracks[pick.a % tracks.length] as Track;
   const clips = sequence.tracks.flatMap((t) => t.clips);
+  const makeCompound = (): Command => ({
+    type: "compound.make",
+    payload: {
+      clips: some(),
+      sequence: id(`w${serial.toString(32).replace(/[ilou]/g, "x")}`),
+      clip: id(`y${serial.toString(32).replace(/[ilou]/g, "x")}`),
+      linked: flag,
+    },
+  });
   const some = () => {
     if (clips.length === 0) return [id("cnnne")];
     const first = clips[pick.b % clips.length] as Clip;
@@ -1068,6 +1160,52 @@ function toCommand(
           : { clips: [target.id], style: { fill: { color: "#ff0000" } } },
       };
     }
+    case "compound":
+      return makeCompound();
+    case "expand": {
+      const compounds = project.sequences
+        .flatMap((q) => q.tracks.flatMap((x) => x.clips))
+        .filter((c) => c.sequence !== undefined)
+        // Mostly ones that can expand (others are refused, which is checked too, less often).
+        .filter((c) => !flag || (c.speed === 1 && c.components.length === 0));
+      const target = compounds[pick.b % Math.max(1, compounds.length)];
+      // Nothing to expand yet: make one, so a later expand has a compound to take apart.
+      if (!target) return makeCompound();
+      return { type: "compound.expand", payload: { clip: target.id } };
+    }
+    case "nest": {
+      // A compound of any sequence, this one included, into any sequence's video track: the
+      // commands must refuse cycles and nesting past 8 levels.
+      const into = project.sequences[pick.a % project.sequences.length] as Project["sequences"][0];
+      const of = project.sequences[pick.c % project.sequences.length] as Project["sequences"][0];
+      const videoTrack = into.tracks.find((x) => x.kind === "video");
+      if (!videoTrack) return "undo";
+      return {
+        type: "clip.add",
+        payload: {
+          track: videoTrack.id,
+          mode: flag ? "insert" : "overwrite",
+          clips: [
+            {
+              id: id(`n${serial.toString(32).replace(/[ilou]/g, "x")}`),
+              sequence: of.id,
+              start: t,
+              duration: F * (1 + (pick.b % 40)),
+            },
+          ],
+        },
+      };
+    }
+    case "reorder": {
+      const moved = sequence.tracks[pick.b % sequence.tracks.length] as Track;
+      const group = sequence.tracks.filter(
+        (x) => (x.kind === "audio") === (moved.kind === "audio"),
+      );
+      return {
+        type: "track.move",
+        payload: { sequence: sequence.id, tracks: [moved.id], to: pick.c % group.length },
+      };
+    }
     case "lock":
       return {
         type: "track.set",
@@ -1094,11 +1232,14 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
         }
         const problems = checkTimeline(store.project);
         if (problems.length > 0) throw new Error(`${JSON.stringify(edit)}: ${problems.join("; ")}`);
+        const nesting = nestingProblem(store.project.sequences);
+        if (nesting) throw new Error(`${JSON.stringify(edit)}: ${nesting.message}`);
       });
       while (store.undo().ok);
       expect(serialiseProject({ ...store.project, revision: 0 })).toBe(original);
     }),
-    { numRuns: 1500 },
+    // FUZZ_SEED replays a failing run's seed.
+    { numRuns: 1500, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
   );
   // Most edits should succeed; a fuzz test that only exercises refusals proves little. Each type
   // must succeed often enough to matter (closing a gap is the rarest: about 40-60 per 1,500 runs
@@ -1127,6 +1268,9 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "text.add",
     "text.setContent",
     "text.setStyle",
+    "compound.make",
+    "compound.expand",
+    "track.move",
   ])
     expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
   // 1,500 runs take ~1.3 s alone and ~2.5 s beside the other test files; the default 5 s limit

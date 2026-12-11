@@ -11,6 +11,12 @@ import { textAnimationFields, textFields } from "./text-schema";
 import { curveProblem } from "./timemap";
 import { loudnessFields } from "./loudness-schema";
 import { curvesFields, hslFields, wheelsFields } from "./colour-depth";
+import {
+  AUDIO_EFFECT_TYPES,
+  audioCompressorFields,
+  audioEqFields,
+  audioLimiterFields,
+} from "./audio-effects-schema";
 
 export const Ease = z.enum(["linear", "auto", "bezier", "hold"]);
 
@@ -134,7 +140,21 @@ registerComponent("transform", {
     .optional(),
   autoOrient: z.boolean().optional(),
   motionBlur: z.boolean().default(false),
+  /**
+   * The clip's parent (version 27, S7.3, decision 0042): a clip in the same sequence whose
+   * placement this clip's placement is relative to. Only placement is inherited (position, scale,
+   * rotation, anchor and flips through the parent's matrix), at the parent's nearest covered time.
+   * Absent: placed in the frame.
+   */
+  parent: z.string().regex(ID_PATTERN, "must be a 16-character id").optional(),
 });
+
+/**
+ * A null (version 27, S7.3): a sourceless clip on an effect track that draws nothing, grades
+ * nothing and runs no effects. Its transform places the clips parented to it; the viewer shows a
+ * handle for it.
+ */
+registerComponent("null", {});
 
 /**
  * Blend modes (spec §9.2, tier 1), as defined by W3C Compositing and Blending Level 1. `add` is
@@ -363,7 +383,20 @@ const maskColour = (fallback: string) =>
  *   `shadowColor`, moved by `shadowOffset` (shares of the picture's shorter side, x right, y
  *   down) and softened over `shadowBlur` of the shorter side.
  */
+/** How a mask combines with the masks before it (version 28, decision 0042). */
+export const MASK_MODES = ["add", "subtract", "intersect"] as const;
+export type MaskMode = (typeof MASK_MODES)[number];
+
+/**
+ * A clip's mask. A clip may hold several (version 28, S7.5): each has an `id` (unique on the clip;
+ * a clip with more than one mask names every one) and a `mode` saying how it combines with the
+ * masks before it: coverage starts at 0, `add` takes the larger, `subtract` takes this mask's
+ * share away, `intersect` the smaller. The first mask's mode is ignored. A command that names no
+ * mask acts on the first.
+ */
 registerComponent("mask", {
+  id: z.string().regex(ID_PATTERN, "must be a 16-character id").optional(),
+  mode: z.enum(MASK_MODES).default("add"),
   shape: z.enum(MASK_SHAPES).default("none"),
   position: z.tuple([z.number(), z.number()]).default([0, 0]),
   size: z.tuple([z.number().min(0), z.number().min(0)]).default([0.5, 0.5]),
@@ -384,6 +417,20 @@ registerComponent("mask", {
   shadowColor: maskColour("#000000"),
   shadowOffset: z.tuple([z.number().min(-1).max(1), z.number().min(-1).max(1)]).default([0, 0]),
   shadowBlur: z.number().min(0).max(1).default(0),
+});
+
+/**
+ * A track matte (version 28, S7.5, decision 0042): the clip shows only where `source`, another
+ * picture or text clip of the same sequence, is opaque (`alpha`) or bright (`luma`, BT.709 of its
+ * picture over black), or the opposite with `invert`. The source is read at the same time through
+ * its own chain, key, grade, effects and masks (not its opacity or blend) and is never drawn
+ * itself. Where the source does not cover the time the matte is empty; a source that cannot be
+ * drawn now (offline, a pack or font missing) leaves the clip unmatted. Set by `matte.set`.
+ */
+registerComponent("matte", {
+  source: z.string().regex(ID_PATTERN, "must be a 16-character id"),
+  channel: z.enum(["alpha", "luma"]).default("alpha"),
+  invert: z.boolean().default(false),
 });
 
 /** The mask's keyframable fields. */
@@ -516,8 +563,18 @@ registerComponent("text", textFields);
  */
 registerComponent("textAnimation", textAnimationFields);
 
-/** Component types a clip may hold more than one of. */
-export const REPEATABLE_COMPONENTS: readonly string[] = ["effect"];
+/**
+ * Audio effects on a clip (version 26, S8.2, decision 0047): an equaliser, a compressor and a
+ * limiter, each repeatable with an `id`. The clip's chain is these components in their order in
+ * `components`; it runs on the clip's sound before its loudness trim, volume, fades and pan.
+ * Every number can be keyed, in clip time, through the keyframe commands naming the id.
+ */
+registerComponent("audioEq", audioEqFields);
+registerComponent("audioCompressor", audioCompressorFields);
+registerComponent("audioLimiter", audioLimiterFields);
+
+/** Component types a clip may hold more than one of; each names itself by an `id`. */
+export const REPEATABLE_COMPONENTS: readonly string[] = ["effect", ...AUDIO_EFFECT_TYPES];
 
 /**
  * A clip's loudness normalisation (version 25, S8.1): a gain in decibels the mix applies on top of

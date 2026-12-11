@@ -7,17 +7,64 @@
 // - Disabled clips, clips whose `audio` component is off, media without sound or that cannot be
 //   read, and freeze frames (speed 0) are silent.
 // - Clips at other speeds carry their timing (timemap.ts) and whether they keep their pitch.
+// - A compound clip (S7.2, decision 0041) sounds with the voices of its nested sequence, mapped
+//   through its constant speed and trimmed to it, on the compound's track; the compound's own
+//   volume, pan (a second balance), fades and normalisation apply over them as an outer stage.
+//   A frozen or disabled compound, or one whose `audio` component is off, is silent.
 
+import { AUDIO_EFFECT_TYPES, type AudioEffect, type AudioEffectType } from "./audio-effects-schema";
 import type { ChannelMap, FadeCurve } from "./components";
 import { stableHash } from "./evaluate";
 import type { Key } from "./keyframes";
 import type { Clip, Project, Sequence, Track } from "./schema";
 import { clipEnd, clipTiming, sequenceDuration } from "./timeline";
 import { trackTransitions } from "./transitions";
-import type { ClipTiming } from "./timemap";
+import { MAX_NESTING } from "./compound";
+import { sliceCurve, sourceOffset, type ClipTiming } from "./timemap";
+
+/**
+ * The volume, balance and fades of a compound clip a voice plays inside (S7.2). Times are on the
+ * timeline the voice plays on; its keys are in the compound's clip time, `(t - keyStart) ×
+ * keyRate`.
+ */
+export interface AudioStage {
+  gain: number;
+  gainKeys?: Key[];
+  /** A balance: -1 left to 1 right. */
+  pan: number;
+  panKeys?: Key[];
+  keyStart: number;
+  keyRate: number;
+  /** Where the compound starts and ends: its fades are measured from these. */
+  start: number;
+  end: number;
+  fadeIn: number;
+  fadeOut: number;
+  fadeInCurve: FadeCurve;
+  fadeOutCurve: FadeCurve;
+  /** Loudness normalisation of the compound (S8.1), dB; absent for 0. */
+  trim?: number;
+}
+
+/**
+ * One node of an audio effect chain as the mix reads it (S8.2): its stored values and, on a clip,
+ * its keys in clip time.
+ */
+export interface AudioEffectUse {
+  type: AudioEffectType;
+  id: string;
+  enabled: boolean;
+  values: Record<string, number | boolean>;
+  keys?: Record<string, Key[]>;
+}
 
 export interface AudioVoice {
   clip: string;
+  /**
+   * Inside compounds (S7.2): the compound ids from this sequence down to the clip, `C1/C2/clip`,
+   * telling apart one nested clip playing in two compounds; absent, `clip`.
+   */
+  id?: string;
   /** Index into `AudioGraph.tracks`. */
   track: number;
   media: string;
@@ -44,12 +91,27 @@ export interface AudioVoice {
   fadeOutCurve: FadeCurve;
   /** The clip's loudness normalisation (S8.1), in dB, applied under the volume; absent for 0. */
   trim?: number;
+  /** The clip's audio effects (S8.2), in order, before the trim; absent for none. */
+  effects?: AudioEffectUse[];
+  /**
+   * Inside a compound (S7.2): the clip's keys are at clip time `(t - keyStart) × keyRate` and its
+   * fades measured from `fadeStart` and `fadeEnd` (the clip's own edges, which the compound's trim
+   * may cut off); absent, `start`, 1 and `start`/`end`.
+   */
+  keyStart?: number;
+  keyRate?: number;
+  fadeStart?: number;
+  fadeEnd?: number;
+  /** The compounds it plays inside, innermost first. */
+  outer?: AudioStage[];
 }
 
 export interface AudioTrackInfo {
   id: string;
   name: string;
   kind: Track["kind"];
+  /** The track's audio effects (S8.2), on the sum of its clips; absent for none. */
+  effects?: AudioEffectUse[];
 }
 
 export interface AudioGraph {
@@ -61,6 +123,8 @@ export interface AudioGraph {
   duration: number;
   /** The master's loudness normalisation (S8.1), in dB, over the whole mix; absent for 0. */
   master?: number;
+  /** The master's audio effects (S8.2), after its loudness gain; absent for none. */
+  masterEffects?: AudioEffectUse[];
 }
 
 export interface EvaluateAudioOptions {
@@ -73,6 +137,8 @@ export interface EvaluateAudioOptions {
    * only (measuring the master), or none (measuring a clip).
    */
   loudness?: "all" | "clips" | "none";
+  /** False leaves the master's own audio effects out (measuring the master, S8.1). */
+  masterEffects?: boolean;
 }
 
 interface AudioComponent {
@@ -101,6 +167,28 @@ export function evaluateAudio(
 ): AudioGraph {
   const sequence = project.sequences.find((s) => s.id === sequenceId);
   if (!sequence) throw new RangeError(`No sequence ${sequenceId}`);
+  const { tracks, voices } = sequenceVoices(project, sequence, options, new Set([sequence.id]));
+  voices.sort((a, b) => a.start - b.start || a.track - b.track);
+  const master = (options.loudness ?? "all") === "all" ? (sequence.loudness?.gain ?? 0) : 0;
+  const masterEffects =
+    options.masterEffects === false ? [] : (sequence.masterEffects?.map(chainUse) ?? []);
+  return {
+    sequence: sequence.id,
+    tracks,
+    voices,
+    duration: sequenceDuration(sequence),
+    ...(master !== 0 ? { master } : {}),
+    ...(masterEffects.length ? { masterEffects } : {}),
+  };
+}
+
+/** A sequence's tracks that sound and its voices, in its own time (unsorted). */
+function sequenceVoices(
+  project: Project,
+  sequence: Sequence,
+  options: EvaluateAudioOptions,
+  seen: ReadonlySet<string>,
+): { tracks: AudioTrackInfo[]; voices: AudioVoice[] } {
   const available = options.available ?? (() => true);
   const every = options.everyTrack === true;
   const normalise = options.loudness ?? "all";
@@ -112,8 +200,18 @@ export function evaluateAudio(
     if (track.kind !== "audio" && track.kind !== "video") continue;
     if (!every && (track.muted || (soloing && !track.solo))) continue;
     const index = tracks.length;
-    tracks.push({ id: track.id, name: track.name, kind: track.kind });
+    const trackEffects = track.audioEffects?.map(chainUse) ?? [];
+    tracks.push({
+      id: track.id,
+      name: track.name,
+      kind: track.kind,
+      ...(trackEffects.length ? { effects: trackEffects } : {}),
+    });
     for (const clip of track.clips) {
+      if (clip.sequence !== undefined && clip.media === undefined) {
+        voices.push(...compoundVoices(project, clip, index, options, seen, normalise));
+        continue;
+      }
       if (!clip.enabled || clip.media === undefined || clip.speed === 0) continue;
       const media = project.media.find((m) => m.id === clip.media);
       if (!media?.audio || !available(media.id)) continue;
@@ -146,20 +244,169 @@ export function evaluateAudio(
         fadeInCurve: fade?.inCurve ?? "linear",
         fadeOutCurve: fade?.outCurve ?? "linear",
         ...(trim !== 0 ? { trim } : {}),
+        ...clipEffects(clip),
       });
     }
   }
   crossfadeTransitions(sequence, voices);
-  voices.sort((a, b) => a.start - b.start || a.track - b.track);
-  const master = normalise === "all" ? (sequence.loudness?.gain ?? 0) : 0;
+  return { tracks, voices };
+}
+
+/**
+ * A compound clip's voices (S7.2): its nested sequence's, mapped onto this timeline through the
+ * compound's constant speed (nested time `in + speed × (t − start)`), trimmed to the compound,
+ * on its track, with the compound's own volume, balance and fades as an outer stage.
+ */
+function compoundVoices(
+  project: Project,
+  clip: Clip,
+  track: number,
+  options: EvaluateAudioOptions,
+  seen: ReadonlySet<string>,
+  normalise: "all" | "clips" | "none",
+): AudioVoice[] {
+  const inner = project.sequences.find((s) => s.id === clip.sequence);
+  if (!inner || seen.has(inner.id) || seen.size > MAX_NESTING) return [];
+  if (!clip.enabled || clip.speed === 0) return [];
+  const sound = find<AudioComponent>(clip, "audio");
+  if (sound?.enabled === false) return [];
+  const fade = find<FadeComponent>(clip, "audioFade");
+  const trim = normalise === "none" ? 0 : (find<{ gain?: number }>(clip, "loudness")?.gain ?? 0);
+  const gainKeys = sound?.keys?.["gain"];
+  const panKeys = sound?.keys?.["pan"];
+  const own: AudioStage = {
+    gain: sound?.gain ?? 0,
+    ...(gainKeys?.length ? { gainKeys } : {}),
+    pan: sound?.pan ?? 0,
+    ...(panKeys?.length ? { panKeys } : {}),
+    keyStart: clip.start,
+    keyRate: 1,
+    start: clip.start,
+    end: clipEnd(clip),
+    fadeIn: Math.min(fade?.in ?? 0, clip.duration),
+    fadeOut: Math.min(fade?.out ?? 0, clip.duration),
+    fadeInCurve: fade?.inCurve ?? "linear",
+    fadeOutCurve: fade?.outCurve ?? "linear",
+    ...(trim !== 0 ? { trim } : {}),
+  };
+  const nested = sequenceVoices(
+    project,
+    inner,
+    { ...options, everyTrack: false },
+    new Set([...seen, inner.id]),
+  );
+  const out: AudioVoice[] = [];
+  for (const voice of nested.voices) {
+    const mapped = mapVoice(voice, clip);
+    if (mapped)
+      out.push({
+        ...mapped,
+        id: `${clip.id}/${voice.id ?? voice.clip}`,
+        track,
+        outer: [...(mapped.outer ?? []), own],
+      });
+  }
+  return out;
+}
+
+/** A nested voice on the timeline of the compound `clip` plays on, or null when cut away. */
+function mapVoice(voice: AudioVoice, clip: Clip): AudioVoice | null {
+  const s = clip.speed;
+  const S = clip.start;
+  const I = clip.in;
+  const played = (n: number) => S + (n - I) / s;
+  const a = Math.max(S, S + Math.round((voice.start - I) / s));
+  const b = Math.min(clipEnd(clip), S + Math.round((voice.end - I) / s));
+  if (a >= b) return null;
+  const timing: ClipTiming = voice.timing ?? {
+    duration: voice.end - voice.start,
+    span: voice.end - voice.start,
+  };
+  // Source offsets (from the voice's `in`) at the played window's ends.
+  const at = (t: number) => sourceOffset(timing, I + s * (t - S) - voice.start);
+  const s0 = at(a);
+  const s1 = at(b);
+  const first = voice.in + Math.round(s0);
+  const span = Math.max(1, Math.round(s1) - Math.round(s0));
+  let mapped: ClipTiming | null = null;
+  if (timing.curve && timing.span > 0) {
+    mapped = {
+      duration: b - a,
+      span,
+      curve: sliceCurve(timing.curve, s0 / timing.span, s1 / timing.span),
+    };
+  } else if (span !== b - a) mapped = { duration: b - a, span };
+  const rest: AudioVoice = { ...voice };
+  delete rest.timing;
+  delete rest.keepPitch;
+  delete rest.keyStart;
+  delete rest.keyRate;
+  delete rest.fadeStart;
+  delete rest.fadeEnd;
+  delete rest.outer;
+  const keyStart = voice.keyStart ?? voice.start;
+  const fadeStart = voice.fadeStart ?? voice.start;
+  const fadeEnd = voice.fadeEnd ?? voice.end;
+  const keyRate = (voice.keyRate ?? 1) * s;
+  const stage = (st: AudioStage): AudioStage => ({
+    ...st,
+    keyStart: played(st.keyStart),
+    keyRate: st.keyRate * s,
+    start: played(st.start),
+    end: played(st.end),
+    fadeIn: st.fadeIn / s,
+    fadeOut: st.fadeOut / s,
+  });
   return {
-    sequence: sequence.id,
-    tracks,
-    voices,
-    duration: sequenceDuration(sequence),
-    ...(master !== 0 ? { master } : {}),
+    ...rest,
+    in: first,
+    start: a,
+    end: b,
+    ...(mapped ? { timing: mapped, keepPitch: voice.keepPitch ?? true } : {}),
+    fadeIn: voice.fadeIn / s,
+    fadeOut: voice.fadeOut / s,
+    ...(played(keyStart) !== a ? { keyStart: played(keyStart) } : {}),
+    ...(keyRate !== 1 ? { keyRate } : {}),
+    ...(played(fadeStart) !== a ? { fadeStart: played(fadeStart) } : {}),
+    ...(played(fadeEnd) !== b ? { fadeEnd: played(fadeEnd) } : {}),
+    ...(voice.outer ? { outer: voice.outer.map(stage) } : {}),
   };
 }
+
+const values = (node: Record<string, unknown>) => {
+  const out: Record<string, number | boolean> = {};
+  for (const [key, value] of Object.entries(node))
+    if (key !== "type" && key !== "id" && key !== "enabled" && key !== "keys")
+      if (typeof value === "number" || typeof value === "boolean") out[key] = value;
+  return out;
+};
+
+/** A track's or the master's node as the mix reads it. */
+function chainUse(node: AudioEffect): AudioEffectUse {
+  return { type: node.type, id: node.id, enabled: node.enabled, values: values(node) };
+}
+
+/** A clip's audio effects, in their order among its components, with their keys. */
+function clipEffects(clip: Clip): { effects?: AudioEffectUse[] } {
+  const effects: AudioEffectUse[] = [];
+  for (const c of clip.components as Record<string, unknown>[]) {
+    const type = c["type"] as AudioEffectType;
+    if (!(AUDIO_EFFECT_TYPES as readonly string[]).includes(type)) continue;
+    const keys = c["keys"] as Record<string, Key[]> | undefined;
+    effects.push({
+      type,
+      id: c["id"] as string,
+      enabled: c["enabled"] !== false,
+      values: values(c),
+      ...(keys && Object.keys(keys).length ? { keys } : {}),
+    });
+  }
+  return effects.length ? { effects } : {};
+}
+
+/** How many limiters a chain holds: each delays it by the same lookahead (decision 0047). */
+const limiters = (chain: readonly AudioEffectUse[] | undefined) =>
+  chain?.filter((n) => n.type === "audioLimiter").length ?? 0;
 
 /**
  * Overlap transitions crossfade the two clips' sounds (S3.3), with equal power over the window: the
@@ -193,7 +440,14 @@ function crossfadeTransitions(sequence: Sequence, voices: AudioVoice[]): void {
 
 /** Changes exactly when what the mix plays changes (not the names of tracks). */
 export function audioGraphHash(graph: AudioGraph): string {
-  return stableHash([graph.duration, graph.tracks.length, graph.voices, graph.master ?? 0]);
+  return stableHash([
+    graph.duration,
+    graph.tracks.length,
+    graph.voices,
+    graph.master ?? 0,
+    graph.tracks.map((t) => t.effects ?? null),
+    graph.masterEffects ?? null,
+  ]);
 }
 
 /**
@@ -211,6 +465,10 @@ export function audioSourcesHash(graph: AudioGraph): string {
       v.end,
       v.timing ?? null,
       v.keepPitch ?? null,
+      limiters(v.effects),
     ]),
+    // Limiters set how far the mix reads ahead (decision 0047): adding or removing one restarts.
+    graph.tracks.map((t) => limiters(t.effects)),
+    limiters(graph.masterEffects),
   ]);
 }

@@ -30,6 +30,11 @@ describe("inspector tabs", () => {
       "animation",
       "effects",
     ]);
+    // A null (S7.3): its transform and animation only.
+    expect(inspectorTabs({ ...none, pictures: 1, clips: 1, nulls: 1 })).toEqual([
+      "video",
+      "animation",
+    ]);
     // A text clip with a video clip: what either has.
     expect(inspectorTabs({ ...none, pictures: 2, clips: 2, texts: 1, timed: 1 })).toEqual([
       "text",

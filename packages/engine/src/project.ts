@@ -4,6 +4,13 @@
 import { flicksPerFrame, type GraphClip, type SequenceGraph } from "@renderly/core";
 import type { Cut, MotionBlurUse } from "./timeline";
 
+/** A clip's track matte (S7.5), and its id when it is a matte's source (found by it). */
+const refsOf = (clip: GraphClip): Pick<Cut, "clip" | "matte" | "matteSource"> => ({
+  ...(clip.matte ? { matte: clip.matte } : {}),
+  // Inside a compound a source is known by its path (core `GraphClip.ref`).
+  ...(clip.matteSource ? { clip: clip.ref ?? clip.clip, matteSource: true as const } : {}),
+});
+
 /**
  * One cut per clip on every drawing layer; layer numbers are the graph's (0 is the bottom), and
  * layer 0's sound is muted when its track is. `source` gives a media item's index in the engine's
@@ -18,6 +25,15 @@ export function cutsFromGraph(
   const use: MotionBlurUse = { frame: flicksPerFrame(graph.fps), ...graph.motionBlur };
   // Motion blur (S5.6): clips that move with it on carry the sequence's shutter and samples.
   const blur = (clip: GraphClip) => (clip.motionBlur ? { motionBlur: use } : {});
+  // Inlined from compound clips (S7.2): the chain, the clock and the window's length.
+  const nest = (clip: GraphClip) =>
+    clip.chain
+      ? {
+          chain: clip.chain,
+          ...(clip.clock ? { clock: clip.clock, length: clip.duration } : {}),
+          ...(clip.base !== undefined ? { base: clip.base } : {}),
+        }
+      : {};
   graph.layers.forEach((layer, index) => {
     for (const clip of layer.clips) {
       if (clip.adjustment) {
@@ -31,6 +47,9 @@ export function cutsFromGraph(
           muted: true,
           adjustment: true,
           ...(clip.keys ? { keys: clip.keys } : {}),
+          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...refsOf(clip),
+          ...nest(clip),
         });
         continue;
       }
@@ -46,6 +65,9 @@ export function cutsFromGraph(
           muted: true,
           text: clip.text,
           ...(clip.keys ? { keys: clip.keys } : {}),
+          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...refsOf(clip),
+          ...nest(clip),
         });
         continue;
       }
@@ -61,9 +83,12 @@ export function cutsFromGraph(
           muted: true,
           sticker: clip.sticker,
           ...(clip.keys ? { keys: clip.keys } : {}),
+          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...refsOf(clip),
           ...blur(clip),
           ...(clip.freeze ? { freeze: true } : {}),
           ...(clip.timing ? { timing: clip.timing } : {}),
+          ...nest(clip),
         });
         continue;
       }
@@ -79,9 +104,12 @@ export function cutsFromGraph(
         // A freeze frame is silent.
         muted: layer.muted || clip.freeze === true,
         ...(clip.keys ? { keys: clip.keys } : {}),
+        ...(clip.parents ? { parents: clip.parents } : {}),
+        ...refsOf(clip),
         ...blur(clip),
         ...(clip.freeze ? { freeze: true } : {}),
         ...(clip.timing ? { timing: clip.timing } : {}),
+        ...nest(clip),
       });
     }
     // A transition's pieces play on a layer of their own above every real layer (timeline.ts).
@@ -105,9 +133,11 @@ export function cutsFromGraph(
           transform: clip.transform,
           muted: true,
           ...(clip.keys ? { keys: clip.keys } : {}),
+          ...(clip.parents ? { parents: clip.parents } : {}),
           ...blur(clip),
           ...(clip.freeze ? { freeze: true } : {}),
           ...(clip.origin !== undefined ? { origin: clip.origin } : {}),
+          ...nest(clip),
           pair,
         });
       }

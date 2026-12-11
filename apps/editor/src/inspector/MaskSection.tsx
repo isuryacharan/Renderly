@@ -4,18 +4,26 @@
 // viewer. Every number is keyframable. Version 18 adds star, heart, polygon and text shapes, and a
 // stroke and a shadow along the mask's edge (not for text masks).
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   KEY_ANIMATABLE,
   MASK_ANIMATABLE,
   MASK_BOX_SHAPES,
   MASK_TEXT_FONT,
   type Clip,
+  type MaskMode,
   type MaskShape,
   type ProjectStore,
 } from "@renderly/core";
-import { PropertyChoice, PropertyRow, PropertySection, Select } from "@renderly/ui/react";
-import { ActionButton } from "../actions/react";
+import {
+  IconButton,
+  PropertyChoice,
+  PropertyRow,
+  PropertySection,
+  Select,
+  useToast,
+} from "@renderly/ui/react";
+import { ActionButton, ActionTextButton } from "../actions/react";
 import { t } from "../i18n";
 import { useComponentEditor, type Fields } from "./Inspector";
 
@@ -78,6 +86,116 @@ const SHAPE_ORDER: MaskShape[] = [
   "mirror",
 ];
 
+const MODE_LABELS: Record<MaskMode, string> = {
+  add: t("inspector.mask.mode.add"),
+  subtract: t("inspector.mask.mode.subtract"),
+  intersect: t("inspector.mask.mode.intersect"),
+};
+
+/**
+ * A clip's masks in the order they combine (S7.5): each picks the mask the rows below edit, and
+ * every mask after the first says how it combines with those before it. One step per change.
+ */
+function MaskList({
+  store,
+  clip,
+  masks,
+  active,
+  onChoose,
+  readOnly,
+}: {
+  store: ProjectStore;
+  clip: Clip;
+  masks: { id?: string; shape: MaskShape; mode: MaskMode }[];
+  active: string | undefined;
+  onChoose: (id: string | undefined) => void;
+  readOnly: boolean;
+}) {
+  const toast = useToast();
+  const report = (result: { ok: boolean; error?: { message: string } }) => {
+    if (!result.ok && result.error) toast(result.error.message, { kind: "danger" });
+  };
+  const several = masks.length > 1;
+  return (
+    <div className="inspector__masks" role="group" aria-label={t("inspector.mask.list")}>
+      {several &&
+        masks.map((mask, i) => {
+          const n = i + 1;
+          const id = mask.id;
+          return (
+            <div className="inspector__effect-header" key={id ?? i}>
+              <button
+                type="button"
+                className="r-button r-button--ghost r-button--sm inspector__mask-choose"
+                aria-pressed={id === active}
+                title={`${t("inspector.mask.item", { n })} · ${SHAPE_LABELS[mask.shape]}`}
+                onClick={() => onChoose(id)}
+              >
+                <span>
+                  {t("inspector.mask.item", { n })} · {SHAPE_LABELS[mask.shape]}
+                </span>
+              </button>
+              {i > 0 && id && (
+                <Select
+                  size="sm"
+                  aria-label={t("inspector.mask.mode")}
+                  value={mask.mode}
+                  disabled={readOnly}
+                  options={(["add", "subtract", "intersect"] as const).map((m) => ({
+                    value: m,
+                    label: MODE_LABELS[m],
+                  }))}
+                  onChange={(value) =>
+                    report(
+                      store.dispatch({
+                        type: "component.setMany",
+                        payload: {
+                          clips: [clip.id],
+                          component: "mask",
+                          mask: id,
+                          field: "mode",
+                          value,
+                        },
+                      }),
+                    )
+                  }
+                />
+              )}
+              <IconButton
+                icon="chevron-up"
+                label={t("inspector.mask.moveUp", { n })}
+                size="sm"
+                disabled={readOnly || i === 0 || !id}
+                onClick={() =>
+                  id &&
+                  report(
+                    store.dispatch({
+                      type: "mask.move",
+                      payload: { clip: clip.id, mask: id, to: i - 1 },
+                    }),
+                  )
+                }
+              />
+              <IconButton
+                icon="delete"
+                label={t("inspector.mask.remove", { n })}
+                size="sm"
+                disabled={readOnly || !id}
+                onClick={() =>
+                  id &&
+                  report(
+                    store.dispatch({ type: "mask.remove", payload: { clip: clip.id, mask: id } }),
+                  )
+                }
+              />
+            </div>
+          );
+        })}
+      <ActionTextButton id="masks.add">{t("inspector.mask.add")}</ActionTextButton>
+    </div>
+  );
+}
+
 /** The built-in faces a text mask can use without adding a font to the project. */
 const BUILT_IN_FAMILIES = ["Geist", "Geist Mono"];
 
@@ -93,12 +211,29 @@ export function MaskSection({
   clips: Clip[];
   readOnly: boolean;
 }) {
+  // One clip may have several masks (S7.5): the list picks the one the rows below edit.
+  const single = clips.length === 1 ? clips[0] : undefined;
+  const masks = (single?.components.filter((c) => (c as { type?: string }).type === "mask") ??
+    []) as unknown as {
+    id?: string;
+    shape: MaskShape;
+    mode: MaskMode;
+  }[];
+  const [chosen, setChosen] = useState<string | undefined>();
+  const count = useRef(masks.length);
+  useEffect(() => {
+    // A mask just added is the one to edit.
+    if (masks.length > count.current) setChosen(masks[masks.length - 1]?.id);
+    count.current = masks.length;
+  }, [masks]);
+  const active = masks.some((m) => m.id === chosen) ? chosen : masks[0]?.id;
   const { pick, handlers, keyframe, setNow, reset, isDefault } = useComponentEditor<MaskFields>(
     store,
     clips,
     "mask",
     MASK_ANIMATABLE,
     readOnly,
+    active,
   );
   const shape = pick((m) => m.shape);
   const invert = pick((m) => m.invert);
@@ -119,6 +254,16 @@ export function MaskSection({
       resetDisabled={readOnly || isDefault}
       onReset={reset}
     >
+      {single && (
+        <MaskList
+          store={store}
+          clip={single}
+          masks={masks}
+          active={active}
+          onChoose={setChosen}
+          readOnly={readOnly}
+        />
+      )}
       <PropertyChoice label={t("inspector.mask.shape")} id="inspector-mask-shape">
         <Select
           id="inspector-mask-shape"

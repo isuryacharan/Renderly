@@ -59,4 +59,24 @@ export const bin = {
     other:
       "{name} is used by {count} clips on the timeline. They will be removed too. The file itself stays where it is.",
   },
+
+  // Proxies (S9.1): small copies of large video the preview plays instead.
+  "bin.proxy.job": "Proxy for {name}",
+  "bin.proxy.badge": "Proxy",
+  "bin.proxy.badgeTip": "A proxy of {size} is made: the preview plays it while proxies are on.",
+  "bin.proxy.making": "Making proxy",
+  "bin.proxy.make": "Make proxy",
+  "bin.proxy.remove": "Remove proxy",
+  "bin.proxy.suggest.longGop":
+    "Some footage is slow to scrub (far-apart keyframes). Proxies make scrubbing exact and playback smooth.",
+  "bin.proxy.suggest.lagging":
+    "Playback is struggling with large footage. Proxies make it smooth; export still uses the originals.",
+  "bin.proxy.suggest.make": "Make proxies",
+  "bin.proxy.suggest.dismiss": "Not now",
+  "bin.proxy.started": {
+    one: "Making {count} proxy. Progress is in the jobs list.",
+    other: "Making {count} proxies. Progress is in the jobs list.",
+  },
+  "bin.proxy.none": "There is no footage that needs a proxy.",
+  "bin.proxy.removed": { one: "Removed {count} proxy.", other: "Removed {count} proxies." },
 } as const;

@@ -871,6 +871,300 @@ function readWav(bytes) {
 }
 
 const scenarios = {
+  async "proxies: a proxied 4K long-GOP scrub is frame-exact at display rate; export is the same with proxies on or off; removal and a missing proxy fall back"({
+    context,
+  }) {
+    const FPS = 60;
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      await mediaLab.makeLongGop("gop4k.mp4", {
+        seconds: 6,
+        width: 3840,
+        height: 2160,
+        fps: 60,
+        gop: 2,
+      });
+      const folder = await mediaLab.createProject("Proxies");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["gop4k.mp4"]);
+      await mediaLab.close();
+      return folder;
+    });
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    const media = await page.evaluate((fps) => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const set = store.dispatch({
+        type: "sequence.set",
+        payload: { sequence: t.sequence.id, fps: [fps, 1] },
+      });
+      if (!set.ok) throw new Error(set.error.message);
+      t.addMedia(t["project"].media[0], 0, null);
+      return t["project"].media[0].id;
+    }, FPS);
+    await until(page, () => window.renderlyViewer.updates > 0);
+
+    // The footage is long-GOP: proxies are suggested (keyframes 2 s apart).
+    await until(page, () => window.renderlyProxies?.suggestion() === "long-gop", null, {
+      timeout: 15_000,
+    });
+
+    // Scrubs along random frames at the display's rate; the renderer's scrub figures after.
+    const scrub = async (count) => {
+      const stats = await page.evaluate(
+        async ({ count, fps }) => {
+          const view = window.renderlyTimeline["options"].view;
+          const F = 705_600_000 / fps;
+          const frames = 6 * fps;
+          let seed = 7;
+          const next = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) % frames;
+          view.set({ scrubbing: true });
+          const started = performance.now();
+          for (let i = 0; i < count; i++) {
+            // 60 requests a second (a 60 Hz display), whatever rate this page's frames run at.
+            const due = started + (i * 1000) / 60;
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+            while (performance.now() < due) await new Promise((r) => setTimeout(r, 1));
+            // The middle of a frame: exactness is about the frame shown, not rounding at edges.
+            view.set({ playhead: Math.round((next() + 0.5) * F) });
+          }
+          const seconds = (performance.now() - started) / 1000;
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          view.set({ scrubbing: false });
+          // The renderer reports once a second.
+          await new Promise((resolve) => setTimeout(resolve, 1300));
+          return { seconds, ...window.renderlyViewer.stats.scrub };
+        },
+        { count, fps: FPS },
+      );
+      return { ...stats, perSecond: stats.updates / stats.seconds };
+    };
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const original = await scrub(120);
+    log(`  original scrub: ${JSON.stringify(original)}`);
+
+    // Export with proxies off (the default).
+    const exportTo = (name) =>
+      page.evaluate(async (name) => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("outside", { create: true });
+        const handle = await dir.getFileHandle(name, { create: true });
+        const { done } = window.renderlyExports.start(
+          {
+            kind: "video",
+            preset: "hd",
+            container: "mp4",
+            videoCodec: "avc",
+            size: 1080,
+            rate: "sequence",
+            quality: "high",
+            videoMbps: 16,
+            audioCodec: "aac",
+            audioKbps: 192,
+            audioFormat: "wav",
+            gifWidth: 480,
+            gifFps: 15,
+            captions: "burn",
+            sidecar: "none",
+          },
+          null,
+          handle,
+        );
+        const result = await done;
+        return result.ok ? "done" : JSON.stringify(result);
+      }, name);
+    check((await exportTo("off.mp4")) === "done", "the export with proxies off failed");
+
+    // Make the proxy from the suggestion: proxies on, and a job in the jobs list, with progress in
+    // frames.
+    await page.bringToFront();
+    const banner = page.locator("[data-proxy-suggestion]");
+    await shots(page, page.locator(".editor__viewer"), "proxies-suggestion");
+    await banner.getByRole("button", { name: "Make proxies" }).click();
+    await until(page, () => !document.querySelector("[data-proxy-suggestion]"));
+    const toggle = page.getByRole("button", { name: "Play proxies" });
+    check((await toggle.getAttribute("aria-pressed")) === "true", "Make proxies left proxies off");
+    const made = await page.evaluate(
+      () => window.renderlyExports.jobs.list().filter((j) => j.kind === "proxy").length,
+    );
+    check(made === 1, `${made} proxy jobs started, not 1`);
+    await until(
+      page,
+      () =>
+        window.renderlyExports.jobs
+          .list()
+          .some((j) => j.kind === "proxy" && ["done", "failed"].includes(j.state)),
+      null,
+      { timeout: 120_000 },
+    );
+    const job = await page.evaluate(() =>
+      JSON.parse(
+        JSON.stringify(window.renderlyExports.jobs.list().find((j) => j.kind === "proxy")),
+      ),
+    );
+    check(job.state === "done", `the proxy job ended ${job.state}: ${JSON.stringify(job.result)}`);
+    check(job.progress?.total === 360, `the job counted ${job.progress?.total} frames, not 360`);
+    const key = await page.evaluate((m) => window.renderlyProxies.state(m)?.key, media);
+    const proxyPath = `projects/${folder}/cache/proxies/${key}`;
+    const lab2 = await openLab(context);
+    const compared = await lab2.evaluate(
+      ({ proxyPath }) => mediaLab.compareProxy("gop4k.mp4", proxyPath),
+      { proxyPath },
+    );
+    log(`  proxy: ${JSON.stringify(compared)} in ${job.ms} ms`);
+    check(compared.proxyFrames === compared.sourceFrames, "the proxy has another frame count");
+    check(compared.decoded === compared.sourceFrames, "not every proxy frame decodes");
+    check(compared.maxTimeDiff < 1e-9, `proxy frame times are off by ${compared.maxTimeDiff} s`);
+    check(compared.proxyKeys === compared.proxyFrames, "the proxy is not all-intra");
+    check(compared.width === 960 && compared.height === 540, "the proxy is not 960×540");
+    check(compared.codesWrong === 0, `${compared.codesWrong} proxy frames show another frame`);
+    check(compared.proxyTimescale === compared.sourceTimescale, "the proxy's timescale differs");
+
+    await page.bringToFront();
+    const item = page.locator(`[data-media-id="${media}"]`);
+    await item.getByText("Proxy", { exact: true }).waitFor();
+    await shots(page, item, "proxies-bin-badge");
+    await shots(page, page.locator(".viewer__header"), "proxies-toggle-on");
+    // Proxies on: the pictures come from the proxy, the sound still from the original.
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const sources = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(
+      sources.length === 1 && sources[0].name === key,
+      `the pictures come from ${JSON.stringify(sources)}`,
+    );
+    const proxied = await scrub(240);
+    log(`  proxied scrub: ${JSON.stringify(proxied)}`);
+    check(
+      proxied.keyframes > 0 && proxied.keyframesOnFrame === proxied.keyframes,
+      `${proxied.keyframes - proxied.keyframesOnFrame} of ${proxied.keyframes} scrub pictures were not the frame asked for`,
+    );
+    check(
+      proxied.updates >= proxied.requests * 0.95 && proxied.perSecond >= 55,
+      `${proxied.perSecond.toFixed(1)} scrub pictures a second, not 60`,
+    );
+
+    // Proxies off from the toggle: the original; on again: the proxy.
+    await toggle.click();
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const offSources = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(
+      offSources[0]?.name === "gop4k.mp4",
+      "with proxies off the pictures are not the original",
+    );
+    await toggle.click();
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const onSources = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(onSources[0]?.name === key, "with proxies on again the pictures are not the proxy");
+
+    // Export with proxies on: the same file.
+    check((await exportTo("on.mp4")) === "done", "the export with proxies on failed");
+    const same = await lab2.evaluate(async () => {
+      const read = async (name) =>
+        new Uint8Array(
+          await (
+            await (
+              await (await navigator.storage.getDirectory()).getDirectoryHandle("outside")
+            ).getFileHandle(name)
+          )
+            .getFile()
+            .then((f) => f.arrayBuffer()),
+        );
+      const a = await read("off.mp4");
+      const b = await read("on.mp4");
+      const differ = [];
+      for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) differ.push(i);
+      // The creation and modification times every MP4 export stamps (mvhd, tkhd, mdhd).
+      const stamps = [];
+      const tag = (i, t) => [...t].every((c, k) => a[i + k] === c.charCodeAt(0));
+      for (let i = 4; i < a.length - 4; i++)
+        if (tag(i, "mvhd") || tag(i, "tkhd") || tag(i, "mdhd"))
+          stamps.push([i + 8, i + (a[i + 4] === 1 ? 24 : 16)]);
+      const outside = differ.filter((i) => !stamps.some(([from, to]) => i >= from && i < to));
+      return { a: a.length, b: b.length, differ: differ.length, outside: outside.length };
+    });
+    log(`  exports: ${JSON.stringify(same)}`);
+    // Byte for byte, but for the creation time (whole seconds) every MP4 export stamps.
+    check(same.a === same.b, `the exports differ in length: ${same.a} and ${same.b}`);
+    check(same.outside === 0, `the exports differ in ${same.outside} bytes besides their stamps`);
+
+    // A proxy deleted outside the app: the original is played again once the window has focus.
+    await lab2.evaluate(async (proxyPath) => {
+      let dir = await navigator.storage.getDirectory();
+      const parts = proxyPath.split("/");
+      for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
+      await dir.removeEntry(parts.at(-1));
+    }, proxyPath);
+    await lab2.close();
+    await lab.close();
+    await page.evaluate(async () => {
+      dispatchEvent(new Event("focus"));
+      await window.renderlyProxies.idle();
+      await window.renderlyViewer.settled();
+    });
+    const fallback = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(
+      fallback.length === 1 && fallback[0].name === "gop4k.mp4",
+      `a missing proxy left the pictures on ${JSON.stringify(fallback)}`,
+    );
+
+    // Made again, while held as on a low-spec device playing: no frame is made until it lets go.
+    // Then removed: the file goes and the original plays.
+    await page.evaluate(() => {
+      window.renderlyProxies.playing(true, true);
+      window.renderlyProxies.make();
+    });
+    const heldAt = await page.evaluate(async () => {
+      // A fixed wait is the check itself here: nothing may happen during it.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const job = window.renderlyExports.jobs
+        .list()
+        .find((j) => j.kind === "proxy" && j.state === "running");
+      return { state: job?.state ?? null, done: job?.progress?.done ?? 0 };
+    });
+    check(
+      heldAt.state === "running" && heldAt.done === 0,
+      `a held proxy job went on: ${JSON.stringify(heldAt)}`,
+    );
+    await page.evaluate(() => window.renderlyProxies.playing(false, true));
+    await until(page, (m) => window.renderlyProxies.state(m)?.file != null, media, {
+      timeout: 120_000,
+    });
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const again = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(again[0]?.name === key, "the proxy made again is not played");
+    // Removed from the item's menu in the bin.
+    await item.locator(".r-bin__menu button").first().click();
+    const removeItem = page.getByRole("menuitem", { name: "Remove proxy" });
+    await removeItem.waitFor();
+    await shots(page, page, "proxies-bin-menu");
+    await removeItem.click();
+    await until(page, (m) => window.renderlyProxies.state(m)?.file === null, media);
+    // A proxy deleted, made again and removed never stops the sound (the audio decoder once
+    // failed every file when one could not be read).
+    const errors = await page.evaluate(() =>
+      [...document.querySelectorAll(".r-toast")]
+        .map((t) => t.textContent)
+        .filter((t) => /error/i.test(t)),
+    );
+    check(errors.length === 0, `errors shown: ${JSON.stringify(errors)}`);
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const after = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(after[0]?.name === "gop4k.mp4", "after removal the pictures are not the original");
+    const gone = await page.evaluate(async (path) => {
+      let dir = await navigator.storage.getDirectory();
+      const parts = path.split("/");
+      try {
+        for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
+        await dir.getFileHandle(parts.at(-1));
+        return false;
+      } catch {
+        return true;
+      }
+    }, proxyPath);
+    check(gone, "the removed proxy's file is still there");
+    return `scrub ${original.perSecond.toFixed(1)}/s with ${original.keyframesOnFrame} of ${original.keyframes} on frame, proxied ${proxied.perSecond.toFixed(1)}/s with ${proxied.keyframesOnFrame} of ${proxied.keyframes}; proxy ${compared.bytes} bytes (source ${compared.sourceBytes}) in ${job.ms} ms; exports differ only in their time stamps (${same.differ} bytes)`;
+  },
   async "accessibility: home, the editor and the export dialog"({ context }) {
     const results = [];
     // Each part logged as it passes, so a failure (a timeout above all) shows where it stopped.
@@ -4554,6 +4848,309 @@ const scenarios = {
     return `${results.join("; ")}; reload kept 150%; accessibility at 150%: ${a.controls} controls, no problems`;
   },
 
+  async "parenting: a null from the toolbar, a parent from the inspector, the null's handle; one step each"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Parenting", [["a.webm", 3, "a", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyTimeline["project"].media.length === 1);
+    const video = await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      const clip = t.sequence.tracks[0].clips[0].id;
+      // A smaller clip, so its box and the null's handle are apart.
+      t["options"].store.dispatch({
+        type: "component.setMany",
+        payload: { clips: [clip], component: "transform", field: "scale", value: [0.5, 0.5] },
+      });
+      t["options"].view.set({ playhead: S, selection: [] });
+      return clip;
+    }, SECOND);
+    const undoLabels = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.slice());
+    const undo = () => page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    const clipOf = (id) =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks.flatMap((x) => x.clips).find((c) => c.id === id),
+        id,
+      );
+    const transformOf = async (id) =>
+      (await clipOf(id))?.components.find((c) => c.type === "transform");
+    const results = [];
+
+    // 1. A null from the timeline's toolbar: one step, selected.
+    let before = (await undoLabels()).length;
+    await page.getByRole("button", { name: "Add a null: a handle other clips can follow" }).click();
+    await until(
+      page,
+      (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+      before + 1,
+    );
+    check(
+      (await undoLabels())[0] === "Add null",
+      `add null: undo step "${(await undoLabels())[0]}"`,
+    );
+    const nul = await page.evaluate(
+      () => window.renderlyTimeline["options"].view.get().selection[0],
+    );
+    await until(page, (id) => window.renderlyOverlay.nullHandlePoint(id) !== null, nul);
+    results.push("null added from the toolbar, one step");
+
+    // 2. The clip follows the null, chosen in the inspector: one step, the clip stays put.
+    await page.evaluate(
+      (clip) => window.renderlyTimeline["options"].view.set({ selection: [clip] }),
+      video,
+    );
+    await inspectorTab(page, "Video");
+    await until(page, () => window.renderlyOverlay.handleAt("move") !== null);
+    const placed = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+    before = (await undoLabels()).length;
+    await page.getByRole("combobox", { name: "Parent" }).click();
+    await page.getByRole("option", { name: /^Null at / }).click();
+    await until(
+      page,
+      (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+      before + 1,
+    );
+    check(
+      (await transformOf(video))?.parent === nul,
+      `parent: ${JSON.stringify(await transformOf(video))}`,
+    );
+    const kept = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+    check(
+      Math.hypot(kept.x - placed.x, kept.y - placed.y) < 0.5,
+      `parenting moved the clip: ${JSON.stringify(placed)} to ${JSON.stringify(kept)}`,
+    );
+    results.push(`parent from the inspector ("${(await undoLabels())[0]}"), clip kept its place`);
+    await shots(page, page.locator(".inspector"), "parenting-inspector");
+
+    // 3. The null's handle drags the clip with it: one step; undo puts both back.
+    const handle = await page.evaluate((id) => window.renderlyOverlay.nullHandlePoint(id), nul);
+    const nullWas = (await transformOf(nul)).position;
+    before = (await undoLabels()).length;
+    await page.mouse.move(handle.x, handle.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 6; i++) await page.mouse.move(handle.x + i * 10, handle.y + i * 5);
+    await page.mouse.up();
+    await until(
+      page,
+      (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+      before + 1,
+    );
+    const nullNow = (await transformOf(nul)).position;
+    check(
+      nullNow[0] > nullWas[0] && nullNow[1] > nullWas[1],
+      `null moved ${nullWas} to ${nullNow}`,
+    );
+    await page.evaluate(
+      (clip) => window.renderlyTimeline["options"].view.set({ selection: [clip] }),
+      video,
+    );
+    await until(page, () => window.renderlyOverlay.handleAt("move") !== null);
+    const followed = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+    check(
+      Math.abs(followed.x - kept.x - 60) < 1.5 && Math.abs(followed.y - kept.y - 30) < 1.5,
+      `the clip did not follow the null: ${JSON.stringify(kept)} to ${JSON.stringify(followed)}`,
+    );
+    results.push(`null dragged 60, 30 px ("${(await undoLabels())[0]}"), the clip followed`);
+    await shots(page, page, "parenting-editor");
+    await undo();
+    await until(page, () => window.renderlyOverlay.handleAt("move") !== null);
+    const back = await page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+    check(
+      Math.hypot(back.x - kept.x, back.y - kept.y) < 0.5,
+      `undo left the clip at ${JSON.stringify(back)}`,
+    );
+    check((await transformOf(nul)).position.join() === nullWas.join(), "undo left the null moved");
+    return results.join("; ");
+  },
+  async "mattes and masks: a track matte, a second mask and its mode from the inspector; one step each; preview equals export"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Mattes", [
+      ["a.webm", 3, "a", false],
+      ["b.webm", 3, "b", false],
+    ]);
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyTimeline["project"].media.length === 2);
+    const T = Math.round(1.2 * SECOND);
+    // Two clips on two tracks: "a" below, full size; "b" above it, smaller and turned, which
+    // becomes the source of a's matte.
+    const { a, b } = await page.evaluate(
+      ({ T }) => {
+        const t = window.renderlyTimeline;
+        const media = t["project"].media;
+        t.addMedia(
+          media.find((m) => m.name.startsWith("a")),
+          0,
+          null,
+        );
+        t.addMedia(
+          media.find((m) => m.name.startsWith("b")),
+          0,
+          null,
+        );
+        const clips = t.sequence.tracks.flatMap((x) => x.clips);
+        const a = clips[0].id;
+        const b = clips[1].id;
+        t["options"].store.dispatch({
+          type: "component.setMany",
+          payload: { clips: [b], component: "transform", field: "scale", value: [0.6, 0.6] },
+        });
+        t["options"].store.dispatch({
+          type: "component.setMany",
+          payload: { clips: [b], component: "transform", field: "rotation", value: 15 },
+        });
+        t["options"].view.set({ playhead: T, selection: [a] });
+        return { a, b };
+      },
+      { T },
+    );
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const label = () => page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels[0]);
+    const oneMore = (n) =>
+      until(page, (n) => window.renderlyTimeline["options"].store.undoLabels.length === n + 1, n);
+    const clipOf = (id) =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks.flatMap((x) => x.clips).find((c) => c.id === id),
+        id,
+      );
+    // The preview's frame at T once two reads in a row agree, kept under `name`.
+    const frame = (name) =>
+      page.evaluate(
+        async ({ T, name }) => {
+          let last = null;
+          const started = performance.now();
+          while (performance.now() - started < 30_000) {
+            await window.renderlyViewer.settled();
+            const bytes = await window.renderlyViewer.preview.readFrame(T);
+            if (last && last.length === bytes.length && last.every((v, i) => v === bytes[i])) {
+              window[name] = bytes;
+              return bytes.length;
+            }
+            last = bytes;
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          throw new Error("the preview never settled");
+        },
+        { T, name },
+      );
+    const differs = (x, y) =>
+      page.evaluate(
+        ({ x, y }) => {
+          let max = 0;
+          for (let i = 0; i < window[x].length; i++)
+            max = Math.max(max, Math.abs(window[x][i] - window[y][i]));
+          return max;
+        },
+        { x, y },
+      );
+    const results = [];
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await frame("plain");
+
+    // 1. a's matte is b's alpha, chosen in the inspector: one step; b is no longer drawn.
+    await inspectorTab(page, "Video");
+    let before = await steps();
+    await page.getByRole("combobox", { name: "Source" }).click();
+    await page.getByRole("option", { name: /^b/ }).click();
+    await oneMore(before);
+    const matte = (await clipOf(a)).components.find((c) => c.type === "matte");
+    check(matte?.source === b && matte.channel === "alpha", `matte ${JSON.stringify(matte)}`);
+    await frame("matted");
+    const matteDiff = await differs("plain", "matted");
+    check(matteDiff > 20, `the matte changed the frame by only ${matteDiff} steps`);
+    results.push(`matte from the inspector ("${await label()}") changed the frame by ${matteDiff}`);
+
+    // 2. A second mask from the mask list: one step; then it subtracts: one step.
+    before = await steps();
+    await page.getByRole("button", { name: /^Add mask/ }).click();
+    await oneMore(before);
+    before = await steps();
+    await page.getByRole("button", { name: /^Add mask/ }).click();
+    await oneMore(before);
+    const masks = (await clipOf(a)).components.filter((c) => c.type === "mask");
+    check(masks.length === 2 && masks.every((m) => m.id), `masks ${JSON.stringify(masks)}`);
+    before = await steps();
+    await page.getByRole("combobox", { name: "Combine" }).click();
+    await page.getByRole("option", { name: "Subtract" }).click();
+    await oneMore(before);
+    const second = (await clipOf(a)).components.filter((c) => c.type === "mask")[1];
+    check(second?.mode === "subtract", `second mask ${JSON.stringify(second)}`);
+    // A smaller second mask, so it cuts a hole in the first (set through the command; its size
+    // row is the existing mask row, checked elsewhere).
+    await page.evaluate(
+      ({ a, mask }) =>
+        window.renderlyTimeline["options"].store.dispatch({
+          type: "component.setMany",
+          payload: { clips: [a], component: "mask", mask, field: "size", value: [0.25, 0.3] },
+        }),
+      { a, mask: second.id },
+    );
+    await frame("masked");
+    const maskDiff = await differs("matted", "masked");
+    check(maskDiff > 20, `the masks changed the frame by only ${maskDiff} steps`);
+    results.push(`two masks, the second subtracting, one step each (${maskDiff})`);
+    await page.getByRole("combobox", { name: "Source" }).scrollIntoViewIfNeeded();
+    await shots(page, page, "mattes-editor");
+    await page.getByRole("group", { name: "Masks" }).scrollIntoViewIfNeeded();
+    await shots(page, page, "mattes-mask-list");
+    // At the inspector's narrowest width the mask list keeps every label whole.
+    await page.getByRole("separator", { name: "Resize the inspector" }).focus();
+    await page.keyboard.press("Home");
+    await page.waitForFunction(
+      () => document.querySelector('section[aria-label="Inspector"]')?.offsetWidth === 200,
+      null,
+      { polling: 100, timeout: 5000 },
+    );
+    await page.getByRole("group", { name: "Masks" }).scrollIntoViewIfNeeded();
+    await shots(page, page.locator('section[aria-label="Inspector"]'), "mattes-mask-list-narrow");
+    // Every mask row fits its section (a mask's own name may be cut short, its title in full).
+    // At 200 px the inspector's property rows are already wider than the panel, which scrolls.
+    const fit = await page.evaluate(() => {
+      const list = document.querySelector(".inspector__masks");
+      const box = list.getBoundingClientRect();
+      const out = [...list.querySelectorAll("button, [role=combobox]")]
+        .filter((b) => {
+          const r = b.getBoundingClientRect();
+          return r.left < box.left - 1 || r.right > box.right + 1;
+        })
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent.trim());
+      const add = [...list.querySelectorAll("button")].find((b) =>
+        b.textContent.includes("Add mask"),
+      );
+      return { out, addCut: add.scrollWidth > add.clientWidth + 1 };
+    });
+    check(fit.out.length === 0, `mask rows wider than their section: ${fit.out.join(", ")}`);
+    check(!fit.addCut, "the Add mask label is cut at 200 px");
+    const addLabel = await page.getByRole("button", { name: /^Add mask/ }).textContent();
+    check(addLabel.includes("Add mask"), `the add button reads "${addLabel}"`);
+
+    // 3. Preview equals export.
+    const versus = await page.evaluate(async (T) => {
+      const exported = await window.renderlyExports.exportPixels(T);
+      const shown = window.masked;
+      let max = 0;
+      for (let i = 0; i < shown.length; i++) max = Math.max(max, Math.abs(shown[i] - exported[i]));
+      return { max, sizes: [shown.length, exported.length] };
+    }, T);
+    check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+    check(versus.max === 0, `export differs from the preview by up to ${versus.max} steps`);
+
+    // 4. Undo every step: the plain frame again, byte for byte.
+    await page.evaluate(() => {
+      const store = window.renderlyTimeline["options"].store;
+      for (let i = 0; i < 5; i++) store.undo();
+    });
+    await frame("undone");
+    const back = await differs("plain", "undone");
+    check(back === 0, `undo left the frame up to ${back} steps off`);
+    results.push("preview equals export (max 0); undo restores the frame byte for byte");
+    return results.join("; ");
+  },
   async "layout tools: align, guides, snapping, scale handles and clip markers"({ context }) {
     const folder = await projectWith(context, "Layout", [["a.webm", 3, "a", false]]);
     const page = await openEditor(context, folder);

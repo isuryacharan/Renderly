@@ -312,6 +312,7 @@ body {
   margin: 0 var(--space-8) 0 0;
 }
 .timeline__body {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -353,6 +354,27 @@ body {
   padding: 0 var(--space-4) 0 var(--space-8);
   border-bottom: 1px solid var(--border);
   box-sizing: content-box;
+}
+/* A header is dragged up or down to reorder tracks (2026-12-11). */
+.timeline__heads-list--movable > .timeline__head {
+  cursor: grab;
+}
+.timeline__head--dragging {
+  background: var(--surface-hover);
+  box-shadow: inset 2px 0 0 var(--selection);
+  cursor: grabbing;
+}
+/* Where a dragged track goes: across headers and tracks, like marks on clips. */
+.timeline__track-drop {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 2;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--selection);
+  box-shadow: 0 0 0 1px var(--selection-edge);
+  pointer-events: none;
 }
 .timeline__head--hidden .timeline__head-name {
   color: var(--text-tertiary);
@@ -1022,6 +1044,33 @@ body {
   gap: var(--space-4);
   min-height: var(--control-sm);
 }
+/* S7.5: a clip's masks in the order they combine, and the button that adds one. */
+.inspector__masks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding-bottom: var(--space-4);
+}
+.inspector__masks > .inspector__effect-header {
+  align-self: stretch;
+}
+/* A mask's name takes the room the row's controls leave, cut short in a narrow inspector. */
+.inspector__mask-choose {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.inspector__mask-choose > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* The mask the rows below edit. */
+.inspector__masks .r-button[aria-pressed="true"] {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}
 /* S3.5: a newer installed version of the effect's pack, and the button that moves this clip to it. */
 .inspector__effect-update {
   display: flex;
@@ -1030,6 +1079,12 @@ body {
 }
 .inspector__effect-update .inspector__note {
   flex: 1;
+}
+/* Inspector: the add buttons of an audio effect chain (S8.2), wrapping in a narrow panel. */
+.inspector__audio-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
 }
 .inspector__effect-name {
   min-width: 0;

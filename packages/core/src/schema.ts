@@ -10,9 +10,11 @@ import { ID_PATTERN } from "./ids";
 import { textComponentProblems } from "./text";
 import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { LoudnessNormalisation } from "./loudness-schema";
+import { AUDIO_EFFECT_TYPES, AudioChain } from "./audio-effects-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
+import { referenceProblems } from "./references";
 
-export const CURRENT_VERSION = 25;
+export const CURRENT_VERSION = 28;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -171,6 +173,11 @@ function trackSchema() {
      * Left out on every other track.
      */
     captions: z.literal(true).optional(),
+    /**
+     * The track's audio effects (version 26, S8.2): run in order on the sum of its clips' sound,
+     * before the master. Audio and video tracks only; absent is none.
+     */
+    audioEffects: AudioChain.optional(),
     clips: z.array(clipSchema()).default([]),
   });
 }
@@ -309,6 +316,8 @@ function sequenceSchema() {
     motionBlur: MotionBlur.default(() => ({ shutter: 180, samples: 8 })),
     /** The master's loudness normalisation (version 25, S8.1), set by `loudness.normalizeMaster`. */
     loudness: LoudnessNormalisation.optional(),
+    /** The master's audio effects (version 26, S8.2), after the master's loudness gain. */
+    masterEffects: AudioChain.optional(),
     tracks: z.array(trackSchema()).default([]),
     markers: z.array(Marker).default([]),
     /** Guides over the picture (version 20, S5.5), in the order they were added. */
@@ -387,6 +396,13 @@ function buildProjectSchema() {
       project.media.forEach((m, i) => claim(m.id, ["media", i]));
       project.sequences.forEach((sequence, s) => {
         claim(sequence.id, ["sequences", s]);
+        // Parents, nulls and mattes (S7.3, S7.5, decision 0042).
+        for (const problem of referenceProblems(sequence))
+          ctx.addIssue({
+            code: "custom",
+            path: ["sequences", s, ...problem.path],
+            message: problem.message,
+          });
         sequence.markers.forEach((marker, m) => claim(marker.id, ["sequences", s, "markers", m]));
         sequence.guides.forEach((guide, g) => claim(guide.id, ["sequences", s, "guides", g]));
         sequence.tracks.forEach((track, t) => {
@@ -472,7 +488,28 @@ function buildProjectSchema() {
               });
             }
             const effectIds = new Set<string>();
+            const maskIds = new Set<string>();
+            const masks = clip.components.filter(
+              (c) => (c as { type: string }).type === "mask",
+            ).length;
             clip.components.forEach((component, k) => {
+              // Several masks (version 28): each names itself, once on the clip.
+              if ((component as { type: string }).type === "mask") {
+                const id = (component as { id?: string }).id;
+                if (id === undefined && masks > 1)
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "id"],
+                    message: "needs an id: the clip has more than one mask",
+                  });
+                else if (id !== undefined && maskIds.has(id))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "id"],
+                    message: "names another mask of the clip",
+                  });
+                if (id !== undefined) maskIds.add(id);
+              }
               const lut = (component as { type: string; lut?: string }).lut;
               if ((component as { type: string }).type === "lut" && lut && !lutIds.has(lut))
                 ctx.addIssue({
@@ -537,6 +574,16 @@ function buildProjectSchema() {
                       });
                   }
               }
+              if ((AUDIO_EFFECT_TYPES as readonly string[]).includes(type)) {
+                const id = (component as { id: string }).id;
+                if (effectIds.has(id))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, "id"],
+                    message: "names another effect of the clip",
+                  });
+                effectIds.add(id);
+              }
               if (type === "effect") {
                 const effect = component as { id: string; pack: string; version: string };
                 if (effectIds.has(effect.id))
@@ -564,7 +611,58 @@ function buildProjectSchema() {
           });
         });
       });
+      const nesting = nestingProblem(project.sequences);
+      if (nesting) ctx.addIssue({ code: "custom", path: nesting.path, message: nesting.message });
     });
+}
+
+/** Compound clips nest at most this deep (decision 0041). Mirrors `MAX_NESTING` in compound.ts. */
+const NESTING_LIMIT = 8;
+
+/**
+ * A cycle of compound clips through more than one sequence, or nesting past `NESTING_LIMIT`
+ * levels (S7.2); null when there is neither. A sequence holding itself is reported per clip.
+ */
+export function nestingProblem(
+  sequences: readonly {
+    id: string;
+    tracks: readonly { clips: readonly { sequence?: string | undefined }[] }[];
+  }[],
+): { path: (string | number)[]; message: string } | null {
+  const index = new Map(sequences.map((s, i) => [s.id, i]));
+  const children = sequences.map((s) => [
+    ...new Set(s.tracks.flatMap((t) => t.clips.flatMap((c) => (c.sequence ? [c.sequence] : [])))),
+  ]);
+  // Depth: how many levels of compounds a sequence holds below it (0 for none).
+  const depth = new Map<number, number>();
+  const visiting = new Set<number>();
+  let problem: { path: (string | number)[]; message: string } | null = null;
+  const visit = (i: number): number => {
+    const known = depth.get(i);
+    if (known !== undefined) return known;
+    if (visiting.has(i)) {
+      problem ??= { path: ["sequences", i], message: "is inside itself through compound clips" };
+      return 0;
+    }
+    visiting.add(i);
+    let d = 0;
+    for (const child of children[i] ?? []) {
+      const j = index.get(child);
+      if (j === undefined || j === i) continue;
+      d = Math.max(d, 1 + visit(j));
+    }
+    visiting.delete(i);
+    depth.set(i, d);
+    return d;
+  };
+  for (let i = 0; i < sequences.length; i++) {
+    if (visit(i) > NESTING_LIMIT)
+      problem ??= {
+        path: ["sequences", i],
+        message: `nests compound clips ${depth.get(i)} deep; at most ${NESTING_LIMIT} levels`,
+      };
+  }
+  return problem;
 }
 
 /** `id@version` of a pack reference or an effect's pack. */

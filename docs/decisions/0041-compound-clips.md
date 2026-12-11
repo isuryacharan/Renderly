@@ -1,6 +1,6 @@
 # 0041. Compound clips: inlined layers, footprint intermediates, one decoder budget
 
-- Status: Accepted (owner, 2026-12-11)
+- Status: Accepted (owner, 2026-12-11); built in S7.2
 - Date: 2026-12-10
 - Slice: S7.2 (post-1.0 plan, phase 2, M7 Nesting and rigging)
 
@@ -197,3 +197,29 @@ Costs: the layer count of a track is now the deepest compound on it, so S7.1's d
 pooling carry the load. Isolation is decided per frame, so a compound whose opacity is keyed can
 switch between inlined and isolated pictures; both are the same picture, so nothing jumps. Speed
 curves on compounds wait for S9.6.
+
+## As built (S7.2)
+
+Built as decided, with these differences:
+
+- Intermediates are output-size targets, one per nesting level (plus a second when a blend mode
+  or an adjustment layer inside needs one), reserved as `compound <depth>`, drawn and composited
+  within the compound's footprint by scissor; not textures sized to the footprint. A level no
+  compound used in a frame is given back at the end of that frame.
+- A nested sequence of another shape is placed through its fit, but its clips' picture boxes and
+  text units assume the played frame's shape: right for the same shape, approximate otherwise.
+- Transitions inside a compound are kept only when the compound plays at speed 1; a compound clip
+  itself takes no transition. A text mask inside a compound is approximate. Motion blur of the
+  compound's own placement is not done (nested clips' own blur goes through the chain).
+- Sound: a compound's voices carry an outer stage (its volume, balance, fades and normalisation)
+  in the one mix plan, so the AudioWorklet and export run the same code; the null tests compare a
+  compound with the same settings on the clips, bit for bit, in any chunking (mixer level, not the
+  browser's worklet).
+- The golden harness draws pictures at the frame's size, so "a 4K still under an 800% zoom" is a
+  test pattern under the zoom, sampled once at its final size, against the same layer placed
+  directly; the 4K density itself is not measured there.
+- `compound.make` puts the compound on the lowest video track holding a moved clip and refuses to
+  cover a clip left there; it needs at least one clip on a video track. `compound.expand` takes a
+  compound at speed 1 with no components whose clips all lie inside its window.
+- The editor's actions (make, expand, open a nested sequence) are not built: an interface change
+  for a later step. `ViewState.sequence` already names the open sequence.
