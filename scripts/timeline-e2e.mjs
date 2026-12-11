@@ -4717,7 +4717,51 @@ const scenarios = {
           .screenshot({ path: `test-results/audio-effects-${name}-${theme}.png` });
     }
     await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
-    return `chains on 2 clips, 2 tracks and the master: ${compared.frames} samples on ${compared.lanes} lanes, largest difference ${compared.maxDifference}, peak ${compared.peak.toFixed(3)}`;
+
+    // Compounds (S7.2): the keyed clip and the limited clip go into a compound, which plays twice
+    // at once (a second copy on a new track); each nested clip keeps a chain per compound.
+    const span = await page.evaluate(
+      (clips) => {
+        const all = window.renderlyTimeline.sequence.tracks.flatMap((t) => t.clips);
+        const picked = all.filter((c) => clips.includes(c.id));
+        const start = Math.min(...picked.map((c) => c.start));
+        return { start, end: Math.max(...picked.map((c) => c.start + c.duration)) };
+      },
+      [id(1), ids.upper],
+    );
+    await dispatch({
+      type: "compound.make",
+      payload: { clips: [id(1), ids.upper], sequence: id(10), clip: id(11), linked: false },
+    });
+    await dispatch({
+      type: "track.add",
+      payload: { sequence: ids.sequence, id: id(12), kind: "video" },
+    });
+    await dispatch({
+      type: "clip.add",
+      payload: {
+        track: id(12),
+        clips: [
+          { id: id(13), sequence: id(10), start: span.start, duration: span.end - span.start },
+        ],
+      },
+    });
+    const nested = await Promise.race([
+      (async () => {
+        await until(page, () => window.renderlyViewer.updates > 0);
+        return page.evaluate((from) => window.renderlyViewer.compareMix(from, 2), 0.7 * SECOND);
+      })(),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("compareMix took over 30 s")), 30_000),
+      ),
+    ]);
+    check(nested.lanes >= 4, `two compounds of two clips sound at once: ${nested.lanes} lanes`);
+    check(nested.peak > 0.05, `the compounds' mix is not silent: peak ${nested.peak}`);
+    check(
+      nested.maxDifference <= 1e-6,
+      `preview and export mix the same samples with chains inside two compounds: largest difference ${nested.maxDifference}`,
+    );
+    return `chains on 2 clips, 2 tracks and the master: ${compared.frames} samples on ${compared.lanes} lanes, largest difference ${compared.maxDifference}, peak ${compared.peak.toFixed(3)}; the two clips in two compounds at once: ${nested.lanes} lanes, largest difference ${nested.maxDifference}, peak ${nested.peak.toFixed(3)}`;
   },
 
   async "compositing: blend, crop and fit, a 9:16 canvas stays centred, blur fill, freeze, mirror, rotate"({
