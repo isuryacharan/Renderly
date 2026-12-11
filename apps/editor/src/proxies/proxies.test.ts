@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { proxySuggestion } from "./proxies";
+import { LagWatch, proxySuggestion } from "./proxies";
 import { parseProxySettings, proxiesOn, setProxiesOn, withProxies } from "./settings";
 
 const memory = () => {
@@ -29,7 +29,10 @@ describe("proxy settings", () => {
     setProxiesOn("p1", false, storage);
     expect(proxiesOn("p1", storage)).toBe(false);
     expect(proxiesOn("p2", storage)).toBe(true);
-    expect(withProxies({ version: 1, on: { a: true } }, "a", false)).toEqual({ version: 1, on: {} });
+    expect(withProxies({ version: 1, on: { a: true } }, "a", false)).toEqual({
+      version: 1,
+      on: {},
+    });
   });
 });
 
@@ -41,10 +44,31 @@ describe("the suggestion", () => {
     expect(proxySuggestion({ ...base, candidates: [{ longestGap: null }] })).toBe(null);
   });
   it("lagging playback wins, while a candidate remains", () => {
-    expect(proxySuggestion({ ...base, lagging: true, candidates: [{ longestGap: 2 }] })).toBe("lagging");
+    expect(proxySuggestion({ ...base, lagging: true, candidates: [{ longestGap: 2 }] })).toBe(
+      "lagging",
+    );
     expect(proxySuggestion({ ...base, lagging: true, candidates: [] })).toBe(null);
   });
   it("never once dismissed", () => {
-    expect(proxySuggestion({ ...base, dismissed: true, candidates: [{ longestGap: 2 }] })).toBe(null);
+    expect(proxySuggestion({ ...base, dismissed: true, candidates: [{ longestGap: 2 }] })).toBe(
+      null,
+    );
+  });
+});
+
+describe("LagWatch", () => {
+  it("says so on the second play that struggles, once", () => {
+    const watch = new LagWatch();
+    const second = (playing: boolean, dropped: number, late = 0) =>
+      watch.update({ playing, dropped, late });
+    expect(second(true, 0)).toBe(false);
+    expect(second(true, 2)).toBe(false); // 2 in a second: fine
+    expect(second(true, 6)).toBe(false); // first struggling play
+    expect(second(true, 20)).toBe(false); // same play again
+    expect(second(false, 0)).toBe(false);
+    expect(second(true, 1, 1)).toBe(false);
+    expect(second(true, 3, 2)).toBe(true); // second play struggles
+    expect(second(false, 0)).toBe(false);
+    expect(second(true, 9)).toBe(false); // said once only
   });
 });

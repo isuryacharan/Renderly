@@ -361,6 +361,8 @@ function Frame({
   }, [session, view]);
 
   useEffect(() => actions.attach({ readOnly: role !== "writer" }), [actions, role]);
+  // Proxy states change what the proxy actions can do (made, being made, on or off).
+  useEffect(() => proxies.subscribe(() => actions.changed()), [proxies, actions]);
   // A tab that becomes the writer copies the packs it found elsewhere into the project folder.
   useEffect(() => packs.sync(), [packs, role]);
   useEffect(() => {

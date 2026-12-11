@@ -352,6 +352,11 @@
       "name": "auto-orient",
       "tabler": "navigation",
       "usage": "Turn a clip to follow its motion path"
+    },
+    {
+      "name": "proxy",
+      "tabler": "bolt",
+      "usage": "Proxies: small copies of large footage that the preview plays instead"
     }
   ]
 }

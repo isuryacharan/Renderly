@@ -7,7 +7,13 @@
 // ask. The link and the bin follow `subscribe`.
 
 import type { Jobs, MediaItem, ProjectStore } from "@renderly/core";
-import { createProxies, LONG_GOP_SECONDS, needsProxy, type Proxies, type ProxyTask } from "@renderly/media";
+import {
+  createProxies,
+  LONG_GOP_SECONDS,
+  needsProxy,
+  type Proxies,
+  type ProxyTask,
+} from "@renderly/media";
 import { proxyKey, proxyTarget, readProxy, removeProxy, type Dir } from "@renderly/storage";
 import type { MediaStatus } from "../editor/media-status";
 import { t } from "../i18n";
@@ -190,7 +196,11 @@ export class ProjectProxies {
         if (before?.job != null) continue;
         const file = await readProxy(this.dir, key);
         if (this.disposed) return;
-        if (before?.key === key && (before.file === null) === (file === null) && before.file?.size === file?.size)
+        if (
+          before?.key === key &&
+          (before.file === null) === (file === null) &&
+          before.file?.size === file?.size
+        )
           continue;
         this.states.set(item.id, { key, file, job: null });
         changed = true;
@@ -237,7 +247,12 @@ export class ProjectProxies {
             await removeProxy(this.dir, key);
             return { ok: false as const, reason: "cancelled" as const };
           }
-          task = this.worker.make(source, target, ({ done: d, total }) => report({ done: d, total }), options);
+          task = this.worker.make(
+            source,
+            target,
+            ({ done: d, total }) => report({ done: d, total }),
+            options,
+          );
           this.tasks.set(item.id, task);
           const result = await task.done;
           if (!result.ok) {
@@ -288,7 +303,8 @@ export class ProjectProxies {
   private mediaOnTimeline(): Set<string> {
     const used = new Set<string>();
     for (const sequence of this.store.project.sequences)
-      for (const track of sequence.tracks) for (const clip of track.clips) if (clip.media) used.add(clip.media);
+      for (const track of sequence.tracks)
+        for (const clip of track.clips) if (clip.media) used.add(clip.media);
     return used;
   }
 
@@ -345,4 +361,37 @@ export function onProjectProxies(listener: (proxies: ProjectProxies | null) => v
   waiting.add(listener);
   listener(projectProxies);
   return () => waiting.delete(listener);
+}
+
+/**
+ * Watches the engine's once-a-second stats for footage the preview cannot keep up with: a second
+ * with 3 or more dropped or late frames, in two different plays (decision 0047). Auto quality
+ * stepping down counts at once; this covers a fixed quality setting.
+ */
+export class LagWatch {
+  private playing = false;
+  private lastBad = 0;
+  private badThisPlay = false;
+  private badPlays = 0;
+
+  /** True once, when the second play with a struggling second is seen. */
+  update(stats: { playing: boolean; dropped: number; late: number }): boolean {
+    if (!stats.playing) {
+      this.playing = false;
+      return false;
+    }
+    const total = stats.dropped + stats.late;
+    if (!this.playing) {
+      // Totals restart with each play.
+      this.playing = true;
+      this.badThisPlay = false;
+      this.lastBad = 0;
+    }
+    const since = total < this.lastBad ? total : total - this.lastBad;
+    this.lastBad = total;
+    if (since < 3 || this.badThisPlay) return false;
+    this.badThisPlay = true;
+    this.badPlays++;
+    return this.badPlays === 2;
+  }
 }

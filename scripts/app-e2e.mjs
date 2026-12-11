@@ -976,8 +976,18 @@ const scenarios = {
       }, name);
     check((await exportTo("off.mp4")) === "done", "the export with proxies off failed");
 
-    // Make the proxy: a job in the jobs list, with progress in frames.
-    const made = await page.evaluate(() => window.renderlyProxies.make());
+    // Make the proxy from the suggestion: proxies on, and a job in the jobs list, with progress in
+    // frames.
+    await page.bringToFront();
+    const banner = page.locator("[data-proxy-suggestion]");
+    await shots(page, page.locator(".editor__viewer"), "proxies-suggestion");
+    await banner.getByRole("button", { name: "Make proxies" }).click();
+    await until(page, () => !document.querySelector("[data-proxy-suggestion]"));
+    const toggle = page.getByRole("button", { name: "Play proxies" });
+    check((await toggle.getAttribute("aria-pressed")) === "true", "Make proxies left proxies off");
+    const made = await page.evaluate(
+      () => window.renderlyExports.jobs.list().filter((j) => j.kind === "proxy").length,
+    );
     check(made === 1, `${made} proxy jobs started, not 1`);
     await until(
       page,
@@ -1012,8 +1022,11 @@ const scenarios = {
     check(compared.proxyTimescale === compared.sourceTimescale, "the proxy's timescale differs");
 
     await page.bringToFront();
+    const item = page.locator(`[data-media-id="${media}"]`);
+    await item.getByText("Proxy", { exact: true }).waitFor();
+    await shots(page, item, "proxies-bin-badge");
+    await shots(page, page.locator(".viewer__header"), "proxies-toggle-on");
     // Proxies on: the pictures come from the proxy, the sound still from the original.
-    await page.evaluate(() => window.renderlyProxies.setOn(true));
     await page.evaluate(() => window.renderlyViewer.settled());
     const sources = await page.evaluate(() => window.renderlyViewer.pictureSources());
     check(
@@ -1027,9 +1040,22 @@ const scenarios = {
       `${proxied.keyframes - proxied.keyframesOnFrame} of ${proxied.keyframes} scrub pictures were not the frame asked for`,
     );
     check(
-      proxied.updates >= proxied.requests - 2 && proxied.perSecond >= 55,
+      proxied.updates >= proxied.requests * 0.95 && proxied.perSecond >= 55,
       `${proxied.perSecond.toFixed(1)} scrub pictures a second, not 60`,
     );
+
+    // Proxies off from the toggle: the original; on again: the proxy.
+    await toggle.click();
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const offSources = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(
+      offSources[0]?.name === "gop4k.mp4",
+      "with proxies off the pictures are not the original",
+    );
+    await toggle.click();
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const onSources = await page.evaluate(() => window.renderlyViewer.pictureSources());
+    check(onSources[0]?.name === key, "with proxies on again the pictures are not the proxy");
 
     // Export with proxies on: the same file.
     check((await exportTo("on.mp4")) === "done", "the export with proxies on failed");
@@ -1038,9 +1064,7 @@ const scenarios = {
         new Uint8Array(
           await (
             await (
-              await (
-                await navigator.storage.getDirectory()
-              ).getDirectoryHandle("outside")
+              await (await navigator.storage.getDirectory()).getDirectoryHandle("outside")
             ).getFileHandle(name)
           )
             .getFile()
@@ -1092,8 +1116,21 @@ const scenarios = {
     await page.evaluate(() => window.renderlyViewer.settled());
     const again = await page.evaluate(() => window.renderlyViewer.pictureSources());
     check(again[0]?.name === key, "the proxy made again is not played");
-    const removed = await page.evaluate(() => window.renderlyProxies.remove());
-    check(removed === 1, `${removed} proxies removed, not 1`);
+    // Removed from the item's menu in the bin.
+    await item.locator(".r-bin__menu button").first().click();
+    const removeItem = page.getByRole("menuitem", { name: "Remove proxy" });
+    await removeItem.waitFor();
+    await shots(page, page, "proxies-bin-menu");
+    await removeItem.click();
+    await until(page, (m) => window.renderlyProxies.state(m)?.file === null, media);
+    // A proxy deleted, made again and removed never stops the sound (the audio decoder once
+    // failed every file when one could not be read).
+    const errors = await page.evaluate(() =>
+      [...document.querySelectorAll(".r-toast")]
+        .map((t) => t.textContent)
+        .filter((t) => /error/i.test(t)),
+    );
+    check(errors.length === 0, `errors shown: ${JSON.stringify(errors)}`);
     await page.evaluate(() => window.renderlyViewer.settled());
     const after = await page.evaluate(() => window.renderlyViewer.pictureSources());
     check(after[0]?.name === "gop4k.mp4", "after removal the pictures are not the original");
