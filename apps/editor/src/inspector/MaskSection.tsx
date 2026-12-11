@@ -126,13 +126,15 @@ function MaskList({
             <div className="inspector__effect-header" key={id ?? i}>
               <button
                 type="button"
-                className="r-button r-button--ghost r-button--sm"
+                className="r-button r-button--ghost r-button--sm inspector__mask-choose"
                 aria-pressed={id === active}
+                title={`${t("inspector.mask.item", { n })} · ${SHAPE_LABELS[mask.shape]}`}
                 onClick={() => onChoose(id)}
               >
-                {t("inspector.mask.item", { n })} · {SHAPE_LABELS[mask.shape]}
+                <span>
+                  {t("inspector.mask.item", { n })} · {SHAPE_LABELS[mask.shape]}
+                </span>
               </button>
-              <span className="r-toolbar__spacer" />
               {i > 0 && id && (
                 <Select
                   size="sm"

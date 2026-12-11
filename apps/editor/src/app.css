@@ -1033,6 +1033,17 @@ body {
 .inspector__masks > .inspector__effect-header {
   align-self: stretch;
 }
+/* A mask's name takes the room the row's controls leave, cut short in a narrow inspector. */
+.inspector__mask-choose {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.inspector__mask-choose > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 /* The mask the rows below edit. */
 .inspector__masks .r-button[aria-pressed="true"] {
   background: var(--accent-subtle);

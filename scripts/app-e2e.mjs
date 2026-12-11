@@ -4804,6 +4804,36 @@ const scenarios = {
     await shots(page, page, "mattes-editor");
     await page.getByRole("group", { name: "Masks" }).scrollIntoViewIfNeeded();
     await shots(page, page, "mattes-mask-list");
+    // At the inspector's narrowest width the mask list keeps every label whole.
+    await page.getByRole("separator", { name: "Resize the inspector" }).focus();
+    await page.keyboard.press("Home");
+    await page.waitForFunction(
+      () => document.querySelector('section[aria-label="Inspector"]')?.offsetWidth === 200,
+      null,
+      { polling: 100, timeout: 5000 },
+    );
+    await page.getByRole("group", { name: "Masks" }).scrollIntoViewIfNeeded();
+    await shots(page, page.locator('section[aria-label="Inspector"]'), "mattes-mask-list-narrow");
+    // Every mask row fits its section (a mask's own name may be cut short, its title in full).
+    // At 200 px the inspector's property rows are already wider than the panel, which scrolls.
+    const fit = await page.evaluate(() => {
+      const list = document.querySelector(".inspector__masks");
+      const box = list.getBoundingClientRect();
+      const out = [...list.querySelectorAll("button, [role=combobox]")]
+        .filter((b) => {
+          const r = b.getBoundingClientRect();
+          return r.left < box.left - 1 || r.right > box.right + 1;
+        })
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent.trim());
+      const add = [...list.querySelectorAll("button")].find((b) =>
+        b.textContent.includes("Add mask"),
+      );
+      return { out, addCut: add.scrollWidth > add.clientWidth + 1 };
+    });
+    check(fit.out.length === 0, `mask rows wider than their section: ${fit.out.join(", ")}`);
+    check(!fit.addCut, "the Add mask label is cut at 200 px");
+    const addLabel = await page.getByRole("button", { name: /^Add mask/ }).textContent();
+    check(addLabel.includes("Add mask"), `the add button reads "${addLabel}"`);
 
     // 3. Preview equals export.
     const versus = await page.evaluate(async (T) => {
