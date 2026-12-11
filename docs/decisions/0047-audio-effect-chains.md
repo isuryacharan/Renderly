@@ -108,7 +108,13 @@ Questions the slice had to settle:
   delayed by `L`. The average of values each no larger than the gain a sample needs is no larger
   than it either, so every output sample is under the ceiling. Over hot test signals the
   interpolated peaks came within 0.0002 dB over, so the limiter aims 0.01 dB under its ceiling
-  (`LIMITER_MARGIN_DB`); the tests hold sample and true peak at or under it.
+  (`LIMITER_MARGIN_DB`); the tests hold sample and true peak at or under it. The window's
+  minimum is a monotone deque that drops the gain leaving the window before taking the new one
+  (taking it first overflowed the deque during long decays and let a burst through at 1.08
+  against a 0.89 ceiling; a test keeps that signal). The interpolator is skipped while every
+  sample of its history is under the ceiling divided by the largest sum of a phase's absolute
+  taps: no interpolated point can then reach the ceiling, so the output is the same sample for
+  sample.
 
 ### Determinism, history and seeks (rule 4)
 

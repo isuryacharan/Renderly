@@ -187,6 +187,24 @@ describe("limiter", () => {
       }
     }
   });
+  it("holds its ceiling when the level falls for longer than its window", () => {
+    // A decay keeps every needed gain larger than the one before for hundreds of samples, so each
+    // arrival stays in the window's minimum; then a burst. Pushing an arrival before dropping the
+    // expired one overflowed that window, and this burst came out at 1.08 against 0.89.
+    const n = 20_000;
+    const left = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const c = i % 455;
+      left[i] =
+        c < 355 ? 2.564 * Math.pow(0.99046, c) : 1.3957 * (c % 2 ? 1 : -1) * (c < 358 ? 1 : 0.3);
+    }
+    const right = left.slice();
+    const chain = new EffectChain([spec("audioLimiter", { ceiling: -1, release: 5.11 })], RATE);
+    chain.process(left, right, 0, n, 0);
+    let peak = 0;
+    for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(left[i] as number));
+    expect(peak).toBeLessThanOrEqual(Math.pow(10, -1 / 20));
+  });
 });
 
 describe("chains", () => {

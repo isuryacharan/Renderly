@@ -330,6 +330,15 @@ const TP_DELAY = 7;
 const SPREAD = TRUE_PEAK_TAPS / 2;
 const BOX = LIMITER_LOOKAHEAD - TP_DELAY - SPREAD + 1;
 const HOLD = BOX + 2 * SPREAD;
+/**
+ * No interpolated point exceeds the largest sample of the history times this (the largest sum of
+ * a phase's absolute taps, with room for rounding). While every sample of the history is under
+ * the ceiling divided by it, the interpolated peak cannot reach the ceiling, so it changes no gain
+ * and is not computed.
+ */
+const TP_BOUND =
+  Math.max(...TRUE_PEAK_PHASES.map((phase) => phase.reduce((sum, h) => sum + Math.abs(h), 0))) *
+  (1 + 1e-9);
 
 class LimiterNode implements Node {
   readonly type = "audioLimiter";
@@ -342,11 +351,13 @@ class LimiterNode implements Node {
   private readonly delayR = new Float64Array(LIMITER_LOOKAHEAD + 1);
   private at = 0;
   /** True-peak interpolator history per channel, and the last three arrivals' interpolated peaks. */
-  private readonly pastL = new Float64Array(TRUE_PEAK_TAPS);
-  private readonly pastR = new Float64Array(TRUE_PEAK_TAPS);
+  private readonly pastL = new Float64Array(2 * TRUE_PEAK_TAPS);
+  private readonly pastR = new Float64Array(2 * TRUE_PEAK_TAPS);
   private tpAt = 0;
   private tp1 = 0;
   private tp2 = 0;
+  /** Arrivals since the last one loud enough for its interpolated peaks to matter. */
+  private sinceLoud = TRUE_PEAK_TAPS;
   /** Monotone deque of the window's needed gains (index, value), for its minimum. */
   private readonly dequeIndex = new Float64Array(HOLD);
   private readonly dequeValue = new Float64Array(HOLD);
@@ -368,7 +379,10 @@ class LimiterNode implements Node {
     this.enabled = enabled;
     const ceiling = typeof values["ceiling"] === "number" ? values["ceiling"] : -1;
     const release = typeof values["release"] === "number" ? values["release"] : 50;
-    this.ceiling = Math.pow(10, (ceiling - LIMITER_MARGIN_DB) / 20);
+    const next = Math.pow(10, (ceiling - LIMITER_MARGIN_DB) / 20);
+    // A lower ceiling may make the history loud: interpolate until it has been looked at again.
+    if (next !== this.ceiling) this.sinceLoud = 0;
+    this.ceiling = next;
     this.release = Math.exp(-1 / ((release / 1000) * this.rate));
   }
 
@@ -376,6 +390,7 @@ class LimiterNode implements Node {
     this.pastL.fill(0);
     this.pastR.fill(0);
     this.tp1 = this.tp2 = 0;
+    this.sinceLoud = TRUE_PEAK_TAPS;
     this.size = 0;
     this.released = 1;
     this.box.fill(1);
@@ -383,80 +398,124 @@ class LimiterNode implements Node {
   }
 
   run(left: Samples, right: Samples, from: number, to: number): void {
+    // The loop reads and writes locals, and the true-peak history is kept twice over (each sample
+    // at `tpAt` and `tpAt + TRUE_PEAK_TAPS`), so the interpolator reads one run without wrapping.
+    // The arithmetic is the same, in the same order, as one sample at a time through the fields.
     const n = LIMITER_LOOKAHEAD + 1;
+    const delayL = this.delayL;
+    const delayR = this.delayR;
+    const pastL = this.pastL;
+    const pastR = this.pastR;
+    const dequeIndex = this.dequeIndex;
+    const dequeValue = this.dequeValue;
+    const box = this.box;
+    const enabled = this.enabled;
+    const ceiling = this.ceiling;
+    const loud = ceiling / TP_BOUND;
+    const releaseFactor = this.release;
+    const phases = TRUE_PEAK_PHASES as readonly Float64Array[];
+    const phaseCount = phases.length;
+    let at = this.at;
+    let tpAt = this.tpAt;
+    let tp1 = this.tp1;
+    let tp2 = this.tp2;
+    let sinceLoud = this.sinceLoud;
+    let head = this.head;
+    let size = this.size;
+    let count = this.count;
+    let released = this.released;
+    let boxAt = this.boxAt;
+    let boxSum = this.boxSum;
     let smallest = 1;
     for (let i = from; i < to; i++) {
       const l = left[i] as number;
       const r = right[i] as number;
       // The delay line: write the newest, read the one LIMITER_LOOKAHEAD back.
-      this.at = this.at === n - 1 ? 0 : this.at + 1;
-      this.delayL[this.at] = l;
-      this.delayR[this.at] = r;
-      const out = this.at === n - 1 ? 0 : this.at + 1;
-      const outL = this.delayL[out] as number;
-      const outR = this.delayR[out] as number;
-      if (!this.enabled) {
+      at = at === n - 1 ? 0 : at + 1;
+      delayL[at] = l;
+      delayR[at] = r;
+      const out = at === n - 1 ? 0 : at + 1;
+      const outL = delayL[out] as number;
+      const outR = delayR[out] as number;
+      if (!enabled) {
         left[i] = outL;
         right[i] = outR;
         continue;
       }
       // True peak of the newest arrival: the interpolator's phases over the history.
-      this.tpAt = this.tpAt === 0 ? TRUE_PEAK_TAPS - 1 : this.tpAt - 1;
-      this.pastL[this.tpAt] = l;
-      this.pastR[this.tpAt] = r;
+      tpAt = tpAt === 0 ? TRUE_PEAK_TAPS - 1 : tpAt - 1;
+      pastL[tpAt] = l;
+      pastR[tpAt] = r;
+      pastL[tpAt + TRUE_PEAK_TAPS] = l;
+      pastR[tpAt + TRUE_PEAK_TAPS] = r;
+      if (Math.abs(l) > loud || Math.abs(r) > loud) sinceLoud = 0;
+      else if (sinceLoud < TRUE_PEAK_TAPS) sinceLoud++;
       let tp = 0;
-      for (let p = 0; p < TRUE_PEAK_PHASES.length; p++) {
-        const phase = TRUE_PEAK_PHASES[p] as Float64Array;
+      for (let p = 0; sinceLoud < TRUE_PEAK_TAPS && p < phaseCount; p++) {
+        const phase = phases[p] as Float64Array;
         let sumL = 0;
         let sumR = 0;
-        let j = this.tpAt;
         for (let t = 0; t < TRUE_PEAK_TAPS; t++) {
           const h = phase[t] as number;
-          sumL += h * (this.pastL[j] as number);
-          sumR += h * (this.pastR[j] as number);
-          j = j === TRUE_PEAK_TAPS - 1 ? 0 : j + 1;
+          sumL += h * (pastL[tpAt + t] as number);
+          sumR += h * (pastR[tpAt + t] as number);
         }
         tp = Math.max(tp, Math.abs(sumL), Math.abs(sumR));
       }
       // The sample TP_DELAY back, with the interpolated peaks of the three arrivals around it.
-      const back = (this.at - TP_DELAY + n) % n;
+      const back = (at - TP_DELAY + n) % n;
       const peak = Math.max(
-        Math.abs(this.delayL[back] as number),
-        Math.abs(this.delayR[back] as number),
+        Math.abs(delayL[back] as number),
+        Math.abs(delayR[back] as number),
         tp,
-        this.tp1,
-        this.tp2,
+        tp1,
+        tp2,
       );
-      this.tp2 = this.tp1;
-      this.tp1 = tp;
-      const needed = peak > this.ceiling ? this.ceiling / peak : 1;
-      // Minimum over the last HOLD needed gains.
-      const index = this.count++;
-      while (this.size > 0) {
-        const last = (this.head + this.size - 1) % HOLD;
-        if ((this.dequeValue[last] as number) < needed) break;
-        this.size--;
+      tp2 = tp1;
+      tp1 = tp;
+      const needed = peak > ceiling ? ceiling / peak : 1;
+      // Minimum over the last HOLD needed gains: the one leaving the window goes before the new
+      // one comes in, so the deque never holds more than HOLD (pushing first overflowed it when
+      // the needed gain rose for a whole window).
+      const index = count++;
+      if (size > 0 && (dequeIndex[head] as number) <= index - HOLD) {
+        head = head === HOLD - 1 ? 0 : head + 1;
+        size--;
       }
-      const tail = (this.head + this.size) % HOLD;
-      this.dequeIndex[tail] = index;
-      this.dequeValue[tail] = needed;
-      this.size++;
-      if ((this.dequeIndex[this.head] as number) <= index - HOLD) {
-        this.head = (this.head + 1) % HOLD;
-        this.size--;
+      while (size > 0) {
+        let last = head + size - 1;
+        if (last >= HOLD) last -= HOLD;
+        if ((dequeValue[last] as number) < needed) break;
+        size--;
       }
-      const hold = this.dequeValue[this.head] as number;
+      let tail = head + size;
+      if (tail >= HOLD) tail -= HOLD;
+      dequeIndex[tail] = index;
+      dequeValue[tail] = needed;
+      size++;
+      const hold = dequeValue[head] as number;
       // Instant attack, exponential release toward the hold.
-      this.released = hold < this.released ? hold : hold + (this.released - hold) * this.release;
+      released = hold < released ? hold : hold + (released - hold) * releaseFactor;
       // Average over the window.
-      this.boxSum += this.released - (this.box[this.boxAt] as number);
-      this.box[this.boxAt] = this.released;
-      this.boxAt = this.boxAt === BOX - 1 ? 0 : this.boxAt + 1;
-      const gain = Math.min(1, this.boxSum / BOX);
+      boxSum += released - (box[boxAt] as number);
+      box[boxAt] = released;
+      boxAt = boxAt === BOX - 1 ? 0 : boxAt + 1;
+      const gain = Math.min(1, boxSum / BOX);
       if (gain < smallest) smallest = gain;
       left[i] = outL * gain;
       right[i] = outR * gain;
     }
+    this.at = at;
+    this.tpAt = tpAt;
+    this.tp1 = tp1;
+    this.tp2 = tp2;
+    this.sinceLoud = sinceLoud;
+    this.head = head;
+    this.size = size;
+    this.count = count;
+    this.released = released;
+    this.boxAt = boxAt;
+    this.boxSum = boxSum;
     this.lastGain = smallest;
   }
 }
