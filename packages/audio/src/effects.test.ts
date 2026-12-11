@@ -94,7 +94,7 @@ describe("compressor", () => {
       const slopeAbove = (compressorCurve(edge + e, curve) - compressorCurve(edge, curve)) / e;
       expect(slopeBelow).toBeCloseTo(slopeAbove, 3);
     }
-    expect(compressorCurve(-20, curve)).toBeCloseTo(-20 + (0.25 - 1) * 9 / 12, 10);
+    expect(compressorCurve(-20, curve)).toBeCloseTo(-20 + ((0.25 - 1) * 9) / 12, 10);
   });
 
   it("a steady tone settles at the curve's level, plus makeup", () => {

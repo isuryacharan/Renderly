@@ -8,6 +8,7 @@
 //   read, and freeze frames (speed 0) are silent.
 // - Clips at other speeds carry their timing (timemap.ts) and whether they keep their pitch.
 
+import { AUDIO_EFFECT_TYPES, type AudioEffect, type AudioEffectType } from "./audio-effects-schema";
 import type { ChannelMap, FadeCurve } from "./components";
 import { stableHash } from "./evaluate";
 import type { Key } from "./keyframes";
@@ -15,6 +16,18 @@ import type { Clip, Project, Sequence, Track } from "./schema";
 import { clipEnd, clipTiming, sequenceDuration } from "./timeline";
 import { trackTransitions } from "./transitions";
 import type { ClipTiming } from "./timemap";
+
+/**
+ * One node of an audio effect chain as the mix reads it (S8.2): its stored values and, on a clip,
+ * its keys in clip time.
+ */
+export interface AudioEffectUse {
+  type: AudioEffectType;
+  id: string;
+  enabled: boolean;
+  values: Record<string, number | boolean>;
+  keys?: Record<string, Key[]>;
+}
 
 export interface AudioVoice {
   clip: string;
@@ -44,12 +57,16 @@ export interface AudioVoice {
   fadeOutCurve: FadeCurve;
   /** The clip's loudness normalisation (S8.1), in dB, applied under the volume; absent for 0. */
   trim?: number;
+  /** The clip's audio effects (S8.2), in order, before the trim; absent for none. */
+  effects?: AudioEffectUse[];
 }
 
 export interface AudioTrackInfo {
   id: string;
   name: string;
   kind: Track["kind"];
+  /** The track's audio effects (S8.2), on the sum of its clips; absent for none. */
+  effects?: AudioEffectUse[];
 }
 
 export interface AudioGraph {
@@ -61,6 +78,8 @@ export interface AudioGraph {
   duration: number;
   /** The master's loudness normalisation (S8.1), in dB, over the whole mix; absent for 0. */
   master?: number;
+  /** The master's audio effects (S8.2), after its loudness gain; absent for none. */
+  masterEffects?: AudioEffectUse[];
 }
 
 export interface EvaluateAudioOptions {
@@ -73,6 +92,8 @@ export interface EvaluateAudioOptions {
    * only (measuring the master), or none (measuring a clip).
    */
   loudness?: "all" | "clips" | "none";
+  /** False leaves the master's own audio effects out (measuring the master, S8.1). */
+  masterEffects?: boolean;
 }
 
 interface AudioComponent {
@@ -112,7 +133,13 @@ export function evaluateAudio(
     if (track.kind !== "audio" && track.kind !== "video") continue;
     if (!every && (track.muted || (soloing && !track.solo))) continue;
     const index = tracks.length;
-    tracks.push({ id: track.id, name: track.name, kind: track.kind });
+    const trackEffects = track.audioEffects?.map(chainUse) ?? [];
+    tracks.push({
+      id: track.id,
+      name: track.name,
+      kind: track.kind,
+      ...(trackEffects.length ? { effects: trackEffects } : {}),
+    });
     for (const clip of track.clips) {
       if (!clip.enabled || clip.media === undefined || clip.speed === 0) continue;
       const media = project.media.find((m) => m.id === clip.media);
@@ -146,20 +173,59 @@ export function evaluateAudio(
         fadeInCurve: fade?.inCurve ?? "linear",
         fadeOutCurve: fade?.outCurve ?? "linear",
         ...(trim !== 0 ? { trim } : {}),
+        ...clipEffects(clip),
       });
     }
   }
   crossfadeTransitions(sequence, voices);
   voices.sort((a, b) => a.start - b.start || a.track - b.track);
   const master = normalise === "all" ? (sequence.loudness?.gain ?? 0) : 0;
+  const masterEffects =
+    options.masterEffects === false ? [] : (sequence.masterEffects?.map(chainUse) ?? []);
   return {
     sequence: sequence.id,
     tracks,
     voices,
     duration: sequenceDuration(sequence),
     ...(master !== 0 ? { master } : {}),
+    ...(masterEffects.length ? { masterEffects } : {}),
   };
 }
+
+const values = (node: Record<string, unknown>) => {
+  const out: Record<string, number | boolean> = {};
+  for (const [key, value] of Object.entries(node))
+    if (key !== "type" && key !== "id" && key !== "enabled" && key !== "keys")
+      if (typeof value === "number" || typeof value === "boolean") out[key] = value;
+  return out;
+};
+
+/** A track's or the master's node as the mix reads it. */
+function chainUse(node: AudioEffect): AudioEffectUse {
+  return { type: node.type, id: node.id, enabled: node.enabled, values: values(node) };
+}
+
+/** A clip's audio effects, in their order among its components, with their keys. */
+function clipEffects(clip: Clip): { effects?: AudioEffectUse[] } {
+  const effects: AudioEffectUse[] = [];
+  for (const c of clip.components as Record<string, unknown>[]) {
+    const type = c["type"] as AudioEffectType;
+    if (!(AUDIO_EFFECT_TYPES as readonly string[]).includes(type)) continue;
+    const keys = c["keys"] as Record<string, Key[]> | undefined;
+    effects.push({
+      type,
+      id: c["id"] as string,
+      enabled: c["enabled"] !== false,
+      values: values(c),
+      ...(keys && Object.keys(keys).length ? { keys } : {}),
+    });
+  }
+  return effects.length ? { effects } : {};
+}
+
+/** How many limiters a chain holds: each delays it by the same lookahead (decision 0047). */
+const limiters = (chain: readonly AudioEffectUse[] | undefined) =>
+  chain?.filter((n) => n.type === "audioLimiter").length ?? 0;
 
 /**
  * Overlap transitions crossfade the two clips' sounds (S3.3), with equal power over the window: the
@@ -193,7 +259,14 @@ function crossfadeTransitions(sequence: Sequence, voices: AudioVoice[]): void {
 
 /** Changes exactly when what the mix plays changes (not the names of tracks). */
 export function audioGraphHash(graph: AudioGraph): string {
-  return stableHash([graph.duration, graph.tracks.length, graph.voices, graph.master ?? 0]);
+  return stableHash([
+    graph.duration,
+    graph.tracks.length,
+    graph.voices,
+    graph.master ?? 0,
+    graph.tracks.map((t) => t.effects ?? null),
+    graph.masterEffects ?? null,
+  ]);
 }
 
 /**
@@ -211,6 +284,10 @@ export function audioSourcesHash(graph: AudioGraph): string {
       v.end,
       v.timing ?? null,
       v.keepPitch ?? null,
+      limiters(v.effects),
     ]),
+    // Limiters set how far the mix reads ahead (decision 0047): adding or removing one restarts.
+    graph.tracks.map((t) => limiters(t.effects)),
+    limiters(graph.masterEffects),
   ]);
 }

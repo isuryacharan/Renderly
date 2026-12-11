@@ -6,6 +6,8 @@
 import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand, type CommandDefinition } from "./commands";
+import { AUDIO_EFFECT_TYPES } from "./audio-effects-schema";
+import { REPEATABLE_COMPONENTS } from "./components";
 import { behaviourOf, cycles, insertKey, placeBehaviour, type Key } from "./keyframes";
 import {
   Flicks,
@@ -153,7 +155,7 @@ export const PasteAttributes = defineCommand({
       .min(1)
       .refine((c) => {
         // Effects may repeat (a clip can have several); other components may not.
-        const types = c.map((x) => x.type).filter((type) => type !== "effect");
+        const types = c.map((x) => x.type).filter((type) => !REPEATABLE_COMPONENTS.includes(type));
         return new Set(types).size === types.length;
       }, "lists a component twice")
       .refine((c) => c.every((x) => x.type !== "link"), "cannot paste a link")
@@ -170,13 +172,15 @@ export const PasteAttributes = defineCommand({
     for (const id of clips) {
       const { clip } = unlockedClip(project, id);
       const list = clip.components as Record<string, unknown>[];
-      // Pasted effects replace the clip's effects, all of them, in the copied order.
-      if (components.some((c) => c.type === "effect"))
-        for (let i = list.length - 1; i >= 0; i--)
-          if (list[i]?.["type"] === "effect") list.splice(i, 1);
+      // Pasted effects replace the clip's effects, all of them, in the copied order; pasted
+      // audio effects (S8.2) replace its whole audio chain the same way.
+      for (const group of [["effect"], AUDIO_EFFECT_TYPES as readonly string[]])
+        if (components.some((c) => group.includes(c.type)))
+          for (let i = list.length - 1; i >= 0; i--)
+            if (group.includes(list[i]?.["type"] as string)) list.splice(i, 1);
       for (const component of components) {
         if (component.type === "speed") continue;
-        if (component.type === "effect") {
+        if (REPEATABLE_COMPONENTS.includes(component.type)) {
           list.push(JSON.parse(JSON.stringify(component)) as Record<string, unknown>);
           continue;
         }

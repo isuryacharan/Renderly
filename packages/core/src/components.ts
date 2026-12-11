@@ -11,6 +11,12 @@ import { textAnimationFields, textFields } from "./text-schema";
 import { curveProblem } from "./timemap";
 import { loudnessFields } from "./loudness-schema";
 import { curvesFields, hslFields, wheelsFields } from "./colour-depth";
+import {
+  AUDIO_EFFECT_TYPES,
+  audioCompressorFields,
+  audioEqFields,
+  audioLimiterFields,
+} from "./audio-effects-schema";
 
 export const Ease = z.enum(["linear", "auto", "bezier", "hold"]);
 
@@ -516,8 +522,18 @@ registerComponent("text", textFields);
  */
 registerComponent("textAnimation", textAnimationFields);
 
-/** Component types a clip may hold more than one of. */
-export const REPEATABLE_COMPONENTS: readonly string[] = ["effect"];
+/**
+ * Audio effects on a clip (version 26, S8.2, decision 0047): an equaliser, a compressor and a
+ * limiter, each repeatable with an `id`. The clip's chain is these components in their order in
+ * `components`; it runs on the clip's sound before its loudness trim, volume, fades and pan.
+ * Every number can be keyed, in clip time, through the keyframe commands naming the id.
+ */
+registerComponent("audioEq", audioEqFields);
+registerComponent("audioCompressor", audioCompressorFields);
+registerComponent("audioLimiter", audioLimiterFields);
+
+/** Component types a clip may hold more than one of; each names itself by an `id`. */
+export const REPEATABLE_COMPONENTS: readonly string[] = ["effect", ...AUDIO_EFFECT_TYPES];
 
 /**
  * A clip's loudness normalisation (version 25, S8.1): a gain in decibels the mix applies on top of
