@@ -4688,6 +4688,19 @@ const scenarios = {
       (track) => window.renderlyTimeline.sequence.tracks.find((t) => t.id === track).name,
       id(0),
     );
+    // Frequencies are on logarithmic sliders: 3 kHz sits at log(3000/20)/log(1000) of the way.
+    const master = page.getByRole("region", { name: "Master effects" });
+    const peakAt = await master.getByRole("slider", { name: "Peak at" }).nth(1).inputValue();
+    const expected = Math.round((1000 * Math.log(3000 / 20)) / Math.log(1000));
+    check(Number(peakAt) === expected, `3 kHz sits at ${peakAt} of 1000 (expected ${expected})`);
+    // Track and master rows cannot be keyed: no keyframe controls there; clip rows have them.
+    const keyControls = (region) =>
+      page
+        .getByRole("region", { name: region })
+        .getByRole("button", { name: /keyframe/i })
+        .count();
+    check((await keyControls("Master effects")) === 0, "master effect rows show no keyframes");
+    check((await keyControls("Clip effects")) > 0, "clip effect rows show keyframes");
     await page.emulateMedia({ reducedMotion: "reduce" });
     for (const theme of ["dark", "light"]) {
       await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);

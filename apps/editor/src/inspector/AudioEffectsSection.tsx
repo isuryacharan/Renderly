@@ -47,6 +47,7 @@ type Row =
       precision: number;
       unit: string;
       default: number;
+      log?: boolean;
     }
   | { kind: "toggle"; field: string; label: string };
 
@@ -78,6 +79,7 @@ const hz = (field: string, label: string, min: number, max: number, value: numbe
   precision: 0,
   unit: "Hz",
   default: value,
+  log: true,
 });
 const ms = (field: string, label: string, min: number, max: number, value: number): Row => ({
   kind: "number",
@@ -457,6 +459,8 @@ function NodeBlock({
             unit={row.unit}
             defaultValue={row.default}
             keyframe={keyframe(row.field)}
+            keyable={clip !== undefined}
+            {...(row.log ? { scale: "log" as const } : {})}
             {...handlers(row.field)}
           />
         ),
