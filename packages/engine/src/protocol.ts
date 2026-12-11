@@ -136,7 +136,7 @@ export interface RenderStats {
     keyframes: number;
     /**
      * Keyframe pictures that were the exact frame due at the time asked for (all of them on an
-     * all-intra source such as a proxy, decision 0047).
+     * all-intra source such as a proxy, decision 0048).
      */
     keyframesOnFrame: number;
     exact: number;

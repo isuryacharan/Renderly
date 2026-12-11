@@ -50,7 +50,7 @@ export interface TranscribeOptions {
   language: string;
   /** A catalogue model id; the default model otherwise. */
   model?: string;
-  /** The project's analysis cache (decision 0047); nothing is read or kept without one. */
+  /** The project's analysis cache (decision 0049); nothing is read or kept without one. */
   cache?: AnalysisCache;
   /** WebGPU when available ("auto"), or one of them. */
   device?: Device;

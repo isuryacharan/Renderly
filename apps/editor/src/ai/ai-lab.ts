@@ -140,7 +140,7 @@ const lab = {
   },
   /**
    * Writes a transcript where the cache kept it before S9.2 (cache/analysis/speech/<media>/
-   * <model>/<language>-all.json) into a fresh lab project, to check it is moved in (decision 0047).
+   * <model>/<language>-all.json) into a fresh lab project, to check it is moved in (decision 0049).
    */
   async writeOldTranscript(options: {
     name: string;

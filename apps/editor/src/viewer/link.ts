@@ -288,7 +288,7 @@ export class EngineLink {
       effectLibrary.reportTimes(stats.effects);
     });
     this.cleanup.push(store.subscribe(() => this.sync()));
-    // Proxies switched on or off, made or removed: the pictures' files change (decision 0047).
+    // Proxies switched on or off, made or removed: the pictures' files change (decision 0048).
     let unsubscribeProxies: (() => void) | null = null;
     this.cleanup.push(
       onProjectProxies((proxies) => {
@@ -644,7 +644,7 @@ export class EngineLink {
       const state = this.status.get(media);
       return state?.status === "online" && !state.unsupported ? state.file : null;
     };
-    // Pictures come from the item's proxy when proxies are on and it has one (decision 0047);
+    // Pictures come from the item's proxy when proxies are on and it has one (decision 0048);
     // sound always from the original. The original must be online either way.
     const pictureFileOf = (media: string) => {
       const file = fileOf(media);

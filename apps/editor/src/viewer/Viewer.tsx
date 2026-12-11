@@ -284,7 +284,7 @@ export function Viewer({
   useEffect(() => {
     if (!link) return;
     let live = true;
-    // Footage the preview cannot keep up with: suggest proxies (decision 0047).
+    // Footage the preview cannot keep up with: suggest proxies (decision 0048).
     const lag = new LagWatch();
     link.preview.onStats((stats) => {
       if (!live) return;

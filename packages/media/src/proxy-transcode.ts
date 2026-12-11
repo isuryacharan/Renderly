@@ -1,4 +1,4 @@
-// The proxy transcode (S9.1, decision 0047): every frame of a video source, in presentation
+// The proxy transcode (S9.1, decision 0048): every frame of a video source, in presentation
 // order, scaled into the proxy box and encoded as an H.264 keyframe, written to an MP4 through a
 // writable file stream. The file is read by range and the output streamed, so nothing holds the
 // media (rule 3); each frame is closed as soon as it is drawn.

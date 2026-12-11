@@ -95,7 +95,7 @@ export async function readThumbnail(project: Dir, mediaId: string): Promise<File
   }
 }
 
-// --- waveform peaks (kept in the analysis cache, decision 0047) ---
+// --- waveform peaks (kept in the analysis cache, decision 0049) ---
 
 function peaksKey(fingerprint: MediaItem["fingerprint"], stream: number, peaksPerSecond: number) {
   return { media: { fingerprint, stream }, ...peaksMaterial(peaksPerSecond) };
@@ -122,7 +122,7 @@ export function readPeaks(
   return cache.getBytes(peaksKey(fingerprint, stream, peaksPerSecond)).catch(() => null);
 }
 
-// --- proxies (cache/proxies: safe to delete, made again on request; S9.1, decision 0047) ---
+// --- proxies (cache/proxies: safe to delete, made again on request; S9.1, decision 0048) ---
 
 /**
  * A media item's proxy file name: its fingerprint (as the peaks key) and the proxy settings, so

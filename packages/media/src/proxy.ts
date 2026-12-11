@@ -1,4 +1,4 @@
-// Proxies (S9.1, decision 0047): a small, all-intra H.264 copy of a large video source that the
+// Proxies (S9.1, decision 0048): a small, all-intra H.264 copy of a large video source that the
 // preview reads instead of the original. Pure: sizes, settings and the H.264 configurations to
 // try. The transcode itself is `proxy-transcode.ts`.
 
@@ -71,7 +71,7 @@ export function isAllIntra(keys: readonly boolean[]): boolean {
 
 /**
  * The longest time between two keyframes among the first packets, in seconds: a file over one
- * second is "long-GOP" (decision 0047's suggestion). `packets` are timestamps and key flags in
+ * second is "long-GOP" (decision 0048's suggestion). `packets` are timestamps and key flags in
  * decode order; with fewer than two keyframes the span of the packets read counts.
  */
 export function longestKeyGap(packets: readonly { timestamp: number; key: boolean }[]): number {

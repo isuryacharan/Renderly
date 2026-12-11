@@ -122,7 +122,7 @@ export function SpeechWindows({
   view: ViewStore;
   status: MediaStatus;
   jobs: Jobs;
-  /** The project's analysis cache (decision 0047); it writes only in the writer tab. */
+  /** The project's analysis cache (decision 0049); it writes only in the writer tab. */
   cache: AnalysisCache | null;
 }) {
   const actions = useActions();
