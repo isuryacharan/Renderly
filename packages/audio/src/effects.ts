@@ -10,6 +10,9 @@
 import { valueAt, type Key } from "@renderly/core/keyframes";
 import { TRUE_PEAK_PHASES, TRUE_PEAK_TAPS } from "./loudness";
 
+/** Sample planes the effects run on: the mix works in doubles, tests may give floats. */
+export type Samples = Float32Array | Float64Array;
+
 /** Keyed values are evaluated every BLOCK timeline samples (as the mix's volume and pan). */
 export const EFFECT_BLOCK = 128;
 
@@ -191,7 +194,7 @@ interface Node {
   /** New values for the next block (and whether the node is on). */
   prepare(values: Values, enabled: boolean, keyed?: ReadonlySet<string>): void;
   /** Processes samples [from, to) of both channels in place. */
-  run(left: Float32Array, right: Float32Array, from: number, to: number): void;
+  run(left: Samples, right: Samples, from: number, to: number): void;
 }
 
 class EqNode implements Node {
@@ -224,7 +227,7 @@ class EqNode implements Node {
     this.layout = layout;
   }
 
-  run(left: Float32Array, right: Float32Array, from: number, to: number): void {
+  run(left: Samples, right: Samples, from: number, to: number): void {
     if (!this.enabled) return;
     this.sections.forEach(([b0, b1, b2, a1, a2], s) => {
       const z = this.state[s] as Float64Array;
@@ -286,7 +289,7 @@ class CompressorNode implements Node {
     this.makeup = num("makeup", 0);
   }
 
-  run(left: Float32Array, right: Float32Array, from: number, to: number): void {
+  run(left: Samples, right: Samples, from: number, to: number): void {
     if (!this.enabled) return;
     const curve = this.curve;
     const attack = this.attack;
@@ -379,7 +382,7 @@ class LimiterNode implements Node {
     this.boxSum = BOX;
   }
 
-  run(left: Float32Array, right: Float32Array, from: number, to: number): void {
+  run(left: Samples, right: Samples, from: number, to: number): void {
     const n = LIMITER_LOOKAHEAD + 1;
     let smallest = 1;
     for (let i = from; i < to; i++) {
@@ -528,13 +531,7 @@ export class EffectChain {
     return values;
   }
 
-  process(
-    left: Float32Array,
-    right: Float32Array,
-    offset: number,
-    count: number,
-    position: number,
-  ): void {
+  process(left: Samples, right: Samples, offset: number, count: number, position: number): void {
     if (this.nodes.length === 0) return;
     for (let done = 0; done < count;) {
       const n = position + done;

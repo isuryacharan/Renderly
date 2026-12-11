@@ -14,6 +14,8 @@ import type { MixPlan } from "./mix";
 export const RAMP_SECONDS = 0.005;
 /** Audio buffered before a session may start, so the first quanta never underrun. */
 export const PREFILL_SECONDS = 0.1;
+/** Pre-roll frames mixed per quantum while a session primes (a second takes ~24 quanta, 64 ms). */
+export const PRIME_PER_QUANTUM = 2048;
 
 interface Session {
   id: number;
@@ -113,10 +115,14 @@ export class PlaybackCore {
     const frames = output[0]?.length ?? 0;
     const session = this.session;
 
+    // Audio effects' declared history is mixed away while priming, a slice each quantum so the
+    // audio thread never stalls (decision 0047).
+    if (session && this.state === PlaybackState.Priming) session.mix.prime(PRIME_PER_QUANTUM);
     if (
       session &&
       this.state === PlaybackState.Priming &&
       this.clock.goFor() === session.id &&
+      session.mix.primed &&
       (session.mix.available() >= this.prefill || session.mix.done)
     ) {
       this.state = PlaybackState.Playing;
