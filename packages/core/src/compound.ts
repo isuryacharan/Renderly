@@ -7,9 +7,11 @@
  * transform (`LayerTransform.nest`), and every drawing path places a layer through
  * `placedMatrix`, so a source is resampled once, at its final size.
  *
- * Parenting (decision 0042) and cameras (decision 0043) add links to the same chain.
+ * Parenting (decision 0042) adds links inside the chain; cameras (decision 0043, camera.ts) put
+ * their view in front of each level.
  */
 
+import { viewAt, type CameraLink } from "./camera";
 import { ADJUST_FIELDS, type BlendMode } from "./components";
 import {
   placementAt,
@@ -26,6 +28,7 @@ import {
   applyMatrix,
   composeMatrices,
   layerMatrix,
+  matrixScale,
   multiplyMatrices,
   scalingMatrix,
   translationMatrix,
@@ -71,6 +74,8 @@ export interface ChainLink {
    * then drawn isolated and the matte applied to its picture (decision 0041).
    */
   matte?: GraphMatte;
+  /** The cameras filming the compound clip in its own sequence (S7.4), lowest first. */
+  cameras?: readonly CameraLink[];
   /** The compound clip's own time at a timeline time of the played sequence. */
   clock: Clock;
   /** The frame the compound sits in (its parent sequence's size) and the nested sequence's. */
@@ -154,20 +159,36 @@ export const linkTransformAt = (link: ChainLink, t: number): LayerTransform =>
     clockAt(link.clock, t),
   );
 
-/** The chain's placement at timeline time `t` (see `Nest`); undefined for an empty chain. */
-export function nestAt(chain: readonly ChainLink[] | undefined, t: number): Nest | undefined {
-  if (!chain || chain.length === 0) return undefined;
+/**
+ * The outer placement at timeline time `t` (see `Nest`) of a layer inlined through `chain` and
+ * filmed by `cameras` in its own sequence: `V₀ · O₀ · F₀ · V₁ · O₁ · … · V`, outermost first
+ * (decision 0043). Undefined when neither changes anything. `at` is the time each camera's
+ * movement is read at (motion blur).
+ */
+export function nestAt(
+  chain: readonly ChainLink[] | undefined,
+  t: number,
+  cameras?: readonly CameraLink[],
+  at?: (camera: CameraLink) => number,
+): Nest | undefined {
+  const own = viewAt(cameras, t, at);
+  if (!chain || chain.length === 0) {
+    const frame = cameras?.[0]?.frame;
+    return own && frame ? { outer: own, size: frame, frame, planes: [] } : undefined;
+  }
   let m: Mat3 = IDENTITY_MATRIX;
   const planes: number[] = [];
   for (let i = chain.length - 1; i >= 0; i--) {
     const link = chain[i] as ChainLink;
-    const at = linkTransformAt(link, t);
-    m = composeMatrices(m, layerMatrix(at, link.frame[0], link.frame[1]), fitMatrix(link));
+    const placed = linkTransformAt(link, t);
+    const view = viewAt(link.cameras, t, at);
+    if (view) m = multiplyMatrices(m, view);
+    m = composeMatrices(m, layerMatrix(placed, link.frame[0], link.frame[1]), fitMatrix(link));
     const [w, h] = link.nested;
-    const x0 = at.cropLeft * w;
-    const x1 = (1 - at.cropRight) * w;
-    const y0 = at.cropTop * h;
-    const y1 = (1 - at.cropBottom) * h;
+    const x0 = placed.cropLeft * w;
+    const x1 = (1 - placed.cropRight) * w;
+    const y0 = placed.cropTop * h;
+    const y1 = (1 - placed.cropBottom) * h;
     planes.push(
       ...quadPlanes([
         applyMatrix(m, x0, y0),
@@ -179,6 +200,7 @@ export function nestAt(chain: readonly ChainLink[] | undefined, t: number): Nest
   }
   const outer = chain[chain.length - 1] as ChainLink;
   const inner = chain[0] as ChainLink;
+  if (own) m = multiplyMatrices(m, own);
   return { outer: m, size: inner.nested, frame: outer.frame, planes };
 }
 
@@ -208,7 +230,10 @@ export function placedMatrix(
   );
 }
 
-/** `placedMatrix` for each of a frame's motion blur placements (core `motionMatrices`). */
+/**
+ * `placedMatrix` for each of a frame's motion blur placements (core `motionMatrices`). A sample
+ * with an outer placement of its own (a camera moves, S7.4) goes through that one.
+ */
 export function placedMatrices(
   t: Pick<LayerTransform, "nest">,
   placements: readonly Placement[],
@@ -216,8 +241,11 @@ export function placedMatrices(
   height: number,
 ): Mat3[] {
   const nest = t.nest;
-  if (!nest) return motionMatrices(placements, width, height);
-  return placements.map((p) => placedMatrix({ ...p, nest }, width, height));
+  if (!nest && !placements.some((p) => p.nest)) return motionMatrices(placements, width, height);
+  return placements.map((p) => {
+    const own = p.nest ?? nest;
+    return placedMatrix(own ? { ...p, nest: own } : p, width, height);
+  });
 }
 
 /** A nest's clip planes for a picture of `width` × `height` (planes as `Nest` gives them). */
@@ -242,7 +270,23 @@ export function insidePlanes(planes: readonly number[], x: number, y: number): b
   return true;
 }
 
-/** The scale a chain adds above a clip's own transform (pack effects' `u_layerScale`, 0043). */
+/**
+ * The scale added above a layer's own transform, by cameras, compounds and parents: pack effects'
+ * `u_layerScale` (decision 0043), `matrixScale(M · L⁻¹)` with `M` the layer's whole matrix and `L`
+ * its own. Exactly 1 for a layer placed by its own transform alone.
+ */
+export function outerScale(
+  t: Pick<LayerTransform, keyof Placement | "nest" | "parents">,
+  width: number,
+  height: number,
+): number {
+  if (!t.nest && !t.parents?.length) return 1;
+  const own = matrixScale(layerMatrix({ ...t, parents: [] }, width, height));
+  const scale = matrixScale(placedMatrix(t, width, height)) / own;
+  return Number.isFinite(scale) ? scale : 1;
+}
+
+/** The scale a chain adds above a clip's own transform, in the nested frame's pixels. */
 export function nestScale(nest: Nest | undefined): number {
   if (!nest) return 1;
   const k = nest.frame[0] / nest.size[0];
@@ -378,7 +422,7 @@ function build<D>(
           : build(draws.slice(i, j), chainOf, member, fade, t, depth + 1, depth + 1);
       const outerChain = chain.slice(chain.length - depth);
       const own = nestAt(chain.slice(chain.length - depth - 1), t) as Nest;
-      const placed = nestAt(outerChain, t);
+      const placed = nestAt(outerChain, t, link.cameras);
       const nest: Nest = placed
         ? { ...placed, planes: own.planes }
         : { outer: IDENTITY_MATRIX, size: link.frame, frame: link.frame, planes: own.planes };

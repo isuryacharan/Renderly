@@ -395,6 +395,14 @@ export function upgrade27to28(document: Record<string, unknown>): Record<string,
   });
 }
 
+/**
+ * 28 → 29 (camera layer, S7.4, decision 0043): nothing stored changes. An effect-track clip may
+ * now be a camera; older projects have none, so every frame is as before.
+ */
+export function upgrade28to29(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -423,6 +431,7 @@ const UPGRADES: Record<number, Upgrade> = {
   25: upgrade25to26,
   26: upgrade26to27,
   27: upgrade27to28,
+  28: upgrade28to29,
 };
 
 export function migrate(raw: unknown): MigrateResult {

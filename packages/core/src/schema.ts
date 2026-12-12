@@ -14,7 +14,7 @@ import { AUDIO_EFFECT_TYPES, AudioChain } from "./audio-effects-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 import { referenceProblems } from "./references";
 
-export const CURRENT_VERSION = 28;
+export const CURRENT_VERSION = 29;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;

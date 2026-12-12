@@ -1,7 +1,8 @@
 // Commands for S3.10's pack item types, one undo step each:
 // - `sticker.add` puts a sticker clip on a video track, pinning its pack like an effect's.
 // - `animation.apply` turns an animation preset into ordinary transform keyframes on clips,
-//   relative to how each clip is set; the person can edit them like any other keys.
+//   relative to how each clip is set; the person can edit them like any other keys. A camera clip
+//   (S7.4) gets keys on its viewfinder that move the picture the same way.
 // Curve presets need no command of their own: a speed curve goes through `clip.speed` and an
 // easing through `keyframe.ease` with `bezier`. Adjustment presets go through `component.setMany`.
 
@@ -16,6 +17,7 @@ import { isSeparated } from "./pairs";
 import { Flicks, Id, type Clip, type Project } from "./schema";
 import { AddClips } from "./timeline-commands";
 import { flicksPerFrame } from "./time";
+import { isCamera } from "./timeline";
 
 type DClip = Draft<Clip>;
 type Component = Record<string, unknown> & { keys?: Record<string, Key[]> };
@@ -143,12 +145,71 @@ const curveOf = (ease: z.infer<typeof Ease>): BezierCurve | null =>
       ? (NAMED_EASINGS[ease] ?? null)
       : null;
 
+type PresetKeys = AnimationPresetValue["keys"];
+
+/** A preset property's value at `t` (0-1 over its span), straight between its keys. */
+function presetAt(
+  keys: PresetKeys["scale"] | PresetKeys["rotation"],
+  t: number,
+  rest: number,
+): [number, number] {
+  const pair = (v: number | number[]): [number, number] =>
+    Array.isArray(v) ? [v[0] ?? rest, v[1] ?? rest] : [v, v];
+  if (!keys || keys.length === 0) return [rest, rest];
+  const list = [...keys].sort((a, b) => a.t - b.t);
+  const after = list.findIndex((k) => k.t >= t);
+  const b = list[after < 0 ? list.length - 1 : after] as (typeof list)[number];
+  const a = after > 0 ? (list[after - 1] as (typeof list)[number]) : b;
+  const u = b.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))) : 0;
+  const [from, to] = [pair(a.v), pair(b.v)];
+  return [from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u];
+}
+
+/**
+ * A preset for a camera's viewfinder (decision 0043): keys that move the picture as the preset
+ * moves a clip. A viewfinder shows the inverse of its own movement, so a picture growing by `f`,
+ * turning by `r` and moved by `d` on screen needs a viewfinder `1/f` the size, turned `-r` and moved
+ * by `-d` in its own axes. `turned` is the camera's own rotation and `scaled` its size where the
+ * preset meets it: a camera already zoomed in moves less for the same movement on screen.
+ */
+function cameraKeys(
+  keys: PresetKeys,
+  aspect: number,
+  turned: number,
+  scaled: readonly [number, number],
+): PresetKeys {
+  const scale = keys.scale?.map((k) => ({
+    ...k,
+    v: (Array.isArray(k.v) ? [1 / (k.v[0] ?? 1), 1 / (k.v[1] ?? 1)] : 1 / k.v) as typeof k.v,
+  }));
+  const rotation = keys.rotation?.map((k) => ({ ...k, v: -k.v }));
+  const position = keys.position?.map((k) => {
+    const [fx, fy] = presetAt(keys.scale, k.t, 1);
+    const [r] = presetAt(keys.rotation, k.t, 0);
+    const turn = (x: number, y: number, degrees: number): [number, number] => {
+      const a = (degrees * Math.PI) / 180;
+      return [Math.cos(a) * x - Math.sin(a) * y, Math.sin(a) * x + Math.cos(a) * y];
+    };
+    // In units of the frame's height, so turning keeps lengths.
+    const [x, y] = turn(-(k.v[0] ?? 0) * aspect, -(k.v[1] ?? 0), -r);
+    const [vx, vy] = turn((x / fx) * scaled[0], (y / fy) * scaled[1], turned);
+    return { ...k, v: [vx / aspect, vy] as [number, number] };
+  });
+  return {
+    ...(scale ? { scale } : {}),
+    ...(rotation ? { rotation } : {}),
+    ...(position ? { position } : {}),
+  };
+}
+
 /**
  * Applies an animation preset to clips as ordinary transform keyframes, in one step. The preset's
  * span is the first `duration` of each clip ("in"), its last ("out") or all of it ("combo"); keys
  * the clip already had for the same property inside that span are replaced, the rest are kept, so
  * an "in" and an "out" preset can be combined. Values are relative to the clip's own value where
- * the preset meets the rest of the clip (its end for "in", its start otherwise).
+ * the preset meets the rest of the clip (its end for "in", its start otherwise). With `stretch` the
+ * preset runs over the whole clip whatever its kind. A camera clip is keyed on its viewfinder, so
+ * that what it films moves as the preset says (`cameraKeys`); it has no opacity to key.
  */
 export const ApplyAnimation = defineCommand({
   type: "animation.apply",
@@ -157,24 +218,41 @@ export const ApplyAnimation = defineCommand({
     /** The preset's name, for the undo step. */
     name: z.string().max(80).default("animation"),
     preset: AnimationPreset,
+    /** Scale the preset's times to the clip's whole length. */
+    stretch: z.boolean().optional(),
   }),
   label: ({ name, clips }) => `Apply ${name}${clips.length > 1 ? ` to ${clips.length} clips` : ""}`,
-  apply: (project, { clips, preset }) => {
+  apply: (project, { clips, preset, stretch }) => {
     if (Object.keys(preset.keys).length === 0)
       throw new CommandError("rejected", "The preset animates nothing", "preset.keys");
     for (const id of clips) {
-      const { clip, frame } = pictureClip(project, id);
+      const { clip, frame, aspect } = pictureClip(project, id);
       const length = clip.duration;
       const span =
-        preset.kind === "combo"
+        preset.kind === "combo" || stretch
           ? length
           : Math.min(length, preset.duration ?? DEFAULT_ANIMATION_DURATION);
       const from = preset.kind === "out" ? length - span : 0;
       const to = from + span;
       const anchor = preset.kind === "in" ? to : from;
-      const transform = componentOn(clip, "transform");
+      const camera = isCamera(clip);
+      const transform = componentOn(clip, camera ? "camera" : "transform");
+      const moves = camera
+        ? cameraKeys(
+            preset.keys,
+            aspect,
+            baseValue(transform, "rotation", anchor) as number,
+            baseValue(transform, "scale", anchor) as [number, number],
+          )
+        : preset.keys;
+      if (Object.keys(moves).length === 0)
+        throw new CommandError(
+          "rejected",
+          "A camera has no opacity: this preset moves nothing on it",
+          "clips",
+        );
       for (const property of ["opacity", "scale", "position", "rotation"] as const) {
-        const keys = preset.keys[property];
+        const keys = moves[property];
         if (!keys) continue;
         if (isSeparated(transform, property))
           throw new CommandError(
@@ -216,8 +294,12 @@ export const ApplyAnimation = defineCommand({
   },
 });
 
-/** A clip on a video track (or an adjustment layer's track), unlocked, with its sequence's frame. */
-function pictureClip(project: Draft<Project>, id: string): { clip: DClip; frame: number } {
+/** A clip on a video track (or an adjustment layer's track), unlocked, with its sequence's frame
+ *  length and shape. */
+function pictureClip(
+  project: Draft<Project>,
+  id: string,
+): { clip: DClip; frame: number; aspect: number } {
   for (const sequence of project.sequences)
     for (const track of sequence.tracks) {
       const clip = track.clips.find((c) => c.id === id);
@@ -225,7 +307,11 @@ function pictureClip(project: Draft<Project>, id: string): { clip: DClip; frame:
       if (track.locked) throw new CommandError("rejected", `Track ${track.id} is locked`, "clips");
       if (track.kind === "audio")
         throw new CommandError("rejected", "Animation presets go on picture clips", "clips");
-      return { clip, frame: flicksPerFrame(sequence.fps) };
+      return {
+        clip,
+        frame: flicksPerFrame(sequence.fps),
+        aspect: sequence.width / sequence.height,
+      };
     }
   throw new CommandError("not-found", `No clip ${id}`, "clips");
 }

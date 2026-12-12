@@ -4,8 +4,9 @@
 // A clip's box is what it shows: its own picture inside its layer (a fitted video's picture
 // without its bars, a compound clip's frame, or a share the caller measured, such as a text's
 // laid-out block), less its crop, placed by its transform at a timeline time, as the axis-aligned
-// bounds in frame fractions from the top left. Positions are fractions of the frame from its
-// centre, so moving a box by d moves its position by d.
+// bounds in frame fractions from the top left, after its parents (S7.3) and the cameras above it
+// (S7.4): the box on screen. Positions are fractions of the frame from its centre, so moving a box
+// by d moves its position by d, mapped back through whatever is above the clip's own transform.
 //
 // Clip markers are stored on the clip's own source time, so they move with the clip and stay on
 // the same moment of footage through trims, splits and speed changes (decision record 0035).
@@ -13,9 +14,11 @@
 import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
+import { outerAt } from "./camera";
 import { SetComponentFieldMany } from "./basic-commands";
 import { componentDefaults } from "./components";
 import { valueAt, type Key } from "./keyframes";
+import { applyMatrix, invertMatrix, type Mat3 } from "./matrix";
 import { Flicks, Id, MARKER_COLORS, type Clip, type Project, type Sequence } from "./schema";
 import { flicksPerFrame } from "./time";
 import { sourceOffset } from "./timemap";
@@ -85,7 +88,7 @@ export function contentShare(
  */
 export function clipBox(
   project: Project,
-  sequence: Pick<Sequence, "width" | "height">,
+  sequence: Pick<Sequence, "tracks" | "width" | "height" | "fps">,
   clip: Clip,
   time: number,
   share: readonly [number, number] = contentShare(project, sequence, clip),
@@ -113,6 +116,7 @@ export function clipBox(
   const cos = Math.cos(a);
   const sin = Math.sin(a);
   const box: Box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+  const outer = outerAt(sequence, clip, time);
   for (const [lx, ly] of [
     [x0, y0],
     [x1, y0],
@@ -122,8 +126,12 @@ export function clipBox(
     // As the compositor maps it: scale about the anchor, turn in pixels, then place.
     const qx = (lx - ax) * sx * W;
     const qy = (ly - ay) * sy * H;
-    const x = 0.5 + px + (cos * qx - sin * qy) / W;
-    const y = 0.5 + py + (sin * qx + cos * qy) / H;
+    let x = 0.5 + px + (cos * qx - sin * qy) / W;
+    let y = 0.5 + py + (sin * qx + cos * qy) / H;
+    if (outer) {
+      const [ox, oy] = applyMatrix(outer, x * W, y * H);
+      [x, y] = [ox / W, oy / H];
+    }
     box.left = Math.min(box.left, x);
     box.right = Math.max(box.right, x);
     box.top = Math.min(box.top, y);
@@ -166,9 +174,29 @@ function pictureClips(project: DProject, sequenceId: string, ids: readonly strin
   };
 }
 
+/**
+ * The change of a clip's own position that moves it by (dx, dy) on screen (frame fractions), under
+ * everything above its transform (`outer`, camera.ts `outerAt`). Null when the outer placement is
+ * scaled to nothing.
+ */
+export function ownDelta(
+  outer: Mat3 | null,
+  [dx, dy]: readonly [number, number],
+  width: number,
+  height: number,
+): [number, number] | null {
+  if (!outer) return [dx, dy];
+  const inverse = invertMatrix(outer);
+  if (!inverse) return null;
+  const [ox, oy] = applyMatrix(inverse, 0, 0);
+  const [x, y] = applyMatrix(inverse, dx * width, dy * height);
+  return [(x - ox) / width, (y - oy) / height];
+}
+
 /** Moves each clip by its (dx, dy) at `time`, through `component.setMany` (keys at `time`). */
 function moveBy(
   project: DProject,
+  sequence: Sequence,
   clips: readonly Clip[],
   deltas: readonly [number, number][],
   time: number,
@@ -176,7 +204,12 @@ function moveBy(
   const values = clips.map((clip, i) => {
     const local = Math.min(clip.duration, Math.max(0, time - clip.start));
     const [x, y] = pair(fieldAt(clip, "transform", "position", local), [0, 0]);
-    const [dx, dy] = deltas[i] ?? [0, 0];
+    const [dx, dy] = ownDelta(
+      outerAt(sequence, clip, time),
+      deltas[i] ?? [0, 0],
+      sequence.width,
+      sequence.height,
+    ) ?? [0, 0];
     return [x + dx, y + dy];
   });
   SetComponentFieldMany.apply(project, {
@@ -241,6 +274,7 @@ export const AlignClips = defineCommand({
     const target = at(around);
     moveBy(
       project,
+      sequence,
       clips,
       boxes.map((b) => (vertical ? [0, target - at(b)] : [target - at(b), 0])),
       time,
@@ -299,7 +333,7 @@ export const DistributeClips = defineCommand({
       deltas[i] = axis === "x" ? [d, 0] : [0, d];
       cursor += size(b) + gap;
     }
-    moveBy(project, clips, deltas, time);
+    moveBy(project, sequence, clips, deltas, time);
   },
 });
 

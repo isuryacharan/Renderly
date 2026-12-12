@@ -132,6 +132,7 @@ export {
   snapTo,
   clipTiming,
   isAdjustment,
+  isCamera,
   isNull,
   isSourceless,
   isSticker,
@@ -177,7 +178,15 @@ export {
   TrimClips,
   withLinked,
 } from "./timeline-commands";
-export { AddMask, AddNull, MoveMask, RemoveMask, SetMatte, SetParent } from "./reference-commands";
+export {
+  AddCamera,
+  AddMask,
+  AddNull,
+  MoveMask,
+  RemoveMask,
+  SetMatte,
+  SetParent,
+} from "./reference-commands";
 export { maskOn, newMaskId } from "./mask-target";
 export {
   canMatte,
@@ -189,6 +198,7 @@ export {
   parentChain,
   referenceProblems,
   referenceRole,
+  placementOf,
   referencesOf,
   remapReferences,
   storedPlacement,
@@ -341,6 +351,8 @@ export {
   type SequenceGraph,
   type TransformKeys,
 } from "./evaluate";
+export { cameraBlursAt, camerasByTrack, placesClip } from "./evaluate";
+export * from "./camera";
 export * from "./matrix";
 export * from "./motion";
 export * from "./compound";
