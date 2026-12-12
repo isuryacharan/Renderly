@@ -81,8 +81,8 @@ before each run.
 | Sixty moving texts, hardware H.264 | 9.9 s | 7.6 s | 2 | **1.31×** |
 | 1080p30 hardware H.264 (the app keeps one pass) | 4.5 s | 5.0 s | 2 | 0.89× |
 
-Other work took 1 to 11 % of the processors. Two runs the same evening gave 1.29 and 1.32, 1.54 and
-1.50, 1.41 and 1.24 for the first three. AV1 with the hardware encoder turned off gained 1.6× and
+Other work took 1 to 11 % of the processors. A later run on a quiet machine gave 1.34, 1.56,
+1.34 and 0.88; two earlier ones 1.29 and 1.32, 1.54 and 1.50, 1.41 and 1.24 for the first three. AV1 with the hardware encoder turned off gained 1.6× and
 1.8× with four workers (two rounds, outside the benchmark); with the hardware encoder it keeps one
 pass.
 
