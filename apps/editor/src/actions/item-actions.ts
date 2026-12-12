@@ -5,7 +5,7 @@
 // no keys and stay out of the palette; exporting the personal pack is an ordinary action.
 
 import type { Clip } from "@renderly/core";
-import { playheadTarget, selectedTargets } from "../effects/apply";
+import { playheadTarget, presetTargets } from "../effects/apply";
 import { applyItem } from "../items/apply";
 import {
   adjustmentFromClip,
@@ -20,9 +20,9 @@ const writable = (ctx: ActionContext) => !ctx.readOnly;
 const keyArg = (args?: Record<string, unknown>) =>
   typeof args?.["key"] === "string" ? args["key"] : null;
 
-async function apply(ctx: ActionContext, key: string | null, clips: string[]) {
+async function apply(ctx: ActionContext, key: string | null, clips: string[], stretch = false) {
   if (!key) return;
-  const result = await applyItem(ctx.store, ctx.view, key, clips);
+  const result = await applyItem(ctx.store, ctx.view, key, clips, stretch);
   if (!result.ok) ctx.notify?.(result.message);
 }
 
@@ -113,9 +113,14 @@ export const ITEM_ACTIONS: Action[] = [
     icon: "effect",
     enabled: writable,
     run: (ctx, args) => {
-      const selected = selectedTargets(ctx.store, ctx.view);
+      const selected = presetTargets(ctx.store, ctx.view);
       const clip = playheadTarget(ctx.store, ctx.view);
-      return apply(ctx, keyArg(args), selected.length > 0 ? selected : clip ? [clip] : []);
+      return apply(
+        ctx,
+        keyArg(args),
+        selected.length > 0 ? selected : clip ? [clip] : [],
+        (args as { stretch?: unknown } | undefined)?.stretch === true,
+      );
     },
   },
   {

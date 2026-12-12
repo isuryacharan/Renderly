@@ -13,6 +13,7 @@ import {
   valueAt,
   type BlendMode,
   isAdjustment,
+  isCamera,
   isNull,
   captionsOf,
   isCaptionTrack,
@@ -53,6 +54,7 @@ import { ChromaKeySection, MaskSection } from "./MaskSection";
 import { TransitionSection } from "./TransitionSection";
 import { CaptionLookSection, TextSection } from "./TextSection";
 import { TextAnimationSection } from "./TextAnimationSection";
+import { CameraSection } from "./CameraSection";
 import { ParentRow } from "./ParentRow";
 import { MatteSection } from "./MatteSection";
 import type { ProjectLuts } from "../colour/luts";
@@ -157,11 +159,13 @@ export function Inspector({
   const timed = [...all].filter((clip) => clip.media !== undefined || clip.sequence !== undefined);
   const compounds = clips.filter((clip) => clip.sequence !== undefined);
   // Adjustment layers have no picture of their own: only their opacity and colour apply.
-  const pictures = clips.filter((clip) => !isAdjustment(clip));
+  // Cameras (S7.4) film what is below them: their viewfinder and camera moves, nothing that draws.
+  const cameras = clips.filter(isCamera);
+  const pictures = clips.filter((clip) => !isAdjustment(clip) && !isCamera(clip));
   const adjustments = clips.filter(isAdjustment);
   // Nulls (S7.3) only place their children: a transform and nothing that draws.
   const nulls = pictures.filter(isNull);
-  const drawn = clips.filter((clip) => !isNull(clip));
+  const drawn = clips.filter((clip) => !isNull(clip) && !isCamera(clip));
   const drawnPictures = pictures.filter((clip) => !isNull(clip));
   // Text clips (S4.3): their Text tab, and transform, blending, mask, animation and effects; the
   // crop, key, colour and transitions are for pictures with a source.
@@ -177,6 +181,7 @@ export function Inspector({
     captions: captions.length,
     nulls: nulls.length,
     compounds: compounds.length,
+    cameras: cameras.length,
   });
   // The last tab chosen stays chosen while the selection has it; otherwise the first one shows.
   const tab = shownTab(tabs, wanted);
@@ -258,6 +263,15 @@ export function Inspector({
                 )}
               </>
             )}
+            {cameras.length > 0 && (
+              <CameraSection
+                store={store}
+                project={project}
+                sequence={sequence}
+                clips={cameras}
+                readOnly={readOnly}
+              />
+            )}
             {adjustments.length > 0 && pictures.length === 0 && (
               <AdjustmentLayerSection store={store} clips={adjustments} readOnly={readOnly} />
             )}
@@ -268,7 +282,7 @@ export function Inspector({
             {texts.length > 0 && (
               <TextAnimationSection store={store} clips={texts} readOnly={readOnly} />
             )}
-            <AnimationSection clips={pictures} readOnly={readOnly} />
+            <AnimationSection clips={[...pictures, ...cameras]} readOnly={readOnly} />
           </>
         )}
         {tab === "colour" && (
@@ -411,6 +425,7 @@ export function clipName(project: Project, clip: Clip | undefined): string {
   const captions = captionsOf(clip);
   if (captions) return captions.words.map((w) => w.text).join(" ") || t("inspector.tab.captions");
   if (isNull(clip)) return t("inspector.null");
+  if (isCamera(clip)) return t("inspector.camera");
   if (isAdjustment(clip)) return t("inspector.adjustmentLayer");
   if (isText(clip)) return textLabel(clip) || t("inspector.tab.text");
   if (clip.media !== undefined)

@@ -157,6 +157,23 @@ registerComponent("transform", {
 registerComponent("null", {});
 
 /**
+ * A camera (version 29, S7.4, decision 0043): a sourceless clip on an effect track that moves what
+ * the tracks below it show while it covers the time. Its fields place a viewfinder, a rectangle
+ * the size of the frame, with a transform's units; what is inside it fills the frame (`scale` 0.5
+ * is a zoom of 200%). Nothing else of a transform means anything on it, so it holds none.
+ * - `motionBlur`: its movement blurs every layer it moves, with the sequence's shutter and samples.
+ * - `parent`: as a transform's (decision 0042).
+ */
+registerComponent("camera", {
+  position: z.tuple([z.number(), z.number()]).default([0, 0]),
+  scale: z.tuple([z.number().positive(), z.number().positive()]).default([1, 1]),
+  rotation: z.number().default(0),
+  anchor: z.tuple([z.number(), z.number()]).default([0, 0]),
+  motionBlur: z.boolean().default(false),
+  parent: z.string().regex(ID_PATTERN, "must be a 16-character id").optional(),
+});
+
+/**
  * Blend modes (spec §9.2, tier 1), as defined by W3C Compositing and Blending Level 1. `add` is
  * the sum, clamped to 1.
  */

@@ -897,6 +897,82 @@ const scenarios = {
   },
 
   /**
+   * A camera (S7.4): a 4K60 clip, five stickers and four texts under a camera keyed all the way
+   * (zoom, travel and turn), without and with its motion blur. 60 fps is the target without.
+   */
+  async camera(context) {
+    const seconds = quick ? 10 : 30;
+    const play = async (motionBlur) => {
+      const page = await openPage(context, PREVIEW);
+      const result = await page.evaluate(
+        async ({ seconds, motionBlur }) => {
+          const R = window.previewResults;
+          const fonts = new Uint8Array(
+            await (await fetch("/__text-fonts/NotoSans.ttf")).arrayBuffer(),
+          );
+          window.preview.setTextFonts([
+            {
+              key: { family: "Noto Sans", weight: 400, italic: false },
+              files: [{ subset: "", bytes: fonts }],
+            },
+          ]);
+          const canvas = new OffscreenCanvas(256, 256);
+          const g = canvas.getContext("2d");
+          g.lineWidth = 24;
+          ["#ffb000", "#20c0ff", "#ff4080"].forEach((colour, i) => {
+            g.strokeStyle = colour;
+            g.beginPath();
+            g.arc(128, 128, 108 - i * 36, 0, Math.PI * 2);
+            g.stroke();
+          });
+          const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+          const key = "builtin.stickers/bench-ring@1.0.0";
+          window.preview.setSticker(key, {
+            key,
+            kind: "image",
+            bytes,
+            mime: "image/png",
+            loop: true,
+          });
+          const cuts = await window.benchCamera(seconds, motionBlur);
+          await window.preview.load(
+            [{ url: "/__test-media/file/a_4k60_h264_120mbps_7min.mp4" }],
+            cuts,
+          );
+          window.preview.setPreviewScale(1);
+          await new Promise((r) => setTimeout(r, 1500));
+          R.history.length = 0;
+          window.preview.play(0);
+          await new Promise((r) => setTimeout(r, seconds * 1000));
+          const h = R.history;
+          const l = h.at(-1);
+          await R.pause();
+          const playing = h.slice(2).filter((x) => x.playing);
+          const ticks = playing.map((x) => x.tickMeanMs).sort((a, b) => a - b);
+          return {
+            layers: cuts.length,
+            presented: l.presented,
+            dropped: l.dropped,
+            fpsMin: Math.min(...playing.map((x) => x.fps)),
+            outOfSync: l.sync.outOfSync,
+            tickMedianMs: ticks[Math.floor(ticks.length / 2)] ?? null,
+            gpuPeakMB: l.memory.peakMB,
+            refused: l.memory.refused ?? null,
+            texts: l.text?.layers ?? null,
+          };
+        },
+        { seconds, motionBlur },
+      );
+      await page.close();
+      return {
+        ...result,
+        droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+      };
+    };
+    return { seconds, plain: await play(false), blurred: await play(true) };
+  },
+
+  /**
    * Many layers (S7.1): 150 stickers and 150 texts over a 1080p60 clip, each small, the stickers
    * moving on keys. The frame rate should be as with one layer; GPU memory stays under the
    * ceiling because only the pixels each layer covers are drawn and stickers' pictures are kept
@@ -1526,6 +1602,20 @@ function compare(r) {
               `${r.compound.refused} refused`,
             r.compound.fpsMin >= 59 && r.compound.droppedPercent < 0.5 && r.compound.refused === 0,
           ),
+        ]
+      : []),
+    ...(r.camera
+      ? [
+          [
+            "Ten layers over 4K60 under a keyed camera, 60 fps",
+            `${r.camera.plain.fpsMin} fps min, ${r.camera.plain.droppedPercent}% dropped, ` +
+              `render ${r.camera.plain.tickMedianMs} ms median, GPU ${r.camera.plain.gpuPeakMB} MB peak, ` +
+              `${r.camera.plain.refused} refused; with motion blur ${r.camera.blurred.fpsMin} fps min, ` +
+              `${r.camera.blurred.droppedPercent}% dropped`,
+            r.camera.plain.fpsMin >= 59 &&
+              r.camera.plain.droppedPercent < 0.5 &&
+              r.camera.plain.refused === 0,
+          ],
         ]
       : []),
     ...(r.manyLayers

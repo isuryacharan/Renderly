@@ -6,6 +6,7 @@ import {
   createId,
   flicksPerFrame,
   FLICKS_PER_SECOND,
+  isCamera,
   type Clip,
   type ProjectStore,
   type Sequence,
@@ -20,7 +21,10 @@ import { libraryPrefs } from "./prefs";
 export const takesEffects = (track: Track, clip: Clip) =>
   !track.locked &&
   ((track.kind === "video" && (clip.media !== undefined || clip.sticker !== undefined)) ||
-    (track.kind === "effect" && clip.media === undefined && clip.sequence === undefined));
+    (track.kind === "effect" &&
+      clip.media === undefined &&
+      clip.sequence === undefined &&
+      !isCamera(clip)));
 
 export function currentSequence(store: ProjectStore, view: ViewStore): Sequence | undefined {
   const id = view.get().sequence;
@@ -33,6 +37,19 @@ export function selectedTargets(store: ProjectStore, view: ViewStore): string[] 
   return (currentSequence(store, view)?.tracks ?? []).flatMap((track) =>
     track.clips
       .filter((clip) => selected.has(clip.id) && takesEffects(track, clip))
+      .map((c) => c.id),
+  );
+}
+
+/** The selected clips a preset applies to: those that take effects, and cameras (camera moves). */
+export function presetTargets(store: ProjectStore, view: ViewStore): string[] {
+  const selected = new Set(view.get().selection);
+  return (currentSequence(store, view)?.tracks ?? []).flatMap((track) =>
+    track.clips
+      .filter(
+        (clip) =>
+          selected.has(clip.id) && (takesEffects(track, clip) || (!track.locked && isCamera(clip))),
+      )
       .map((c) => c.id),
   );
 }

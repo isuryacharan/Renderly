@@ -22,6 +22,10 @@ export const inspector = {
   "inspector.tab.colour": "Colour",
   // Animation presets and "Save as pack item" (S3.10).
   "inspector.animation.section": "Animation presets",
+  "inspector.animation.camera": "Camera moves",
+  "inspector.animation.length": "Runs for",
+  "inspector.animation.length.own": "Its own time",
+  "inspector.animation.length.clip": "The whole clip",
   "inspector.animation.in": "In",
   "inspector.animation.out": "Out",
   "inspector.animation.combo": "Over the whole clip",
@@ -54,6 +58,12 @@ export const inspector = {
   "inspector.parent.none": "None",
   "inspector.parent.option": "{name} at {start}",
   "inspector.null": "Null",
+  // A camera (S7.4).
+  "inspector.camera": "Camera",
+  "inspector.camera.note": "Films every track below it. Drag the picture in the viewer to aim it.",
+  "inspector.camera.zoom": "Zoom",
+  "inspector.camera.motionBlur.note":
+    "Blurs everything the camera films when it moves, at the canvas's shutter and samples.",
   "inspector.scale": "Scale",
   "inspector.scaleX": "Scale X",
   "inspector.scaleY": "Scale Y",

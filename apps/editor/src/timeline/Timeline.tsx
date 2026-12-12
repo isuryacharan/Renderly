@@ -3,6 +3,8 @@
 
 import {
   LABEL_COLORS,
+  camerasByTrack,
+  isCaptionTrack,
   TEXT_STYLE_PRESETS,
   secondsToFlicks,
   type Project,
@@ -47,6 +49,10 @@ declare global {
     renderlyTimeline?: TimelineView;
   }
 }
+
+/** A camera moves what these tracks draw; captions and sound stay where they are. */
+const drawsUnderCamera = (track: Track) =>
+  track.kind !== "audio" && track.kind !== "effect" && !isCaptionTrack(track);
 
 const KIND_ICON: Record<Track["kind"], IconName> = {
   video: "video",
@@ -158,6 +164,13 @@ export function Timeline({
     project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
   const rows = timeline?.rows ?? (sequence ? layoutRows(sequence) : []);
   const counts = new Map<string, number>();
+  // Tracks a camera moves somewhere say so (S7.4): what it films depends on their order.
+  const films = sequence ? camerasByTrack(sequence) : [];
+  const filmed = new Set(
+    (sequence?.tracks ?? [])
+      .filter((tr, i) => (films[i]?.length ?? 0) > 0 && drawsUnderCamera(tr))
+      .map((tr) => tr.id),
+  );
   const labels = new Map<string, string>();
   for (const track of sequence?.tracks ?? []) {
     const n = (counts.get(track.kind) ?? 0) + 1;
@@ -313,6 +326,7 @@ export function Timeline({
             <ActionButton id="timeline.addAudioTrack" />
             <ActionButton id="timeline.addAdjustmentLayer" />
             <ActionButton id="timeline.addNull" />
+            <ActionButton id="timeline.addCamera" />
             {/* Text (S4.3): at the playhead, plain or in a style preset. */}
             <ActionButton id="text.add" />
             <MenuButton
@@ -362,6 +376,16 @@ export function Timeline({
                     <span className="timeline__head-name text-caption" title={name}>
                       <Icon name={KIND_ICON[track.kind]} />
                       {name}
+                      {filmed.has(track.id) && (
+                        <span
+                          className="timeline__head-filmed"
+                          role="img"
+                          aria-label={t("timeline.track.filmed")}
+                          title={t("timeline.track.filmed")}
+                        >
+                          <Icon name="camera" />
+                        </span>
+                      )}
                     </span>
                     {(track.kind === "audio" || track.kind === "video") && (
                       <LevelMeter

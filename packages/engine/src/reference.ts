@@ -26,6 +26,7 @@
 import {
   applyMatrix,
   insidePlanes,
+  outerScale,
   invertMatrix,
   MAX_MOTION_SAMPLES,
   placedMatrices,
@@ -152,6 +153,39 @@ export function layerPlanes(t: Transform, width: number, height: number, skip = 
   return scaledPlanes(t.nest, width, height).slice(skip);
 }
 
+/**
+ * A layer's clip planes for a draw with `motion` (S7.4). When a camera's blur moves the compounds'
+ * boxes, every sample has its own: the planes are then given in layer pixels (`perSample`), where a
+ * box the layer sits still in is the same for all of them, and tested where each sample falls.
+ * Else they are in frame pixels, tested once per pixel.
+ */
+export function layerClip(
+  t: Transform,
+  motion: readonly Placement[] | undefined,
+  width: number,
+  height: number,
+  skip = 0,
+): { planes: number[]; perSample: boolean } {
+  const planes = layerPlanes(t, width, height, skip);
+  const moved =
+    planes.length > 0 &&
+    (motion ?? []).some(
+      (p) =>
+        p.nest &&
+        scaledPlanes(p.nest, width, height)
+          .slice(skip)
+          .some((v, i) => Math.abs(v - (planes[i] ?? 0)) > 1e-9),
+    );
+  if (!moved) return { planes, perSample: false };
+  const m = placedMatrix(t, width, height);
+  const out: number[] = [];
+  for (let i = 0; i + 2 < planes.length; i += 3) {
+    const [a, b, c] = [planes[i] ?? 0, planes[i + 1] ?? 0, planes[i + 2] ?? 0];
+    out.push(a * m[0] + b * m[3], a * m[1] + b * m[4], a * m[2] + b * m[5] + c);
+  }
+  return { planes: out, perSample: true };
+}
+
 /** Where output pixel (px, py) falls in layer `t`, as layer texture coordinates, anywhere. */
 export function layerPosition(
   t: Transform,
@@ -250,7 +284,13 @@ export interface ReferenceLayer {
    * reference draws `scene`, the same text's scene (text-scene.ts, built by the caller with the
    * same fonts), on the CPU (`textPicture`). `image` is not used.
    */
-  text?: { text: GraphText; time: number; scene: TextScene | null };
+  text?: {
+    text: GraphText;
+    time: number;
+    scene: TextScene | null;
+    /** Its scene at each of `motion`'s placements, when a camera's blur moves it (S7.4). */
+    samples?: readonly TextScene[];
+  };
   /**
    * A text mask (version 18): the scene of its words placed in the frame (mask-text.ts
    * `textMaskDraw`, built by the caller with the same fonts), whose alpha is the mask.
@@ -366,7 +406,13 @@ export const transitionReference: ReferenceTransition = (use, progress, from, to
  * The CPU version of a pack effect for the reference: `picture` (premultiplied, output size) in,
  * the effect's result out. `clipTime` is in flicks.
  */
-export type ReferenceEffect = (use: EffectUse, picture: Image, clipTime: number) => Image;
+export type ReferenceEffect = (
+  use: EffectUse,
+  picture: Image,
+  clipTime: number,
+  /** `u_layerScale`: the scale above the clip's own transform (core `outerScale`, S7.4). */
+  layerScale: number,
+) => Image;
 
 /** Trilinear sample of a LUT at colour c (0..1), as a linear-filtered 3D texture does. */
 function lutAt(lut: LutData, c: RGB): RGB {
@@ -847,8 +893,9 @@ function withEffects(
   effect: ReferenceEffect | undefined,
 ): Image {
   let out = picture;
+  const scale = layer.adjustment ? 1 : outerScale(layer.transform, picture.width, picture.height);
   if (effect)
-    for (const use of layer.transform.effects) out = effect(use, out, layer.clipTime ?? 0);
+    for (const use of layer.transform.effects) out = effect(use, out, layer.clipTime ?? 0, scale);
   return out;
 }
 
@@ -1005,7 +1052,7 @@ function coverageOf(
     const source = matte.source;
     const picture = source.text
       ? source.text.scene
-        ? textPicture(source.text.scene, width, height).data
+        ? placedText(source, width, height).data
         : null
       : new Float32Array(width * height * 4);
     if (picture && !source.text)
@@ -1064,11 +1111,17 @@ function drawLayer(
   // A clip with effects: placed in the frame (keyed and graded), then through its effects. A
   // text clip: its text drawn placed in the frame, then through its effects.
   if (layer.text && !layer.text.scene) return;
-  const planes = layerPlanes(transform, width, height, layer.planeSkip ?? 0);
+  const { planes, perSample } = layerClip(
+    transform,
+    layer.motion,
+    width,
+    height,
+    layer.planeSkip ?? 0,
+  );
   const processed = layer.placed
     ? withEffects(layer, layer.placed, effect)
     : layer.text?.scene
-      ? withEffects(layer, textPicture(layer.text.scene, width, height), effect)
+      ? withEffects(layer, placedText(layer, width, height), effect)
       : effect !== undefined && transform.effects.length > 0
         ? withEffects(layer, placedPicture(width, height, layer), effect)
         : null;
@@ -1079,7 +1132,7 @@ function drawLayer(
   for (let py = 0; py < height; py++)
     for (let px = 0; px < width; px++) {
       const o = (py * width + px) * 4;
-      if (planes.length > 0 && !insidePlanes(planes, px + 0.5, py + 0.5)) continue;
+      if (!insideAny(planes, perSample, samples, px, py)) continue;
       if (processed) {
         const at = layerPosition(transform, width, height, px, py);
         const pos: [number, number] = [
@@ -1099,6 +1152,7 @@ function drawLayer(
       const sum = [0, 0, 0, 0];
       let hit = false;
       for (const m of samples) {
+        if (perSample && !insidePlanes(planes, ...applyMatrix(m, px + 0.5, py + 0.5))) continue;
         const at = throughMatrix(m, width, height, px, py);
         const pos: [number, number] = [
           (at[0] - (0.5 - 0.5 * share[0])) / share[0],
@@ -1137,6 +1191,41 @@ function drawLayer(
         transform.blend,
       );
     }
+}
+
+/** True when pixel (px, py) passes the clip planes (`layerClip`), at any sample when each has its own. */
+const insideAny = (
+  planes: readonly number[],
+  perSample: boolean,
+  samples: readonly Mat3[],
+  px: number,
+  py: number,
+) =>
+  planes.length === 0 ||
+  (perSample
+    ? samples.some((m) => insidePlanes(planes, ...applyMatrix(m, px + 0.5, py + 0.5)))
+    : insidePlanes(planes, px + 0.5, py + 0.5));
+
+/**
+ * A text clip's picture of the frame: its scene, or the mean of its scenes at a camera's blur
+ * samples (S7.4), each clipped by its own compounds' boxes.
+ */
+function placedText(layer: ReferenceLayer, width: number, height: number): Image {
+  const text = layer.text;
+  const scenes = layer.motion && text?.samples?.length ? text.samples : null;
+  if (!scenes) return textPicture(text?.scene as TextScene, width, height);
+  const data = new Float32Array(width * height * 4);
+  scenes.forEach((scene, i) => {
+    const picture = textPicture(scene, width, height).data;
+    const nest = layer.motion?.[i]?.nest ?? layer.transform.nest;
+    const planes = scaledPlanes(nest, width, height).slice(layer.planeSkip ?? 0);
+    for (let p = 0; p < width * height; p++) {
+      if (!insideAny(planes, false, [], p % width, Math.floor(p / width))) continue;
+      for (let c = p * 4; c < p * 4 + 4; c++)
+        data[c] = (data[c] ?? 0) + (picture[c] ?? 0) / scenes.length;
+    }
+  });
+  return { width, height, data };
 }
 
 /** Where output pixel (px, py) falls through `m` (frame to layer pixels), as layer coordinates. */
@@ -1195,13 +1284,20 @@ function placedPicture(width: number, height: number, layer: ReferenceLayer): Im
   const samples = layer.motion
     ? sampleMatrices(layer.motion, width, height, transform)
     : [layerFromFrame(transform, width, height)];
-  const planes = layerPlanes(transform, width, height, layer.planeSkip ?? 0);
+  const { planes, perSample } = layerClip(
+    transform,
+    layer.motion,
+    width,
+    height,
+    layer.planeSkip ?? 0,
+  );
   for (let py = 0; py < height; py++)
     for (let px = 0; px < width; px++) {
-      if (planes.length > 0 && !insidePlanes(planes, px + 0.5, py + 0.5)) continue;
+      if (!insideAny(planes, perSample, samples, px, py)) continue;
       const sum = [0, 0, 0, 0];
       let hit = false;
       for (const m of samples) {
+        if (perSample && !insidePlanes(planes, ...applyMatrix(m, px + 0.5, py + 0.5))) continue;
         const uv = insideCrop(throughMatrix(m, width, height, px, py), transform, share);
         if (!uv) continue;
         hit = true;

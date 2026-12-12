@@ -919,6 +919,40 @@ export const EDITOR_ACTIONS: Action[] = [
     },
   },
   {
+    id: "timeline.addCamera",
+    label: "Add a camera that films the tracks below it",
+    group: "Timeline",
+    icon: "camera",
+    enabled: (ctx) => {
+      const sequence = sequenceOf(ctx);
+      return writable(ctx) && sequence !== undefined && sequenceDuration(sequence) > 0;
+    },
+    run: (ctx) => {
+      const sequence = sequenceOf(ctx);
+      if (!sequence) return;
+      const frame = flicksPerFrame(sequence.fps);
+      // Over the selected clips, else the whole sequence.
+      const picked = selectedClips(ctx).map(({ clip }) => clip);
+      const start = picked.length ? Math.min(...picked.map((c) => c.start)) : 0;
+      const end = picked.length
+        ? Math.max(...picked.map((c) => c.start + c.duration))
+        : sequenceDuration(sequence);
+      const id = createId();
+      const result = ctx.store.dispatch({
+        type: "camera.add",
+        payload: {
+          sequence: sequence.id,
+          id,
+          track: createId(),
+          start,
+          duration: Math.max(frame, end - start),
+        },
+      });
+      if (result.ok) ctx.view.set({ selection: [id] });
+      else ctx.notify?.(result.error.message);
+    },
+  },
+  {
     id: "masks.add",
     label: "Add a mask to the selected clip",
     group: "Edit",

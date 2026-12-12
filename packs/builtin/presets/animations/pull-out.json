@@ -1,0 +1,22 @@
+{
+  "id": "pull-out",
+  "name": "Pull out",
+  "description": "The camera starts close and moves back to the whole picture.",
+  "category": "camera",
+  "tags": ["camera", "zoom", "scale"],
+  "kind": "in",
+  "duration": 2,
+  "keys": {
+    "scale": [
+      {
+        "t": 0,
+        "v": 1.4,
+        "ease": [0.45, 0, 0.25, 1]
+      },
+      {
+        "t": 1,
+        "v": 1
+      }
+    ]
+  }
+}

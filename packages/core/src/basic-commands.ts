@@ -2,6 +2,7 @@
 // ripple, trim, ...) arrive in S1.3 on the same registry.
 
 import type { Draft } from "immer";
+import { placesClip } from "./evaluate";
 import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { maskOn } from "./mask-target";
@@ -313,7 +314,7 @@ export const ResetComponent = defineCommand({
       const at = components.findIndex((c) => c["type"] === component);
       if (at < 0) continue;
       // A reset changes the component's values, not what the clip refers to (decision 0042).
-      const parent = component === "transform" ? components[at]?.["parent"] : undefined;
+      const parent = placesClip(component) ? components[at]?.["parent"] : undefined;
       components[at] = {
         ...componentDefaults(component),
         ...(parent !== undefined ? { parent } : {}),

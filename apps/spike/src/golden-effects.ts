@@ -44,6 +44,7 @@ const TEST_PACK: Record<string, string> = {
     items: [
       { type: "effect", path: "effects/two-pass/effect.json" },
       { type: "effect", path: "effects/broken/effect.json" },
+      { type: "effect", path: "effects/stripes/effect.json" },
     ],
   }),
   "effects/two-pass/effect.json": JSON.stringify({
@@ -95,6 +96,19 @@ void main() {
   o_color = c;
 }
 `,
+  // Reads u_layerScale (S7.4): stripes 6 pixels wide at no magnification, following a camera's.
+  "effects/stripes/effect.json": JSON.stringify({
+    id: "stripes",
+    name: "Stripes",
+    shader: "glsl300es",
+    passes: [{ frag: "stripes.frag", inputs: ["source"], target: "out" }],
+  }),
+  "effects/stripes/stripes.frag": `void main() {
+  vec4 c = texture(u_source, v_uv);
+  float x = gl_FragCoord.x / (6.0 * u_layerScale);
+  o_color = vec4(c.rgb * (mod(x, 2.0) < 1.0 ? 1.0 : 0.4), c.a);
+}
+`,
   "effects/broken/effect.json": JSON.stringify({
     id: "broken",
     name: "Broken",
@@ -124,6 +138,7 @@ export interface EffectPacks {
   items: EffectItemData[];
   twoPass: EffectItemData;
   broken: EffectItemData;
+  stripes: EffectItemData;
   vhs: EffectItemData;
 }
 
@@ -141,6 +156,7 @@ export async function loadPacks(): Promise<EffectPacks> {
     items: [...test.items, ...vhs.items],
     twoPass: find(test.items, "two-pass"),
     broken: find(test.items, "broken"),
+    stripes: find(test.items, "stripes"),
     vhs: find(vhs.items, "retro-vhs"),
   };
 }
@@ -233,11 +249,18 @@ function twoPassReference(
  * copy than the one pinned) draws nothing.
  */
 export function referenceEffect(packs: EffectPacks): ReferenceEffect {
-  return (effect, picture, clipTime) =>
-    effectItemKey(effect) === effectItemKey(use(packs.twoPass)) &&
-    effect.hash === packs.twoPass.hash
-      ? twoPassReference(packs.twoPass, effect, picture, clipTime)
-      : picture;
+  return (effect, picture, clipTime, layerScale) =>
+    effectItemKey(effect) === effectItemKey(use(packs.stripes))
+      ? mapImage(picture.width, picture.height, (_u, _v, x, y) => {
+          const o = (y * picture.width + x) * 4;
+          const [r = 0, g = 0, b = 0, a = 0] = picture.data.subarray(o, o + 4);
+          const k = ((x + 0.5) / (6 * layerScale)) % 2 < 1 ? 1 : 0.4;
+          return [r * k, g * k, b * k, a];
+        })
+      : effectItemKey(effect) === effectItemKey(use(packs.twoPass)) &&
+          effect.hash === packs.twoPass.hash
+        ? twoPassReference(packs.twoPass, effect, picture, clipTime)
+        : picture;
 }
 
 // ---- cases ----

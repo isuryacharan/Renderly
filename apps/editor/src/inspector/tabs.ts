@@ -47,6 +47,8 @@ export interface SelectionCounts {
   nulls?: number;
   /** Compound clips (S7.2): counted as pictures and clips, but they take no transition. */
   compounds?: number;
+  /** Cameras (S7.4): counted in clips only. */
+  cameras?: number;
 }
 
 /**
@@ -58,20 +60,22 @@ export interface SelectionCounts {
  * Caption clips have their Captions tab (their look over their caption style) before all.
  * Compound clips (S7.2) have the picture tabs without Transition, and Audio when something inside
  * sounds.
- * Nulls (S7.3) have Video (their transform) and Animation only.
+ * Nulls (S7.3) have Video (their transform) and Animation only, and so do cameras (S7.4: their
+ * viewfinder and camera moves).
  */
 export function inspectorTabs(counts: SelectionCounts): InspectorTab[] {
   const tabs: InspectorTab[] = [];
   const texts = counts.texts ?? 0;
   const nulls = counts.nulls ?? 0;
   const compounds = counts.compounds ?? 0;
+  const cameras = counts.cameras ?? 0;
   if ((counts.captions ?? 0) > 0) tabs.push("captions");
   if (texts > 0) tabs.push("text");
-  if (counts.pictures > 0 || counts.adjustments > 0) tabs.push("video");
-  // Animation presets (S3.10) move a picture.
-  if (counts.pictures > 0) tabs.push("animation");
-  if (counts.clips > texts + nulls) tabs.push("colour");
-  if (counts.clips > nulls) tabs.push("effects");
+  if (counts.pictures > 0 || counts.adjustments > 0 || cameras > 0) tabs.push("video");
+  // Animation presets (S3.10) move a picture, or a camera.
+  if (counts.pictures > 0 || cameras > 0) tabs.push("animation");
+  if (counts.clips > texts + nulls + cameras) tabs.push("colour");
+  if (counts.clips > nulls + cameras) tabs.push("effects");
   if (counts.pictures > texts + nulls + compounds) tabs.push("transition");
   if (counts.sounding > 0) tabs.push("audio");
   if (counts.timed > 0) tabs.push("speed");
