@@ -3,7 +3,6 @@
 // button sits in the bar, and people can give any of these a key in the keymap editor.
 
 import { isBeatMarker, type Clip } from "@renderly/core";
-import { t } from "../i18n";
 import type { Action, ActionContext } from "./registry";
 
 const voice = (ctx: ActionContext) => ctx.voiceOver?.service ?? null;
@@ -63,10 +62,6 @@ export const RECORDING_ACTIONS: Action[] = [
     group: "Edit",
     icon: "beats",
     enabled: (ctx) => !ctx.readOnly && ctx.beats?.busy === false && ctx.beats.targets().length > 0,
-    reason: (ctx) =>
-      ctx.beats && !ctx.beats.busy && ctx.beats.targets().length === 0
-        ? t("beats.error.noClips")
-        : null,
     run: async (ctx) => {
       const outcome = await ctx.beats?.mark();
       if (!outcome?.message) return;
