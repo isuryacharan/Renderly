@@ -6644,14 +6644,23 @@ const scenarios = {
       await page.screenshot({ path: "test-results/compound-shown-failed.png" });
       throw new Failure(`the viewer never showed ${what}`);
     };
+    const earlier = await shown();
     const p2 = await page.evaluate((S) => {
       const t = window.renderlyTimeline;
       const clip = t.sequence.tracks[0].clips[1];
       t["options"].view.set({ selection: [clip.id], playhead: 5 * S });
       return clip.id;
     }, SECOND);
-    await page.waitForTimeout(1500);
-    const atFive = await shown();
+    // Not a fixed wait: with slow seeks the frame takes over 2 s, and until then the picture is
+    // the one before it. Once it has changed, it must stay the same for a second.
+    await steady((png) => png !== earlier, "the frame at 5 s");
+    let atFive = "";
+    let since = Date.now();
+    await steady((png) => {
+      if (png !== atFive) since = Date.now();
+      atFive = png;
+      return Date.now() - since > 1000;
+    }, "one frame at 5 s");
     await page.locator(".timeline__canvas").focus();
     await page.keyboard.press("Alt+g");
     check((await view()).names.length === 3, `p2 (${p2}) becomes a second compound`);
