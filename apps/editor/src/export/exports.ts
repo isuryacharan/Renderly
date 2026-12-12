@@ -14,6 +14,7 @@ import {
 } from "@renderly/core";
 import {
   createExporter,
+  type ExportResult,
   OUTPUT_SAMPLE_RATE,
   planMix,
   type Exporter,
@@ -66,6 +67,10 @@ export class Exports {
   >();
   /** The running exports' exporter jobs (the GPU checks lose their context). */
   private readonly runningJobs = new Map<number, { loseContext(atFrame?: number): void }>();
+  /** Tests: workers to export on instead of the app's choice, and hashing of every frame (S9.4). */
+  testOptions: { workers?: number; hashFrames?: boolean } = {};
+  /** What each export returned (tests read it). */
+  readonly results = new Map<number, ExportResult>();
   /** The exporters running now, by job (tests end their workers). */
   private readonly running = new Map<number, Exporter>();
 
@@ -240,7 +245,8 @@ export class Exports {
           sources: withFonts.files,
           cuts: withFonts.cuts,
           mix: withFonts.mix,
-          settings,
+          settings: this.testOptions.hashFrames ? { ...settings, hashFrames: true } : settings,
+          ...(this.testOptions.workers ? { workers: this.testOptions.workers } : {}),
           onProgress: (p) =>
             report({ done: p.frames, total: p.total, ...(p.held ? { held: true } : {}) }),
         });
@@ -248,6 +254,7 @@ export class Exports {
         this.runningJobs.set(job.id, running);
         return running.done
           .then((result): JobResult<ExportOutcome> => {
+            this.results.set(job.id, result);
             if (result.ok) {
               rememberEncoders(encoders, "worked");
               return {
@@ -334,8 +341,8 @@ export class Exports {
     return job !== undefined;
   }
 
-  /** Tests only: ends the worker (or a decoder) of the export running as job `id`. */
-  testKill(id: number, which: "export" | "decode" = "export"): boolean {
+  /** Tests only: ends the worker (or a decoder or helper) of the export running as job `id`. */
+  testKill(id: number, which: "export" | "decode" | "helper" = "export"): boolean {
     const exporter = this.running.get(id);
     exporter?.testKill(which);
     return exporter !== undefined;

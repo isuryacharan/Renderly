@@ -9,6 +9,11 @@
 // settings; a job can be paused. A GIF goes through the same loop: each composited frame is read
 // back and written by our own encoder (gif.ts).
 //
+// S9.4 (decision 0051): an export that gains from it is split into chunks that other
+// export workers ("helpers", this same code and this same `Job`) render and encode side by side;
+// this worker mixes the sound once and writes everything to the one file, in order
+// (export-plan.ts, export-chunks.ts).
+//
 // Jobs follow the shared job protocol (core `jobs.ts`): progress, pause, cancel, typed result.
 
 import type { LutData } from "./grade-shader";
@@ -41,9 +46,12 @@ import {
 import {
   AudioSample,
   AudioSampleSource,
+  EncodedPacket,
+  EncodedVideoPacketSource,
   MkvOutputFormat,
   MovOutputFormat,
   Mp4OutputFormat,
+  NullTarget,
   OggOutputFormat,
   Output,
   Quality,
@@ -64,6 +72,14 @@ import type { BackgroundSettings, GraphText } from "@renderly/core";
 import * as THREE from "three";
 import { BLACK_BACKGROUND } from "./blend";
 import { Compositor, type PackItemData } from "./compositor";
+import {
+  ChunkCoordinator,
+  ChunkFailure,
+  type ChunkHelper,
+  type FromHelper,
+  type ToHelper,
+} from "./export-chunks";
+import { KEYFRAME_SECONDS, planChunks, videoBitrate } from "./export-plan";
 import { FrameQueue } from "./frame-queue";
 import { FrameUploader } from "./frame-upload";
 import { GifWriter, gifDelays } from "./gif";
@@ -139,6 +155,20 @@ export interface ExportSettings {
   fonts?: TextFontData[];
   /** Text-related pack items texts name (S4.5 text animations, S4.8 caption styles), by key. */
   textItems?: Record<string, TextItemData>;
+  /** Tests: returns a hash of every frame's pixels as given to the encoder (slow). */
+  hashFrames?: boolean;
+}
+
+/**
+ * Where an export's time goes, in ms: waiting for decoded frames, drawing (uploads, texts,
+ * compositing), making the frame for the encoder, waiting for the encoder, and the sound.
+ */
+export interface ExportStages {
+  decode: number;
+  draw: number;
+  frame: number;
+  encode: number;
+  audio: number;
 }
 
 export type ExportResult =
@@ -149,6 +179,16 @@ export type ExportResult =
       heapStartMB: number | null;
       heapPeakMB: number | null;
       gpuPeakMB: number;
+      /** Where the time went, in ms, summed over the workers (benchmarks read it). */
+      stages: ExportStages;
+      /** Workers that rendered and encoded: 1 is a single pass. */
+      workers: number;
+      /** Output frames where a chunk other than the first begins. */
+      joins?: number[];
+      /** Why workers were let go part way, if any were (their chunks were done again). */
+      retired?: string[];
+      /** With `hashFrames`: one hash per output frame. */
+      frameHashes?: number[];
     }
   | { ok: false; reason: "cancelled" }
   /**
@@ -175,7 +215,13 @@ export type ToExporter =
       settings: ExportSettings;
       /** The sound; left out, layer 0's unmuted cuts at full volume. */
       mix?: MixPlan;
+      /** Other export workers to render and encode on (S9.4); left out, a single pass. */
+      helpers?: MessagePort[];
     }
+  /** Makes this worker a helper of another export worker, reached through `port`. */
+  | { type: "help"; port: MessagePort }
+  /** The worker behind `helpers[helper]` of export `id` died. */
+  | { type: "helper-lost"; id: number; helper: number; reason: string }
   | { type: "cancel"; id: number }
   /**
    * Test hook: loses export `id`'s GPU context, as a graphics-process crash would: now, or just
@@ -265,6 +311,18 @@ function defaultAudioCodec(container: ExportContainer): AudioCodec {
   return "aac";
 }
 
+/** The video encoder's settings: the same for a single pass and for every chunk. */
+const videoEncoding = (settings: ExportSettings) => ({
+  codec: settings.videoCodec ?? ("avc" as const),
+  bitrate: settings.quality ? QUALITIES[settings.quality] : settings.videoBitrate,
+  keyFrameInterval: KEYFRAME_SECONDS,
+});
+
+const rateOf = (settings: ExportSettings): readonly [number, number] =>
+  settings.frameRate ?? [settings.fps, 1];
+
+const emptyStages = (): ExportStages => ({ decode: 0, draw: 0, frame: 0, encode: 0, audio: 0 });
+
 /** RGBA rows bottom first (as GL reads them) to top first. */
 function flipRows(pixels: Uint8Array, width: number, height: number): Uint8Array {
   const row = width * 4;
@@ -274,6 +332,11 @@ function flipRows(pixels: Uint8Array, width: number, height: number): Uint8Array
   return out;
 }
 const AUDIO_CHUNK = 1024;
+/**
+ * How much earlier in the source a stream that starts inside a clip begins: more than rounding
+ * between source and timeline times can hide, so the frame showing there is always decoded.
+ */
+const START_MARGIN = FLICKS_PER_SECOND / 50;
 const EXPORT_GPU_CEILING = 1536 * 1024 * 1024;
 
 interface Slot {
@@ -297,6 +360,24 @@ interface Stream {
   stop: () => void;
   /** Wakes whoever waits for the next frame or the end. */
   wake: (() => void) | null;
+  /** Settles once the decoder has let go of this stream. */
+  finished: Promise<void>;
+}
+
+/** What a helper needs to draw and encode any frame of the export. */
+interface HelperJob {
+  sources: MediaInput[];
+  cuts: Cut[];
+  settings: ExportSettings;
+  /** Timeline time of output frame 0. */
+  from: number;
+}
+
+/** What outside messages can do to a running export. */
+interface Running {
+  loseContext(atFrame?: number): void;
+  pause(paused: boolean): void;
+  helperLost(helper: number, reason: string): void;
 }
 
 /** JS heap of this worker in MB, where the browser reports it. */
@@ -309,8 +390,7 @@ export function serveExporter(endpoint: Endpoint): void {
   let slots: Slot[] = [];
   const cancelled = new Set<number>();
   const paused = new Set<number>();
-  /** Running exports' jobs, for the context-loss test hook. */
-  const running = new Map<number, Job>();
+  const running = new Map<number, Running>();
   const post = (message: FromExporter, transfer: Transferable[] = []) =>
     endpoint.postMessage(message, transfer);
 
@@ -338,6 +418,10 @@ export function serveExporter(endpoint: Endpoint): void {
     /** Pictures between source frames (S9.5), and per layer index the frame they start from. */
     readonly retimer: Retimer;
     readonly pairs: ({ run: number; a: TimelineFrame } | null)[];
+    /** Time spent waiting for decoded frames, in ms. */
+    waited = 0;
+    /** The first decoding error, if any. */
+    trouble: string | null = null;
 
     constructor(
       readonly sources: MediaInput[],
@@ -415,6 +499,18 @@ export function serveExporter(endpoint: Endpoint): void {
       slot.source = this.sources.length - 1;
     }
 
+    /** Forgets what is on screen, so the next frame may be any: nothing carries over to it. */
+    async restart(): Promise<void> {
+      const streams = [...this.streams.values()];
+      for (const stream of streams) this.retire(stream);
+      // The frames retimed layers start from are the old streams' (S9.5): they go back first, or
+      // a stopped decoder waits for them.
+      for (const i of this.pairs.keys()) this.dropPair(i);
+      await Promise.all(streams.map((stream) => stream.finished));
+      this.shown.fill(null);
+      this.held.fill(null);
+    }
+
     private idleSlot(source: number): Slot | null {
       const idle = slots.filter((slot) => !slot.busy);
       return idle.find((slot) => slot.source === source) ?? idle[0] ?? null;
@@ -448,12 +544,14 @@ export function serveExporter(endpoint: Endpoint): void {
         stopped: false,
         stop: () => {},
         wake: null,
+        finished: Promise.resolve(),
       };
       this.streams.set(id, stream);
-      const from = t > run.start ? sourceTime(run, t) : run.in;
-      void this.play(stream, run, from).catch((error: unknown) => {
+      const from = t > run.start ? Math.max(run.in, sourceTime(run, t) - START_MARGIN) : run.in;
+      stream.finished = this.play(stream, run, from).catch((error: unknown) => {
         stream.ended = true;
         stream.wake?.();
+        this.trouble ??= `Run ${id}: ${String(error)}`;
         post({ type: "error", id: 0, message: `Run ${id}: ${String(error)}` });
       });
     }
@@ -474,7 +572,7 @@ export function serveExporter(endpoint: Endpoint): void {
         else decoded?.release();
         stream.ended = true;
         stream.wake?.();
-        slot.busy = false;
+        if (!stream.stopped) slot.busy = false;
         return;
       }
       const onFrame = (decoded: DecodedFrame) => {
@@ -494,7 +592,8 @@ export function serveExporter(endpoint: Endpoint): void {
       await playback.done;
       stream.ended = true;
       stream.wake?.();
-      slot.busy = false;
+      // A stopped stream's decoder may be working for another by now.
+      if (!stream.stopped) slot.busy = false;
     }
 
     private retire(stream: Stream): void {
@@ -524,6 +623,9 @@ export function serveExporter(endpoint: Endpoint): void {
           for (const frame of pick.dropped) frame.decoded.release();
           return pick.frame;
         }
+        // Frames already passed go back at once: the decoder has only a few out at a time, and
+        // `t` can be further ahead than that (a fast clip, or the next hold under FPS lag).
+        for (const frame of stream.queue.passed(t)) frame.decoded.release();
         await new Promise<void>((resolve) => {
           stream.wake = resolve;
           setTimeout(resolve, 50);
@@ -534,7 +636,9 @@ export function serveExporter(endpoint: Endpoint): void {
     /** A retimed layer's picture at `t`, from the frame there and the one after it (S9.5). */
     private async drawRetimed(i: number, layer: number, id: number, t: number): Promise<void> {
       const run = this.timeline.runs[id] as Run;
+      const asked = performance.now();
       const frame = await this.frameAt(id, shownTime(run, t));
+      this.waited += performance.now() - asked;
       if (frame) {
         this.dropPair(i);
         this.pairs[i] = { run: id, a: frame };
@@ -577,10 +681,14 @@ export function serveExporter(endpoint: Endpoint): void {
         }
         // Not retimed (any more): its pictures' memory goes back.
         this.retimer.release(layer);
-        const frame = await this.frameAt(id, t);
+        const asked = performance.now();
         const run = this.timeline.runs[id] as Run;
-        // FPS lag: the picture of a hold stays until the next hold starts (fps-lag.ts).
-        const held = run.hold ? `${id}:${shownTime(run, t)}` : null;
+        // FPS lag: the picture of a hold is the one at its start (fps-lag.ts), wherever in the
+        // hold drawing begins.
+        const at = shownTime(run, t);
+        const frame = await this.frameAt(id, at);
+        this.waited += performance.now() - asked;
+        const held = run.hold ? `${id}:${at}` : null;
         if (held !== null && held === this.held[i] && this.shown[i]?.run === id) {
           frame?.decoded.release();
           continue;
@@ -617,6 +725,55 @@ export function serveExporter(endpoint: Endpoint): void {
         if (info) frames += slot.client.outstanding * decodedFrameBytes(info.width, info.height);
       }
       this.budget.set("frames", frames);
+    }
+
+    /** The canvas as output frame `k`, for the encoder. The caller closes it. */
+    sample(k: number): VideoSample {
+      const [num, den] = rateOf(this.settings);
+      return new VideoSample(
+        new VideoFrame(this.canvas, {
+          timestamp: Math.round((k * 1e6 * den) / num),
+          duration: Math.round((1e6 * den) / num),
+        }),
+      );
+    }
+
+    /** Draws output frame `k` (timeline time `t`) and gives it to the encoder. */
+    async encode(
+      k: number,
+      t: number,
+      video: VideoSampleSource | null,
+      stages: ExportStages,
+    ): Promise<void> {
+      if (k === this.loseAt) this.loseContext();
+      const drawn = performance.now();
+      const waited = this.waited;
+      await this.render(t);
+      this.checkContext();
+      stages.decode += this.waited - waited;
+      stages.draw += performance.now() - drawn - (this.waited - waited);
+      if (!video) return;
+      const made = performance.now();
+      const sample = this.sample(k);
+      const adding = performance.now();
+      stages.frame += adding - made;
+      await video.add(sample);
+      sample.close();
+      stages.encode += performance.now() - adding;
+    }
+
+    /** Tests: a hash (FNV-1a over RGBA words) of the canvas, as the encoder is given it. */
+    hash(): number {
+      const gl = this.renderer.getContext();
+      const { width, height } = this.settings;
+      const pixels = new Uint8Array(width * height * 4);
+      const bound = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bound);
+      let hash = 0x811c9dc5;
+      for (const word of new Uint32Array(pixels.buffer)) hash = Math.imul(hash ^ word, 0x01000193);
+      return hash >>> 0;
     }
 
     dispose(): void {
@@ -663,14 +820,16 @@ export function serveExporter(endpoint: Endpoint): void {
     cuts: Cut[],
     settings: ExportSettings,
     mix?: MixPlan,
+    helpers: MessagePort[] = [],
   ): Promise<ExportResult> {
     const startedAt = performance.now();
     const heapStart = heapMB();
     let heapPeak = heapStart;
+    const stages = emptyStages();
     const container = settings.container ?? "mp4";
     const gif = container === "gif";
     const soundOnly = settings.audioOnly === true || container === "wav" || container === "ogg";
-    const [rateNum, rateDen] = settings.frameRate ?? [settings.fps, 1];
+    const [rateNum, rateDen] = rateOf(settings);
     const frameFlicks = (FLICKS_PER_SECOND * rateDen) / rateNum;
     if (!Number.isInteger(frameFlicks))
       return {
@@ -678,8 +837,24 @@ export function serveExporter(endpoint: Endpoint): void {
         reason: "failed",
         message: `Unsupported frame rate ${rateNum}/${rateDen}`,
       };
-    const job = new Job(sources, cuts, settings);
-    running.set(id, job);
+    // With helpers, this worker draws nothing (unless every helper is lost).
+    const job = helpers.length > 0 ? null : new Job(sources, cuts, settings);
+    if (job)
+      running.set(id, {
+        loseContext: (atFrame) =>
+          atFrame === undefined ? job.loseContext() : (job.loseAt = atFrame),
+        pause: () => {},
+        helperLost: () => {},
+      });
+    // With helpers: what is asked before they are at work (a worker may die as it starts).
+    const early: ((parts: Running) => void)[] = [];
+    if (!job)
+      running.set(id, {
+        loseContext: (atFrame) => early.push((parts) => parts.loseContext(atFrame)),
+        pause: () => {},
+        helperLost: (helper, reason) => early.push((parts) => parts.helperLost(helper, reason)),
+      });
+    const hashes: number[] = [];
     const isCancelled = () => cancelled.has(id);
     const writable = await file.createWritable();
 
@@ -694,13 +869,19 @@ export function serveExporter(endpoint: Endpoint): void {
     // The whole export runs to the end of the pictures or of the sound, whichever is later; a
     // range picks part of it.
     const soundEnd = Math.max(0, ...given.lanes.flat().map(cutEnd));
-    const full = Math.max(job.timeline.duration, soundEnd, settings.duration ?? 0);
+    const full = Math.max(
+      (job?.timeline ?? toTimeline(cuts)).duration,
+      soundEnd,
+      settings.duration ?? 0,
+    );
     const from = Math.max(0, Math.min(full, settings.range?.from ?? 0));
     const to = Math.max(from, Math.min(full, settings.range?.to ?? full));
     const plan = padTo(given, full);
 
     let output: Output | null = null;
     let video: VideoSampleSource | null = null;
+    let packets: EncodedVideoPacketSource | null = null;
+    let parts: ChunkCoordinator | null = null;
     let audio: AudioSampleSource | null = null;
     let sound: Awaited<ReturnType<typeof startMix>> | null = null;
     const gifWriter = gif ? new GifWriter(settings.width, settings.height) : null;
@@ -712,12 +893,12 @@ export function serveExporter(endpoint: Endpoint): void {
           target: new StreamTarget(writable as unknown as WritableStream),
         });
         if (!soundOnly) {
-          video = new VideoSampleSource({
-            codec: settings.videoCodec ?? "avc",
-            bitrate: settings.quality ? QUALITIES[settings.quality] : settings.videoBitrate,
-            keyFrameInterval: 2,
+          const encoding = videoEncoding(settings);
+          if (job) video = new VideoSampleSource(encoding);
+          else packets = new EncodedVideoPacketSource(encoding.codec);
+          output.addVideoTrack((video ?? packets) as VideoSampleSource, {
+            frameRate: rateNum / rateDen,
           });
-          output.addVideoTrack(video, { frameRate: rateNum / rateDen });
         }
         sound = await startMix(sources, plan, from, AUDIO_CHUNK);
         if (sound.mix) {
@@ -739,13 +920,15 @@ export function serveExporter(endpoint: Endpoint): void {
       const planes = [new Float32Array(AUDIO_CHUNK), new Float32Array(AUDIO_CHUNK)];
       const delays = gif ? gifDelays(total, rateNum / rateDen) : [];
 
+      let over = false;
+      const stop = () => over || isCancelled();
       /** Encodes audio up to sample `until` of the export, in fixed chunks. */
       const writeAudioUntil = async (until: number) => {
         const mixing = sound?.mix;
         if (!audio || !mixing || !sound) return;
-        while (samplesWritten < until && !isCancelled()) {
+        while (samplesWritten < until && !stop()) {
           const want = Math.min(AUDIO_CHUNK, until - samplesWritten);
-          let count = await mixChunk(mixing, planes, want, sound.state, isCancelled);
+          let count = await mixChunk(mixing, planes, want, sound.state, stop);
           if (count === 0) {
             // Past the end of the sound: silence.
             for (const plane of planes) plane.fill(0, 0, want);
@@ -768,10 +951,48 @@ export function serveExporter(endpoint: Endpoint): void {
       };
 
       let lastProgress = 0;
-      if (pictures) await job.openSources();
+      if (pictures) await job?.openSources();
       if (output) await output.start();
       if (gifWriter) await writable.write(gifWriter.start() as Uint8Array<ArrayBuffer>);
-      for (let k = 0; k < total; k++) {
+      if (packets) {
+        const source = packets;
+        parts = splitExport(id, helpers, { sources, cuts, settings, from }, total, (p) => {
+          heapPeak = Math.max(heapPeak ?? 0, (heapMB() ?? 0) + p.heapMB);
+        });
+        const split = parts;
+        for (const ask of early) ask(running.get(id) as Running);
+        const samplesAt = (frames: number) =>
+          Math.min(totalSamples, Math.round(frames * stepSeconds * OUTPUT_SAMPLE_RATE));
+        // The sound runs beside the pictures, no further ahead than the chunks in the window.
+        const sounding = (async () => {
+          const started = performance.now();
+          for (let at = 0; at < total && !stop();) {
+            if (paused.has(id) || split.soundLimit <= at) {
+              await split.changed();
+              continue;
+            }
+            at = Math.min(split.soundLimit, at + Math.ceil(rateNum / rateDen));
+            await writeAudioUntil(samplesAt(at));
+            split.soundReached(at);
+          }
+          stages.audio = performance.now() - started;
+        })().catch((error: unknown) => split.fail(error));
+        try {
+          await split.write(async ({ data, key, timestamp, duration, config }) => {
+            await source.add(
+              new EncodedPacket(data, key ? "key" : "delta", timestamp, duration),
+              config && { decoderConfig: config },
+            );
+          }, isCancelled);
+          await sounding;
+        } finally {
+          // After a failure the sound stops too, before the file is given up.
+          over = true;
+          await sounding;
+        }
+        Object.assign(stages, { ...split.stages, audio: stages.audio });
+      }
+      for (let k = 0; !packets && k < total; k++) {
         if (paused.has(id) && !isCancelled()) {
           // Held: say at once how far it got (progress is otherwise sent every 500 ms), so a
           // paused job shows its exact count.
@@ -781,16 +1002,15 @@ export function serveExporter(endpoint: Endpoint): void {
             frames: k,
             total,
             heapMB: heapMB(),
-            gpuMB: Math.round(job.budget.used / 1048576),
+            gpuMB: job ? Math.round(job.budget.used / 1048576) : 0,
             held: true,
           });
           while (paused.has(id) && !isCancelled()) await new Promise((r) => setTimeout(r, 50));
         }
         if (isCancelled()) break;
-        if (pictures) {
-          if (k === job.loseAt) job.loseContext();
-          await job.render(from + k * frameFlicks);
-          job.checkContext();
+        if (pictures && job) {
+          await job.encode(k, from + k * frameFlicks, video, stages);
+          if (settings.hashFrames) hashes.push(job.hash());
           if (gifWriter) {
             const pixels = job.compositor.readPixels();
             if (!pixels) throw new Error("No composite");
@@ -799,19 +1019,13 @@ export function serveExporter(endpoint: Endpoint): void {
               delays[k] ?? 0,
             );
             await writable.write(frame as Uint8Array<ArrayBuffer>);
-          } else if (video) {
-            const frame = new VideoFrame(job.canvas, {
-              timestamp: Math.round((k * 1e6 * rateDen) / rateNum),
-              duration: Math.round((1e6 * rateDen) / rateNum),
-            });
-            const sample = new VideoSample(frame);
-            await video.add(sample);
-            sample.close();
           }
         }
+        const sounding = performance.now();
         await writeAudioUntil(
           Math.min(totalSamples, Math.round((k + 1) * stepSeconds * OUTPUT_SAMPLE_RATE)),
         );
+        stages.audio += performance.now() - sounding;
         const heap = heapMB();
         if (heap !== null) heapPeak = Math.max(heapPeak ?? heap, heap);
         if (performance.now() - lastProgress > PROGRESS_INTERVAL_MS || k === total - 1) {
@@ -822,7 +1036,7 @@ export function serveExporter(endpoint: Endpoint): void {
             frames: k + 1,
             total,
             heapMB: heap,
-            gpuMB: Math.round(job.budget.used / 1048576),
+            gpuMB: job ? Math.round(job.budget.used / 1048576) : 0,
           });
         }
       }
@@ -843,24 +1057,242 @@ export function serveExporter(endpoint: Endpoint): void {
         seconds: Math.round((performance.now() - startedAt) / 100) / 10,
         heapStartMB: heapStart,
         heapPeakMB: heapPeak,
-        gpuPeakMB: Math.round(job.budget.peak / 1048576),
+        gpuPeakMB: job ? Math.round(job.budget.peak / 1048576) : (parts?.gpuPeakMB ?? 0),
+        stages,
+        workers: Math.max(1, helpers.length),
+        ...(parts ? { joins: parts.joins } : {}),
+        ...(parts && parts.retired.length > 0 ? { retired: parts.retired } : {}),
+        ...(settings.hashFrames ? { frameHashes: parts?.hashes ?? hashes } : {}),
       };
     } catch (error) {
+      const gpuLost = job?.lost ?? (error instanceof ChunkFailure && error.gpuLost);
+      parts?.stop();
       await abandon(output, writable);
       await removeFile(file);
       return {
         ok: false,
         reason: "failed",
         message: error instanceof Error ? error.message : String(error),
-        ...(job.lost ? { gpuLost: true as const } : {}),
+        ...(gpuLost ? { gpuLost: true as const } : {}),
       };
     } finally {
       running.delete(id);
       cancelled.delete(id);
       paused.delete(id);
+      parts?.stop();
       sound?.close();
-      job.dispose();
+      job?.dispose();
     }
+  }
+
+  /**
+   * Splits an export over `helpers` and reports its progress. Every message between the workers
+   * goes straight between them, never through the page.
+   */
+  function splitExport(
+    id: number,
+    ports: MessagePort[],
+    work: HelperJob,
+    total: number,
+    onProgress: (parts: ChunkCoordinator) => void,
+  ): ChunkCoordinator {
+    const { settings, from, cuts } = work;
+    const rate = rateOf(settings);
+    let last = 0;
+    let told = false;
+    const heard = (message: FromHelper) => {
+      const now = performance.now();
+      const held = parts.held;
+      if (message.type === "frame") onProgress(parts);
+      if (held ? told : now - last < PROGRESS_INTERVAL_MS && parts.frames < total) return;
+      last = now;
+      told = held;
+      post({
+        type: "progress",
+        id,
+        frames: parts.frames,
+        total,
+        heapMB: heapMB(),
+        gpuMB: parts.gpuMB,
+        ...(held ? { held: true } : {}),
+      });
+    };
+    const reach = (port: MessagePort): ChunkHelper => {
+      const helper: ChunkHelper = { send: (message) => port.postMessage(message) };
+      port.onmessage = (event: MessageEvent<FromHelper>) => {
+        parts.receive(helper, event.data);
+        heard(event.data);
+      };
+      return helper;
+    };
+    const helpers = ports.map(reach);
+    const workers = ports.length;
+    const parts: ChunkCoordinator = new ChunkCoordinator({
+      chunks: planChunks({
+        total,
+        rate,
+        from,
+        cuts: cuts.map((cut) => cut.start),
+        workers,
+        bitrate: videoBitrate(settings),
+      }),
+      helpers,
+      job: work,
+      fallback: () => {
+        const channel = new MessageChannel();
+        serveHelper(channel.port1, true);
+        return reach(channel.port2);
+      },
+      window: workers + 2,
+      gpuCeilingMB: EXPORT_GPU_CEILING / 1048576,
+    });
+    running.set(id, {
+      loseContext: (atFrame) => parts.loseContext(atFrame),
+      pause: (hold) => {
+        told = false;
+        parts.pause(hold);
+        // Nothing at work: nobody will say it is holding.
+        if (parts.held) heard({ type: "held" });
+      },
+      helperLost: (helper, reason) => {
+        const lost = helpers[helper];
+        if (lost) parts.lost(lost, reason);
+      },
+    });
+    if (paused.has(id)) parts.pause(true);
+    return parts;
+  }
+
+  /**
+   * Draws and encodes the chunks another export worker asks for. Each chunk has an encoder of its
+   * own, flushed at its end, so it decodes from its first frame and nothing crosses a seam; its
+   * frames come from the same `Job.encode` as a single pass. `last`: no other helper is left, so
+   * an error ends the export, and a source that cannot be decoded is left out as in a single pass.
+   */
+  function serveHelper(port: MessagePort, last: boolean): void {
+    let job: Job | null = null;
+    let from = 0;
+    let holding = false;
+    let stopped = false;
+    let work: Promise<void> = Promise.resolve();
+    const say = (message: FromHelper) => port.postMessage(message);
+    const then = (step: () => Promise<void>) => {
+      work = work.then(async () => {
+        if (stopped) return;
+        try {
+          await step();
+        } catch (error) {
+          if (!stopped)
+            say({
+              type: "failed",
+              message: error instanceof Error ? error.message : String(error),
+              gpuLost: job?.lost ?? false,
+            });
+          stopped = true;
+        }
+      });
+    };
+
+    const encodeChunk = async (index: number, first: number, end: number) => {
+      const drawing = job as Job;
+      const { settings } = drawing;
+      const [num, den] = rateOf(settings);
+      const frameFlicks = (FLICKS_PER_SECOND * den) / num;
+      const stages = emptyStages();
+      await drawing.restart();
+      const video = new VideoSampleSource({
+        ...videoEncoding(settings),
+        onEncodedPacket: (packet, meta) => {
+          const config = meta?.decoderConfig;
+          say({
+            type: "packet",
+            packet: {
+              data: packet.data,
+              key: packet.type === "key",
+              timestamp: packet.timestamp,
+              duration: packet.duration,
+              ...(config ? { config: plainConfig(config) } : {}),
+            },
+          });
+        },
+      });
+      // The container is the export's, so the encoder is set up for it; its bytes go nowhere.
+      const output = new Output({
+        format: outputFormat(settings.container ?? "mp4"),
+        target: new NullTarget(),
+      });
+      output.addVideoTrack(video, { frameRate: num / den });
+      await output.start();
+      for (let k = first; k < end && !stopped; k++) {
+        if (holding) {
+          say({ type: "held" });
+          while (holding && !stopped) await new Promise((r) => setTimeout(r, 50));
+          if (stopped) break;
+        }
+        await drawing.encode(k, from + k * frameFlicks, video, stages);
+        if (drawing.trouble && !last) throw new Error(drawing.trouble);
+        say({
+          type: "frame",
+          frame: k,
+          heapMB: heapMB(),
+          gpuMB: Math.round(drawing.budget.used / 1048576),
+          ...(settings.hashFrames ? { hash: drawing.hash() } : {}),
+        });
+      }
+      if (stopped) {
+        await output.cancel();
+        return;
+      }
+      await output.finalize();
+      const gpuPeakMB = Math.round(drawing.budget.peak / 1048576);
+      say({ type: "done", index, stages, gpuPeakMB });
+    };
+
+    port.onmessage = (event: MessageEvent<ToHelper<HelperJob>>) => {
+      const message = event.data;
+      switch (message.type) {
+        case "open":
+          then(async () => {
+            const { sources, cuts, settings } = message.job;
+            from = message.job.from;
+            job = new Job(sources, cuts, settings);
+            await job.openSources();
+          });
+          return;
+        case "chunk":
+          then(() => encodeChunk(message.index, message.from, message.to));
+          return;
+        case "pause":
+          holding = message.paused;
+          return;
+        case "lose-context":
+          if (message.atFrame === undefined) job?.loseContext();
+          else if (job) job.loseAt = message.atFrame;
+          return;
+        case "stop":
+          stopped = true;
+          void work.then(() => {
+            job?.dispose();
+            port.close();
+          });
+      }
+    };
+  }
+
+  /** A decoder configuration that can be posted: the browser may give live objects. */
+  function plainConfig(config: VideoDecoderConfig): VideoDecoderConfig {
+    const { colorSpace, ...rest } = config;
+    if (!colorSpace) return rest;
+    const { primaries, transfer, matrix, fullRange } = colorSpace;
+    return {
+      ...rest,
+      colorSpace: {
+        primaries: primaries ?? null,
+        transfer: transfer ?? null,
+        matrix: matrix ?? null,
+        fullRange: fullRange ?? null,
+      },
+    };
   }
 
   /** Stops writing after a cancel or a failure, so the file can be removed. */
@@ -1066,6 +1498,7 @@ export function serveExporter(endpoint: Endpoint): void {
           message.cuts,
           message.settings,
           message.mix,
+          message.helpers,
         ).then(
           (result) => post({ type: "done", id: message.id, result }),
           (error: unknown) =>
@@ -1079,15 +1512,19 @@ export function serveExporter(endpoint: Endpoint): void {
       case "cancel":
         cancelled.add(message.id);
         return;
-      case "lose-context": {
-        const job = running.get(message.id);
-        if (message.atFrame === undefined) job?.loseContext();
-        else if (job) job.loseAt = message.atFrame;
+      case "help":
+        serveHelper(message.port, false);
         return;
-      }
+      case "helper-lost":
+        running.get(message.id)?.helperLost(message.helper, message.reason);
+        return;
+      case "lose-context":
+        running.get(message.id)?.loseContext(message.atFrame);
+        return;
       case "pause":
         if (message.paused) paused.add(message.id);
         else paused.delete(message.id);
+        running.get(message.id)?.pause(message.paused);
         return;
       case "render-audio":
         renderAudio(message.sources, message.mix, message.from, message.frames).then(

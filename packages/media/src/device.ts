@@ -54,12 +54,14 @@ export interface Budgets {
   probeWorkers: number;
   /** The preview size Auto quality starts at (S2.11): 1, 1/2 or 1/4. */
   previewScaleStart: 1 | 0.5 | 0.25;
+  /** Workers one export may render and encode on at once (S9.4, decision 0051); 1 is one pass. */
+  exportWorkers: number;
   /** Animated previews in the effects library play on hover (else the still only). */
   hoverPreviews: boolean;
 }
 
 /** The budgets measured on the M0 machine: what a "high" device gets, unchanged since S0. */
-export const HIGH_BUDGETS: Omit<Budgets, "tier" | "reasons" | "probeWorkers"> = {
+export const HIGH_BUDGETS: Omit<Budgets, "tier" | "reasons" | "probeWorkers" | "exportWorkers"> = {
   decoderPool: 6,
   framesInFlight: 6,
   reverseHoldMB: 384,
@@ -112,6 +114,14 @@ export const UNKNOWN_DEVICE: DeviceInfo = {
 const probeWorkersFor = (cores: number | null, tier: DeviceTier) =>
   tier === "low" ? 1 : Math.min(4, Math.max(2, (cores ?? 8) >> 2));
 
+/**
+ * Export workers by logical processors (measured, decision 0051): four from twelve up, two from
+ * six. One pass on smaller machines, and on a software GPU, where every worker's drawing lands on
+ * the same processors.
+ */
+const exportWorkersFor = (device: DeviceInfo, tier: DeviceTier) =>
+  tier !== "high" || device.softwareGpu ? 1 : (device.cores ?? 8) >= 12 ? 4 : 2;
+
 /** The budgets for `device`. Pure. */
 export function budgetsFor(device: DeviceInfo): Budgets {
   const reasons: string[] = [];
@@ -135,6 +145,7 @@ export function budgetsFor(device: DeviceInfo): Budgets {
     tier,
     reasons,
     probeWorkers: probeWorkersFor(cores, tier),
+    exportWorkers: exportWorkersFor(device, tier),
   };
   if (device.softwareGpu) {
     reasons.push("a software GPU");
