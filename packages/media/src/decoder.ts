@@ -16,6 +16,7 @@ import {
 import { CreditGate } from "./credits";
 import { createExactSeeker, type ExactSeeker } from "./exact-seek";
 import { decodeRange } from "./range-decode";
+import { copyFrame, decodeReverse } from "./reverse-decode";
 import { isAllIntra } from "./proxy";
 
 /** Packets read when a file opens to tell whether it is all-intra. */
@@ -25,10 +26,23 @@ import type {
   FromWorker,
   MediaInput,
   OpenResult,
+  ReadOptions,
   SeekMode,
   ToWorker,
 } from "./protocol";
-import { flicksToSeconds, lookupSeconds, secondsToFlicks, sourceFlicks, type Flicks } from "./time";
+import {
+  flicksToSeconds,
+  lookupSeconds,
+  REVERSE_MARGIN,
+  reversedInterval,
+  reversedLookup,
+  secondsToFlicks,
+  sourceFlicks,
+  type Flicks,
+} from "./time";
+
+/** Before a range's end, in seconds: inside the last frame it shows. */
+const LAST_MARGIN = 1e-5;
 
 /** The parts of a Worker scope or MessagePort that the decoder and its client use. */
 export interface Endpoint {
@@ -148,6 +162,8 @@ export function serveDecoder(endpoint: Endpoint): void {
     timestamp: number,
     duration: number,
     decodeMs?: number,
+    /** Read backwards: the reversed time `time` counts from, and the earliest the frame starts. */
+    backwards?: { reverse: Flicks; from?: Flicks },
   ): Promise<boolean> {
     framesHeld++;
     let sent = false;
@@ -163,8 +179,14 @@ export function serveDecoder(endpoint: Endpoint): void {
           type: "frame",
           id,
           frame,
-          time: sourceFlicks(timestamp, f.first),
-          duration: secondsToFlicks(duration),
+          ...(backwards
+            ? reversedInterval(
+                sourceFlicks(timestamp, f.first),
+                secondsToFlicks(duration),
+                backwards.reverse,
+                backwards.from,
+              )
+            : { time: sourceFlicks(timestamp, f.first), duration: secondsToFlicks(duration) }),
           ...(decodeMs === undefined ? {} : { decodeMs }),
         },
         [frame],
@@ -181,15 +203,58 @@ export function serveDecoder(endpoint: Endpoint): void {
   /** The pace of each play in progress (ms between decode submissions). */
   const paces = new Map<number, number>();
 
-  function play(f: OpenFile, id: number, from: Flicks, to: Flicks, paceMs: number) {
+  async function play(
+    f: OpenFile,
+    id: number,
+    from: Flicks,
+    to: Flicks,
+    paceMs: number,
+    read: ReadOptions = {},
+  ) {
     paces.set(id, paceMs);
+    const { reverse } = read;
+    if (reverse !== undefined) {
+      // The first frame holds from the start of the range (the file may end before it).
+      let start: Flicks | undefined = from;
+      return decodeReverse({
+        packets: f.packets,
+        config: f.config,
+        codec: f.codec,
+        from: reversedLookup(reverse, from, f.first),
+        until: f.first + flicksToSeconds(reverse - to + REVERSE_MARGIN),
+        ...(read.extra ? { extra: true } : {}),
+        ...(read.holdBytes === undefined ? {} : { holdBytes: read.holdBytes }),
+        pace: () => paces.get(id) ?? 0,
+        cancelled: () => current !== id,
+        deliver: (frame, timestamp, duration, decodeMs) => {
+          const sent = send(f, id, frame, timestamp, duration, decodeMs, {
+            reverse,
+            ...(start === undefined ? {} : { from: start }),
+          });
+          start = undefined;
+          return sent;
+        },
+      });
+    }
+    let end = f.first + flicksToSeconds(to);
+    if (read.extra) {
+      // Up to the end of the frame after the one showing just before `to`.
+      const last = await f.packets.getPacket(end - LAST_MARGIN, { metadataOnly: true });
+      const after =
+        last &&
+        (await f.packets.getPacket(last.timestamp + last.duration + LAST_MARGIN, {
+          metadataOnly: true,
+        }));
+      if (after) end = Math.max(end, after.timestamp + after.duration / 2);
+      if (current !== id) return 0;
+    }
     return decodeRange({
       packets: f.packets,
       config: f.config,
       codec: f.codec,
       from: lookupSeconds(from, f.first),
       // The end is exclusive: a frame starting exactly at `to` belongs to whatever comes next.
-      end: f.first + flicksToSeconds(to),
+      end,
       pace: () => paces.get(id) ?? 0,
       cancelled: () => current !== id,
       deliver: (frame, timestamp, duration, decodeMs) =>
@@ -197,8 +262,17 @@ export function serveDecoder(endpoint: Endpoint): void {
     });
   }
 
-  async function seek(f: OpenFile, id: number, time: Flicks, mode: SeekMode): Promise<number> {
-    let target = lookupSeconds(time, f.first);
+  async function seek(
+    f: OpenFile,
+    id: number,
+    time: Flicks,
+    mode: SeekMode,
+    read: ReadOptions = {},
+  ): Promise<number> {
+    const { reverse } = read;
+    const backwards = reverse === undefined ? undefined : { reverse, from: time };
+    let target =
+      reverse === undefined ? lookupSeconds(time, f.first) : reversedLookup(reverse, time, f.first);
     const cancelled = () => current !== id;
     if (seekDelayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, seekDelayMs));
@@ -209,7 +283,10 @@ export function serveDecoder(endpoint: Endpoint): void {
       const result = await f.seeker.seek(target, cancelled);
       if (result === null) return 0;
       if (result !== "fallback") {
-        return (await send(f, id, result.frame, result.timestamp, result.duration)) ? 1 : 0;
+        // Copied as backwards playback copies its frames, so both upload to the same pixels.
+        const frame = backwards ? await copyFrame(result.frame) : result.frame;
+        const { timestamp, duration } = result;
+        return (await send(f, id, frame, timestamp, duration, undefined, backwards)) ? 1 : 0;
       }
     }
 
@@ -220,10 +297,12 @@ export function serveDecoder(endpoint: Endpoint): void {
     if (cancelled()) return 0;
     const sample = await f.samples.getSample(target);
     if (!sample) return 0;
-    const frame = sample.toVideoFrame();
+    const whole = sample.toVideoFrame();
+    const frame = backwards && mode === "exact" ? await copyFrame(whole) : whole;
     const { timestamp, duration } = sample;
     sample.close();
-    return (await send(f, id, frame, timestamp, duration)) ? 1 : 0;
+    // A key frame stands in for the time asked, whatever its own place.
+    return (await send(f, id, frame, timestamp, duration, undefined, backwards)) ? 1 : 0;
   }
 
   async function run(id: number, job: (f: OpenFile) => Promise<number>): Promise<void> {
@@ -258,13 +337,15 @@ export function serveDecoder(endpoint: Endpoint): void {
         return;
       case "play":
         return run(message.id, (f) =>
-          play(f, message.id, message.from, message.to, message.paceMs ?? 0),
+          play(f, message.id, message.from, message.to, message.paceMs ?? 0, message.read),
         ).finally(() => paces.delete(message.id));
       case "pace":
         if (paces.has(message.id)) paces.set(message.id, message.paceMs);
         return;
       case "seek":
-        return run(message.id, (f) => seek(f, message.id, message.time, message.mode));
+        return run(message.id, (f) =>
+          seek(f, message.id, message.time, message.mode, message.read),
+        );
       case "stop":
         if (current === message.id) stopCurrent();
         return;
