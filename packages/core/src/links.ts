@@ -485,10 +485,11 @@ export function assertLinks(sequence: AnySequence): void {
 // --- baking ---
 
 const copyKeys = (keys: readonly Key[], by: number): Key[] =>
-  keys.map(({ drive: _, ...key }) => ({
-    ...(JSON.parse(JSON.stringify(key)) as Key),
-    t: key.t + by,
-  }));
+  keys.map((key) => {
+    const copy = JSON.parse(JSON.stringify({ ...key, drive: undefined })) as Key;
+    copy.t += by;
+    return copy;
+  });
 
 /**
  * What `binding` was reading, as a baked one: an exact copy of a plain source's keys in the
@@ -705,8 +706,96 @@ export function remapLinks<C extends { components: readonly unknown[] }>(
       const seed = expr.seed === undefined ? undefined : (ids.get(expr.seed) ?? expr.seed);
       exprs[path] = { ...expr, links, ...(seed !== undefined ? { seed } : {}) };
     }
-    const { exprs: _, ...rest } = component;
-    return Object.keys(exprs).length > 0 ? { ...rest, exprs } : rest;
+    const copy = { ...component, exprs };
+    if (Object.keys(exprs).length === 0) delete (copy as { exprs?: unknown }).exprs;
+    return copy;
   });
   return { ...clip, components } as C;
+}
+
+// --- for the editor ---
+
+/** Every path of a component an expression can drive or a link can read, in field order. */
+export function drivablePaths(component: Component): string[] {
+  const out: string[] = [];
+  const walk = (value: unknown, path: string) => {
+    if (typeof value === "number") {
+      if (propertyOf(component, path)) out.push(path);
+    } else if (Array.isArray(value)) {
+      const pair = value.length === 2 && value.every((v) => typeof v === "number");
+      value.forEach((v, i) => walk(v, pair ? `${path}.${i === 0 ? "x" : "y"}` : `${path}.${i}`));
+    } else if (value && typeof value === "object")
+      for (const [name, v] of Object.entries(value)) walk(v, `${path}.${name}`);
+  };
+  for (const [name, value] of Object.entries(component))
+    if (name !== "keys" && name !== "exprs") walk(value, name);
+  return out;
+}
+
+export interface ExpressionTarget {
+  clip: string;
+  component: string;
+  effect?: string | undefined;
+  path: string;
+}
+
+/** What an expression would give at timeline time `time`, and each of its links, or why not. */
+export type ExpressionTrial =
+  | { ok: true; value: number; links: Record<string, number> }
+  | { ok: false; message: string; offset?: number };
+
+/**
+ * Tries an expression on a property without changing anything: what the whole-project check would
+ * say of it, else its value. Nothing the sequence already holds is blamed on it.
+ */
+export function tryExpression(
+  sequence: AnySequence,
+  target: ExpressionTarget,
+  expr: Expression,
+  time: number,
+): ExpressionTrial {
+  let reader: AnyClip | undefined;
+  let component: Component | undefined;
+  const tracks = sequence.tracks.map((track) => ({
+    ...track,
+    clips: track.clips.map((clip) => {
+      if (clip.id !== target.clip) return clip;
+      const held = namedComponent(clip, target.component, target.effect);
+      if (!held) return clip;
+      component = { ...held, exprs: { ...held.exprs, [target.path]: expr } };
+      const components = componentsOf(clip).includes(held)
+        ? componentsOf(clip).map((c) => (c === held ? (component as Component) : c))
+        : [...componentsOf(clip), component];
+      reader = { ...clip, components };
+      return reader;
+    }),
+  }));
+  if (!reader || !component || !propertyOf(component, target.path))
+    return { ok: false, message: "The clip has no such number" };
+  for (const name of Object.keys(expr.links)) {
+    const message = linkNameProblem(name);
+    if (message) return { ok: false, message };
+  }
+  const parsedText = parseProperty(expr);
+  if (!parsedText.ok) return { ok: false, ...parsedText.error };
+  const tried = { ...sequence, tracks };
+  const problem = linkProblems(tried)[0];
+  if (problem) return { ok: false, message: problem.message };
+  const builder = new Builder(tried);
+  const local = Math.min(reader.duration, Math.max(0, time - reader.start));
+  const links: Record<string, number> = {};
+  for (const [name, binding] of Object.entries(expr.links)) {
+    const source = builder.source(reader, binding);
+    if (source) links[name] = readSource(source, local);
+  }
+  const self = builder.source(reader, {
+    clip: target.clip,
+    component: target.component,
+    ...(target.effect === undefined ? {} : { effect: target.effect }),
+    path: target.path,
+    delay: 0,
+  });
+  return self
+    ? { ok: true, value: readSource(self, local), links }
+    : { ok: false, message: "The clip has no such number" };
 }

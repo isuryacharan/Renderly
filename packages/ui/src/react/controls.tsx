@@ -82,6 +82,8 @@ export interface NumericFieldProps {
   precision?: number;
   unit?: string;
   size?: "sm" | "md";
+  /** Shows the value only: it is worked out, not set here. */
+  readOnly?: boolean;
 }
 
 /**
@@ -98,6 +100,7 @@ export function NumericField({
   precision = 0,
   unit,
   size = "md",
+  readOnly = false,
 }: NumericFieldProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const clamp = (n: number) => Math.min(max, Math.max(min, n));
@@ -115,9 +118,11 @@ export function NumericField({
         inputMode="decimal"
         aria-label={label}
         value={shown}
+        readOnly={readOnly}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
+          if (readOnly) return;
           if (event.key === "Enter") commit();
           else if (event.key === "Escape") setDraft(null);
           else if (event.key === "ArrowUp" || event.key === "ArrowDown") {

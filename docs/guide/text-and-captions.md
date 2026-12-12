@@ -29,6 +29,13 @@ Select a text and open the inspector's **Text** tab:
 Numbers and colours can be keyframed. Styling letters you have selected while typing changes only
 those letters.
 
+### Counting numbers
+
+Under **Counter**, choose **A number** to show a number instead of the words. Set keyframes on
+**Number** to count up or down, or give it an [expression](timeline.md#expressions-and-links).
+You can set its decimals, the text before and after it, and how thousands are written. The words
+you typed are kept, and come back when you choose **The words**.
+
 ## Fonts
 
 **Fonts** in the toolbar opens the font picker: the Google Fonts catalogue, searchable by name,

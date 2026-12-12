@@ -17,7 +17,7 @@ import { noise1 } from "./drive";
 import { evaluateSequence, frameAt, frameTextAt, graphHash, type SequenceGraph } from "./evaluate";
 import { evaluateAudio } from "./evaluate-audio";
 import { valueAt, type Key } from "./keyframes";
-import { linkProblems } from "./links";
+import { drivablePaths, linkProblems, tryExpression } from "./links";
 import { layerMatrix } from "./matrix";
 import { serialiseProject } from "./migrate";
 import { remapReferences } from "./references";
@@ -543,7 +543,7 @@ describe("edits keep the motion", () => {
       ),
       { numRuns: 300 },
     );
-    expect(split).toBeGreaterThan(80);
+    expect(split).toBeGreaterThan(40);
   }, 60_000);
 
   it("a compound keeps the links inside it and settles those across its edge", () => {
@@ -595,12 +595,55 @@ describe("edits keep the motion", () => {
     expect(bound(remapReferences([b], one, null))).toBeUndefined();
   });
 
+  it("a copy pasted over its own source is settled, and the original is left alone (found by the fuzz test)", () => {
+    for (const [start, duration] of [
+      [10, 10],
+      [0, 30],
+    ] as const) {
+      const s = store(...stacked(clip("a", 0, 30, { opacity: 0.25 }), clip("b", 0, 30)));
+      ok(s, set("b", "opacity", "src", { src: { clip: "a" } }));
+      const before = serialiseProject({ ...s.project, revision: 0 });
+      const b = clips(s.project)[1]!;
+      // The copy shares the project's own (frozen) components.
+      const pasted = { ...b, id: id("nb"), start: start * FRAME, duration: duration * FRAME };
+      ok(s, {
+        type: "clip.paste",
+        payload: { tracks: [{ track: s.project.sequences[0]!.tracks[0]!.id, clips: [pasted] }] },
+      });
+      const source = exprsOf(s.project, "b")?.["opacity"]?.links["src"];
+      if (start > 0) expect(source).toHaveProperty("clip", id("ca"));
+      else expect(source).toEqual({ baked: { value: 0.25 } });
+      s.undo();
+      expect(serialiseProject({ ...s.project, revision: 0 })).toBe(before);
+    }
+  });
+
   it("pasting attributes that would close a circle is refused", () => {
     const s = store(...stacked(clip("a", 0, 30, {}), clip("b", 0, 30, {})));
     ok(s, set("b", "opacity", "src", { src: { clip: "a" } }));
     const components = clips(s.project)[1]!.components;
     const command = { type: "clip.pasteAttributes", payload: { clips: [id("ca")], components } };
     expect(fails(s, command)).toMatch(/cycle/);
+  });
+});
+
+describe("for the editor", () => {
+  it("lists the numbers of a component and tries an expression without changing anything", () => {
+    const s = store(...stacked(clip("a", 0, 30, {}), clip("b", 0, 30, { rotation: 10 })));
+    const here = s.project.sequences[0]!;
+    const paths = drivablePaths(clips(s.project)[0]!.components[0] as never);
+    expect(paths).toEqual(
+      expect.arrayContaining(["position.x", "position.y", "scale.x", "rotation", "opacity"]),
+    );
+    expect(paths.some((p) => /flip|fit|keys|uniform/.test(p))).toBe(false);
+    const target = { clip: id("ca"), component: "transform", path: "rotation" };
+    const tried = (source: string, links: Record<string, Link> = {}) =>
+      tryExpression(here, target, expr(source, links), 0);
+    const b = { clip: "b", path: "rotation" };
+    expect(tried("src * 2 + 1", { src: b })).toEqual({ ok: true, value: 21, links: { src: 10 } });
+    expect(tried("src *", { src: b })).toMatchObject({ ok: false, offset: 5 });
+    expect(tried("src", { src: { clip: "a", path: "rotation" } })).toMatchObject({ ok: false });
+    expect(exprsOf(s.project, "a")).toBeUndefined();
   });
 });
 

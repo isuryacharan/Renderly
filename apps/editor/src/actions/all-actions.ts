@@ -9,6 +9,7 @@ import { FONT_ACTIONS } from "./font-actions";
 import { GRAPH_ACTIONS } from "./graph-actions";
 import { HELP_ACTIONS } from "./help-actions";
 import { LAYOUT_TOOL_ACTIONS } from "./layout-tool-actions";
+import { LINK_ACTIONS } from "./link-actions";
 import { LOUDNESS_ACTIONS } from "./loudness-actions";
 import { PROXY_ACTIONS } from "./proxy-actions";
 import type { Action } from "./registry";
@@ -28,4 +29,5 @@ export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   LOUDNESS_ACTIONS,
   AUDIO_EFFECT_ACTIONS,
   PROXY_ACTIONS,
+  LINK_ACTIONS,
 ];

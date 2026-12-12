@@ -614,7 +614,9 @@ export const AddClips = defineCommand({
         speed: input.speed,
         enabled: input.enabled,
         ...(input.label === undefined ? {} : { label: input.label }),
-        components: input.components,
+        // A copy: the caller may have handed over a project's own (frozen) components, and what
+        // runs after this writes in them (a link repointed by the split under a paste).
+        components: JSON.parse(JSON.stringify(input.components)) as Clip["components"],
       };
       if (
         !isSourceless(clip) &&

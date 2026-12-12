@@ -34,6 +34,7 @@ import { CoverKeeper } from "../export/cover";
 import { Exports } from "../export/exports";
 import { analysisCacheFor } from "./analysis";
 import { EditingDialogs } from "./EditingDialogs";
+import { LinkWindows } from "../links/LinkWindows";
 import { LoudnessCentre } from "../audio/LoudnessDialog";
 import { Layout } from "./Layout";
 import { LayoutMenu, SaveLayoutDialog } from "./LayoutMenu";
@@ -687,6 +688,7 @@ function Frame({
           onChoice={setFontChoice}
         />
         <EditingDialogs store={session.store} project={project} view={view} />
+        <LinkWindows store={session.store} project={project} view={view} />
         <LoudnessCentre exports={exports} store={session.store} view={view} />
         <SpeechWindows
           store={session.store}

@@ -4,6 +4,9 @@
 
 import {
   flicksPerFrame,
+  parseProperty,
+  type Drive,
+  type DriveSource,
   type MaskValues,
   DEFAULT_MASK_VALUES,
   NO_GRADE_VALUES,
@@ -121,6 +124,59 @@ const exitRun = (): Run => ({
   transform: { ...toTransform({ scaleX: 0.3, scaleY: 0.3 }), orient: 16 / 9 },
 });
 
+/** An expression over `links`, as core hands it to the engine (decision 0044). */
+function drive(source: string, links: Record<string, DriveSource> = {}): Drive {
+  const binding = { clip: "", component: "", path: "", delay: 0 };
+  const parsed = parseProperty({
+    source,
+    links: Object.fromEntries(Object.keys(links).map((name) => [name, binding])),
+  });
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  return { tree: parsed.node, links, frame: FRAME, offset: 0, seed: 7 };
+}
+
+/**
+ * Property links (S7.6): a position that wiggles about its own value, a turn read half a second
+ * late from another clip's eased keys, and a scale that breathes.
+ */
+const linkedRun = (): Run => {
+  const turn = [
+    { t: 0, v: -60, ease: "auto" as const },
+    { t: S, v: 80, ease: "auto" as const },
+  ];
+  const breathe = drive("value + 0.15 * sin(time * 5)");
+  const blurred = moving(
+    {
+      position: [
+        {
+          t: 0,
+          v: [0.05, 0],
+          ease: "linear",
+          drive: [drive("value + wiggle(3, 0.3)"), drive("wiggle(2, 0.2)")],
+        },
+      ],
+      rotation: [
+        {
+          t: 0,
+          v: 0,
+          ease: "linear",
+          drive: [
+            drive("a * 0.5 + 10", {
+              a: { keys: turn, value: 0, shift: -S / 2, from: 0, to: 2 * S },
+            }),
+          ],
+        },
+      ],
+      scale: [{ t: 0, v: [0.4, 0.4], ease: "linear", drive: [breathe, breathe] }],
+    },
+    180,
+    8,
+  );
+  const { motionBlur: _blur, ...sharp } = blurred;
+  void _blur;
+  return sharp;
+};
+
 const mask = (shape: MaskValues["shape"], fields: Partial<MaskValues> = {}): MaskValues => ({
   ...DEFAULT_MASK_VALUES,
   shape,
@@ -189,6 +245,9 @@ export function motionCases(
     "motion blur: past the last key, still (one sample)": {
       layers: [under, at(slide(180, 8), overlay, 30)],
     },
+    "links: a wiggled position, a delayed turn and a breathing scale": {
+      layers: [under, at(linkedRun(), overlay, 25)],
+    },
     "M5 exit: a curved path, an overshooting ease and auto-orient, blurred (270°, 12 samples)": {
       layers: [under, at(exitRun(), overlay, 16)],
     },
@@ -210,4 +269,20 @@ export function motionDeterminism(base: Image, overlay: Image) {
     },
   });
   return { "motion blur": of(spin(270, 12)), "M5 exit": of(exitRun()) };
+}
+
+/**
+ * Property links: frames of the driven clip, and of the same clip without its expressions (what
+ * the picture must differ from).
+ */
+export function linkDeterminism(base: Image, overlay: Image) {
+  const under: ReferenceLayer = { image: base, transform: toTransform({}) };
+  const { keys: _keys, ...plain } = linkedRun();
+  void _keys;
+  return {
+    "property links": {
+      frame: (n: number): ReferenceLayer[] => [under, at(linkedRun(), overlay, n)],
+      unblurred: (n: number): ReferenceLayer[] => [under, at(plain, overlay, n)],
+    },
+  };
 }

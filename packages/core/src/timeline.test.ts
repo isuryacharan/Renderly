@@ -1294,10 +1294,10 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
       expect(serialiseProject({ ...store.project, revision: 0 })).toBe(original);
     }),
     // FUZZ_SEED replays a failing run's seed.
-    { numRuns: 1500, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
+    { numRuns: 2200, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
   );
   // Most edits should succeed; a fuzz test that only exercises refusals proves little. Each type
-  // must succeed often enough to matter (closing a gap is the rarest: about 40-60 per 1,500 runs
+  // must succeed often enough to matter (closing a gap is the rarest: about 25-60 per 2,200 runs
   // since S2.9 added its edits to the mix).
   const succeeded = [...counts].filter(([k]) => k.endsWith(" ok")).reduce((n, [, v]) => n + v, 0);
   const total = [...counts.values()].reduce((n, v) => n + v, 0);
@@ -1331,6 +1331,6 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "clip.stagger",
   ])
     expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
-  // 1,500 runs take ~1.3 s alone and ~2.5 s beside the other test files; the default 5 s limit
+  // 2,200 runs take ~1.3 s alone and ~2.5 s beside the other test files; the default 5 s limit
   // was hit once on a busy machine (2026-11-30).
 }, 30_000);

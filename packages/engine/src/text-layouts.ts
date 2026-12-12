@@ -531,6 +531,9 @@ function sameValues(a: object, b: object): boolean {
     const x = (a as Record<string, unknown>)[k];
     const y = (b as Record<string, unknown>)[k];
     // A compound's placement (S7.2) is made anew each frame: compared by its values.
+    // The clip's opacity is applied when its scene is drawn, so one that changes (keyed, or
+    // linked: S7.6) rebuilds nothing.
+    if (k === "opacity") continue;
     if (k === "nest" && x && y && JSON.stringify(x) === JSON.stringify(y)) continue;
     if (x !== y) return false;
   }

@@ -57,7 +57,7 @@ import { loadTransitions, transitionCases, transitionChecks } from "./golden-tra
 import { builtinCases, builtinDeterminism, builtinReference, loadBuiltin } from "./golden-builtin";
 import { stickerGolden } from "./golden-stickers";
 import { textGolden } from "./golden-text";
-import { motionCases, motionDeterminism } from "./golden-motion";
+import { linkDeterminism, motionCases, motionDeterminism } from "./golden-motion";
 import { compoundCases } from "./golden-compound";
 
 const WIDTH = 320;
@@ -1224,7 +1224,9 @@ async function determinism(frames = 12) {
     });
   }
   // Motion blur (S5.6): a blurred clip's frame, cold and after playing, and without its samples.
-  for (const [name, blur] of Object.entries(motionDeterminism(base, overlay))) {
+  // Property links (S7.6) the same way: a wiggle holds no state either.
+  const movingClips = { ...motionDeterminism(base, overlay), ...linkDeterminism(base, overlay) };
+  for (const [name, blur] of Object.entries(movingClips)) {
     const canvas = () => document.createElement("canvas");
     const cold = renderGolden(canvas(), WIDTH, HEIGHT, blur.frame(frames));
     const played = renderGoldenFrames(

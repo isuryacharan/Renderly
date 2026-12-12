@@ -3,7 +3,9 @@
 // registry's CI, so they always agree.
 
 import type { z } from "./zod";
-import { type Expr, MAX_EXPRESSION_LENGTH, parseExpression } from "@renderly/expr";
+// By path, not by name: the editor's Vite config bundles this file (apps/editor/packs/plugin.ts)
+// and leaves packages named by name to Node, which cannot load extensionless TypeScript.
+import { type Expr, MAX_EXPRESSION_LENGTH, parseExpression } from "../../expr/src/index";
 import {
   aiInputUniform,
   expressionHostVariables,

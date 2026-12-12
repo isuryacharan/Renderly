@@ -182,6 +182,7 @@ export { RemoveExpression, SetCounter, SetExpression } from "./link-commands";
 export {
   bakeBinding,
   bindingsOf,
+  drivablePaths,
   drivenClip,
   drivenSequence,
   hasExpressions,
@@ -193,6 +194,9 @@ export {
   namedComponent,
   parseProperty,
   propertyOf,
+  tryExpression,
+  type ExpressionTarget,
+  type ExpressionTrial,
 } from "./links";
 export {
   EXPRESSION_VARIABLES,
@@ -570,3 +574,4 @@ export {
   type AlignEdge,
   type Box,
 } from "./layout";
+export type { Expression, LinkBinding } from "./components";

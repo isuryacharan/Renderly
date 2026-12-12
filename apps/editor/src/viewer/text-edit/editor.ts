@@ -255,6 +255,10 @@ export class TextEditor {
     if (!clip || !this.component(clip)) return t("textEdit.notText");
     const track = this.sequence?.tracks.find((tr) => tr.clips.some((c) => c.id === clip));
     if (track?.locked) return t("textEdit.locked");
+    const counts = track?.clips
+      .find((c) => c.id === clip)
+      ?.components.some((c) => (c as { type: string }).type === "counter");
+    if (counts) return t("textEdit.counter");
     if (!this.textLayers().some((l) => l.clip === clip)) return t("textEdit.notAtPlayhead");
     return null;
   }

@@ -5151,6 +5151,316 @@ const scenarios = {
     results.push("preview equals export (max 0); undo restores the frame byte for byte");
     return results.join("; ");
   },
+  async "property links: an expression and a link from the property row, errors, a counter and stagger; one step each; preview equals export"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Links", [
+      ["a.webm", 4, "a", false],
+      ["b.webm", 4, "b", false],
+    ]);
+    const start = async () => {
+      const page = await openEditor(context, folder);
+      await until(page, () => window.renderlyTimeline["project"].media.length === 2);
+      await until(page, () => window.renderlyViewer.updates > 0);
+      return page;
+    };
+    let page = await start();
+    const T = Math.round(1.2 * SECOND);
+    // "a" below turns 0 to 90 degrees over two seconds; "b" above it, smaller, will follow.
+    const { a, b } = await page.evaluate(
+      ({ SECOND, T }) => {
+        const t = window.renderlyTimeline;
+        const { store, view } = t["options"];
+        const run = (type, payload) => {
+          const result = store.dispatch({ type, payload });
+          if (!result.ok) throw new Error(JSON.stringify(result.error));
+        };
+        const named = (n) => t["project"].media.find((m) => m.name.startsWith(n));
+        t.addMedia(named("a"), 0, null);
+        run("track.add", { sequence: t.sequence.id, kind: "video", id: "trackv2000000000" });
+        t.addMedia(named("b"), 0, "trackv2000000000");
+        const of = (n) =>
+          t.sequence.tracks.flatMap((x) => x.clips).find((c) => c.media === named(n).id).id;
+        const [a, b] = [of("a"), of("b")];
+        const set = (clip, field, value, time) =>
+          run("component.setMany", { clips: [clip], component: "transform", field, value, time });
+        for (const time of [0, 2 * SECOND])
+          run("keyframe.add", { clips: [a], component: "transform", fields: ["rotation"], time });
+        set(a, "rotation", 90, 2 * SECOND);
+        set(b, "scale", [0.5, 0.5], 0);
+        view.set({ selection: [b], playhead: T });
+        return { a, b };
+      },
+      { SECOND, T },
+    );
+    const frame = (name, time = T) =>
+      page.evaluate(
+        async ({ name, time }) => {
+          let last = null;
+          const started = performance.now();
+          while (performance.now() - started < 30_000) {
+            await window.renderlyViewer.settled();
+            const bytes = await window.renderlyViewer.preview.readFrame(time);
+            if (last && last.length === bytes.length && last.every((v, i) => v === bytes[i])) {
+              window[name] = bytes;
+              const hash = await crypto.subtle.digest("SHA-256", bytes);
+              return [...new Uint8Array(hash)].join();
+            }
+            last = bytes;
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          throw new Error("the preview never settled");
+        },
+        { name, time },
+      );
+    /**
+     * Two kept frames are the same picture: golden frames' tolerance, within one step on all but
+     * 0.01% of bytes. On Direct3D 11 a turned layer's read is now and then one step off on 5 to 9
+     * of 8.3 million bytes, with no expression in the project too.
+     */
+    const same = async (a, b, what) => {
+      const off = await page.evaluate(
+        ({ a, b }) => {
+          const [x, y] = [window[a], window[b]];
+          if (x.length !== y.length) return { max: 255, share: 1 };
+          let max = 0;
+          let bytes = 0;
+          for (let i = 0; i < x.length; i++) {
+            const d = Math.abs(x[i] - y[i]);
+            if (d > 0) bytes += 1;
+            if (d > max) max = d;
+          }
+          return { max, share: bytes / x.length };
+        },
+        { a, b },
+      );
+      check(off.max <= 1 && off.share <= 0.0001, `${what}: ${JSON.stringify(off)}`);
+      return off.max;
+    };
+    const versusExport = async (name) => {
+      await page.evaluate(async (T) => {
+        window.exported = await window.renderlyExports.exportPixels(T);
+      }, T);
+      log(
+        `${name}: export against preview, max`,
+        await same(name, "exported", `${name}, exported`),
+      );
+    };
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const oneMore = (n) =>
+      until(page, (n) => window.renderlyTimeline["options"].store.undoLabels.length === n + 1, n);
+    const content = () =>
+      page.evaluate(() =>
+        JSON.stringify({ ...window.renderlyTimeline["options"].store.committed, revision: 0 }),
+      );
+    /** The stored expression of a component's number. */
+    const stored = (clip, type, path) =>
+      page.evaluate(
+        ({ clip, type, path }) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((x) => x.clips)
+            .find((c) => c.id === clip)
+            .components.find((c) => c.type === type)?.exprs?.[path] ?? null,
+        { clip, type, path },
+      );
+    const select = (clips) =>
+      page.evaluate(
+        (selection) => window.renderlyTimeline["options"].view.set({ selection }),
+        clips,
+      );
+    const dialog = page.locator("dialog[open]");
+    const open = async (label) => {
+      await page
+        .getByRole("button", {
+          name: new RegExp(`^(Add a|Remove the) ${label} keyframe`),
+        })
+        .click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Expression or link…" }).click();
+      await dialog.waitFor();
+    };
+    const source = () => page.getByRole("textbox", { name: "Expression" });
+    const apply = () => dialog.getByRole("button", { name: "Apply" });
+
+    const original = await content();
+    const first = await steps();
+    const plain = await frame("plain");
+    await inspectorTab(page, "Video");
+
+    // A link, through the interface: the other clip's same number, fifteen frames later.
+    await open("Rotation");
+    await dialog.getByRole("button", { name: "Add a link" }).click();
+    check((await source().inputValue()) === "a", "adding a link did not fill the expression");
+    const delay = dialog.getByRole("textbox", { name: "Delay" });
+    await delay.fill("15");
+    await delay.press("Tab");
+    // The source half a second earlier, 0.35 of the way along its eased span: 0.28175 of 90.
+    await until(
+      page,
+      () => document.querySelector(".links__state")?.textContent === "At the playhead: 25.3575",
+    );
+    await shots(page, page, "links-dialog");
+    await source().fill("a * (2 +");
+    await dialog.getByText(/\(character \d+\)/).waitFor();
+    check(await apply().isDisabled(), "an expression that does not parse can be applied");
+    await shots(page, dialog, "links-error");
+    await source().fill("a * 2");
+    let before = await steps();
+    await apply().click();
+    await dialog.waitFor({ state: "detached" });
+    await oneMore(before);
+    const link = await stored(b, "transform", "rotation");
+    check(
+      link?.source === "a * 2" && link.links.a.clip === a && link.links.a.delay === SECOND / 2,
+      `stored ${JSON.stringify(link)}`,
+    );
+    check((await frame("linked")) !== plain, "the linked clip did not turn");
+    await versusExport("linked");
+    const shown = page.getByRole("textbox", { name: "Rotation value" });
+    check((await shown.inputValue()) === "50.7", `the row shows ${await shown.inputValue()}`);
+    check(!(await shown.isEditable()), "a number an expression gives can be typed over");
+    await shots(page, page, "links-driven-row");
+
+    // The other way round is a circle: refused as it is typed.
+    await select([a]);
+    await open("Rotation");
+    await dialog.getByRole("button", { name: "Add a link" }).click();
+    await dialog.locator(".r-field-message").waitFor();
+    check(await apply().isDisabled(), "a circle of links can be applied");
+    await shots(page, dialog, "links-circle");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.waitFor({ state: "detached" });
+
+    // A wiggle on top of the property's own value.
+    await select([b]);
+    await open("Position X");
+    await source().fill("value + wiggle(3, 0.2)");
+    before = await steps();
+    await source().press("Enter");
+    await dialog.waitFor({ state: "detached" });
+    await oneMore(before);
+    const moved = await frame("wiggled");
+    await versusExport("wiggled");
+
+    // A text that counts: its number from an expression too.
+    await page.evaluate(() => {
+      window.renderlyTimeline["options"].view.set({ selection: [] });
+      window.renderlyActions.run("text.add");
+    });
+    const texts = () =>
+      page.evaluate(() =>
+        window.renderlyTimeline.sequence.tracks
+          .filter((x) => x.kind === "text")
+          .flatMap((x) => x.clips.map((c) => ({ id: c.id, start: c.start }))),
+      );
+    const [text] = await texts();
+    await page.evaluate(
+      ({ clip, T }) => {
+        const { store, view } = window.renderlyTimeline["options"];
+        store.dispatch({
+          type: "clip.move",
+          payload: { clips: [clip], delta: -T },
+        });
+        view.set({ selection: [clip], playhead: T });
+      },
+      { clip: text.id, T },
+    );
+    await inspectorTab(page, "Text");
+    before = await steps();
+    await page
+      .getByRole("group", { name: "Counter", exact: true })
+      .getByRole("button", { name: "A number" })
+      .click();
+    await oneMore(before);
+    await open("Number");
+    await source().fill("time * 10000");
+    before = await steps();
+    await apply().click();
+    await dialog.waitFor({ state: "detached" });
+    await oneMore(before);
+    const counted = await frame("counted");
+    check(counted !== moved, "the counter is not drawn");
+    await versusExport("counted");
+    await page.getByRole("textbox", { name: "After" }).fill(" km");
+    await page.getByRole("textbox", { name: "After" }).press("Enter");
+    const final = await frame("final");
+    check(final !== counted, "the text after the number is not drawn");
+    await shots(page, page, "links-counter");
+
+    // Stagger three texts from the toolbar, five frames apart.
+    await page.evaluate(() => {
+      const view = window.renderlyTimeline["options"].view;
+      for (let i = 0; i < 2; i++) {
+        view.set({ selection: [], playhead: 0 });
+        window.renderlyActions.run("text.add");
+      }
+    });
+    const three = (await texts()).map((x) => x.id);
+    check(three.length === 3, `${three.length} texts`);
+    await select(three);
+    await page.getByRole("button", { name: /^Stagger the selected clips/ }).click();
+    await dialog.getByRole("textbox", { name: "Step" }).fill("5");
+    await dialog.getByRole("textbox", { name: "Step" }).press("Tab");
+    await shots(page, page, "links-stagger");
+    before = await steps();
+    await dialog.getByRole("button", { name: "Stagger" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await oneMore(before);
+    const starts = (await texts()).map((x) => (x.start * 30) / SECOND).sort((x, y) => x - y);
+    check(JSON.stringify(starts) === "[0,5,10]", `the texts start at frames ${starts}`);
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+
+    // Wiggle and all: the frame after playing from the start, and cold in a new page.
+    await page.evaluate(() => {
+      window.renderlyTimeline["options"].view.set({ selection: [], playhead: 0 });
+      window.renderlyActions.run("playback.toggle");
+    });
+    await until(page, (T) => window.renderlyTimeline["options"].view.get().playhead > T, T, {
+      timeout: 20_000,
+    });
+    await page.evaluate(() => window.renderlyActions.run("playback.toggle"));
+    await frame("played");
+    await page.evaluate(async () =>
+      (await caches.open("links-check")).put("/played", new Response(window.played)),
+    );
+    // Undoing it all brings back the bytes and the picture; redoing, the end again.
+    const end = await content();
+    const edits = (await steps()) - first;
+    await page.evaluate((n) => {
+      for (let i = 0; i < n; i++) window.renderlyTimeline["options"].store.undo();
+    }, edits);
+    check((await content()) === original, "undoing every edit did not restore the project");
+    await frame("undone");
+    await same("undone", "plain", "undoing every edit did not restore the picture");
+    await page.evaluate((n) => {
+      for (let i = 0; i < n; i++) window.renderlyTimeline["options"].store.redo();
+    }, edits);
+    check((await content()) === end, "redoing every edit did not give the same project");
+    await until(page, () => document.querySelector(".r-status")?.textContent === "Saved", null, {
+      timeout: 20_000,
+    });
+    await page.close();
+    page = await start();
+    await frame("cold");
+    await page.evaluate(async () => {
+      const held = await (await caches.open("links-check")).match("/played");
+      window.played = new Uint8Array(await held.arrayBuffer());
+    });
+    log("cold against played, max", await same("cold", "played", "cold differs from played"));
+
+    // Taking the expression away is one step, and the own value is there again.
+    await select([b]);
+    await inspectorTab(page, "Video");
+    before = await steps();
+    await page.getByRole("button", { name: "Remove the expression of Rotation" }).click();
+    await oneMore(before);
+    check((await stored(b, "transform", "rotation")) === null, "the expression is still there");
+    check(
+      /^0(\.0)?$/.test(await page.getByRole("textbox", { name: "Rotation value" }).inputValue()),
+      "the rotation's own value did not come back",
+    );
+  },
+
   async "layout tools: align, guides, snapping, scale handles and clip markers"({ context }) {
     const folder = await projectWith(context, "Layout", [["a.webm", 3, "a", false]]);
     const page = await openEditor(context, folder);

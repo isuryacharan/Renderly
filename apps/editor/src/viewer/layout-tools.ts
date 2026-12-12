@@ -12,6 +12,7 @@
 
 import {
   clipBox,
+  drivenClip,
   createId,
   evaluateSequence,
   frameAt,
@@ -233,7 +234,8 @@ export class LayoutLayer {
     return clipBox(
       this.host.store.project,
       sequence,
-      clip,
+      // As drawn, numbers that follow expressions (S7.6) included.
+      drivenClip<Clip>(sequence, clip.id) ?? clip,
       this.host.view.get().playhead,
       this.host.share(clip.id),
     );

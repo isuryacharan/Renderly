@@ -54,6 +54,8 @@ import { TransitionSection } from "./TransitionSection";
 import { CaptionLookSection, TextSection } from "./TextSection";
 import { TextAnimationSection } from "./TextAnimationSection";
 import { ParentRow } from "./ParentRow";
+import { useExpressions } from "../links/expressions";
+import { shownClip } from "../links/properties";
 import { MatteSection } from "./MatteSection";
 import type { ProjectLuts } from "../colour/luts";
 import type { ProjectPictures } from "../colour/pictures";
@@ -436,16 +438,27 @@ export function useComponentEditor<T extends Fields>(
     () => view.get().playhead,
   );
   const ids = clips.map((c) => c.id);
-  const stored = clips.map((clip) =>
+  const componentIn = (clip: Clip) =>
     named
       ? ((clip.components.find(
           (c) =>
             (c as { type?: string; id?: string }).type === "mask" &&
             (c as { id?: string }).id === mask,
         ) as T | undefined) ?? componentOf<T>(clip, component))
-      : componentOf<T>(clip, component),
+      : componentOf<T>(clip, component);
+  const stored = clips.map(componentIn);
+  // A number that follows an expression shows what it gives (S7.6).
+  const sequence = store.project.sequences.find((s) =>
+    s.tracks.some((track) => track.clips.some((c) => c.id === ids[0])),
   );
-  const all = stored.map((c, i) => atTime(c, animatable, playhead - (clips[i]?.start ?? 0)));
+  const all = clips.map((clip) =>
+    atTime(componentIn(shownClip(sequence, clip)), animatable, playhead - clip.start),
+  );
+  const expression = useExpressions(clips, stored, {
+    component,
+    // A mask is named by its id when it has one.
+    effect: component === "mask" ? (mask ?? (stored[0]?.["id"] as string | undefined)) : undefined,
+  });
   const pick = <V,>(get: (t: T) => V) => shared(all.map(get));
 
   /** Field changes as one command for every selected clip. */
@@ -467,7 +480,11 @@ export function useComponentEditor<T extends Fields>(
   /** Handlers for one numeric field (or one element of a pair). */
   const handlers = (field: string, index?: number, both = false) => {
     const value = (v: number) => (both ? [v, v] : v);
+    const axes = [0, 1].map((i) => `${field}.${i === 0 ? "x" : "y"}`);
     return {
+      expression: expression(
+        both ? axes : index === undefined ? [field] : [axes[index] ?? `${field}.${index}`],
+      ),
       onBegin: () => {
         if (view.get().playing) actions.run("playback.pause");
         try {
