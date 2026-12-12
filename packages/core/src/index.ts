@@ -538,6 +538,8 @@ export {
   DistributeClips,
   MoveGuide,
   RemoveClipMarkers,
+  SetClipBeats,
+  isBeatMarker,
   RemoveGuides,
   SetClipMarker,
   clipBox,

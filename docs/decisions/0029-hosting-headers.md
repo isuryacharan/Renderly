@@ -42,7 +42,8 @@ For code compiled at run time:
   origin given in `RENDERLY_CSP_CONNECT`; `object-src`, `frame-src`, `frame-ancestors`, `base-uri`
   and `form-action` all `'none'`.
 - COOP `same-origin`, COEP `require-corp`, CORP `same-origin`, `nosniff`, a strict referrer policy
-  and a permissions policy turning off camera, microphone, location, payment and device APIs.
+  and a permissions policy turning off camera, location, payment and device APIs, and keeping the microphone to the app
+  itself (voice-over, decision 0050).
 - `Cache-Control: no-cache` for the page, `sw.js`, the manifest, the icon and `packs/*`;
   `public, max-age=31536000, immutable` for `assets/*`. Rules never overlap.
 - A build that names a store must name its public key, unless `RENDERLY_ALLOW_UNSIGNED_STORE=1`.

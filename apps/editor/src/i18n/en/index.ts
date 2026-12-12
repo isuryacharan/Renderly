@@ -3,6 +3,7 @@
 
 import { ai } from "./ai";
 import { app } from "./app";
+import { beats } from "./beats";
 import { bin } from "./bin";
 import { browser } from "./browser";
 import { captions } from "./captions";
@@ -21,6 +22,7 @@ import { text } from "./text";
 import { store } from "./store";
 import { timeline } from "./timeline";
 import { textEdit } from "./textEdit";
+import { voiceOver } from "./voiceOver";
 
 export const areas = {
   app,
@@ -43,6 +45,8 @@ export const areas = {
   textEdit,
   graph,
   loudness,
+  beats,
+  voiceOver,
 };
 
 export const en = {
@@ -66,4 +70,6 @@ export const en = {
   ...text,
   ...textEdit,
   ...graph,
+  ...beats,
+  ...voiceOver,
 } as const;

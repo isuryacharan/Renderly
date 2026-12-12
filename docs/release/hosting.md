@@ -40,7 +40,7 @@ Every path under the editor's base gets:
 | `Content-Security-Policy` | see below | No inline script, no `eval`, only the origins the build was told about. |
 | `X-Content-Type-Options` | `nosniff` | |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | |
-| `Permissions-Policy` | camera, microphone, geolocation, payment, USB, serial, HID, Bluetooth all off | The app uses none of them. |
+| `Permissions-Policy` | microphone for the app itself only; camera, geolocation, payment, USB, serial, HID, Bluetooth off | Voice-over records from the microphone, and the browser still asks the person; the app uses none of the others. |
 
 Caching:
 

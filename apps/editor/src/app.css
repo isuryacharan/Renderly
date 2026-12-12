@@ -187,6 +187,27 @@ body {
 .viewer__record .r-icon {
   fill: currentColor;
 }
+/* Voice-over (S8.4): the recording sign, beside record mode's, and the count-in's number. */
+.viewer__record--voice {
+  right: var(--space-8);
+  left: auto;
+}
+.viewer__count {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  min-width: 2em;
+  margin: 0;
+  padding: var(--space-12) var(--space-24);
+  transform: translate(-50%, -50%);
+  background: var(--surface-raised);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  color: var(--text);
+  text-align: center;
+  pointer-events: none;
+}
 /* The GPU context's notices (decision record 0021): over the top of the picture. */
 .viewer__gpu {
   position: absolute;
@@ -310,6 +331,42 @@ body {
 }
 .timeline__title {
   margin: 0 var(--space-8) 0 0;
+}
+/* The voice-over bar (S8.4), between the timeline's toolbar and its tracks. */
+.voice-over {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-8);
+  border-bottom: 1px solid var(--border);
+}
+.voice-over__device {
+  width: 200px;
+}
+.voice-over__meter {
+  width: 120px;
+  height: 8px;
+}
+.voice-over .r-field--number {
+  width: 72px;
+}
+.voice-over__note {
+  flex: 1;
+  min-width: 160px;
+  margin: 0;
+  color: var(--text-secondary);
+}
+.voice-over__note--problem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--text);
+}
+.voice-over__note--problem .r-icon {
+  flex: none;
+  color: var(--danger);
 }
 .timeline__body {
   position: relative;

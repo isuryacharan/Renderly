@@ -38,6 +38,7 @@ import { transitionFields } from "../actions/transition-actions";
 import { addStyledId } from "../actions/text-actions";
 import { Waveforms } from "./waveforms";
 import { analysisCacheFor } from "../editor/analysis";
+import { VoiceOverBar } from "../audio/VoiceOverBar";
 import { LevelMeter } from "../viewer/LevelMeter";
 
 declare global {
@@ -283,6 +284,8 @@ export function Timeline({
         <ActionButton id="timeline.clearRange" />
         <ActionButton id="timeline.snapping" />
         <ActionButton id="timeline.insertMode" />
+        <ActionButton id="beats.mark" />
+        <ActionButton id="voiceOver.open" />
         <ActionButton id="graph.lane" />
         <span className="r-toolbar__spacer" />
         <ActionButton id="graph.toggle" />
@@ -290,6 +293,7 @@ export function Timeline({
         <ActionButton id="timeline.zoomIn" />
         <ActionButton id="timeline.fit" />
       </div>
+      <VoiceOverBar />
       <div className="timeline__body">
         {dragging && (
           <div

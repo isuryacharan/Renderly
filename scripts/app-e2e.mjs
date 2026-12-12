@@ -870,7 +870,587 @@ function readWav(bytes) {
   throw new Error("not a WAV file with sound");
 }
 
+/** A mono 16-bit WAV of `samples`. */
+function writeWav(samples, rate) {
+  const bytes = Buffer.alloc(44 + samples.length * 2);
+  bytes.write("RIFF", 0);
+  bytes.writeUInt32LE(36 + samples.length * 2, 4);
+  bytes.write("WAVEfmt ", 8);
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(rate, 24);
+  bytes.writeUInt32LE(rate * 2, 28);
+  bytes.writeUInt16LE(2, 32);
+  bytes.writeUInt16LE(16, 34);
+  bytes.write("data", 36);
+  bytes.writeUInt32LE(samples.length * 2, 40);
+  samples.forEach((v, i) =>
+    bytes.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), 44 + i * 2),
+  );
+  return bytes;
+}
+
+/**
+ * A microphone that hears the app (S8.4): whatever the page sends to the speakers comes back from
+ * getUserMedia after the delay `window.micDelay(inputSeconds)` sets: the output delay the browser
+ * reports plus the microphone's own, which its track reports as its latency.
+ */
+function hearSpeakers() {
+  const connect = AudioNode.prototype.connect;
+  const loops = new WeakMap();
+  let current = null;
+  let input = 0;
+  const loopOf = (context) => {
+    let loop = loops.get(context);
+    if (!loop) {
+      loop = {
+        context,
+        delay: context.createDelay(2),
+        out: context.createMediaStreamDestination(),
+      };
+      connect.call(loop.delay, loop.out);
+      loops.set(context, loop);
+    }
+    return loop;
+  };
+  AudioNode.prototype.connect = function (target, ...rest) {
+    if (target instanceof AudioDestinationNode) {
+      current = loopOf(this.context);
+      connect.call(this, current.delay);
+    }
+    return connect.call(this, target, ...rest);
+  };
+  window.micDelay = async (inputSeconds) => {
+    input = inputSeconds;
+    const { context, delay } = current;
+    const seen = [];
+    for (let i = 0; i < 40; i++) {
+      const stamp = context.getOutputTimestamp();
+      const heard = stamp.contextTime + (performance.now() - stamp.performanceTime) / 1000;
+      seen.push(context.currentTime - heard);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const output = seen.sort((a, b) => a - b)[20];
+    delay.delayTime.value = output + inputSeconds;
+    return output;
+  };
+  /** What handing sound through a MediaStream and back costs by itself, ms, for `n` new sources. */
+  window.streamDelay = async (n) => {
+    const { context } = current;
+    const found = [];
+    for (let i = 0; i < n; i++) {
+      const out = context.createMediaStreamDestination();
+      const source = context.createMediaStreamSource(out.stream);
+      const merge = context.createChannelMerger(2);
+      const take = context.createScriptProcessor(16384, 2, 1);
+      const tone = context.createOscillator();
+      tone.frequency.value = 1000;
+      connect.call(source, merge, 0, 1);
+      connect.call(tone, out);
+      connect.call(tone, merge, 0, 0);
+      connect.call(merge, take);
+      connect.call(take, context.destination);
+      await new Promise((r) => setTimeout(r, 300));
+      const heard = new Promise((resolve) => {
+        const first = [null, null];
+        let base = 0;
+        take.onaudioprocess = ({ inputBuffer }) => {
+          for (const c of [0, 1])
+            if (first[c] === null) {
+              const at = inputBuffer.getChannelData(c).findIndex((v) => Math.abs(v) > 0.05);
+              if (at >= 0) first[c] = base + at;
+            }
+          base += inputBuffer.length;
+          if (first[0] !== null && first[1] !== null) resolve(first[1] - first[0]);
+        };
+      });
+      tone.start();
+      found.push(((await heard) / context.sampleRate) * 1000);
+      tone.stop();
+      take.disconnect();
+      source.disconnect();
+    }
+    return found;
+  };
+  navigator.mediaDevices.getUserMedia = async () => {
+    const { stream } = current.out;
+    const track = stream.getAudioTracks()[0].clone();
+    const settings = track.getSettings.bind(track);
+    track.getSettings = () => ({ ...settings(), latency: input });
+    window.micTrack = track;
+    return new MediaStream([track]);
+  };
+}
+
+/** The project file on disk, and what is left of takes being recorded. */
+const projectOnDisk = (page, folder) =>
+  page.evaluate(async (folder) => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("projects");
+    const dir = await root.getDirectoryHandle(folder);
+    const project = JSON.parse(
+      await (await (await dir.getFileHandle("project.json")).getFile()).text(),
+    );
+    const media = await dir.getDirectoryHandle("media").catch(() => null);
+    const takes = media && (await media.getDirectoryHandle(".takes").catch(() => null));
+    const left = [];
+    if (takes) for await (const name of takes.keys()) left.push(name);
+    return { project, left };
+  }, folder);
+
+/** Where the sound of a landed take starts after silence, as times on the timeline, s. */
+const takeOnsets = (page, clipId) =>
+  page.evaluate(async (clipId) => {
+    const t = window.renderlyTimeline;
+    const clip = t.sequence.tracks.flatMap((x) => x.clips).find((c) => c.id === clipId);
+    const file = t["options"].status.get(clip.media).file;
+    const view = new DataView(await file.arrayBuffer());
+    const rate = view.getUint32(24, true);
+    const frames = view.getUint32(40, true) / 3;
+    const SECOND = 705_600_000;
+    const onsets = [];
+    let quiet = Infinity;
+    let peak = 0;
+    for (let i = 0; i < frames; i++) {
+      const at = 44 + i * 3;
+      const v = Math.abs(((view.getInt8(at + 2) << 16) | view.getUint16(at, true)) / 8_388_608);
+      peak = Math.max(peak, v);
+      if (v > 0.02) {
+        if (quiet > rate * 0.2) onsets.push((clip.start - clip.in) / SECOND + i / rate);
+        quiet = 0;
+      } else quiet++;
+    }
+    return {
+      onsets: onsets.filter((x) => x >= clip.start / SECOND),
+      peak,
+      seconds: frames / rate,
+      start: clip.start / SECOND,
+      duration: clip.duration / SECOND,
+      name: file.name,
+    };
+  }, clipId);
+
 const scenarios = {
+  async "voice-over: a take recorded while the timeline plays lands where it was heard; one undo step; saved; past the end too"({
+    context,
+  }) {
+    await context.addInitScript(hearSpeakers);
+    const folder = await projectWith(context, "Voice", [["beeps.webm", 6, "beeps", true]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+    });
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const state = (wanted, timeout = 15_000) =>
+      until(page, (w) => window.renderlyVoiceOver.state === w, wanted, { timeout });
+
+    // Nothing is asked of the microphone until the person turns it on.
+    await page.getByRole("button", { name: "Record a voice-over", exact: true }).click();
+    const bar = page.getByRole("region", { name: "Voice-over" });
+    await bar.waitFor();
+    check((await page.evaluate(() => window.micTrack)) === undefined, "asked before the person");
+    await shots(page, page.locator(".timeline"), "voice-over-off");
+    await bar.getByRole("button", { name: "Turn on the microphone" }).click();
+    await state("ready");
+    const own = await page.evaluate(() => window.streamDelay(6));
+    const output = await page.evaluate(() => window.micDelay(0.04));
+    await shots(page, page.locator(".timeline"), "voice-over-ready");
+
+    // A take from 0.5 s, after the count-in.
+    const before = await steps();
+    await page.evaluate(
+      (s) => window.renderlyTimeline["options"].view.set({ playhead: s * 0.5 }),
+      SECOND,
+    );
+    const started = Date.now();
+    await bar.getByRole("button", { name: "Start recording" }).click();
+    await state("counting");
+    const count = await page.locator(".viewer__count").textContent();
+    check(/Recording starts in 3/.test(count), `the count-in says "${count}"`);
+    await page.screenshot({ path: out("voice-over-counting.png") });
+    await state("recording");
+    const waited = Date.now() - started;
+    check(waited >= 2900, `the 3 s count-in took ${waited} ms`);
+    await until(
+      page,
+      (s) => window.renderlyTimeline["options"].view.get().playhead > 2 * s,
+      SECOND,
+    );
+    await shots(page, page.locator(".editor"), "voice-over-recording");
+    const during = await projectOnDisk(page, folder);
+    check(during.left.length === 1, `${during.left.length} takes on disk while recording`);
+    await until(
+      page,
+      (s) => window.renderlyTimeline["options"].view.get().playhead > 4.3 * s,
+      SECOND,
+      { timeout: 15_000 },
+    );
+    await bar.getByRole("button", { name: "Stop recording" }).click();
+    await state("ready");
+    check((await steps()) === before + 1, `the take is ${(await steps()) - before} undo steps`);
+    const landed = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].view.get().selection[0]);
+    const first = await landed();
+    await until(
+      page,
+      (id) => {
+        const t = window.renderlyTimeline;
+        const clip = t.sequence.tracks.flatMap((x) => x.clips).find((c) => c.id === id);
+        return t["options"].status.get(clip?.media)?.status === "online";
+      },
+      first,
+    );
+    const take = await takeOnsets(page, first);
+    const measure = await page.evaluate(() => window.renderlyVoiceOver.lastMeasure);
+    check(take.start === 0.5, `the take starts at ${take.start} s, not at the playhead, 0.5 s`);
+    check(take.onsets.length >= 3, `heard ${take.onsets.length} beeps: ${take.onsets}`);
+    const late = take.onsets.map((x) => (x - Math.round(x)) * 1000);
+    const worst = Math.max(...late.map(Math.abs));
+    log(
+      `  beeps heard at ${take.onsets.map((x) => x.toFixed(4))}; off by ${late.map((x) => x.toFixed(2))} ms; output ${(output * 1000).toFixed(1)} ms; ${JSON.stringify(measure)}`,
+    );
+    check(worst < 1000 / 30, `the take is ${worst.toFixed(1)} ms off`);
+    check(measure.lost === 0, `${measure.lost} samples lost`);
+    const saved = await projectOnDisk(page, folder);
+    check(
+      saved.left.length === 0 && saved.project.media.length === 2,
+      `after the take: ${saved.left.length} parts folders, ${saved.project.media.length} media`,
+    );
+    await shots(page, page.locator(".editor"), "voice-over-landed");
+
+    // A second take that runs past the end of everything, ended with Pause.
+    await page.evaluate((s) => {
+      window.renderlyVoiceOver.setSettings({ countIn: 0 });
+      window.renderlyTimeline["options"].view.set({ playhead: 5.5 * s });
+    }, SECOND);
+    await bar.getByRole("button", { name: "Start recording" }).click();
+    await state("recording");
+    await until(
+      page,
+      (s) => window.renderlyTimeline["options"].view.get().playhead > 8 * s,
+      SECOND,
+      { timeout: 15_000 },
+    );
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await state("ready");
+    const second = await landed();
+    const past = await page.evaluate((id) => {
+      const t = window.renderlyTimeline;
+      const c = t.sequence.tracks.flatMap((x) => x.clips).find((c) => c.id === id);
+      return { start: c.start, end: c.start + c.duration, tracks: t.sequence.tracks.length };
+    }, second);
+    check(second !== first && past.start === 5.5 * SECOND, "the second take is not at 5.5 s");
+    check(past.end > 8 * SECOND, `the take ends at ${past.end / SECOND} s, before the stop`);
+    check(past.tracks === 2, `${past.tracks} tracks: the second take got one of its own`);
+
+    // Playback ends with the sequence again, and undo takes a take away in one step.
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    check((await steps()) === before + 1, "undo did not take back one take");
+    await bar.getByRole("button", { name: "Close voice-over" }).click();
+    await until(page, () => window.micTrack.readyState === "ended");
+    return `takes off by ${late.map((x) => x.toFixed(1)).join(", ")} ms (output ${(output * 1000).toFixed(0)} ms + input 40 ms simulated; a stream handed through and back adds ${own.map((x) => x.toFixed(1)).join(", ")} ms by itself)`;
+  },
+
+  async "voice-over trouble: refused, no microphone, unplugged, the tab killed: plain words, and what was recorded is kept"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Trouble", [["beeps.webm", 4, "beeps", true]]);
+    let page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      window.realMicrophone = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    });
+    await page.evaluate(() => window.renderlyViewer.settled());
+    await page.getByRole("button", { name: "Record a voice-over", exact: true }).click();
+    const bar = page.getByRole("region", { name: "Voice-over" });
+    const turnOn = bar.getByRole("button", { name: "Turn on the microphone" });
+    for (const [name, words] of [
+      ["NotAllowedError", /did not allow the microphone/],
+      ["NotFoundError", /No microphone was found/],
+      ["NotReadableError", /Another program may be using it/],
+    ]) {
+      await page.evaluate((name) => {
+        navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("test", name));
+      }, name);
+      await turnOn.click();
+      const alert = bar.getByRole("alert").filter({ hasText: words });
+      await alert.waitFor({ timeout: 5000 });
+      if (name === "NotAllowedError")
+        await shots(page, page.locator(".timeline"), "voice-over-refused");
+    }
+
+    // Chrome's fake microphone (it beeps): a real getUserMedia, device list and level.
+    await page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async (c) =>
+        (window.micStream = await window.realMicrophone(c));
+      window.renderlyVoiceOver.setSettings({ countIn: 0 });
+    });
+    await turnOn.click();
+    const state = (page, wanted) =>
+      until(page, (w) => window.renderlyVoiceOver.state === w, wanted, { timeout: 15_000 });
+    await state(page, "ready");
+    const devices = await page.evaluate(() => window.renderlyVoiceOver.devices.map((d) => d.label));
+    check(devices.length >= 2, `devices: ${devices}`);
+    const processing = await page.evaluate(() => {
+      const s = window.micStream.getAudioTracks()[0].getSettings();
+      return [s.echoCancellation, s.noiseSuppression, s.autoGainControl];
+    });
+    check(
+      processing.every((x) => !x),
+      `the browser processes the voice: ${processing}`,
+    );
+
+    // Unplugged while recording: the take up to there is kept, and the bar says what happened.
+    const played = (page, seconds) =>
+      until(
+        page,
+        (t) => window.renderlyTimeline["options"].view.get().playhead > t,
+        seconds * SECOND,
+        { timeout: 20_000 },
+      );
+    const record = async (page, at) => {
+      await page.evaluate(
+        (at) => window.renderlyTimeline["options"].view.set({ playhead: at }),
+        at,
+      );
+      await page.getByRole("button", { name: "Start recording" }).click();
+      await state(page, "recording");
+    };
+    await record(page, SECOND);
+    await played(page, 3);
+    await page.evaluate(() =>
+      window.micStream.getAudioTracks()[0].dispatchEvent(new Event("ended")),
+    );
+    await state(page, "off");
+    await bar.getByRole("alert").filter({ hasText: "was disconnected" }).waitFor();
+    const kept = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const c = t.sequence.tracks
+        .flatMap((x) => x.clips)
+        .find((c) => t["project"].media.find((m) => m.id === c.media)?.name === "Voice-over 1.wav");
+      return c && { start: c.start, duration: c.duration };
+    });
+    check(
+      kept?.start === SECOND && kept.duration > 1.8 * SECOND,
+      `what was recorded before the unplug: ${JSON.stringify(kept)}`,
+    );
+
+    // The tab killed while recording: the take is put back when the project opens again.
+    await turnOn.click();
+    await state(page, "ready");
+    await record(page, 10 * SECOND);
+    await played(page, 15.5);
+    const crashed = page.waitForEvent("crash");
+    const cdp = await context.newCDPSession(page);
+    void cdp.send("Page.crash").catch(() => undefined); // never answers: the renderer is gone
+    await crashed;
+    await page.close();
+    page = await openEditor(context, folder);
+    await until(page, () => window.renderlyTimeline["project"].media.length === 3, null, {
+      timeout: 15_000,
+    });
+    const back = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const item = t["project"].media.find((m) => m.name === "Voice-over 2.wav");
+      const c = t.sequence.tracks.flatMap((x) => x.clips).find((c) => c.media === item?.id);
+      return c && { start: c.start, duration: c.duration, steps: t["options"].store.undoLabels };
+    });
+    check(back?.start === 10 * SECOND, `the take came back as ${JSON.stringify(back)}`);
+    check(
+      back.duration > 3 * SECOND && back.duration <= 5.6 * SECOND,
+      `${back.duration / SECOND} s of the 5.5 s came back`,
+    );
+    await page.getByText("A voice-over take that was cut short").waitFor({ timeout: 5000 });
+    await until(page, () => window.renderlyTimeline["options"].store.undoLabels.length === 1);
+    let after;
+    for (let i = 0; i < 50 && (after = await projectOnDisk(page, folder)).left.length > 0; i++)
+      await page.waitForTimeout(100);
+    check(after.left.length === 0, "the parts were left behind");
+    return `${(kept.duration / SECOND).toFixed(2)} s kept of about 2 s before the unplug; ${(back.duration / SECOND).toFixed(2)} s of about 5.5 s after the kill; microphones: ${devices.join(", ")}`;
+  },
+
+  async "beats: marked within a frame of the known beats, in one undo step; they follow a trim and a speed change; the second time comes from the cache"({
+    context,
+  }) {
+    const { BEAT_SIGNALS } = await import("../packages/audio/src/beat-signals.ts");
+    const signal = BEAT_SIGNALS["drums 128"]({ seconds: 30, rate: 44_100 });
+    const wav = writeWav(signal.samples, signal.rate).toString("base64");
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async (wav) => {
+      await mediaLab.makeClip("tone.webm", 4, "tone", false);
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle("outside", { create: true });
+      const file = await (await dir.getFileHandle("song.wav", { create: true })).createWritable();
+      await file.write(Uint8Array.from(atob(wav), (c) => c.charCodeAt(0)));
+      await file.close();
+      const folder = await mediaLab.createProject("Beats");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["tone.webm", "song.wav"]);
+      await mediaLab.close();
+      return folder;
+    }, wav);
+    await lab.close();
+    let page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+    const clip = await page.evaluate((s) => {
+      const t = window.renderlyTimeline;
+      const { store, view } = t["options"];
+      const media = (name) => t["project"].media.find((m) => m.name === name);
+      t.addMedia(media("tone.webm"), 0, null);
+      const track = crypto.randomUUID && "a".repeat(16);
+      const clip = "b".repeat(16);
+      for (const [type, payload] of [
+        ["track.add", { sequence: t.sequence.id, id: track, kind: "audio" }],
+        [
+          "clip.add",
+          {
+            track,
+            clips: [
+              { id: clip, media: media("song.wav").id, start: s, duration: 20 * s, in: 2 * s },
+            ],
+          },
+        ],
+      ]) {
+        const result = store.dispatch({ type, payload });
+        if (!result.ok) throw new Error(result.error.message);
+      }
+      view.set({ selection: [clip] });
+      return clip;
+    }, SECOND);
+    await until(page, () => window.renderlyBeats.targets().length === 1);
+    const markers = (page) =>
+      page.evaluate((id) => {
+        const t = window.renderlyTimeline;
+        const c = t.sequence.tracks.flatMap((x) => x.clips).find((c) => c.id === id);
+        return {
+          start: c.start,
+          in: c.in,
+          duration: c.duration,
+          speed: c.speed,
+          t: (c.markers ?? []).map((m) => m.t),
+        };
+      }, clip);
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const before = await steps();
+    const button = (page) =>
+      page.getByRole("button", { name: "Mark the beats of the selected clips", exact: true });
+    const started = Date.now();
+    await button(page).click();
+    await until(
+      page,
+      () =>
+        window.renderlyBeats.busy === false &&
+        window.renderlyTimeline.sequence.tracks.some((t) => t.clips.some((c) => c.markers?.length)),
+      null,
+      { timeout: 30_000 },
+    );
+    const first = Date.now() - started;
+    check((await steps()) === before + 1, "marking beats is not one undo step");
+    const marked = await markers(page);
+    const wanted = signal.beats.filter((b) => b >= 2 && b < 22);
+    const found = marked.t.map((x) => x / SECOND);
+    const misses = wanted.filter((b) => !found.some((f) => Math.abs(f - b) <= 1 / 30));
+    const extra = found.filter((f) => !wanted.some((b) => Math.abs(f - b) <= 1 / 30));
+    const errors = wanted.map((b) => Math.min(...found.map((f) => Math.abs(f - b))) * 1000);
+    check(misses.length === 0, `beats missed at ${misses}`);
+    check(extra.length === 0, `markers where no beat is: ${extra}`);
+    await shots(page, page.locator(".timeline"), "beats-marked");
+    const message = await page.locator(".r-toast").allTextContents();
+
+    // Twice the speed and a trim: the marks stay on the same sound.
+    const onTimeline = await page.evaluate(
+      ({ id, s }) => {
+        const t = window.renderlyTimeline;
+        const { store } = t["options"];
+        for (const command of [
+          { type: "clip.speed", payload: { clips: [id], speed: 2 } },
+          { type: "clip.trim", payload: { clips: [id], edge: "start", delta: 3 * s } },
+        ]) {
+          const r = store.dispatch(command);
+          if (!r.ok) throw new Error(`${command.type}: ${r.error.message}`);
+        }
+        return t["options"].store.undoLabels.length;
+      },
+      { id: clip, s: SECOND },
+    );
+    check(onTimeline === before + 3, "the edits were not two steps");
+    const moved = await markers(page);
+    check(
+      JSON.stringify(moved.t) === JSON.stringify(marked.t),
+      "an edit moved the marks in the sound",
+    );
+    check(moved.in === 8 * SECOND, `the trimmed clip starts at ${moved.in / SECOND} s of the song`);
+
+    // Undone and marked again: from the cache, with the same marks, without another job.
+    await page.evaluate(() => {
+      const { store } = window.renderlyTimeline["options"];
+      for (let i = 0; i < 3; i++) store.undo();
+    });
+    check((await markers(page)).t.length === 0, "undo left beat markers");
+    const jobs = () =>
+      page.evaluate(
+        () => window.renderlyExports.jobs.list().filter((j) => j.kind === "beats").length,
+      );
+    const ran = await jobs();
+    check(ran === 1, `${ran} beats jobs after one detection`);
+    const again = async (page) =>
+      page.evaluate(async () => {
+        const t0 = performance.now();
+        const result = await window.renderlyBeats.mark();
+        return { ms: performance.now() - t0, result };
+      });
+    const second = await again(page);
+    check(second.result.ok && (await jobs()) === 1, "the second detection ran again");
+    check(JSON.stringify((await markers(page)).t) === JSON.stringify(marked.t), "the marks differ");
+    // And after the project is opened again: the cache is on disk.
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    await page.waitForTimeout(0);
+    await page.goto("about:blank");
+    page = await openEditor(context, folder, page);
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id] }),
+      clip,
+    );
+    await until(page, () => window.renderlyBeats.targets().length === 1);
+    const reopened = await again(page);
+    check(
+      reopened.result.ok &&
+        (await page.evaluate(
+          () => window.renderlyExports.jobs.list().filter((j) => j.kind === "beats").length,
+        )) === 0,
+      "the reopened project looked for the beats again",
+    );
+    check(
+      JSON.stringify((await markers(page)).t) === JSON.stringify(marked.t),
+      "the marks differ after reopening",
+    );
+    // A cancel from the jobs list ends it, with nothing kept and nothing said.
+    const cancelled = await page.evaluate(async () => {
+      const t = window.renderlyTimeline;
+      const item = t["project"].media.find((m) => m.name === "tone.webm");
+      const { jobs } = window.renderlyExports;
+      const looking = window.renderlyBeats.analyse(item.id);
+      while (!jobs.list().some((j) => j.kind === "beats"))
+        await new Promise((r) => setTimeout(r, 1));
+      jobs.cancel(jobs.list().find((j) => j.kind === "beats").id);
+      const first = await looking;
+      const second = await window.renderlyBeats.analyse(item.id);
+      return { first, second, jobs: jobs.list().filter((j) => j.kind === "beats").length };
+    });
+    check(
+      cancelled.first.reason === "cancelled" && cancelled.second.ok && cancelled.jobs === 2,
+      `a cancelled detection: ${JSON.stringify(cancelled).slice(0, 300)}`,
+    );
+    return `${wanted.length} beats, 0 missed, 0 extra, mean ${(errors.reduce((a, b) => a + b, 0) / errors.length).toFixed(2)} ms, worst ${Math.max(...errors).toFixed(2)} ms off; found in ${first} ms, again in ${second.ms.toFixed(1)} ms, after reopening ${reopened.ms.toFixed(1)} ms; said ${JSON.stringify(message)}`;
+  },
+
   async "proxies: a proxied 4K long-GOP scrub is frame-exact at display rate; export is the same with proxies on or off; removal and a missing proxy fall back"({
     context,
   }) {
@@ -1214,6 +1794,19 @@ const scenarios = {
     const e = await accessibility(page);
     done(`editor ${e.controls}`);
     check(e.problems.length === 0, `editor:\n  ${e.problems.join("\n  ")}`);
+
+    // The voice-over bar (S8.4) with the microphone on (the browser's made-up one, so Chromium).
+    if (!["firefox", "webkit"].includes(channel)) {
+      await page.evaluate(() => {
+        window.renderlyActions.run("voiceOver.open");
+        return window.renderlyVoiceOver.turnOn();
+      });
+      await until(page, () => document.querySelector(".voice-over__meter") !== null);
+      const v = await accessibility(page);
+      done(`voice-over bar ${v.controls}`);
+      check(v.problems.length === 0, `voice-over bar:\n  ${v.problems.join("\n  ")}`);
+      await page.evaluate(() => window.renderlyActions.run("voiceOver.open"));
+    }
 
     // The Colour tab (S2.6, S6.1-S6.3): adjust, colour wheels, curves and HSL.
     await inspectorTab(page, "Colour");
@@ -5543,16 +6136,18 @@ async function main() {
   const browser = await (engine ?? chromium).launch({
     ...(engine ? {} : { channel }),
     headless: true,
-    ...(software
-      ? {
-          args: [
+    args: [
+      // Voice-over (S8.4): a made-up microphone that beeps, allowed without a question.
+      ...(engine ? [] : ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]),
+      ...(software
+        ? [
             "--use-angle=swiftshader",
             "--enable-unsafe-swiftshader",
             "--disable-accelerated-video-encode",
             "--disable-accelerated-video-decode",
-          ],
-        }
-      : {}),
+          ]
+        : []),
+    ],
   });
   let failed = 0;
   try {

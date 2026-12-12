@@ -112,10 +112,11 @@ export function securityHeaders(config: HostingConfig): [string, string][] {
     ["Content-Security-Policy", contentSecurityPolicy(config)],
     ["X-Content-Type-Options", "nosniff"],
     ["Referrer-Policy", "strict-origin-when-cross-origin"],
-    // Fullscreen (the viewer) and the clipboard (credits, problem reports) are used; nothing else.
+    // Fullscreen (the viewer), the clipboard (credits, problem reports) and, for voice-over
+    // (S8.4), the microphone are used, the last by the app itself only; nothing else.
     [
       "Permissions-Policy",
-      "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=()",
+      "camera=(), microphone=(self), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=()",
     ],
   ];
 }
