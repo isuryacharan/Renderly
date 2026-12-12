@@ -29,6 +29,14 @@ describe("budgetsFor", () => {
     expect(budgetsFor(machine(8, 8)).probeWorkers).toBe(2);
   });
 
+  it("gives one export up to four workers by cores, and a single pass on small machines", () => {
+    expect(budgetsFor(machine(8, 28)).exportWorkers).toBe(4);
+    expect(budgetsFor(machine(8, 8)).exportWorkers).toBe(2);
+    expect(budgetsFor(machine(8, 4)).exportWorkers).toBe(1);
+    expect(budgetsFor(machine(2, 8)).exportWorkers).toBe(1);
+    expect(budgetsFor({ ...machine(8, 28), softwareGpu: true }).exportWorkers).toBe(1);
+  });
+
   it("gives a 4 GB or 4-core machine the medium budgets", () => {
     for (const device of [machine(4, 8), machine(8, 4), machine(8, 8, { bitness: 32 })]) {
       const budgets = budgetsFor(device);

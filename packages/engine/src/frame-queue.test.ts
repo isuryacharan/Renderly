@@ -34,6 +34,18 @@ describe("FrameQueue", () => {
   });
 });
 
+describe("FrameQueue.passed", () => {
+  it("gives back the frames a later one has replaced, keeping the one showing", () => {
+    const queue = new FrameQueue<Timed>();
+    for (const f of frames(0, 10, 20, 30)) queue.push(f);
+    expect(queue.passed(5)).toEqual([]);
+    expect(queue.passed(25).map((f) => f.time)).toEqual([0, 10]);
+    expect(queue.take(25).frame?.time).toBe(20);
+    expect(queue.passed(100).map((f) => f.time)).toEqual([]);
+    expect(queue.length).toBe(1);
+  });
+});
+
 describe("FrameQueue.lastTime", () => {
   it("is the newest frame's start, or -Infinity when empty", () => {
     const queue = new FrameQueue<Timed>();

@@ -13,6 +13,7 @@
 
 import { execSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { cpus } from "node:os";
 import { dirname, join } from "node:path";
 import { chromium } from "playwright-core";
 import { speechBenchmark } from "./bench-speech.mjs";
@@ -1313,7 +1314,111 @@ const scenarios = {
   async mixChains(context) {
     return mixScenario(context, true);
   },
+
+  /**
+   * Parallel export (S9.4, decision 0051): the same timelines as a single pass and split over
+   * workers, taking turns three times, with how busy the machine was with other work before each.
+   * Then, once, every frame given to the encoder compared, the file read back, and how close the
+   * decoded frames around the joins are to the picture drawn, against the single pass's.
+   */
+  async parallelExport(context) {
+    const page = await openPage(context, "/export.html");
+    const seconds = quick ? 24 : 60;
+    const rounds = quick ? 1 : 3;
+    const cases = {
+      vp9: { label: "1080p30 VP9 (software encoder)", workers: 4 },
+      vp9uhd: { label: "2160p30 VP9 (software encoder)", workers: 4 },
+      texts: { label: "sixty moving texts, hardware H.264", workers: 2 },
+      plain: { label: "1080p30 hardware H.264 (the app keeps one pass)", workers: 2 },
+    };
+    const result = { seconds, cores: cpus().length };
+    const run = (file, name, options) =>
+      page.evaluate(
+        async ([file, name, seconds, options]) => {
+          const { ms, result } = await window.exportBench.exportTo(file, name, seconds, options);
+          if (!result.ok) throw new Error(`${name}: ${result.message ?? result.reason}`);
+          return { ms: Math.round(ms), ...result };
+        },
+        [file, name, seconds, options],
+      );
+    for (const [name, { label, workers }] of Object.entries(cases)) {
+      const single = [];
+      const parallel = [];
+      const otherLoad = [];
+      for (let i = 0; i < rounds; i++) {
+        otherLoad.push(await cpuLoad());
+        single.push((await run("one", name, { workers: 1 })).ms);
+        otherLoad.push(await cpuLoad());
+        parallel.push((await run("many", name, { workers })).ms);
+      }
+      const ratios = single.map((ms, i) => Math.round((ms / parallel[i]) * 100) / 100);
+      result[name] = { label, workers, single, parallel, otherLoad, speedup: median(ratios) };
+    }
+    const one = await run("one", "vp9", { workers: 1, hash: true });
+    const many = await run("many", "vp9", { workers: 4, hash: true });
+    const around = many.joins.slice(0, 8).flatMap((k) => [k - 1, k, k + 1, k + 2, k + 8]);
+    const elsewhere = many.joins.slice(0, 8).map((k) => k + 25);
+    const check = await page.evaluate(
+      async ([seconds, around, elsewhere]) => {
+        const X = window.exportBench;
+        const read = async (file) => {
+          const { times, packets, keyframes, size, duration, audio } = await X.inspect(file);
+          const late = times.map((t, k) => Math.abs(t - k / 30));
+          return {
+            frames: times.length,
+            packets,
+            keyframes: keyframes.length,
+            size,
+            duration,
+            audio,
+            worstTimeMs: Math.round(Math.max(...late) * 1e5) / 100,
+          };
+        };
+        const mean = (v) => Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 100) / 100;
+        const psnr = async (file, at) => {
+          const v = await X.quality(file, "vp9", seconds, at);
+          return { mean: mean(v), lowest: Math.round(Math.min(...v) * 100) / 100 };
+        };
+        return {
+          single: await read("one"),
+          parallel: await read("many"),
+          atJoins: { single: await psnr("one", around), parallel: await psnr("many", around) },
+          elsewhere: {
+            single: await psnr("one", elsewhere),
+            parallel: await psnr("many", elsewhere),
+          },
+        };
+      },
+      [seconds, around, elsewhere],
+    );
+    result.check = {
+      ...check,
+      joins: many.joins.length,
+      retired: many.retired ?? [],
+      differentFrames: one.frameHashes.filter((hash, k) => hash !== many.frameHashes[k]).length,
+    };
+    await page.close();
+    return result;
+  },
 };
+
+const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+/** The share of the machine's processors in use over one second, in percent. */
+async function cpuLoad() {
+  const read = () =>
+    cpus().reduce(
+      (sum, { times }) => ({
+        idle: sum.idle + times.idle,
+        all: sum.all + Object.values(times).reduce((a, b) => a + b, 0),
+      }),
+      { idle: 0, all: 0 },
+    );
+  const before = read();
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const after = read();
+  return Math.round(100 * (1 - (after.idle - before.idle) / Math.max(1, after.all - before.all)));
+}
 
 async function mixScenario(context, chains) {
   {
@@ -1602,6 +1707,7 @@ function compare(r) {
         r.mixChains.memoryEndMB !== null &&
         r.mixChains.memoryEndMB <= r.mixChains.memoryEarlyMB + (40 * r.mixChains.mixSeconds) / 3600,
     ),
+    ...parallelRows(r.parallelExport),
     row(
       "Clips at 0.25×, 2× and 4× stay in sync after a cut (S2.5)",
       "1080p60 at all three and 4K60 at 0.25×: 0 refreshes out of sync; no audio drop-outs anywhere; 4K60 (120 Mbps) at 2× and 4× reported (decode-bound; proxies, M6)",
@@ -1634,6 +1740,35 @@ function compare(r) {
       `${r.coldStart.readyMs} ms (spike page)`,
       r.coldStart.readyMs < 2000,
     ),
+  ];
+}
+
+/** S9.4: exports split over workers against a single pass. */
+function parallelRows(p) {
+  const ready = p && !p.error;
+  const times = (c) =>
+    `${c.label}: ${c.speedup}× with ${c.workers} (${(median(c.single) / 1000).toFixed(1)} → ${(median(c.parallel) / 1000).toFixed(1)} s; other work took ${median(c.otherLoad)}% of the processors)`;
+  const { check } = p ?? {};
+  return [
+    {
+      measure: "CPU-bound exports split over workers (S9.4)",
+      target: "at least 2× faster than a single pass on an 8-core machine",
+      value: ready ? [p.vp9, p.vp9uhd, p.texts].map(times).join("; ") : (p?.error ?? "not run"),
+      pass: ready ? [p.vp9, p.vp9uhd, p.texts].every((c) => c.speedup >= 2) : false,
+    },
+    {
+      measure: "A split export against a single pass (S9.4)",
+      target: "the same frames given to the encoder; every frame in the file at its time",
+      value: ready
+        ? `${check.differentFrames} frames differ over ${check.joins} joins; ${check.parallel.frames} frames, times within ${check.parallel.worstTimeMs} ms, sound ${check.parallel.audio} s; decoded around the joins ${check.atJoins.parallel.mean} dB (lowest ${check.atJoins.parallel.lowest}) against ${check.atJoins.single.mean} (${check.atJoins.single.lowest}); size ${check.parallel.size} against ${check.single.size} bytes`
+        : "not run",
+      pass: ready
+        ? check.differentFrames === 0 &&
+          check.parallel.frames === check.single.frames &&
+          check.parallel.packets === check.parallel.frames &&
+          check.parallel.worstTimeMs < 2
+        : false,
+    },
   ];
 }
 

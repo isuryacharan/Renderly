@@ -6,6 +6,11 @@
 // - editing during an export does not change what it writes (the same pictures and sound as an
 //   export without the edit, while an export after the edit differs);
 // - sound only (WAV), a GIF of a range, and the frame at the playhead as a PNG;
+// - an export split over several workers (S9.4) gives the encoder the same frames, byte for byte,
+//   as a single pass, over effects, a transition, keys, speed, a freeze frame, a second layer and a
+//   text, for the whole timeline, a range and an NTSC rate; its file has every frame at its time
+//   and its sound in sync; it survives lost workers, pauses, cancels, and fails on a lost GPU
+//   context; GIF and sound only stay a single pass;
 // - screenshots of the dialog and the jobs list in dark and light (test-results/export-e2e/).
 // The save picker is stubbed to write into browser storage (outside/), where the media lab reads
 // the result back.
@@ -130,13 +135,13 @@ async function openLab(context) {
   return page;
 }
 
-async function openEditor(context, folder) {
+async function openEditor(context, folder, query = "") {
   const page = await context.newPage();
   page.on("pageerror", (error) => {
     log("page error:", error.message);
     pageErrors.push(error.message);
   });
-  await page.goto(`${BASE}/#/project/browser/${folder}`);
+  await page.goto(`${BASE}/${query}#/project/browser/${folder}`);
   await until(page, () => window.renderlyTimeline !== undefined, null, { timeout: 20_000 });
   await until(page, () => window.renderlyTimeline.sequence !== undefined);
   await until(page, () => !window.renderlyTimeline["options"].readOnly(), null, {
@@ -149,7 +154,7 @@ async function openEditor(context, folder) {
  * A project with `copies` 3 s beeping clips end to end on V1 (frames numbered and coloured; a
  * beep on every whole second). Returns the editor page once the viewer's engine has them.
  */
-async function exportProject(context, name, copies = 1) {
+async function exportProject(context, name, copies = 1, query = "") {
   const lab = await openLab(context);
   const folder = await lab.evaluate(async (name) => {
     await mediaLab.makeClip("beeps.webm", 3, "b", true);
@@ -160,7 +165,7 @@ async function exportProject(context, name, copies = 1) {
     return folder;
   }, name);
   await lab.close();
-  const page = await openEditor(context, folder);
+  const page = await openEditor(context, folder, query);
   await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 20_000 });
   await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
   await page.evaluate(
@@ -280,7 +285,9 @@ async function finished(page, id, timeout = 60_000) {
     (id) => ["done", "failed", "cancelled"].includes(window.renderlyExports.jobs.get(id)?.state),
     id,
     { timeout },
-  );
+  ).catch(async (error) => {
+    throw new Error(`${error.message}; the job: ${JSON.stringify(await jobOf(page, id))}`);
+  });
   return jobOf(page, id);
 }
 
@@ -322,7 +329,283 @@ const hasFfprobe = (() => {
 const setTheme = (page, theme) =>
   page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
 
+// --software (see main): a software GPU draws about four 1080p frames a second.
+const software = process.argv.includes("--software");
+/** Copies of the three-second clip in the scenarios that need an export to last a while. */
+const LONG = software ? 4 : 16;
+
+/** Runs a WebM export on `workers` (1: a single pass), hashing every frame the encoder is given. */
+async function exportOn(page, file, workers, options = {}) {
+  await page.evaluate((o) => (window.renderlyExports.testOptions = o), {
+    workers,
+    hashFrames: options.hash ?? true,
+  });
+  return exportFromDialog(page, file, {
+    fields: { Preset: "Small web 720p (VP9, WebM)", ...options.fields },
+  });
+}
+
+async function resultOf(page, id) {
+  const job = await finished(page, id, software ? 300_000 : 90_000);
+  const result = await page.evaluate((id) => window.renderlyExports.results.get(id) ?? null, id);
+  return { job, result };
+}
+
 const scenarios = {
+  async "parallel: the same frames as a single pass, every frame in the file, sound in sync"({
+    context,
+  }) {
+    // 24 s: eight clips, with everything that could carry state from one frame to the next.
+    const page = await exportProject(context, "Parallel frames", 8);
+    await loadSource(context);
+    const done = await page.evaluate(async (S) => {
+      const t = window.renderlyTimeline;
+      const { store, view } = t["options"];
+      const id = (n) => String(n).padStart(16, "0");
+      const clips = () => t.sequence.tracks[0].clips;
+      const ids = clips().map((c) => c.id);
+      const run = (command) => {
+        const r = store.dispatch(command);
+        if (!r.ok) throw new Error(`${command.type}: ${r.error.message}`);
+      };
+      const effect = (clip, n, item, params = {}) =>
+        run({
+          type: "effect.add",
+          payload: {
+            clips: [clip],
+            id: id(n),
+            pack: "builtin.effects",
+            item,
+            version: "1.0.0",
+            params,
+          },
+        });
+      // A second layer, small, over all of it, cut elsewhere than the main track.
+      t.addMedia(t["project"].media[0], 42 * (S / 30), null);
+      const upper = t.sequence.tracks.find((k) => k.clips.length && !ids.includes(k.clips[0].id))
+        .clips[0].id;
+      const set = (clip, field, value, time) =>
+        run({
+          type: "component.setMany",
+          payload: {
+            clips: [clip],
+            component: "transform",
+            field,
+            value,
+            ...(time === undefined ? {} : { time }),
+          },
+        });
+      set(upper, "scale", [0.4, 0.4]);
+      effect(ids[1], 1, "fps-lag");
+      effect(ids[1], 2, "film-grain");
+      effect(ids[4], 3, "vhs-tape");
+      run({
+        type: "keyframe.add",
+        payload: {
+          clips: [ids[2]],
+          component: "transform",
+          fields: ["position"],
+          time: 186 * (S / 30),
+        },
+      });
+      set(ids[2], "position", [0.3, 0.1], 255 * (S / 30));
+      run({
+        type: "transition.add",
+        payload: {
+          clips: [ids[2], ids[5]],
+          pack: "builtin.transitions",
+          item: "crossfade",
+          version: "1.0.0",
+          duration: 1 * S,
+          overlap: true,
+        },
+      });
+      run({ type: "clip.speed", payload: { clips: [ids[6]], speed: 0.5 } });
+      // More source frames pass in one output frame than a decoder may have out at once.
+      run({ type: "clip.speed", payload: { clips: [ids[3]], speed: 10 } });
+      view.set({ playhead: 12 * S, selection: [] });
+      window.renderlyActions.run("text.add");
+      return { duration: window.renderlyViewer.duration, clips: clips().length };
+    }, SECOND);
+    await page.evaluate(() => window.renderlyViewer.settled());
+    await page.waitForFunction(
+      () => Object.keys(window.renderlyExports.snapshot().effects).length >= 4,
+      null,
+      { polling: 100, timeout: 20_000 },
+    );
+    const out = [];
+    const cases = [
+      ["whole", {}],
+      ["ntsc", { "Frame rate": "29.97 fps" }],
+      // Begins inside an FPS lag clip and inside the layer above.
+      ["range", { Range: "Custom", "Range start in seconds": 4.3, "Range end in seconds": 20.1 }],
+    ];
+    // Each case takes minutes on a software GPU: there, the range alone (it crosses the most).
+    for (const [name, fields] of software ? cases.slice(-1) : cases) {
+      const one = await resultOf(page, await exportOn(page, `${name}-1.webm`, 1, { fields }));
+      const many = await resultOf(page, await exportOn(page, `${name}-3.webm`, 3, { fields }));
+      check(one.result?.ok && many.result?.ok, `${name}: ${JSON.stringify([one.job, many.job])}`);
+      check(one.result.workers === 1 && many.result.workers === 3, `${name}: workers`);
+      check(!many.result.retired, `${name}: workers let go: ${many.result.retired}`);
+      const [a, b] = [one.result.frameHashes, many.result.frameHashes];
+      check(a.length === one.result.frames && b.length === a.length, `${name}: ${b.length} frames`);
+      const wrong = a.flatMap((hash, k) => (hash === b[k] ? [] : [k]));
+      check(
+        wrong.length === 0,
+        `${name}: ${wrong.length} frames differ from a single pass: ${wrong.slice(0, 10)} (joins ${many.result.joins})`,
+      );
+      check(new Set(a).size > a.length / 3, `${name}: the frames hardly change`);
+      check(many.result.joins.length >= 3, `${name}: joins ${many.result.joins}`);
+      const [x, y] = [
+        await inspect(context, `${name}-1.webm`),
+        await inspect(context, `${name}-3.webm`),
+      ];
+      check(
+        y.video.frames === a.length && y.video.packets === a.length,
+        `${name}: ${y.video.frames} frames in the file`,
+      );
+      check(
+        Math.abs(x.video.duration - y.video.duration) < 1e-3 &&
+          Math.abs(x.audio.duration - y.audio.duration) < 1e-3 &&
+          y.video.first === x.video.first,
+        `${name}: durations ${x.video.duration}, ${y.video.duration}; ${x.audio.duration}, ${y.audio.duration}`,
+      );
+      check(
+        JSON.stringify(x.audio.beeps) === JSON.stringify(y.audio.beeps),
+        `${name}: the sound differs`,
+      );
+      const worst = difference(x.video.thumbs, y.video.thumbs);
+      check(
+        worst < 6,
+        `${name}: a decoded frame is ${worst.toFixed(2)} steps from the single pass`,
+      );
+      out.push(
+        `${name}: ${a.length} frames, 0 differ, ${many.result.joins.length} joins, decoded within ${worst.toFixed(2)} steps`,
+      );
+    }
+    return `${done.clips} clips; ${out.join("; ")}`;
+  },
+
+  async "parallel: plain clips show the right source frames, with beeps on the seconds"({
+    context,
+  }) {
+    const page = await exportProject(context, "Parallel sync", 8);
+    await loadSource(context);
+    const { job, result } = await resultOf(page, await exportOn(page, "psync.webm", 3));
+    check(result?.ok && result.workers === 3, `export ${JSON.stringify(job)}`);
+    const r = await inspect(context, "psync.webm");
+    check(r.video.frames === 720 && r.video.packets === 720, `frames ${r.video.frames} (want 720)`);
+    const wrong = r.video.corners
+      .map((colour, k) => [
+        Math.floor(k / 90) * 90 + shownSourceFrame((k % 90) / 30),
+        nearestSourceFrame(colour, k),
+      ])
+      .filter(([k, j]) => k % 90 !== j % 90);
+    check(wrong.length === 0, `wrong source frames: ${JSON.stringify(wrong.slice(0, 5))}`);
+    check(r.audio.beeps.length === 24, `${r.audio.beeps.length} beeps`);
+    const off = Math.max(...r.audio.beeps.map((t, i) => Math.abs(t - i)));
+    check(off < 0.003, `beeps off by ${(off * 1000).toFixed(2)} ms`);
+    return `720 frames, every one the right source frame; 24 beeps within ${(off * 1000).toFixed(2)} ms; joins at ${result.joins.join(", ")}`;
+  },
+
+  async "parallel: pause, resume and cancel reach every worker"({ context }) {
+    const page = await exportProject(context, "Parallel pause", LONG);
+    const running = (id, n) =>
+      until(page, ([id, n]) => window.renderlyExports.jobs.get(id)?.progress?.done > n, [id, n], {
+        timeout: 60_000,
+      });
+    const hold = async (id) => {
+      await page.evaluate((id) => window.renderlyExports.jobs.pause(id), id);
+      await until(page, (id) => window.renderlyExports.jobs.get(id)?.progress?.held === true, id, {
+        timeout: 60_000,
+      });
+      return (await jobOf(page, id)).progress.done;
+    };
+    const fields = { Resolution: "1920 × 1080" };
+    const one = await exportOn(page, "pp.webm", 3, { fields });
+    await running(one, 20);
+    const held = await hold(one);
+    await page.waitForTimeout(1200);
+    const after = (await jobOf(page, one)).progress.done;
+    check(after === held, `a paused export went on from ${held} to ${after} frames`);
+    check(held < LONG * 90, "the export finished before it was paused");
+    await page.evaluate((id) => window.renderlyExports.jobs.resume(id), one);
+    const { job, result } = await resultOf(page, one);
+    check(result?.ok && result.frames === LONG * 90, `resumed: ${JSON.stringify(job)}`);
+    const r = await inspect(context, "pp.webm");
+    check(r.video.frames === LONG * 90, `${r.video.frames} frames after a pause`);
+
+    const two = await exportOn(page, "pc.webm", 3, { fields });
+    await running(two, 20);
+    await page.evaluate((id) => window.renderlyExports.jobs.cancel(id), two);
+    const cancelled = await finished(page, two);
+    check(cancelled.state === "cancelled", `cancel ended ${cancelled.state}`);
+    const three = await exportOn(page, "ph.webm", 3, { fields });
+    await running(three, 20);
+    await hold(three);
+    await page.evaluate((id) => window.renderlyExports.jobs.cancel(id), three);
+    check((await finished(page, three)).state === "cancelled", "cancel while held");
+    const lab = await openLab(context);
+    for (const file of ["pc.webm", "ph.webm"])
+      check(!(await lab.evaluate((f) => mediaLab.exists(f), file)), `${file} was left behind`);
+    await lab.close();
+    return `held at ${held} of ${LONG * 90} frames, then finished whole; cancelled running and held, no file left`;
+  },
+
+  async "parallel: lost workers are done without, a lost GPU context fails and can be retried"({
+    context,
+  }) {
+    // A dead worker is noticed in three seconds instead of sixty.
+    const page = await exportProject(context, "Parallel losses", LONG, "?heartbeat=3000");
+    const fields = { Resolution: "1920 × 1080" };
+    const reference = await resultOf(page, await exportOn(page, "l0.webm", 1, { fields }));
+    const same = (result) =>
+      result.frameHashes.length === LONG * 90 &&
+      result.frameHashes.every((hash, k) => hash === reference.result.frameHashes[k]);
+    const losing = async (file, workers, kills) => {
+      await page.evaluate((kills) => {
+        const exports = window.renderlyExports;
+        let left = kills;
+        const off = exports.jobs.subscribe(() => {
+          const job = exports.jobs.list()[0];
+          if (job?.state !== "running" || (job.progress?.done ?? 0) < 1) return;
+          off();
+          while (left-- > 0) exports.testKill(job.id, "helper");
+        });
+      }, kills);
+      return resultOf(page, await exportOn(page, file, workers, { fields }));
+    };
+    const one = await losing("l1.webm", 3, 1);
+    check(one.result?.ok, `one lost: ${JSON.stringify(one.job)}`);
+    check(one.result.retired?.length === 1, `one lost: retired ${one.result.retired}`);
+    check(same(one.result), "one lost: the frames differ from a single pass");
+    const all = await losing("l2.webm", 2, 2);
+    check(all.result?.ok, `all lost: ${JSON.stringify(all.job)}`);
+    check(all.result.retired?.length === 2, `all lost: retired ${all.result.retired}`);
+    check(same(all.result), "all lost: the frames differ from a single pass");
+    const r = await inspect(context, "l2.webm");
+    check(
+      r.video.frames === LONG * 90 && r.audio.beeps.length === LONG * 3,
+      `${r.video.frames} frames`,
+    );
+
+    const id = await exportOn(page, "l3.webm", 3, { fields });
+    await until(page, ([id, at]) => window.renderlyExports.loseContext(id, at), [id, LONG * 45]);
+    const lost = await finished(page, id, 120_000);
+    check(lost.state === "failed", `a lost GPU context ended ${lost.state}`);
+    const raw = await page.evaluate((id) => window.renderlyExports.results.get(id), id);
+    check(raw.gpuLost === true, `the failure: ${JSON.stringify(raw)}`);
+    const lab = await openLab(context);
+    check(!(await lab.evaluate(() => mediaLab.exists("l3.webm"))), "l3.webm was left behind");
+    await lab.close();
+    await page.evaluate((id) => window.renderlyActions.run("jobs.retry", { job: id }), id);
+    await until(page, (id) => window.renderlyExports.jobs.list()[0].id !== id, id);
+    const again = await page.evaluate(() => window.renderlyExports.jobs.list()[0].id);
+    const retried = await resultOf(page, again);
+    check(retried.result?.ok && same(retried.result), `retry: ${JSON.stringify(retried.job)}`);
+    return `1 of 3 lost and 2 of 2 lost: same ${LONG * 90} frames as a single pass; a context lost at frame ${LONG * 45} failed cleanly and the retry wrote the same frames`;
+  },
+
   async "frame count and sync of an MP4 made from the dialog"({ context }) {
     const page = await exportProject(context, "Export sync");
     await loadSource(context);
@@ -723,7 +1006,6 @@ async function main() {
   const server = await startServer();
   // --software: as CI's runner has it: SwiftShader for the GPU and no hardware video encoder or
   // decoder.
-  const software = process.argv.includes("--software");
   const browser = await chromium.launch({
     channel,
     headless: true,

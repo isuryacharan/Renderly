@@ -55,7 +55,7 @@ responsive while video plays.
 | Render worker | `createPreview()` in `packages/engine/src/preview.ts` | Owns the viewer's `OffscreenCanvas` and WebGL2 context; composites every frame; runs the playback clock on the display refresh or the audio clock. Entry: `render-worker.ts`. |
 | Decode workers | `startDecodeWorker()` in `packages/media/src/client.ts` | A pool of video decoders (WebCodecs through mediabunny) reading files by byte range. Each is joined to the render worker by a `MessagePort`, so frames go straight to it. Entry: `decode-worker.ts`. |
 | Audio worker and AudioWorklet | `createAudioOutput()` in `packages/audio/src/output.ts` | The worker decodes, resamples and stretches sound into shared ring buffers; the worklet (`processor.ts`) mixes them every 128 samples and publishes the clock the render worker follows. |
-| Export worker | `packages/engine/src/export.ts` | Its own decoders and compositor; encodes and writes the file. Same compositor code as the preview (rule 5). Entry: `export-worker.ts`. |
+| Export worker | `packages/engine/src/export.ts` | Its own decoders and compositor; encodes and writes the file. Same compositor code as the preview (rule 5). Entry: `export-worker.ts`. A slow software encode runs over several of them (`export-chunks.ts`, decision 0051). |
 | Probe workers | `packages/media/src/prober.ts` | Read new media's headers, thumbnails and waveform peaks. Entry: `probe-worker.ts`. |
 | Thumbnail and Pack Studio workers | `packages/engine/src/thumbnails.ts`, `packages/engine/src/studio.ts` | Draw library thumbnails and Pack Studio's views with the same compositor. |
 | AI worker | `packages/ai/src/speech.ts` | Speech recognition. Entry: `ai-worker.ts`. |

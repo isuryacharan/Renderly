@@ -47,6 +47,13 @@ export class FrameQueue<T extends Timed> {
     return { frame, dropped: taken };
   }
 
+  /** Removes and returns the frames a later queued frame has replaced by `time`. */
+  passed(time: number): T[] {
+    let keep = 0;
+    while (keep + 1 < this.frames.length && (this.frames[keep + 1] as T).time <= time) keep++;
+    return this.frames.splice(0, keep);
+  }
+
   /** Removes everything, e.g. on seek or stop. */
   clear(): T[] {
     return this.frames.splice(0);

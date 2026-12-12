@@ -31,6 +31,7 @@ export default defineConfig({
         golden: resolve(import.meta.dirname, "golden.html"),
         previews: resolve(import.meta.dirname, "previews.html"),
         scripted: resolve(import.meta.dirname, "scripted.html"),
+        export: resolve(import.meta.dirname, "export.html"),
         text: resolve(import.meta.dirname, "text.html"),
       },
     },
