@@ -54,7 +54,7 @@ import {
   fillZoom,
   hexColor,
 } from "./blend";
-import { growRect, makeTarget, Pass, type PixelRect, withinRect } from "./gpu";
+import { growRect, makeTarget, Pass, type PixelRect, unionRect, withinRect } from "./gpu";
 import { GRADE_GLSL, GradeTextures, gradeUniforms, type LutData } from "./grade-shader";
 import {
   BUILTIN_COLOR,
@@ -1101,20 +1101,21 @@ export class Compositor {
     const mode = blendIndex(t.blend);
     // S7.1: with no effects, mask or blend mode, nothing reads the text's picture beyond its
     // ink, so only that part is drawn, and only that part of the composite.
-    const bounded = steps.length === 0 && mode === 0 && !t.mask && !draw.motion;
+    const bounded = steps.length === 0 && mode === 0 && !t.mask;
     const picture = this.textPicture(draw, bounded);
     if (!picture) return;
     const processed =
       (steps.length > 0 ? this.effects.run(steps, picture.texture, this.size) : null) ??
       picture.texture;
-    const region = bounded ? this.texts.lastRegion() : null;
+    const region = bounded ? this.textRegion : null;
     this.drawPicture(picture, draw, processed, mode, true, region);
   }
 
   /**
    * A text draw's words placed in the frame; with a camera's blur (S7.4) their mean over its
    * samples, each clipped by its own compounds' boxes. Null while its fonts load. Without memory
-   * for the mean, the text is drawn once, where the frame has it.
+   * for the mean, the text is drawn once, where the frame has it. `textRegion` is the part of it
+   * that holds ink (null: take it all).
    */
   private textPicture(draw: LayerDraw, bounded = false): THREE.WebGLRenderTarget | null {
     const text = draw.text;
@@ -1122,24 +1123,35 @@ export class Compositor {
     const t = draw.transform;
     const motion = draw.motion?.slice(0, MAX_MOTION_SAMPLES);
     const sum = motion ? this.textBlurTarget() : null;
-    if (!motion || !sum) return this.texts.draw(text.text, text.time, t, this.size, bounded);
+    if (!motion || !sum) {
+      const picture = this.texts.draw(text.text, text.time, t, this.size, bounded);
+      this.textRegion = bounded ? this.texts.lastRegion() : null;
+      return picture;
+    }
     const r = this.renderer;
     r.setRenderTarget(sum);
     r.setClearColor(new THREE.Color(0, 0, 0), 0);
     r.clear(true, false, false);
     const u = this.sum.uniforms;
+    let region: PixelRect | null = null;
     for (const p of motion) {
       const at = { ...t, ...p };
-      const picture = this.texts.draw(text.text, text.time, at, this.size);
+      // Only each sample's own ink is drawn and added: the mean is clear everywhere else.
+      const picture = this.texts.draw(text.text, text.time, at, this.size, true);
       if (!picture) return null;
+      const ink = this.texts.lastRegion();
+      region = unionRect(region, ink);
       (u["tImage"] as THREE.IUniform).value = picture.texture;
       (u["uWeight"] as THREE.IUniform).value = 1 / motion.length;
       (u["uSize"]?.value as THREE.Vector2).set(this.size.width, this.size.height);
       setPlanes(u, layerPlanes(at, this.size.width, this.size.height, this.planeSkip));
-      this.sum.run(r, sum);
+      withinRect(r, sum, ink, () => this.sum.run(r, sum));
     }
+    this.textRegion = region;
     return sum;
   }
+
+  private textRegion: PixelRect | null = null;
 
   /** The mean of a blurred text's samples; null past the memory ceiling. */
   private textBlurTarget(): THREE.WebGLRenderTarget | null {
