@@ -1,6 +1,6 @@
 # 0050. Voice-over recording and beat detection
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-13)
 - Date: 2026-12-12
 - Slice: S8.4 (voice-over and beats), post-1.0 plan, phase 2, M8 Audio depth
 
