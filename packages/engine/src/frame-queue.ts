@@ -31,6 +31,11 @@ export class FrameQueue<T extends Timed> {
     this.frames.push(frame);
   }
 
+  /** The next frame to come, left in the queue. */
+  peek(): T | null {
+    return this.frames[0] ?? null;
+  }
+
   /**
    * Removes and returns the latest frame that starts at or before `time`, with the frames before
    * it as dropped. Frames still in the future stay queued.

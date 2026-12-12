@@ -145,6 +145,7 @@ export function planMix(
       in: voice.in,
       out: voice.in + (voice.timing ? voice.timing.span : voice.end - voice.start),
       start: voice.start,
+      ...(voice.reverse !== undefined ? { reverse: voice.reverse } : {}),
       ...(voice.timing ? { timing: voice.timing, keepPitch: voice.keepPitch ?? true } : {}),
     });
     voices[lane]?.push(toMixVoice(voice, lane, start, end, rate));

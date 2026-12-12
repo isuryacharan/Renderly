@@ -853,6 +853,12 @@ export const SetSpeed = defineCommand({
       if (speed !== undefined) {
         duration = Math.max(frame, snap(span / speed, frame));
         while (duration > frame && Math.round(duration * speed) > room) duration -= frame;
+        if (Math.round(duration * speed) > room)
+          throw new CommandError(
+            "rejected",
+            `Clip ${clip.id} has too little footage left for one frame at ${speed}×`,
+            "speed",
+          );
         setCurve(clip, undefined);
         clip.speed = speed;
       } else if (curve) {

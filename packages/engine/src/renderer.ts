@@ -41,6 +41,8 @@ import { Loupe, ScopeRenderer, type LoupeColours } from "./scopes-gpu";
 import type { ScopeSettings } from "./scopes";
 import type { FromRenderer, LayerStats, LoadResult, RenderStats, ToRenderer } from "./protocol";
 import { RefreshMeter } from "./refresh-meter";
+import { Retimer } from "./retime";
+import { drawRetimed, readOf, seekPair, seekRun } from "./retime-layer";
 import { LatestWins, SETTLE_MS } from "./scrub";
 import type { StickerData } from "./sticker-runtime";
 import type { BackgroundImageData } from "./background-image";
@@ -53,6 +55,7 @@ import {
   runIdAt,
   runTransformAt,
   frameDraws,
+  quickRun,
   adjustmentsChange,
   stickersAt,
   textsChange,
@@ -84,6 +87,8 @@ interface Gpu {
   /** Reduced-size pictures while dragging (keyframes), with an uploader that skips mipmaps. */
   scrubCompositor: Compositor;
   fastUploader: FrameUploader;
+  /** Pictures between source frames (S9.5). */
+  retimer: Retimer;
 }
 
 type SourceInfo = Extract<OpenResult, { ok: true }>;
@@ -132,6 +137,11 @@ interface LayerState {
    * frames of the rest of the hold are passed over.
    */
   heldFor: string | null;
+  /**
+   * Of a retimed run (S9.5) while playing: the frame its picture is made from, kept until the
+   * next one takes its place, and what the picture was last drawn for.
+   */
+  pair: { run: number; a: TimelineFrame; drawn: string } | null;
 }
 
 const STATS_INTERVAL_MS = 1000;
@@ -216,6 +226,7 @@ const newLayerState = (): LayerState => ({
   keyframes: 0,
   lastKeyframeAt: -Infinity,
   heldFor: null,
+  pair: null,
 });
 
 /** Text layers drawn since the last report: how many, and their mean and largest CPU time. */
@@ -402,6 +413,7 @@ export function serveRenderer(scope: RendererScope): void {
     canvas.addEventListener("webglcontextlost", () => {
       contextLost = true;
       dropScopes();
+      gpu?.retimer.releaseAll();
       post({ type: "gpu-context", lost: true });
     });
     canvas.addEventListener("webglcontextrestored", () => {
@@ -423,6 +435,7 @@ export function serveRenderer(scope: RendererScope): void {
       }),
       cache: new FrameCache(renderer, budget, budgets.frameCacheEntries),
       scrubCompositor: new Compositor(renderer, budget, "scrub ", reportEffect),
+      retimer: new Retimer(renderer, budget),
       fastUploader: new FrameUploader(renderer, false),
     };
     for (const [id, lut] of luts) {
@@ -517,6 +530,7 @@ export function serveRenderer(scope: RendererScope): void {
 
   function rebuildTargets(): void {
     gpu?.compositor.resize(workingSize(sequence, scale));
+    gpu?.retimer.releaseAll();
     gpu?.cache.resize(workingSize(sequence, scale));
     gpu?.scrubCompositor.resize(scrubSize(workingSize(sequence, scale)));
     display = null;
@@ -560,8 +574,9 @@ export function serveRenderer(scope: RendererScope): void {
    * when that falls inside the run (playback starting mid-run), else from the run's start.
    */
   function ensureStream(id: number, t: number): void {
-    const run = timeline.runs[id];
-    if (!run || streams.has(id)) return;
+    const planned = timeline.runs[id];
+    if (!planned || streams.has(id)) return;
+    const run = quickRun(planned);
     const backoff = streamBackoff.get(id);
     if (backoff && performance.now() < backoff.until) return;
     const slot = idleSlot(run.source);
@@ -613,7 +628,7 @@ export function serveRenderer(scope: RendererScope): void {
     if (stream.stopped) return;
     if (run.freeze) {
       // A freeze frame: one exact frame, shown for the whole run.
-      const decoded = await slot.client.seek(run.in, "exact");
+      const decoded = await seekRun(slot.client, run, run.in, "exact");
       if (decoded && !stream.stopped)
         stream.queue.push({
           decoded,
@@ -646,6 +661,7 @@ export function serveRenderer(scope: RendererScope): void {
         });
       },
       paceMs,
+      readOf(run, budgets.reverseHoldMB * 1024 * 1024),
     );
     stream.stop = playback.stop;
     // Paced to prepare it while something else plays; once its run plays it must keep up with
@@ -676,6 +692,13 @@ export function serveRenderer(scope: RendererScope): void {
 
   function retireAll(): void {
     for (const stream of [...streams.values()]) retire(stream);
+    for (const state of layers) dropPair(state);
+  }
+
+  /** Lets go of the frame a retimed layer's pictures were made from. */
+  function dropPair(state: LayerState): void {
+    state.pair?.a.decoded.release();
+    state.pair = null;
   }
 
   // --- pictures ---
@@ -716,6 +739,57 @@ export function serveRenderer(scope: RendererScope): void {
   }
 
   /**
+   * Draws a retimed run's picture at `t` (S9.5) from the frame there and the one after it. Both
+   * stay the caller's to release.
+   */
+  function showRetimed(
+    layerIndex: number,
+    id: number,
+    t: number,
+    a: DecodedFrame,
+    b: DecodedFrame | null,
+  ): boolean {
+    const state = layers[layerIndex];
+    const run = timeline.runs[id];
+    const info = sources[run?.source ?? -1]?.info;
+    if (!state || !run?.retime) return false;
+    // The picture is of this output frame: that is what rests on a pause.
+    state.shown = { run: id, time: t, duration: run.retime.frame };
+    if (!gpu || !info || contextLost) return false;
+    budget.set("upload", mipmappedTextureBytes(a.frame.codedWidth, a.frame.codedHeight));
+    return drawRetimed({
+      retimer: gpu.retimer,
+      compositor: gpu.compositor,
+      uploader: gpu.uploader,
+      layer: timeline.layers[layerIndex]?.layer ?? 0,
+      run,
+      rotation: info.rotation,
+      t,
+      a,
+      b,
+    });
+  }
+
+  /** Decodes and shows a retimed run's exact picture at `t`. False when a newer read replaced it. */
+  async function showPairAt(
+    client: DecodeClient,
+    layerIndex: number,
+    id: number,
+    t: number,
+    wanted: () => boolean,
+  ): Promise<boolean> {
+    const run = runOf(id);
+    const pair = await seekPair(client, run, sourceTime(run, t));
+    if (!pair) return false;
+    try {
+      return wanted() && showRetimed(layerIndex, id, t, pair.a, pair.b);
+    } finally {
+      pair.a.release();
+      pair.b?.release();
+    }
+  }
+
+  /**
    * Composites every layer that has a run at the playhead, with that run's transform; `at` is the
    * time the layers' frames were shown for, when that is not the playhead (an exact frame whose
    * decode a later seek overtook: its picture must not take the newer playhead's time).
@@ -731,6 +805,13 @@ export function serveRenderer(scope: RendererScope): void {
     // library rides on it (S3.4), never reaching export or the project. Below full preview
     // quality motion blur takes fewer samples (`previewSamples`, decision 0039).
     gpu.compositor.composite(withOverride(frameDraws(timeline, draws, at, scale), override, at));
+    gpu.retimer.keepOnly(
+      new Set(
+        timeline.layers.flatMap(({ layer }, i) =>
+          timeline.runs[layers[i]?.currentRun ?? -1]?.retime ? [layer] : [],
+        ),
+      ),
+    );
     composedAt = at;
     display = null;
     dirty = scopesDue = true;
@@ -756,7 +837,13 @@ export function serveRenderer(scope: RendererScope): void {
       if (id < 0 || !reserved) continue;
       const run = runOf(id);
       if (reserved.source !== run.source && !(await openOn(reserved, run.source)).ok) continue;
-      const decoded = await reserved.client.seek(sourceTime(run, t), "exact");
+      if (run.retime) {
+        await showPairAt(reserved.client, i, id, t, () => !playing);
+        if (playing) return bottom;
+        if (i === 0) bottom = t;
+        continue;
+      }
+      const decoded = await seekRun(reserved.client, run, sourceTime(run, t), "exact");
       if (!decoded) continue;
       if (playing) {
         decoded.release();
@@ -780,11 +867,11 @@ export function serveRenderer(scope: RendererScope): void {
     keyframeBusy = true;
     state.lastKeyframeAt = now;
     const slot = reserved;
-    const run = runOf(id);
+    const run = quickRun(runOf(id));
     void (async () => {
       try {
         if (slot.source !== run.source && !(await openOn(slot, run.source)).ok) return;
-        const decoded = await slot.client.seek(sourceTime(run, t), "keyframe");
+        const decoded = await seekRun(slot.client, run, sourceTime(run, t), "keyframe");
         if (!decoded) return;
         if (!playing || state.currentRun !== id) {
           decoded.release();
@@ -825,7 +912,7 @@ export function serveRenderer(scope: RendererScope): void {
       // An all-intra source (a proxy, decision 0048) is not spaced: its keyframe at the playhead
       // is the exact frame and decodes cheaply, so a drag gets one per display frame.
       const intraId = runIdAt(timeline, layerIndex, t);
-      const intra = intraId >= 0 && sources[runOf(intraId).source]?.info?.intra === true;
+      const intra = intraId >= 0 && sources[quickRun(runOf(intraId)).source]?.info?.intra === true;
       if (!exact && !intra) {
         // Space keyframe seeks: a 4K keyframe decode on every display frame keeps the GPU busy
         // enough to delay the page's own frames. Then take the newest target.
@@ -848,10 +935,19 @@ export function serveRenderer(scope: RendererScope): void {
         if (exact) markExact(layerIndex, t);
         return;
       }
-      const run = runOf(id);
+      const run = exact ? runOf(id) : quickRun(runOf(id));
       if (slot.source !== run.source && !(await openOn(slot, run.source)).ok) return;
       const asked = sourceTime(run, t);
-      const decoded = await slot.client.seek(asked, exact ? "exact" : "keyframe");
+      if (exact && run.retime) {
+        if (await showPairAt(slot.client, layerIndex, id, t, () => scrubbing)) {
+          composite();
+          scrubStats.updates++;
+          scrubStats.exact++;
+        }
+        if (scrubbing) markExact(layerIndex, t);
+        return;
+      }
+      const decoded = await seekRun(slot.client, run, asked, exact ? "exact" : "keyframe");
       if (!decoded) return;
       if (!scrubbing) {
         decoded.release();
@@ -976,7 +1072,7 @@ export function serveRenderer(scope: RendererScope): void {
         if (id < 0 || !slot) continue;
         const run = runOf(id);
         if (slot.source !== run.source && !(await openOn(slot, run.source)).ok) continue;
-        const decoded = await slot.client.seek(sourceTime(run, t), "keyframe");
+        const decoded = await seekRun(slot.client, run, sourceTime(run, t), "keyframe");
         if (!decoded) continue;
         const info = sources[run.source]?.info;
         if (info && !contextLost) gpu.uploader.upload(decoded.frame, info.rotation, scratch);
@@ -1207,6 +1303,7 @@ export function serveRenderer(scope: RendererScope): void {
         state.currentRun = id;
         changed = true; // a layer starts, ends or changes transform
       }
+      if (state.pair && state.pair.run !== id) dropPair(state);
       if (id < 0) continue;
       const stream = streams.get(id);
       if (!stream) {
@@ -1214,6 +1311,10 @@ export function serveRenderer(scope: RendererScope): void {
         continue;
       }
       stream.unpace();
+      if (runOf(id).retime) {
+        if (advanceRetimed(i, stream, now)) changed = true;
+        continue;
+      }
       const pick = stream.queue.take(playhead);
       for (const frame of pick.dropped) frame.decoded.release();
       state.dropped += pick.dropped.length;
@@ -1260,6 +1361,42 @@ export function serveRenderer(scope: RendererScope): void {
     )
       composite();
     if (audioSession) checkSync();
+  }
+
+  /**
+   * A retimed layer's share of `advance`: its picture is made for each frame of the sequence, as
+   * export makes it, not for each display refresh. True when it drew one.
+   */
+  function advanceRetimed(layerIndex: number, stream: Stream, now: number): boolean {
+    const state = layers[layerIndex] as LayerState;
+    const run = runOf(stream.run);
+    const length = run.retime?.frame ?? 1;
+    const at = Math.max(run.start, Math.floor(playhead / length) * length);
+    const pick = stream.queue.take(shownTime(run, at));
+    for (const frame of pick.dropped) frame.decoded.release();
+    state.dropped += pick.dropped.length;
+    if (pick.frame) {
+      if (state.cutAt !== null) firstFrameOfCut(state, pick.frame, now);
+      dropPair(state);
+      state.pair = { run: stream.run, a: pick.frame, drawn: "" };
+    }
+    const pair = state.pair;
+    const next = stream.queue.peek();
+    // Waiting for a frame that should be here: the picture stands still meanwhile.
+    if (!stream.ended && !next && (!pair || playhead >= pair.a.time + pair.a.duration))
+      state.late++;
+    if (!pair) return false;
+    const drawn = `${at}|${next?.time ?? ""}`;
+    if (pair.drawn === drawn) return false;
+    pair.drawn = drawn;
+    if (!showRetimed(layerIndex, stream.run, at, pair.a.decoded, next?.decoded ?? null)) {
+      state.dropped++;
+      return false;
+    }
+    if (layerIndex === 0) firstShown ??= at;
+    state.presented++;
+    state.presentedSinceReport++;
+    return true;
   }
 
   /** Records hold time and exactness for the first frame shown after a cut. */
@@ -1526,7 +1663,14 @@ export function serveRenderer(scope: RendererScope): void {
         cut.text !== undefined ||
         sources[cut.source]?.info,
     );
-    const next = toTimeline(usable);
+    // A quick copy that cannot be opened is done without.
+    const next = toTimeline(
+      usable.map((cut) => {
+        if (!cut.quick || sources[cut.quick.source]?.info) return cut;
+        const { quick: _quick, ...rest } = cut;
+        return rest;
+      }),
+    );
     const key = (run: Run) =>
       [
         run.source,
@@ -1540,6 +1684,10 @@ export function serveRenderer(scope: RendererScope): void {
         JSON.stringify(run.matte ?? null),
         run.matteSource ?? false,
         run.freeze ?? false,
+        JSON.stringify(run.timing ?? null),
+        run.reverse ?? "",
+        JSON.stringify(run.retime ?? null),
+        JSON.stringify(run.quick ?? null),
       ].join("|");
     const newIds = new Map(next.runs.map((run, id) => [key(run), id]));
     const remap = (id: number) => {
@@ -1572,8 +1720,15 @@ export function serveRenderer(scope: RendererScope): void {
         const run = id >= 0 ? id : state.currentRun;
         state.shown = run >= 0 ? { ...state.shown, run } : null;
       }
+      if (state.pair) {
+        const id = remap(state.pair.run);
+        if (id >= 0) state.pair.run = id;
+        else dropPair(state);
+      }
+      oldLayers.delete(layer);
       return state;
     });
+    for (const state of oldLayers.values()) if (state) dropPair(state);
     timeline = next;
     streamBackoff.clear();
     layers = nextLayers;
@@ -1756,6 +1911,8 @@ export function serveRenderer(scope: RendererScope): void {
         const shown = layers[0]?.shown;
         if (shown && layers[0]?.currentRun === shown.run) playhead = shown.time;
         post({ type: "paused", id: message.id, time: playhead });
+        // What played from a quick copy is drawn again from the footage itself.
+        if (layers.some(({ currentRun }) => timeline.runs[currentRun]?.quick)) repaint();
         return;
       }
       case "read-frame": {

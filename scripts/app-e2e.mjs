@@ -1799,6 +1799,186 @@ const scenarios = {
     return `3 record-mode drags, the smooth path, a tangent drag, a graph handle drag (progress to ${progress.toFixed(2)}) and the blur switch one undo step each (${made}); preview equals export (max 0); frame at 0.5 s cold equals played; undo restores the frame`;
   },
 
+  async "reverse and smooth slow motion"({ context }) {
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      await mediaLab.makeMotionClip("motion.webm", 2, 40);
+      const folder = await mediaLab.createProject("Retime");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["motion.webm"]);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    const id = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      const clip = t.sequence.tracks[0].clips[0];
+      t["options"].view.set({ selection: [clip.id], playhead: 0 });
+      return clip.id;
+    });
+    await until(page, () => window.renderlyViewer.updates > 0);
+    const FRAME = SECOND / 30;
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const dispatch = (command) =>
+      page.evaluate((command) => {
+        const result = window.renderlyTimeline["options"].store.dispatch(command);
+        if (!result.ok) throw new Error(JSON.stringify(result));
+      }, command);
+    /** Reads the preview's frames at `times` into window.frames[name]. */
+    const read = (name, times) =>
+      page.evaluate(
+        async ({ name, times }) => {
+          window.frames_ ??= {};
+          await window.renderlyViewer.settled();
+          const out = [];
+          for (const t of times) out.push(await window.renderlyViewer.preview.readFrame(t));
+          window.frames_[name] = out;
+        },
+        { name, times },
+      );
+    const largest = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const worst = (x, y) => x.reduce((m, v, i) => Math.max(m, Math.abs(v - y[i])), 0);
+          return window.frames_[a].map((x, i) => worst(x, window.frames_[b][i]));
+        },
+        { a, b },
+      );
+    /** The exporter's frames at `times` against the preview's kept as `name`. */
+    const versus = (name, times) =>
+      page.evaluate(
+        async ({ name, times }) => {
+          const out = [];
+          for (const [i, t] of times.entries()) {
+            const e = await window.renderlyExports.exportPixels(t);
+            const p = window.frames_[name][i];
+            out.push(p.reduce((m, v, k) => Math.max(m, Math.abs(v - e[k])), 0));
+          }
+          return out;
+        },
+        { name, times },
+      );
+    const at = (...frames) => frames.map((k) => Math.round(k * FRAME));
+
+    // Backwards: frame k is the source's frame 59 - k, exactly. (Not every third source frame:
+    // WebM rounds those up to the next millisecond, so playing forwards shows the one before.)
+    const sources = [0, 7, 30, 45, 58];
+    await read("forward", at(...sources));
+    let before = await steps();
+    await dispatch({ type: "clip.reverse", payload: { clips: [id], reversed: true } });
+    check((await steps()) === before + 1, "reversing is one undo step");
+    await read("back", at(...sources.map((k) => 59 - k)));
+    const reversed = await largest("forward", "back");
+    check(
+      reversed.every((d) => d <= 1),
+      `reversed frames differ from the source's by ${reversed}`,
+    );
+    const exportedBack = await versus("back", at(...sources.map((k) => 59 - k)));
+    check(
+      exportedBack.every((d) => d === 0),
+      `the reversed export differs from the preview by ${exportedBack}`,
+    );
+    // Its sound falls where the source's rises, and preview and export mix the same samples.
+    const mix = await page.evaluate(() => window.renderlyViewer.compareMix(0, 1.5));
+    check(
+      mix.peak > 0.2 && mix.maxDifference <= 1e-6,
+      `reversed sound: peak ${mix.peak}, preview against export ${mix.maxDifference}`,
+    );
+    const pitch = await page.evaluate(async () => {
+      const { left, first } = await window.renderlyViewer.captureMix(0, 1.9);
+      const hz = (t) => {
+        const from = Math.round(t * 48_000) - first;
+        let crossings = 0;
+        for (let i = from; i < from + 4800; i++) if (left[i] <= 0 && left[i + 1] > 0) crossings++;
+        return crossings * 10;
+      };
+      return [hz(0.3), hz(1.0), hz(1.6)];
+    });
+    // Reversed time t is source time 2 - t, where the tone is at 400 + 400 (2 - t) Hz.
+    for (const [i, t] of [0.3, 1.0, 1.6].entries())
+      check(
+        Math.abs(pitch[i] - (400 + 400 * (2 - t - 0.05))) <= 25,
+        `the reversed tone at ${t} s is ${pitch[i]} Hz`,
+      );
+    await dispatch({ type: "clip.reverse", payload: { clips: [id], reversed: false } });
+
+    // A quarter of the speed. Motion of the disc per output frame, away from the cut at frame 40.
+    await dispatch({ type: "clip.speed", payload: { clips: [id], speed: 0.25 } });
+    const times = at(...Array.from({ length: 41 }, (_, k) => 40 + k));
+    const centres = (name) =>
+      page.evaluate((name) => {
+        return window.frames_[name].map((p) => {
+          const w = 1920;
+          const h = p.length / 4 / w;
+          let sum = 0;
+          let n = 0;
+          for (let y = 0; y < h; y += 3)
+            for (let x = 0; x < w; x += 1) {
+              const i = (y * w + x) * 4;
+              const v = Math.min(p[i], p[i + 1], p[i + 2]);
+              if (v > 150) {
+                sum += x * (v - 150);
+                n += v - 150;
+              }
+            }
+          return sum / n;
+        });
+      }, name);
+    const spread = (c) => {
+      const moves = c.slice(1).map((x, i) => x - c[i]);
+      const mean = moves.reduce((a, b) => a + b, 0) / moves.length;
+      const deviation = Math.sqrt(moves.reduce((a, b) => a + (b - mean) ** 2, 0) / moves.length);
+      return { mean, deviation, most: Math.max(...moves.map((m) => Math.abs(m - mean))) };
+    };
+    const set = (value) =>
+      dispatch({
+        type: "component.setMany",
+        payload: { clips: [id], component: "retime", field: "interpolation", value },
+      });
+    const motion = {};
+    for (const mode of ["nearest", "blend", "flow"]) {
+      await set(mode);
+      await read(mode, times);
+      motion[mode] = spread(await centres(mode));
+    }
+    const say = (m) =>
+      `${m.mean.toFixed(2)} ± ${m.deviation.toFixed(2)} px (worst ${m.most.toFixed(2)})`;
+    log(
+      `  motion per output frame at 0.25x: nearest ${say(motion.nearest)}, blend ${say(motion.blend)}, flow ${say(motion.flow)}`,
+    );
+    // The disc moves 24 px of the 1920 a source frame: 6 px an output frame.
+    check(Math.abs(motion.flow.mean - 6) < 0.1, `flow moves ${say(motion.flow)}`);
+    check(motion.flow.most < 1, `slow motion stutters: ${say(motion.flow)}`);
+    check(motion.nearest.most > 5, "the measure sees nearest-frame stutter");
+    for (const mode of ["blend", "flow"]) {
+      await set(mode);
+      await page.evaluate(() => window.renderlyViewer.settled());
+      const d = await versus(
+        mode,
+        times.filter((_, i) => i < 8),
+      );
+      check(
+        d.every((x) => x === 0),
+        `${mode}: export differs from the preview by ${d}`,
+      );
+    }
+    // Across the cut nothing is made up: every frame is one of the two beside it.
+    const around = [156, 157, 158, 159, 160];
+    await read("cut", at(...around));
+    await set("nearest");
+    await read("cutNearest", at(...around));
+    const cut = await largest("cut", "cutNearest");
+    check(
+      cut.every((d) => d <= 1),
+      `frames made across the cut differ from the footage's: ${cut}`,
+    );
+    return `reversed frames within ${Math.max(...reversed)} step of the source's, export equal (max 0), reversed tone ${pitch.join(", ")} Hz, sound equal (${mix.maxDifference}); at 0.25x: nearest ${say(motion.nearest)}, blend ${say(motion.blend)}, flow ${say(motion.flow)}; preview equals export; the cut holds`;
+  },
+
   async "scopes: four scopes and the magnifier"({ context }) {
     const folder = await projectWith(context, "Scopes", [["a.webm", 8, "a", true]]);
     const page = await openEditor(context, folder);

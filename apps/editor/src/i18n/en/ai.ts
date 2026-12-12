@@ -95,6 +95,10 @@ export const ai = {
     other: "{count} clips that already have captions",
   },
   "ai.generate.skip.freeze": { one: "{count} freeze frame", other: "{count} freeze frames" },
+  "ai.generate.skip.reversed": {
+    one: "{count} clip played backwards",
+    other: "{count} clips played backwards",
+  },
   "ai.generate.noModel": "No speech model is downloaded yet.",
   "ai.generate.downloadDefault": "Download {name}",
   "ai.generate.run": "Generate",

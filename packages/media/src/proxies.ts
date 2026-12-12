@@ -3,7 +3,7 @@
 // it through its jobs list. A worker that dies ends its job as failed and is replaced.
 
 import type { MediaInput } from "./protocol";
-import type { ProxyResult } from "./proxy-transcode";
+import type { ProxyOptions, ProxyResult } from "./proxy-transcode";
 import type { ProxyRequest, ProxyResponse } from "./proxy-worker";
 import { superviseWorker, type Supervised } from "./supervise";
 
@@ -26,7 +26,7 @@ export interface Proxies {
     file: MediaInput,
     target: FileSystemFileHandle,
     report: (progress: { done: number; total: number }) => void,
-    options?: { seconds?: number },
+    options?: Pick<ProxyOptions, "seconds" | "range" | "box">,
   ): ProxyTask;
   /** Whether a file is all-intra, and its longest keyframe gap in seconds (first packets). */
   gop(file: Blob): Promise<{ intra: boolean; longestGap: number }>;
@@ -114,7 +114,7 @@ export function createProxies(): Proxies {
             kind: "make",
             file,
             target,
-            ...(options.seconds === undefined ? {} : { seconds: options.seconds }),
+            options,
           },
           report,
         );

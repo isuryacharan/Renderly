@@ -175,7 +175,9 @@ export function pastableAttributes(data: ClipboardData | null): string[] {
   if (!clip) return [];
   const types = clip.components
     .map(typeOf)
-    .filter((type) => type !== "link" && type !== "speed" && type !== "loudness");
+    .filter(
+      (type) => type !== "link" && type !== "speed" && type !== "loudness" && type !== "reverse",
+    );
   // Speed is the clip's own speed (and its speed component's curve and pitch setting).
   const timed =
     clip.speed > 0 && (clip.speed !== 1 || clip.components.some((c) => typeOf(c) === "speed"));

@@ -25,6 +25,8 @@ export interface AudioCut {
   start: Flicks;
   timing?: ClipTiming;
   keepPitch?: boolean;
+  /** Played backwards (S9.5): `in` and `out` are in reversed time, `reverse` - source time. */
+  reverse?: Flicks;
 }
 
 /** Where a cut ends on the timeline. */

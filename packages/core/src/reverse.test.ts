@@ -8,6 +8,7 @@ import { retimeOf } from "./reverse";
 import "./reverse-command";
 import "./compound-commands";
 import "./editing-commands";
+import "./sequence-commands";
 import "./basic-commands";
 import "./layout";
 import { serialiseProject } from "./migrate";
@@ -263,5 +264,47 @@ describe("the retime component", () => {
     expect(graph().layers[0]!.clips[1]!.retime).toEqual({ interpolation: "flow", shutter: 0 });
     ok("component.setMany", { clips: [A], component: "retime", field: "shutter", value: 180 });
     expect(frameAt(graph(), 0).layers[0]!.retime!.shutter).toBe(180);
+  });
+});
+
+describe("edits at the end of a file (found by the fuzz test)", () => {
+  const store = (clips: unknown[], magnetic: boolean) => {
+    const p = project();
+    const track = p.sequences[0]?.tracks[0];
+    if (!track) throw new Error("no track");
+    track.clips = clips as Clip[];
+    track.magnetic = magnetic;
+    return new ProjectStore(projectSchema().parse(p));
+  };
+
+  it("a new frame rate that shortens a clip leaves no gap on a magnetic track", () => {
+    // 32 frames ending where the media does: 25.6 frames at 24 fps, whose nearest whole number
+    // reads past the end, so the clip keeps 25 while the next one starts at 26.
+    const media = project().media[0]?.duration ?? 0;
+    const frames = 32;
+    const s = store(
+      [
+        { ...clip("ca", 0, 0), duration: frames * F, in: media - frames * F },
+        { ...clip("cb", 0, 1), start: frames * F },
+      ],
+      true,
+    );
+    for (const fps of [
+      [24, 1],
+      [25, 1],
+      [60, 1],
+    ] as [number, number][]) {
+      const result = s.dispatch({ type: "sequence.set", payload: { sequence: SEQ, fps } });
+      expect(result.ok).toBe(true);
+      expect(checkTimeline(s.project)).toEqual([]);
+    }
+  });
+
+  it("refuses a speed that leaves less than one frame of footage", () => {
+    const media = project().media[0]?.duration ?? 0;
+    const s = store([{ ...clip("ca", 0, 0), duration: F, in: media - F }], false);
+    const result = s.dispatch({ type: "clip.speed", payload: { clips: [A], speed: 4 } });
+    expect(result.ok).toBe(false);
+    expect(checkTimeline(s.project)).toEqual([]);
   });
 });

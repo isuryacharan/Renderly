@@ -166,6 +166,68 @@ const mediaLab = {
   },
 
   /**
+   * S9.5: a clip whose motion is known. A bright disc crosses a patterned ground at 8 px a frame,
+   * the ground goes the other way at 2, and from `cutAt` (a frame) on the picture is of another
+   * scene. Its sound is a tone rising from 400 Hz by 400 Hz a second, so backwards is not forwards.
+   */
+  async makeMotionClip(path: string, seconds = 2, cutAt = Infinity): Promise<void> {
+    const [width, height, fps] = [640, 360, 30];
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("No 2D context");
+    const ground = (hue: number) => {
+      const tile = new OffscreenCanvas(width * 2, height);
+      const c = tile.getContext("2d") as OffscreenCanvasRenderingContext2D;
+      c.fillStyle = `hsl(${hue} 40% 24%)`;
+      c.fillRect(0, 0, width * 2, height);
+      // Blobs at places that look random and are the same every time.
+      for (let i = 0; i < 500; i++) {
+        const at = (k: number) => ((Math.imul(i + 1, k) >>> 0) % 10_007) / 10_007;
+        c.fillStyle = `hsl(${hue + 60 * at(7919)} 45% ${12 + 34 * at(104_729)}%)`;
+        c.beginPath();
+        c.arc(at(2_654_435_761) * width * 2, at(40_503_001) * height, 4 + 22 * at(611_953), 0, 7);
+        c.fill();
+      }
+      return tile;
+    };
+    const scenes = [ground(210), ground(20)];
+    const target = new BufferTarget();
+    const output = new Output({ format: new WebMOutputFormat(), target });
+    const video = new CanvasSource(canvas, { codec: "vp9", bitrate: 6e6, keyFrameInterval: 1 });
+    const audio = new AudioBufferSource({ codec: "opus", bitrate: QUALITY_LOW });
+    output.addVideoTrack(video, { frameRate: fps });
+    output.addAudioTrack(audio);
+    await output.start();
+    for (let i = 0; i < seconds * fps; i++) {
+      const second = i >= cutAt;
+      ctx.drawImage(scenes[second ? 1 : 0] as OffscreenCanvas, -2 * i, 0);
+      ctx.fillStyle = "white";
+      ctx.beginPath();
+      ctx.arc(60 + 8 * (second ? i - cutAt : i), second ? 100 : 180, 30, 0, 7);
+      ctx.fill();
+      await video.add(i / fps, 1 / fps);
+    }
+    const rate = 48_000;
+    const buffer = new AudioBuffer({
+      length: rate * seconds,
+      numberOfChannels: 1,
+      sampleRate: rate,
+    });
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / rate;
+      samples[i] = 0.4 * Math.sin(2 * Math.PI * (400 * t + 200 * t * t));
+    }
+    await audio.add(buffer);
+    await output.finalize();
+    if (!target.buffer) throw new Error("Encoding produced nothing");
+    const handle = await (await outside("")).getFileHandle(path, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(target.buffer);
+    await writable.close();
+  },
+
+  /**
    * S4.8: a video of speech, the M4 exit's: a 320×180 VP9 picture (a slow colour sweep, numbered
    * frames) as long as the sound at `wavUrl` (test media, resampled to 48 kHz), with that sound as
    * Opus, into outside/<path>. Returns its length in seconds.

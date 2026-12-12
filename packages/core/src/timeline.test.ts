@@ -1247,11 +1247,11 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
       expect(serialiseProject({ ...store.project, revision: 0 })).toBe(original);
     }),
     // FUZZ_SEED replays a failing run's seed.
-    { numRuns: 1500, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
+    { numRuns: 2500, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
   );
   // Most edits should succeed; a fuzz test that only exercises refusals proves little. Each type
   // must succeed often enough to matter (closing a gap is the rarest: about 40-60 per 1,500 runs
-  // since S2.9 added its edits to the mix).
+  // since S2.9 added its edits to the mix; 2,500 runs since S9.5 added reversing).
   const succeeded = [...counts].filter(([k]) => k.endsWith(" ok")).reduce((n, [, v]) => n + v, 0);
   const total = [...counts.values()].reduce((n, v) => n + v, 0);
   expect(succeeded / total).toBeGreaterThan(0.5);

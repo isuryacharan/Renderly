@@ -3,7 +3,12 @@
 
 import { ALL_FORMATS, BlobSource, EncodedPacketSink, Input } from "mediabunny";
 import { isAllIntra, longestKeyGap } from "./proxy";
-import { ProxyCancelled, transcodeProxy, type ProxyResult } from "./proxy-transcode";
+import {
+  ProxyCancelled,
+  transcodeProxy,
+  type ProxyOptions,
+  type ProxyResult,
+} from "./proxy-transcode";
 import type { MediaInput } from "./protocol";
 import { serveHeartbeat } from "./supervise";
 
@@ -13,7 +18,7 @@ export type ProxyRequest =
       kind: "make";
       file: MediaInput;
       target: FileSystemFileHandle;
-      seconds?: number;
+      options?: Pick<ProxyOptions, "seconds" | "range" | "box">;
     }
   | { id: number; kind: "cancel" }
   /** Holds every transcode between frames, or lets them go on (decision 0048, low tier). */
@@ -74,7 +79,7 @@ addEventListener("message", (event: MessageEvent<ProxyRequest>) => {
     );
     return;
   }
-  const { id, file, target, seconds } = request;
+  const { id, file, target, options } = request;
   void (async () => {
     try {
       const writable = await target.createWritable();
@@ -82,7 +87,7 @@ addEventListener("message", (event: MessageEvent<ProxyRequest>) => {
       const result = await transcodeProxy(file, writable, {
         cancelled: () => cancelled.has(id),
         held: () => held,
-        ...(seconds === undefined ? {} : { seconds }),
+        ...options,
         report: ({ done, total }) => {
           const now = performance.now();
           if (now - lastReport < 100 && done < total) return;

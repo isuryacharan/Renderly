@@ -38,6 +38,7 @@ import {
   type GraphText,
   type LayerTransform,
   type ParentLink,
+  type Retime,
   type TextAnimationSlot,
   type TextAnimationUseValue,
   type TransformKeys,
@@ -116,6 +117,12 @@ export interface Cut {
   matte?: GraphMatte;
   /** Another clip's matte source: drawn into that matte (`frameDraws`), never composited. */
   matteSource?: true;
+  /** Played backwards (S9.5): `in`, `out` and every source time are `reverse` - file time. */
+  reverse?: Flicks;
+  /** Preview only: a quick copy of the footage to read while the picture moves (`quickRun`). */
+  quick?: QuickSource;
+  /** Pictures made between source frames, and the footage blur (S9.5, retime-layer.ts). */
+  retime?: RetimeUse;
   /**
    * Inlined from compound clips (S7.2, core compound.ts): the chain of outer placements, innermost
    * first. With `clock` the clip's own time is the clock's, its source time `base` plus its own
@@ -136,6 +143,20 @@ export interface MotionBlurUse {
   frame: Flicks;
   shutter: number;
   samples: number;
+}
+
+/**
+ * A copy of reversed footage with every frame a key frame (S9.5, decision 0052): its index in the
+ * source list, and what its times are counted back from.
+ */
+export interface QuickSource {
+  source: number;
+  reverse: Flicks;
+}
+
+/** A clip's frame interpolation and footage blur, with the sequence's frame length in flicks. */
+export interface RetimeUse extends Retime {
+  frame: Flicks;
 }
 
 /** A transition, as the pieces it reads carry it. */
@@ -187,6 +208,12 @@ export interface Run {
   matte?: GraphMatte;
   /** See `Cut`. */
   matteSource?: true;
+  /** See `Cut`. */
+  reverse?: Flicks;
+  /** See `Cut`. */
+  quick?: QuickSource;
+  /** See `Cut`. */
+  retime?: RetimeUse;
   /** See `Cut`. */
   chain?: ChainLink[];
   clock?: Clock;
@@ -297,6 +324,12 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       !last.timing &&
       !cut.timing &&
       last.source === cut.source &&
+      last.reverse === cut.reverse &&
+      !last.quick &&
+      !cut.quick &&
+      // Each retimed clip is a run of its own: its pictures depend on the time.
+      !last.retime &&
+      !cut.retime &&
       last.sticker === cut.sticker &&
       last.out === cut.in &&
       last.end === cut.start &&
@@ -328,6 +361,9 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(cut.clip ? { clip: cut.clip } : {}),
         ...(cut.matte ? { matte: cut.matte } : {}),
         ...(cut.matteSource ? { matteSource: true as const } : {}),
+        ...(cut.reverse !== undefined ? { reverse: cut.reverse } : {}),
+        ...(cut.quick ? { quick: cut.quick } : {}),
+        ...(cut.retime ? { retime: cut.retime } : {}),
         ...(cut.chain ? { chain: cut.chain } : {}),
         ...(cut.clock ? { clock: cut.clock } : {}),
         ...(cut.base !== undefined ? { base: cut.base } : {}),
@@ -336,6 +372,12 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
   }
   return runs;
 }
+
+/**
+ * `run` as it is read while the picture moves (playing, dragging the playhead): from its quick
+ * copy when it has one. A picture at rest, and every export, reads the run itself.
+ */
+export const quickRun = (run: Run): Run => (run.quick ? { ...run, ...run.quick } : run);
 
 /** Index of the run that covers timeline time `t`, or -1 in a gap or past the end. */
 export function runAt(runs: readonly Run[], t: Flicks): number {

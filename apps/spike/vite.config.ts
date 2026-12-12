@@ -32,6 +32,7 @@ export default defineConfig({
         previews: resolve(import.meta.dirname, "previews.html"),
         scripted: resolve(import.meta.dirname, "scripted.html"),
         text: resolve(import.meta.dirname, "text.html"),
+        retime: resolve(import.meta.dirname, "retime.html"),
       },
     },
   },
