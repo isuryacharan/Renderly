@@ -180,8 +180,10 @@ export function AudioEffectsSection({
   return (
     <>
       <PropertySection title={t("inspector.audioFx.clip")}>
-        <AddRow args={undefined} readOnly={readOnly} />
-        {clip ? (
+        {!clip?.sequence && <AddRow args={undefined} readOnly={readOnly} />}
+        {clip?.sequence ? (
+          <p className="inspector__note text-small">{t("compound.audioFx")}</p>
+        ) : clip ? (
           <ChainBlocks
             store={store}
             chain={{ kind: "clip", clip, target: { clips: [clip.id] } }}

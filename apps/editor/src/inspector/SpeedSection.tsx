@@ -135,6 +135,9 @@ export function SpeedSection({
       </PropertySection>
     );
 
+  // A compound clip (S7.2) plays at one speed: no curve, and its sounds keep their own pitch
+  // settings.
+  const compound = timed.some((clip) => clip.sequence !== undefined);
   const curves = timed.map((clip) => speedCurveOf(clip));
   const curved = curves.some(Boolean);
   const curve = curves.every((c) => sameCurve(c, curves[0])) ? curves[0] : undefined;
@@ -175,40 +178,42 @@ export function SpeedSection({
       resetDisabled={readOnly || isDefault}
       onReset={() => command.commit({ speed: 1, keepPitch: true })}
     >
-      <PropertyChoice label={t("inspector.speed.mode")}>
-        <div
-          className="r-segmented r-segmented--sm"
-          role="group"
-          aria-label={t("inspector.speed.modeLabel")}
-        >
-          <button
-            type="button"
-            aria-pressed={!curved}
-            disabled={readOnly}
-            onClick={() => curved && command.commit({ curve: null })}
+      {!compound && (
+        <PropertyChoice label={t("inspector.speed.mode")}>
+          <div
+            className="r-segmented r-segmented--sm"
+            role="group"
+            aria-label={t("inspector.speed.modeLabel")}
           >
-            {t("inspector.speed.constant")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={curved}
-            disabled={readOnly}
-            onClick={() => {
-              if (curved) return;
-              // Start from the clip's speed, flat: the length stays as it is.
-              const v = Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed ?? 1));
-              command.commit({
-                curve: [
-                  { x: 0, v },
-                  { x: 1, v },
-                ],
-              });
-            }}
-          >
-            {t("inspector.speed.curve")}
-          </button>
-        </div>
-      </PropertyChoice>
+            <button
+              type="button"
+              aria-pressed={!curved}
+              disabled={readOnly}
+              onClick={() => curved && command.commit({ curve: null })}
+            >
+              {t("inspector.speed.constant")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={curved}
+              disabled={readOnly}
+              onClick={() => {
+                if (curved) return;
+                // Start from the clip's speed, flat: the length stays as it is.
+                const v = Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed ?? 1));
+                command.commit({
+                  curve: [
+                    { x: 0, v },
+                    { x: 1, v },
+                  ],
+                });
+              }}
+            >
+              {t("inspector.speed.curve")}
+            </button>
+          </div>
+        </PropertyChoice>
+      )}
       {!curved && (
         <PropertyRow
           label={t("inspector.speed")}
@@ -326,30 +331,32 @@ export function SpeedSection({
           <SaveAsPackItem kind="curve" disabled={readOnly || clips.length !== 1} />
         </div>
       )}
-      <PropertyChoice label={t("inspector.speed.pitch")}>
-        <div
-          className="r-segmented r-segmented--sm"
-          role="group"
-          aria-label={t("inspector.speed.pitch")}
-        >
-          <button
-            type="button"
-            aria-pressed={keepPitch === true}
-            disabled={readOnly}
-            onClick={() => command.commit({ keepPitch: true })}
+      {!compound && (
+        <PropertyChoice label={t("inspector.speed.pitch")}>
+          <div
+            className="r-segmented r-segmented--sm"
+            role="group"
+            aria-label={t("inspector.speed.pitch")}
           >
-            {t("inspector.speed.keepPitch")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={keepPitch === false}
-            disabled={readOnly}
-            onClick={() => command.commit({ keepPitch: false })}
-          >
-            {t("inspector.speed.followSpeed")}
-          </button>
-        </div>
-      </PropertyChoice>
+            <button
+              type="button"
+              aria-pressed={keepPitch === true}
+              disabled={readOnly}
+              onClick={() => command.commit({ keepPitch: true })}
+            >
+              {t("inspector.speed.keepPitch")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={keepPitch === false}
+              disabled={readOnly}
+              onClick={() => command.commit({ keepPitch: false })}
+            >
+              {t("inspector.speed.followSpeed")}
+            </button>
+          </div>
+        </PropertyChoice>
+      )}
     </PropertySection>
   );
 }

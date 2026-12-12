@@ -35,6 +35,16 @@ describe("inspector tabs", () => {
       "video",
       "animation",
     ]);
+    // A compound clip (S7.2) with sound inside: no transition of its own.
+    const compound = { ...none, pictures: 1, clips: 1, timed: 1, sounding: 1, compounds: 1 };
+    expect(inspectorTabs(compound)).toEqual([
+      "video",
+      "animation",
+      "colour",
+      "effects",
+      "audio",
+      "speed",
+    ]);
     // A text clip with a video clip: what either has.
     expect(inspectorTabs({ ...none, pictures: 2, clips: 2, texts: 1, timed: 1 })).toEqual([
       "text",

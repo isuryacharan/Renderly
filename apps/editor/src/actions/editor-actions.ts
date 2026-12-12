@@ -15,7 +15,6 @@ import {
   type Clip,
   type Key,
   type Track,
-  markedRange,
 } from "@renderly/core";
 import { EDITING_ACTIONS } from "./editing-actions";
 import { KEYFRAME_ACTIONS } from "./keyframe-actions";
@@ -160,13 +159,11 @@ export const EDITOR_ACTIONS: Action[] = [
     group: "Project",
     icon: "export",
     keys: ["Mod+E"],
-    enabled: (ctx) => (ctx.exports ?? null) !== null && hasClips(ctx),
-    run: (ctx) => {
-      // The timeline's in and out marks (S2.9), when set, are the range offered first.
-      const sequence = sequenceOf(ctx);
-      const marked = sequence?.range?.in !== undefined || sequence?.range?.out !== undefined;
-      ctx.exports?.open(sequence && marked ? { range: markedRange(sequence) } : undefined);
-    },
+    // With a compound clip open the whole project is offered first (S7.2): it is not empty.
+    enabled: (ctx) =>
+      (ctx.exports ?? null) !== null && (hasClips(ctx) || ctx.view.get().nest.length > 0),
+    // The dialog offers the timeline's in and out marks (S2.9) first when they are set.
+    run: (ctx) => ctx.exports?.open(),
   },
   {
     id: "export.frame",

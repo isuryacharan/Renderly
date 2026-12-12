@@ -99,6 +99,7 @@ export function Timeline({
         actions.changed();
       },
       onEditMarker: (id) => actions.ctx.dialogs?.editMarker(id),
+      onOpenCompound: () => actions.run("compound.open"),
       // A library effect dropped on a clip, or on an effect track's empty stretch (S3.4).
       onEffectDrop: (key, target) => {
         const report = (message: string) => latest.current.toast(message, { kind: "danger" });
@@ -265,6 +266,9 @@ export function Timeline({
         <ActionButton id="clip.detachAudio" />
         <ActionButton id="clip.link" />
         <ActionButton id="audio.crossfade" />
+        <ActionButton id="compound.make" />
+        <ActionButton id="compound.open" />
+        <ActionButton id="compound.expand" />
         <ActionButton id="timeline.delete" />
         <MenuButton
           label={<Icon name="label" />}

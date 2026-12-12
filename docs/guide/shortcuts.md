@@ -69,6 +69,10 @@ you use now, and its **Print the shortcuts** button prints them. To change a key
 | Insert mode: drops and moves push later clips along (Ctrl while dragging: the other) | <kbd>Shift+V</kbd> |
 | Add text at the playhead | <kbd>T</kbd> |
 | Add a clip marker | <kbd>Alt+Shift+M</kbd> |
+| Make a compound clip of the selected clips | <kbd>Alt+G</kbd> |
+| Open the compound clip to edit the clips inside it | <kbd>Alt+Enter</kbd> |
+| Go back to the sequence the compound clip is in | <kbd>Alt+Shift+Enter</kbd> |
+| Expand the compound clip back into its clips | <kbd>Alt+Shift+G</kbd> |
 
 ## Viewer
 

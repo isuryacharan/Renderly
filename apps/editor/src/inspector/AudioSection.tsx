@@ -144,14 +144,17 @@ export function AudioSection({
           defaultValue={0}
           {...audio.handlers("pan")}
         />
-        <Select
-          id="inspector-channels"
-          label={t("inspector.audio.channels")}
-          value={audio.pick((a) => a.channels)}
-          options={CHANNEL_MAPS.map((value) => ({ value, label: CHANNEL_LABELS[value] }))}
-          disabled={readOnly}
-          onChange={(value) => audio.setNow("channels", value)}
-        />
+        {/* A compound's sound is a mix already: there are no channels to choose from. */}
+        {clips.every((c) => c.sequence === undefined) && (
+          <Select
+            id="inspector-channels"
+            label={t("inspector.audio.channels")}
+            value={audio.pick((a) => a.channels)}
+            options={CHANNEL_MAPS.map((value) => ({ value, label: CHANNEL_LABELS[value] }))}
+            disabled={readOnly}
+            onChange={(value) => audio.setNow("channels", value)}
+          />
+        )}
         {streams > 1 && (
           <Select
             id="inspector-stream"

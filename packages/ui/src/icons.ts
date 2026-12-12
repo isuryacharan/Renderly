@@ -303,6 +303,14 @@ export const ICONS = {
   "null": [["path",{"d":"M11.5 12a.5 .5 0 1 0 1 0a.5 .5 0 1 0 -1 0","fill":"currentColor"}],["path",{"d":"M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"}],["path",{"d":"M12 3l0 2"}],["path",{"d":"M3 12l2 0"}],["path",{"d":"M12 19l0 2"}],["path",{"d":"M19 12l2 0"}]],
   /** Proxies: small copies of large footage that the preview plays instead. Tabler: bolt. */
   "proxy": [["path",{"d":"M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"}]],
+  /** A compound clip: clips grouped into one, on the timeline and to make one. Tabler: stack-2. */
+  "compound": [["path",{"d":"M12 4l-8 4l8 4l8 -4l-8 -4"}],["path",{"d":"M4 12l8 4l8 -4"}],["path",{"d":"M4 16l8 4l8 -4"}]],
+  /** Expand a compound clip: put its clips back on the timeline. Tabler: stack-pop. */
+  "compound-expand": [["path",{"d":"M7 9.5l-3 1.5l8 4l8 -4l-3 -1.5"}],["path",{"d":"M4 15l8 4l8 -4"}],["path",{"d":"M12 11v-7"}],["path",{"d":"M9 7l3 -3l3 3"}]],
+  /** Open a compound clip to edit the clips inside it. Tabler: corner-right-down. */
+  "compound-open": [["path",{"d":"M6 6h6a3 3 0 0 1 3 3v10l-4 -4m8 0l-4 4"}]],
+  /** Go back from an open compound clip to the sequence it is in. Tabler: corner-left-up. */
+  "compound-leave": [["path",{"d":"M18 18h-6a3 3 0 0 1 -3 -3v-10l-4 4m8 0l-4 -4"}]],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

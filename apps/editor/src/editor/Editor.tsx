@@ -22,6 +22,7 @@ import { CommandPalette } from "../actions/Palette";
 import { Actions } from "../actions/registry";
 import { openRoot, reconnectFolder, saveLastProject, type Place } from "../places";
 import { navigate } from "../route";
+import { settleNest } from "../compound/navigation";
 import { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
 import { ProjectPacks } from "../effects/project-packs";
@@ -534,6 +535,27 @@ function Frame({
     };
   }, [actions, layouts]);
 
+  // A compound clip is open (S7.2): every panel reads the sequence on screen, so all draw again
+  // when it changes; when an edit, an undo or a version from disk takes it away, the view goes
+  // back to the nearest sequence still there.
+  useSyncExternalStore(
+    (listener) => view.subscribe(listener),
+    () => view.get().sequence,
+  );
+  useEffect(() => {
+    const settle = () => {
+      const { nest } = view.get();
+      const back = settleNest(session.store.project, view.get());
+      if (!back) return;
+      void actions.ctx.link?.pause();
+      view.set(back);
+      const name = session.store.project.sequences.find((s) => s.id === back.sequence)?.name;
+      if (nest.length > 0 && name) toast(t("compound.gone", { name }));
+    };
+    settle();
+    return session.store.subscribe(settle);
+  }, [actions, session, view, toast]);
+
   // Buttons re-read enabled states after edits and selection, tool or transport changes.
   useEffect(() => {
     const refresh = () => actions.changed();
@@ -543,6 +565,7 @@ function Frame({
       view.select((s) => s.playing, refresh),
       view.select((s) => s.loop, refresh),
       view.select((s) => s.source, refresh),
+      view.select((s) => s.sequence, refresh),
       // Freeze frame, delete either side, rejoin and the marks depend on the playhead: refresh only
       // when one of them changes.
       view.select(

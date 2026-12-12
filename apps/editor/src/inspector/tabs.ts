@@ -35,7 +35,7 @@ export interface SelectionCounts {
   adjustments: number;
   /** Everything on picture tracks: pictures and adjustment layers. */
   clips: number;
-  /** Clips that play media (speed applies). */
+  /** Clips that play media or a compound's sequence (speed applies). */
   timed: number;
   /** Clips with sound. */
   sounding: number;
@@ -45,6 +45,8 @@ export interface SelectionCounts {
   captions?: number;
   /** Nulls (S7.3): counted as pictures and clips, but they have only a transform. */
   nulls?: number;
+  /** Compound clips (S7.2): counted as pictures and clips, but they take no transition. */
+  compounds?: number;
 }
 
 /**
@@ -54,12 +56,15 @@ export interface SelectionCounts {
  * Text clips (S4.3) put their Text tab first; they have Video (transform, blending, mask),
  * Animation (their in, out and loop animations) and Effects, but no Colour or Transition.
  * Caption clips have their Captions tab (their look over their caption style) before all.
+ * Compound clips (S7.2) have the picture tabs without Transition, and Audio when something inside
+ * sounds.
  * Nulls (S7.3) have Video (their transform) and Animation only.
  */
 export function inspectorTabs(counts: SelectionCounts): InspectorTab[] {
   const tabs: InspectorTab[] = [];
   const texts = counts.texts ?? 0;
   const nulls = counts.nulls ?? 0;
+  const compounds = counts.compounds ?? 0;
   if ((counts.captions ?? 0) > 0) tabs.push("captions");
   if (texts > 0) tabs.push("text");
   if (counts.pictures > 0 || counts.adjustments > 0) tabs.push("video");
@@ -67,7 +72,7 @@ export function inspectorTabs(counts: SelectionCounts): InspectorTab[] {
   if (counts.pictures > 0) tabs.push("animation");
   if (counts.clips > texts + nulls) tabs.push("colour");
   if (counts.clips > nulls) tabs.push("effects");
-  if (counts.pictures > texts + nulls) tabs.push("transition");
+  if (counts.pictures > texts + nulls + compounds) tabs.push("transition");
   if (counts.sounding > 0) tabs.push("audio");
   if (counts.timed > 0) tabs.push("speed");
   return tabs;
