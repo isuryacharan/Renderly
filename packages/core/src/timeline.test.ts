@@ -8,6 +8,7 @@ import "./audio-commands";
 import "./editing-commands";
 import "./text-commands";
 import "./compound-commands";
+import "./reverse-command";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
@@ -914,6 +915,8 @@ const editArb = fc.tuple(
     "expand",
     "expand",
     "nest",
+    // Played backwards and forwards again (S9.5).
+    "reverse",
     "undo",
   ),
   pickArb,
@@ -1206,6 +1209,11 @@ function toCommand(
         payload: { sequence: sequence.id, tracks: [moved.id], to: pick.c % group.length },
       };
     }
+    case "reverse":
+      return {
+        type: "clip.reverse",
+        payload: { clips: some(), reversed: pick.a % 3 > 0, linked: pick.c % 2 === 0 },
+      };
     case "lock":
       return {
         type: "track.set",
@@ -1271,6 +1279,7 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "compound.make",
     "compound.expand",
     "track.move",
+    "clip.reverse",
   ])
     expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
   // 1,500 runs take ~1.3 s alone and ~2.5 s beside the other test files; the default 5 s limit

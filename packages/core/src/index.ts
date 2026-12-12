@@ -177,6 +177,16 @@ export {
   TrimClips,
   withLinked,
 } from "./timeline-commands";
+export { ReverseClips } from "./reverse-command";
+export {
+  INTERPOLATIONS,
+  isReversed,
+  retimeOf,
+  reversedFrom,
+  reversedSource,
+  type Interpolation,
+  type Retime,
+} from "./reverse";
 export { AddMask, AddNull, MoveMask, RemoveMask, SetMatte, SetParent } from "./reference-commands";
 export { maskOn, newMaskId } from "./mask-target";
 export {

@@ -9,7 +9,7 @@ import { getPath, hasPath, pathParts, setPath } from "./paths";
 import {
   componentDefaults,
   componentTypes,
-  MEASURED_COMPONENTS,
+  OWN_COMMAND_COMPONENTS,
   REPEATABLE_COMPONENTS,
 } from "./components";
 import { keyAt } from "./keyframe-commands";
@@ -191,12 +191,8 @@ export const SetComponentFieldMany = defineCommand({
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
     refuseMatte(component, mask);
-    if (MEASURED_COMPONENTS.includes(component))
-      throw new CommandError(
-        "rejected",
-        "Loudness changes through the loudness commands",
-        "component",
-      );
+    if (OWN_COMMAND_COMPONENTS[component] !== undefined)
+      throw new CommandError("rejected", OWN_COMMAND_COMPONENTS[component], "component");
     // A field may be a path into the component ("style.size" of a text, paths.ts).
     if (!((pathParts(field)[0] as string) in componentDefaults(component)))
       throw new CommandError(
@@ -288,12 +284,8 @@ export const ResetComponent = defineCommand({
       throw new CommandError("not-found", `No component type ${component}`, "component");
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
-    if (MEASURED_COMPONENTS.includes(component))
-      throw new CommandError(
-        "rejected",
-        "Loudness changes through the loudness commands",
-        "component",
-      );
+    if (OWN_COMMAND_COMPONENTS[component] !== undefined)
+      throw new CommandError("rejected", OWN_COMMAND_COMPONENTS[component], "component");
     refuseMatte(component, mask);
     for (const id of clips) {
       const clip = findClip(project, id);
@@ -344,12 +336,8 @@ export const SetComponentField = defineCommand({
     refuseMatte(component, mask);
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
-    if (MEASURED_COMPONENTS.includes(component))
-      throw new CommandError(
-        "rejected",
-        "Loudness changes through the loudness commands",
-        "component",
-      );
+    if (OWN_COMMAND_COMPONENTS[component] !== undefined)
+      throw new CommandError("rejected", OWN_COMMAND_COMPONENTS[component], "component");
     const owner = findClip(project, clip);
     const components = owner.components as Record<string, unknown>[];
     const target =

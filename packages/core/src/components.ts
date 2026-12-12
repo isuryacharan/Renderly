@@ -584,7 +584,26 @@ export const REPEATABLE_COMPONENTS: readonly string[] = ["effect", ...AUDIO_EFFE
 registerComponent("loudness", loudnessFields);
 
 /**
- * Component types only their own commands change: their values are worked out from a measurement,
- * so the generic component commands and keys refuse them.
+ * The clip plays its media backwards (version 29, S9.5, decision 0052): its `in` and its markers
+ * count from the end of the media (reverse.ts). Only `clip.reverse` adds or removes it, since the
+ * clip's times change with it.
  */
-export const MEASURED_COMPONENTS: readonly string[] = ["loudness"];
+registerComponent("reverse", {});
+
+/**
+ * How a clip makes pictures its source does not have (version 29, S9.5, decision 0052).
+ * - `interpolation`: between two source frames, the nearest one, a blend of both, or a picture
+ *   made by moving both along the measured motion (optical flow).
+ * - `shutter`: motion blur along the footage's own measured motion, in degrees of an output
+ *   frame; 0 is off. The transform's blur (S5.6) is separate: it follows the layer's keys.
+ */
+registerComponent("retime", {
+  interpolation: z.enum(["nearest", "blend", "flow"]).default("nearest"),
+  shutter: z.number().min(0).max(720).default(0),
+});
+
+/** Component types only their own commands add, change or remove, each with why. */
+export const OWN_COMMAND_COMPONENTS: Readonly<Record<string, string>> = {
+  loudness: "Loudness changes through the loudness commands",
+  reverse: "A clip is reversed through the reverse command",
+};

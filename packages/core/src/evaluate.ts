@@ -34,6 +34,7 @@ import {
 } from "./colour-depth";
 import { pathDirection } from "./motion-path";
 import { clipEnd, clipTiming, sequenceDuration, sourceSpan } from "./timeline";
+import { retimeOf, reversedFrom, type Retime } from "./reverse";
 import { sourceOffset, type ClipTiming } from "./timemap";
 import { FLICKS_PER_SECOND, flicksPerFrame } from "./time";
 import {
@@ -363,6 +364,13 @@ export interface GraphClip {
   duration: number;
   /** How time runs when the speed is not 1 (and the clip is not a freeze frame). */
   timing?: ClipTiming;
+  /**
+   * The clip plays its media backwards (S9.5): `in`, `out` and every source time of this clip are
+   * reversed source time, `reverse - real source time` (reverse.ts).
+   */
+  reverse?: number;
+  /** How pictures between source frames are made, and the footage blur (S9.5), when not plain. */
+  retime?: Retime;
   /** A freeze frame (speed 0): shows source time `in` throughout. */
   freeze?: true;
   /**
@@ -901,6 +909,8 @@ function piece(
     start: from,
     duration: length,
     ...(fits ? {} : { freeze: true as const }),
+    ...(own.reverse !== undefined ? { reverse: own.reverse } : {}),
+    ...(fits && own.retime ? { retime: own.retime } : {}),
     transform: own.transform,
     ...(own.keys ? { keys: own.keys } : {}),
     ...(own.parents ? { parents: own.parents } : {}),
@@ -1447,6 +1457,7 @@ function nested(own: GraphClip, ctx: LowerContext, clip: Clip): GraphClip | null
     const s = own.freeze ? own.in : sourceAt(a);
     const still: GraphClip = { ...out, in: s, out: s + (b - a), freeze: true };
     delete still.timing;
+    delete still.retime;
     return still;
   }
   const first = sourceAt(a);
@@ -1563,6 +1574,8 @@ function lowerSequence(
       const timing = clipTiming(clip);
       const timed = clip.speed > 0 && (timing.curve || timing.span !== clip.duration);
       const refs = refsOf(clip);
+      const reverse = reversedFrom(project, clip);
+      const retime = clip.media !== undefined && clip.speed > 0 ? retimeOf(clip) : undefined;
       push(
         {
           clip: clip.id,
@@ -1573,6 +1586,8 @@ function lowerSequence(
           start: clip.start,
           duration: clip.duration,
           ...(timed ? { timing } : {}),
+          ...(reverse !== undefined ? { reverse } : {}),
+          ...(retime ? { retime } : {}),
           transform: transformOf(clip, effectsOf(clip, project, ctx.rate), aspect),
           ...(clip.speed === 0 ? { freeze: true as const } : {}),
           ...(keys ? { keys } : {}),
@@ -1724,7 +1739,11 @@ export interface FrameLayer {
   sticker?: string;
   /** A text clip's text at this time (`media` is ""). */
   text?: FrameText;
+  /** Source time shown; reversed source time when `reverse` is set (`GraphClip.reverse`). */
   sourceTime: number;
+  reverse?: number;
+  /** Frame interpolation and footage blur (`GraphClip.retime`). */
+  retime?: Retime;
   transform: LayerTransform;
   /** Time since the clip started, in flicks: what its effects animate with. */
   clipTime: number;
@@ -1875,6 +1894,8 @@ export function frameAt(
         : {}),
       // A text has no source: its look at a time is in `text` (and the transform, effects).
       sourceTime: clip.text ? 0 : sourceTimeOf(clip, t),
+      ...(clip.reverse !== undefined ? { reverse: clip.reverse } : {}),
+      ...(clip.retime ? { retime: clip.retime } : {}),
       transform: clipTransformAt(clip, t),
       clipTime: clipTimeOf(clip, t),
       ...(transition ? { transition } : {}),
@@ -1908,6 +1929,8 @@ export function frameAt(
       l.sticker ?? null,
       l.text ?? null,
       l.sourceTime,
+      l.reverse ?? null,
+      l.retime ?? null,
       l.transform,
       l.transform.effects.length > 0 ? l.clipTime : null,
       // A matte reads its source's layer (S7.5); a source is not drawn itself.
@@ -1963,6 +1986,8 @@ export function graphHash(graph: SequenceGraph): string {
         c.out,
         c.start,
         c.freeze ?? false,
+        c.reverse ?? null,
+        c.retime ?? null,
         c.adjustment ?? false,
         c.timing ?? null,
         c.transform,
@@ -1988,6 +2013,8 @@ export function graphHash(graph: SequenceGraph): string {
           p.out,
           p.start,
           p.freeze ?? false,
+          p.reverse ?? null,
+          p.retime ?? null,
           p.origin ?? null,
           p.motionBlur ?? false,
           p.chain ?? null,

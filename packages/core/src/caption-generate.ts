@@ -19,6 +19,7 @@
 // a new caption track is made (ids from `tracks`, in order) on top. A sequence with one speaker
 // track gets one caption track; two tracks talking at the same time get one each.
 
+import { isReversed } from "./reverse";
 import type { Draft } from "immer";
 import { z } from "./zod";
 import { AddCaptions } from "./caption-commands";
@@ -53,7 +54,7 @@ export interface CaptionSource {
 }
 
 export type CaptionSkipReason =
-  "disabled" | "muted" | "locked" | "silent" | "offline" | "captioned" | "freeze";
+  "disabled" | "muted" | "locked" | "silent" | "offline" | "captioned" | "freeze" | "reversed";
 
 export interface CaptionSourcesResult {
   sources: CaptionSource[];
@@ -117,6 +118,7 @@ export function captionSources(
       else if (track.locked) skip("locked");
       else if (!media?.audio || sound?.["enabled"] === false) skip("silent");
       else if (clip.speed === 0) skip("freeze");
+      else if (isReversed(clip)) skip("reversed");
       else if (!available(media.id)) skip("offline");
       else if (captionedIn(sequence, groupOf(clip), clip.start, clipEnd(clip))) skip("captioned");
       else {
