@@ -544,4 +544,29 @@ describe("a camera's commands", () => {
     expect(clipBox(s.project, sequence, aligned, 0).left).toBeCloseTo(0, 9);
     close(outerAt(sequence, aligned, 0) as Mat3, view(LOW));
   });
+
+  it("leaves captions where they are", () => {
+    const words = {
+      type: "captions",
+      words: [{ text: "Hi", start: 0, end: SEC }],
+    };
+    const caption = (name: string) =>
+      ({ ...base(name, 0, 60), components: [words] }) as unknown as Clip;
+    const text = {
+      ...base("txt", 0, 60),
+      components: [{ type: "transform" }, { type: "text", content: "Hi" }],
+    } as unknown as Clip;
+    const p = project([
+      track("v", "video", [clip("pa", 0, 60)]),
+      track("x", "text", [text]),
+      track("s", "text", [caption("cap")], { captions: true }),
+      track("e", "effect", [camera("cam", 0, 60, LOW)]),
+    ]);
+    const at = frameAt(graphOf(p), 0).layers;
+    const nest = (name: string) => at.find((l) => l.clip === id(`c${name}`))?.transform.nest;
+    expect(at).toHaveLength(3);
+    expect(nest("pa")).toBeDefined();
+    expect(nest("txt")).toBeDefined();
+    expect(nest("cap")).toBeUndefined();
+  });
 });

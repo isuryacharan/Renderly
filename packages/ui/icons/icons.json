@@ -360,7 +360,7 @@
     },
     {
       "name": "camera",
-      "tabler": "viewfinder",
+      "tabler": "video",
       "usage": "A camera that films the tracks below it (add one; a track seen through one)"
     },
     {

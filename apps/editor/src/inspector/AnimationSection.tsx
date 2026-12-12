@@ -3,7 +3,7 @@
 // (`presets.apply`), and "Save as pack item" for the clip's own transform animation. Also holds
 // the shared "Save as pack item" button, used by the Colour and Speed tabs too.
 
-import type { Clip } from "@renderly/core";
+import { isCamera, type Clip } from "@renderly/core";
 import { Button, Dialog, PropertyChoice, PropertySection } from "@renderly/ui/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ActionTextButton, useActions } from "../actions/react";
@@ -28,6 +28,7 @@ export function AnimationSection({ clips, readOnly }: { clips: Clip[]; readOnly:
   const presets = itemLibrary.entries("presets");
   // A preset may run over the whole clip instead of its own time (decision 0043).
   const [stretch, setStretch] = useState(false);
+  const camerasOnly = clips.length > 0 && clips.every(isCamera);
   // Camera moves are listed together, whichever end of the clip they run at.
   const groupOf = (p: (typeof presets)[number]) =>
     p.category.startsWith("animation-") && p.tags.includes("camera")
@@ -59,6 +60,8 @@ export function AnimationSection({ clips, readOnly }: { clips: Clip[]; readOnly:
         <p className="text-small">{t("inspector.animation.none")}</p>
       )}
       {KINDS.map(([category, label]) => {
+        // Fades and entrances are for a clip's own picture: a camera gets camera moves.
+        if (camerasOnly && category !== "animation-camera") return null;
         const list = presets.filter((p) => groupOf(p) === category);
         if (list.length === 0) return null;
         return (
@@ -76,9 +79,11 @@ export function AnimationSection({ clips, readOnly }: { clips: Clip[]; readOnly:
           </div>
         );
       })}
-      <div className="inspector__toggles">
-        <SaveAsPackItem kind="animation" disabled={readOnly || clips.length !== 1} />
-      </div>
+      {!camerasOnly && (
+        <div className="inspector__toggles">
+          <SaveAsPackItem kind="animation" disabled={readOnly || clips.length !== 1} />
+        </div>
+      )}
     </PropertySection>
   );
 }

@@ -4965,6 +4965,255 @@ const scenarios = {
     check((await transformOf(nul)).position.join() === nullWas.join(), "undo left the null moved");
     return results.join("; ");
   },
+  async "camera: added from the toolbar, aimed by its handles, its moves on a camera and a clip; one step each; preview equals export"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Camera", [
+      ["a.webm", 3, "a", false],
+      ["b.webm", 3, "b", false],
+    ]);
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyTimeline["project"].media.length === 2);
+    const T = Math.round(1.2 * SECOND);
+    const b = await page.evaluate((T) => {
+      const t = window.renderlyTimeline;
+      const media = (n) => t["project"].media.find((m) => m.name.startsWith(n));
+      t.addMedia(media("a"), 0, null);
+      t.addMedia(media("b"), 0, null);
+      const b = t.sequence.tracks[1].clips[0].id;
+      t["options"].store.dispatch({
+        type: "component.setMany",
+        payload: { clips: [b], component: "transform", field: "scale", value: [0.3, 0.3] },
+      });
+      t["options"].view.set({ playhead: T, selection: [] });
+      return b;
+    }, T);
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const oneMore = (n) =>
+      until(page, (n) => window.renderlyTimeline["options"].store.undoLabels.length === n + 1, n);
+    const clipOf = (id) =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks.flatMap((x) => x.clips).find((c) => c.id === id),
+        id,
+      );
+    const component = async (id, type) =>
+      (await clipOf(id)).components.find((c) => c.type === type);
+    const select = (id) =>
+      page.evaluate((id) => window.renderlyTimeline["options"].view.set({ selection: [id] }), id);
+    const undo = () => page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    const frame = (name) =>
+      page.evaluate(
+        async ({ T, name }) => {
+          let last = null;
+          const started = performance.now();
+          while (performance.now() - started < 30_000) {
+            await window.renderlyViewer.settled();
+            const bytes = await window.renderlyViewer.preview.readFrame(T);
+            if (last && last.length === bytes.length && last.every((v, i) => v === bytes[i])) {
+              window[name] = bytes;
+              return;
+            }
+            last = bytes;
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          throw new Error("the preview never settled");
+        },
+        { T, name },
+      );
+    const differs = (x, y) =>
+      page.evaluate(
+        ({ x, y }) => window[x].reduce((max, v, i) => Math.max(max, Math.abs(v - window[y][i])), 0),
+        { x, y },
+      );
+    // Where b's middle is on screen.
+    const middle = async () => {
+      await select(b);
+      await until(page, () => window.renderlyOverlay.handleAt("move") !== null);
+      return page.evaluate(() => window.renderlyOverlay.handleAt("move"));
+    };
+    const drag = async (from, dx, dy, finish = () => page.mouse.up()) => {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      for (let i = 1; i <= 6; i++)
+        await page.mouse.move(from.x + (dx * i) / 6, from.y + (dy * i) / 6);
+      await finish();
+    };
+    const near = (p, q, by = 1.5) => Math.hypot(p.x - q.x, p.y - q.y) < by;
+    const results = [];
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await frame("plain");
+    const still = await middle();
+    await page.evaluate(() => window.renderlyTimeline["options"].view.set({ selection: [] }));
+    const baseline = await steps();
+
+    // 1. From the toolbar: one step, over the whole sequence, above everything, and selected.
+    await page.getByRole("button", { name: "Add a camera that films the tracks below it" }).click();
+    await oneMore(baseline);
+    const added = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const top = t.sequence.tracks.at(-1);
+      return {
+        id: t["options"].view.get().selection[0],
+        kind: top.kind,
+        clip: top.clips[0],
+        end: Math.max(...t.sequence.tracks[0].clips.map((c) => c.start + c.duration)),
+      };
+    });
+    const camera = added.id;
+    check(
+      added.kind === "effect" && added.clip.id === camera,
+      `the camera is on the top track, a ${added.kind} one`,
+    );
+    check(
+      added.clip.start === 0 && added.clip.duration === added.end,
+      `camera from ${added.clip.start} for ${added.clip.duration}, the sequence ends at ${added.end}`,
+    );
+    const marks = await page.getByRole("img", { name: /^Seen through a camera/ }).count();
+    check(marks === 2, `${marks} of 2 filmed tracks are marked`);
+    await frame("rest");
+    check((await differs("plain", "rest")) === 0, "a camera at rest changed the picture");
+    results.push(
+      "added from the toolbar over the sequence, the picture unchanged, 2 tracks marked",
+    );
+
+    // 2. Its handles: the picture follows the hand; Escape puts it back.
+    const handle = (name) =>
+      until(page, (n) => window.renderlyOverlay.cameraHandlePoint(n) !== null, name).then(() =>
+        page.evaluate((n) => window.renderlyOverlay.cameraHandlePoint(n), name),
+      );
+    let before = await steps();
+    await drag(await handle("pan"), 60, 30);
+    await oneMore(before);
+    const pulled = await middle();
+    check(
+      near(pulled, { x: still.x + 60, y: still.y + 30 }),
+      `pulled 60, 30 px, the clip went from ${JSON.stringify(still)} to ${JSON.stringify(pulled)}`,
+    );
+    await select(camera);
+    before = await steps();
+    const turnAt = await handle("turn");
+    await drag(turnAt, 40, 10);
+    await oneMore(before);
+    const turned = (await component(camera, "camera")).rotation;
+    check(turned < 0, `the picture turned clockwise, the viewfinder to ${turned} degrees`);
+    before = await steps();
+    const kept = JSON.stringify(await component(camera, "camera"));
+    await drag(await handle("zoom"), 50, 30, async () => {
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+    });
+    check(
+      (await steps()) === before && JSON.stringify(await component(camera, "camera")) === kept,
+      "Escape did not put the camera back",
+    );
+    await drag(await handle("zoom"), 60, 34);
+    await oneMore(before);
+    const zoomed = (await component(camera, "camera")).scale;
+    check(
+      zoomed[0] < 1 && zoomed[0] === zoomed[1],
+      `a corner pulled out left the viewfinder at ${zoomed}`,
+    );
+    results.push(
+      `pan 60, 30 px moved the picture as far, turn ${turned} degrees, zoom ${(100 / zoomed[0]).toFixed(0)}%, one step each, Escape cancels`,
+    );
+
+    // 3. The inspector: Zoom is the picture's, motion blur a switch.
+    await inspectorTab(page, "Video");
+    before = await steps();
+    const zoom = page.getByRole("textbox", { name: "Zoom value" });
+    await zoom.fill("200");
+    await zoom.press("Enter");
+    await oneMore(before);
+    const half = (await component(camera, "camera")).scale;
+    check(half.join() === "0.5,0.5", `Zoom 200% stored a viewfinder of ${half}`);
+    before = await steps();
+    await page
+      .getByRole("region", { name: "Camera" })
+      .or(page.locator('section[aria-label="Camera"]'))
+      .first()
+      .getByRole("group", { name: "Motion blur" })
+      .getByRole("button", { name: "On" })
+      .click();
+    await oneMore(before);
+    check((await component(camera, "camera")).motionBlur === true, "motion blur is not on");
+    await shots(page, page, "camera-editor");
+    await shots(page, page.locator(".inspector"), "camera-inspector");
+
+    // 4. A clip under the zoomed, turned camera still follows the hand.
+    const there = await middle();
+    before = await steps();
+    await drag(there, -40, 25);
+    await oneMore(before);
+    const moved = await middle();
+    check(
+      near(moved, { x: there.x - 40, y: there.y + 25 }),
+      `dragged -40, 25 px under the camera, the clip went ${JSON.stringify(there)} to ${JSON.stringify(moved)}`,
+    );
+    results.push("Zoom 200% and motion blur from the inspector; a clip dragged under it follows");
+
+    // 5. Every camera move, on the camera and on one clip: one step, its keys where it was put.
+    const moves = ["Push in", "Pull out", "Pan left", "Pan right", "Whip", "Ken Burns"];
+    for (const [id, type] of [
+      [camera, "camera"],
+      [b, "transform"],
+    ]) {
+      await select(id);
+      await inspectorTab(page, "Animation");
+      const group = page.getByRole("group", { name: "Camera moves" });
+      await group.waitFor();
+      for (const move of moves) {
+        before = await steps();
+        await group.getByRole("button", { name: move, exact: true }).click();
+        await oneMore(before);
+        const keys = (await component(id, type)).keys;
+        check(keys?.scale?.length >= 2, `${move} on the ${type}: ${JSON.stringify(keys)}`);
+        await undo();
+        check((await component(id, type)).keys?.scale === undefined, `${move}: undo left keys`);
+      }
+      if (type === "camera") await shots(page, page.locator(".inspector"), "camera-moves");
+    }
+    results.push("six camera moves on the camera and on a clip, one step each");
+
+    // 6. Stretched, a 2 s push in runs over the whole 3 s; what is shown is what is exported.
+    await select(camera);
+    await page
+      .getByRole("group", { name: "Runs for" })
+      .getByRole("button", { name: "The whole clip" })
+      .click();
+    before = await steps();
+    await page
+      .getByRole("group", { name: "Camera moves" })
+      .getByRole("button", { name: "Push in", exact: true })
+      .click();
+    await oneMore(before);
+    const push = (await component(camera, "camera")).keys.scale;
+    check(
+      push[0].t === 0 && push.at(-1).t === added.clip.duration && push.at(-1).v[0] < push[0].v[0],
+      `stretched push in: ${JSON.stringify(push)}`,
+    );
+    await frame("filmed");
+    check((await differs("plain", "filmed")) > 20, "the camera changed nothing");
+    const versus = await page.evaluate(async (T) => {
+      const exported = await window.renderlyExports.exportPixels(T);
+      const shown = window.filmed;
+      let max = 0;
+      for (let i = 0; i < shown.length; i++) max = Math.max(max, Math.abs(shown[i] - exported[i]));
+      return { max, sizes: [shown.length, exported.length] };
+    }, T);
+    check(versus.sizes[0] === versus.sizes[1], `sizes ${versus.sizes}`);
+    check(versus.max === 0, `export differs from the preview by up to ${versus.max} steps`);
+
+    // 7. Undo everything: the plain frame again, byte for byte.
+    while ((await steps()) > baseline) await undo();
+    await frame("undone");
+    const back = await differs("plain", "undone");
+    check(back === 0, `undo left the frame up to ${back} steps off`);
+    results.push("a stretched push in with motion blur exports as previewed (max 0); undo all");
+    return results.join("; ");
+  },
+
   async "mattes and masks: a track matte, a second mask and its mode from the inspector; one step each; preview equals export"({
     context,
   }) {

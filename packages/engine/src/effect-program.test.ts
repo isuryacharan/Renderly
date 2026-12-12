@@ -156,6 +156,10 @@ describe("effect programs", () => {
     expect(u["u_m"]).toEqual({ kind: "float", value: 1 });
     expect(u["u_targetSize"]).toEqual({ kind: "vec2", value: [960, 540] });
     expect(u["u_resolution"]).toEqual({ kind: "vec2", value: [1920, 1080] });
+    // How close a camera, a compound or a parent brings the clip (decision 0043): 1 without one.
+    expect(u["u_layerScale"]).toEqual({ kind: "float", value: 1 });
+    const closer = passUniforms(program, 0, values, { ...host, layerScale: 4 }, [960, 540]);
+    expect(closer["u_layerScale"]).toEqual({ kind: "float", value: 4 });
     expect(u["u_frame"]).toEqual({ kind: "int", value: 3 });
     expect(u["u_seed"]).toEqual({ kind: "uint", value: 77 });
     expect(u["u_random"]).toEqual({ kind: "float", value: random01(77, 3) });
