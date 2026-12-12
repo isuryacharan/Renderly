@@ -59,4 +59,4 @@ record.
 | [0046](0046-loudness.md) | Loudness: measurement, normalisation as stored gain, the live readout | Accepted |
 | [0047](0047-audio-effect-chains.md) | Audio effect chains: equaliser, compressor and limiter on clips, tracks and the master | Accepted |
 | [0048](0048-proxies.md) | Proxies: all-intra H.264 copies the preview plays, never export | Accepted |
-| [0049](0049-analysis-cache.md) | Analysis cache: one keyed store for model outputs and detections | Proposed |
+| [0049](0049-analysis-cache.md) | Analysis cache: one keyed store for model outputs and detections | Accepted |

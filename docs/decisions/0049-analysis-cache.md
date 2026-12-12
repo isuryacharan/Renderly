@@ -1,6 +1,6 @@
 # 0049. Analysis cache: one keyed store for model outputs and detections
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-13)
 - Date: 2026-12-11
 - Slice: S9.2 (analysis cache), post-1.0 plan, phase 2, M9 Acceleration
 
