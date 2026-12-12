@@ -5652,7 +5652,13 @@ const scenarios = {
 
     // Every toolbar button and menu trigger's items are actions from the registry.
     const strays = await page.evaluate(() => {
-      const labels = new Set(window.renderlyActions.list().map((a) => a.label));
+      // A disabled button's name also says why it is disabled, when its action has a reason.
+      const labels = new Set(
+        window.renderlyActions.list().flatMap((a) => {
+          const why = window.renderlyActions.whyDisabled(a.id);
+          return why ? [a.label, `${a.label}. ${why}`] : [a.label];
+        }),
+      );
       const bars =
         ".r-toolbar, .r-panel__header, .viewer__transport, .timeline__corner, .r-bin__toolbar";
       // Tabs (the library's Media and Effects, S3.4) switch what a panel shows: not actions.
