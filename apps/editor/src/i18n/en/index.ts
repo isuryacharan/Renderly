@@ -6,6 +6,7 @@ import { app } from "./app";
 import { bin } from "./bin";
 import { browser } from "./browser";
 import { captions } from "./captions";
+import { compound } from "./compound";
 import { dialogs } from "./dialogs";
 import { editor } from "./editor";
 import { exports } from "./export";
@@ -43,6 +44,7 @@ export const areas = {
   textEdit,
   graph,
   loudness,
+  compound,
 };
 
 export const en = {
@@ -66,4 +68,5 @@ export const en = {
   ...text,
   ...textEdit,
   ...graph,
+  ...compound,
 } as const;

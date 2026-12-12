@@ -533,6 +533,8 @@ export function Viewer({
   // Timecode: written straight into the DOM on every playhead change.
   const sequence =
     project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
+  // Inside an open compound clip (S7.2) the picture is the compound's alone: the header says so.
+  const insideName = view.get().nest.length > 0 ? (sequence?.name ?? "") : null;
   const fps = sequence?.fps;
   useEffect(() => {
     if (!fps) return;
@@ -569,6 +571,12 @@ export function Viewer({
           </span>
         )}
         {sourceItem && <ActionTextButton id="viewer.showSequence" />}
+        {!sourceItem && insideName !== null && (
+          <span className="viewer__source text-caption" role="status">
+            <Icon name="compound" />
+            {t("compound.viewing", { name: insideName })}
+          </span>
+        )}
         <span className="r-toolbar__spacer" />
         <ActionButton id="keyframes.record" />
         <ActionButton id="viewer.magnifier" />

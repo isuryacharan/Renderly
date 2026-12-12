@@ -121,7 +121,7 @@ export {
   PasteClips,
   SetClipLabel,
 } from "./editing-commands";
-export { INITIAL_VIEW, ViewStore, type ViewState } from "./view-state";
+export { INITIAL_VIEW, ViewStore, type NestLevel, type ViewState } from "./view-state";
 export {
   checkTimeline,
   clipAt,

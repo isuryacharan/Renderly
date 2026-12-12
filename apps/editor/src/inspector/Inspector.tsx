@@ -57,6 +57,8 @@ import { ParentRow } from "./ParentRow";
 import { MatteSection } from "./MatteSection";
 import type { ProjectLuts } from "../colour/luts";
 import type { ProjectPictures } from "../colour/pictures";
+import { CompoundContentsCache } from "../compound/contents";
+import { CompoundSection } from "./CompoundSection";
 import { inspectorTabs, rememberTab, shownTab, storedTab, type InspectorTab } from "./tabs";
 
 export type Fields = Record<string, unknown> & { keys?: Record<string, Key[]> };
@@ -136,7 +138,8 @@ export function Inspector({
   const sequence =
     project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
   const clips = pictureClips(sequence, selection);
-  const sounding = soundClips(project, sequence, selection);
+  const [contents] = useState(() => new CompoundContentsCache());
+  const sounding = soundClips(project, sequence, selection, contents);
   const captions = captionClipsOf(sequence, selection);
   if (!sequence || (clips.length === 0 && sounding.length === 0 && captions.length === 0))
     return (
@@ -150,8 +153,9 @@ export function Inspector({
     );
   const all = new Set([...clips, ...sounding, ...captions]);
   const first = [...all][0];
-  // Speed applies to clips that play media (not compound clips or text).
-  const timed = [...all].filter((clip) => clip.media !== undefined);
+  // Speed applies to clips that play media or a compound's sequence (not text).
+  const timed = [...all].filter((clip) => clip.media !== undefined || clip.sequence !== undefined);
+  const compounds = clips.filter((clip) => clip.sequence !== undefined);
   // Adjustment layers have no picture of their own: only their opacity and colour apply.
   const pictures = clips.filter((clip) => !isAdjustment(clip));
   const adjustments = clips.filter(isAdjustment);
@@ -172,6 +176,7 @@ export function Inspector({
     texts: texts.length,
     captions: captions.length,
     nulls: nulls.length,
+    compounds: compounds.length,
   });
   // The last tab chosen stays chosen while the selection has it; otherwise the first one shows.
   const tab = shownTab(tabs, wanted);
@@ -215,6 +220,9 @@ export function Inspector({
         )}
         {tab === "video" && (
           <>
+            {compounds.length === 1 && all.size === 1 && (
+              <CompoundSection project={project} clip={compounds[0] as Clip} />
+            )}
             {pictures.length > 0 && (
               <>
                 <TransformSection
@@ -278,7 +286,7 @@ export function Inspector({
           <TransitionSection
             store={store}
             sequence={sequence}
-            clips={sourced}
+            clips={sourced.filter((clip) => clip.sequence === undefined)}
             readOnly={readOnly}
           />
         )}
@@ -313,11 +321,15 @@ const TAB_LABELS: Record<InspectorTab, string> = {
   speed: t("inspector.tab.speed"),
 };
 
-/** Selected clips with sound: audio clips, and video clips over media with audio. */
+/**
+ * Selected clips with sound: audio clips, video clips over media with audio, and compound clips
+ * something sounds in.
+ */
 function soundClips(
   project: Project,
   sequence: Sequence | undefined,
   selection: readonly string[],
+  contents: CompoundContentsCache,
 ): Clip[] {
   const wanted = new Set(selection);
   const withSound = new Set(project.media.filter((m) => m.audio).map((m) => m.id));
@@ -326,7 +338,11 @@ function soundClips(
       .filter((track) => track.kind === "audio" || track.kind === "video")
       .flatMap((track) => track.clips)
       .filter(
-        (clip) => wanted.has(clip.id) && clip.media !== undefined && withSound.has(clip.media),
+        (clip) =>
+          wanted.has(clip.id) &&
+          (clip.sequence !== undefined
+            ? (contents.get(project, clip.sequence)?.sounds.length ?? 0) > 0
+            : clip.media !== undefined && withSound.has(clip.media)),
       ) ?? []
   );
 }

@@ -1,9 +1,25 @@
 // View state: where the user is looking, not what the project is. Playhead, zoom, scroll and
 // selection change constantly and are never part of undo or the saved project.
 
+/**
+ * One step into a compound clip (decision 0041): the sequence it was opened from, the compound
+ * clip, and where the person was looking there, to go back to.
+ */
+export interface NestLevel {
+  sequence: string;
+  clip: string;
+  playhead: number;
+  zoom: number;
+  scroll: { t: number; y: number };
+  /** The playhead the nested sequence opened at: unmoved, leaving restores `playhead` exactly. */
+  entered: number;
+}
+
 export interface ViewState {
-  /** Sequence on screen. */
+  /** Sequence on screen: the project's main one, or a compound clip's while it is open. */
   sequence: string | null;
+  /** The way back from an open compound clip, outermost first; empty on the main sequence. */
+  nest: readonly NestLevel[];
   /** Playhead, in flicks. */
   playhead: number;
   /** Timeline zoom: flicks per pixel. */
@@ -34,6 +50,7 @@ export interface ViewState {
 
 export const INITIAL_VIEW: ViewState = {
   sequence: null,
+  nest: [],
   playhead: 0,
   zoom: 705_600_000 / 100, // 100 pixels a second
   scroll: { t: 0, y: 0 },

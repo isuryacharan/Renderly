@@ -58,6 +58,9 @@ import { t } from "../i18n";
 
 /** What the dialog needs to know about the sequence. */
 export interface DialogSequence {
+  id: string;
+  /** Its in to out span when it has marks (S2.9): offered first. */
+  marked?: ExportRange | undefined;
   width: number;
   height: number;
   fps: Rate;
@@ -90,6 +93,7 @@ export function ExportDialog({
   onClose,
   projectName,
   sequence,
+  sequences,
   kind: initialKind,
   range: givenRange,
   onStart,
@@ -99,6 +103,11 @@ export function ExportDialog({
   onClose: () => void;
   projectName: string;
   sequence: DialogSequence | null;
+  /**
+   * The sequences to choose from while a compound clip is open (S7.2): the whole project first,
+   * then the compound on screen. Without it there is nothing to choose.
+   */
+  sequences?: { options: { value: string; label: string }[]; onChoose: (id: string) => void };
   kind?: ExportKind;
   /** A range offered first (the timeline's in/out, once there is one). */
   range?: ExportRange;
@@ -122,9 +131,12 @@ export function ExportDialog({
   useEffect(() => {
     if (!open) return;
     if (initialKind) setChoice((c) => ({ ...c, kind: initialKind }));
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
     setRangeMode(givenRange ? "given" : "all");
     setCustom(givenRange ?? sequence?.selection ?? { from: 0, to: sequence?.duration ?? 0 });
-  }, [open]);
+  }, [open, sequence?.id]);
 
   // What this machine can encode, at the size being exported.
   const basis = sequence
@@ -438,6 +450,13 @@ export function ExportDialog({
             event.preventDefault();
         }}
       >
+        {sequences &&
+          select<string>(
+            t("export.field.sequence"),
+            sequence.id,
+            sequences.options,
+            sequences.onChoose,
+          )}
         {kind === "video" && (
           <>
             {select(
@@ -616,6 +635,14 @@ export function ExportDialog({
       <p className="r-dialog__text export__summary r-tabular" aria-label={t("export.summary")}>
         {summary}
       </p>
+      {sequences && (
+        <p className="r-field-message export__info" role="note" data-sequence-note="">
+          <Icon name="compound" />
+          {sequence.id === sequences.options[0]?.value
+            ? t("export.note.wholeProject")
+            : t("export.note.onlyCompound")}
+        </p>
+      )}
       {kind === "video" && preset?.hint && (
         <p className="r-dialog__text export__hint">{preset.hint}</p>
       )}

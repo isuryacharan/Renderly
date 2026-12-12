@@ -1,0 +1,61 @@
+/* Breadcrumb: the way back from something opened inside something else.
+   Guidelines: docs/design-system/components/breadcrumb.md */
+
+.r-breadcrumb {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  height: var(--toolbar);
+  padding: 0 var(--space-12) 0 var(--space-8);
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border);
+}
+.r-breadcrumb nav {
+  min-width: 0;
+}
+.r-breadcrumb__list {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.r-breadcrumb__item {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--text-tertiary);
+}
+.r-breadcrumb__item > .r-icon {
+  flex: none;
+}
+.r-breadcrumb__item .r-button {
+  min-width: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+}
+.r-breadcrumb__item .r-button:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.r-breadcrumb__current {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: 0 var(--space-8);
+  color: var(--text);
+}
+.r-breadcrumb__current .r-icon {
+  flex: none;
+  color: var(--accent-text);
+}
+.r-breadcrumb__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

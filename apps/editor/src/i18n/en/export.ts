@@ -81,6 +81,13 @@ export const exports = {
   "export.codec.unavailable": "{codec} (not available here)",
   "export.codec.failed": "{codec} (failed last time)",
 
+  "export.field.sequence": "Export",
+  "export.sequence.main": "The whole project",
+  "export.sequence.open": "Only {name}",
+  "export.note.wholeProject":
+    "A compound clip is open, but the export is of the whole project, with the compound in its place.",
+  "export.note.onlyCompound":
+    "The export is of the open compound clip by itself, not of the project around it.",
   "export.range": "Range",
   "export.range.all": "Whole sequence",
   "export.range.given": "In to out",

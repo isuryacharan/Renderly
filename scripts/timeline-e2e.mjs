@@ -51,6 +51,10 @@
 // Sample rates: a 44.1 kHz mono MP3 and a 96 kHz video (made with ffmpeg) play every beep in
 // place, preview equals export, sound alone plays, and a clip whose sound cannot be decoded
 // says "No sound" with its reason.
+// S7.2 (editor): a compound clip made, opened, edited inside, left and expanded with the mouse
+// and with the keyboard, each edit one undo step; an edit inside shows in the parent's picture and
+// its export; undoing the compound away from inside goes back; export is of the whole project
+// unless the open compound is chosen.
 // The media lab makes the test files (see media-e2e.mjs).
 //
 //   pnpm test:timeline                    installed Edge
@@ -5648,7 +5652,13 @@ const scenarios = {
 
     // Every toolbar button and menu trigger's items are actions from the registry.
     const strays = await page.evaluate(() => {
-      const labels = new Set(window.renderlyActions.list().map((a) => a.label));
+      // A disabled button's name also says why it is disabled, when its action has a reason.
+      const labels = new Set(
+        window.renderlyActions.list().flatMap((a) => {
+          const why = window.renderlyActions.whyDisabled(a.id);
+          return why ? [a.label, `${a.label}. ${why}`] : [a.label];
+        }),
+      );
       const bars =
         ".r-toolbar, .r-panel__header, .viewer__transport, .timeline__corner, .r-bin__toolbar";
       // Tabs (the library's Media and Effects, S3.4) switch what a panel shows: not actions.
@@ -6405,6 +6415,325 @@ const scenarios = {
       `undo restores V2 and its clip: ${JSON.stringify(back)}`,
     );
     return "b dragged before a floats at the pointer and lands first in one undo step; V2 deleted and restored";
+  },
+
+  async "compound clips: made, opened, edited inside, left and expanded by mouse and by keyboard, undone away, exported whole"({
+    context,
+  }) {
+    // V1: p1 [0, 4) p2 [4, 8); V2: p1 [2, 3), over V1 at 2.5 s.
+    const page = await playbackProject(context, "Compounds");
+    const view = () =>
+      page.evaluate(() => {
+        const { store, view } = window.renderlyTimeline["options"];
+        const { sequence, nest, selection, playhead, playing } = view.get();
+        return {
+          sequence,
+          depth: nest.length,
+          selection: [...selection],
+          playhead,
+          playing,
+          undos: store.undoLabels.length,
+          names: store.project.sequences.map((s) => s.name),
+          duration: window.renderlyViewer.duration,
+        };
+      });
+    const tracks = () =>
+      page.evaluate(() =>
+        JSON.stringify(window.renderlyTimeline["options"].store.project.sequences),
+      );
+    const crumb = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll(".r-breadcrumb__item")].map((li) => li.textContent.trim()),
+      );
+    const atDepth = (n) =>
+      until(page, (n) => window.renderlyTimeline["options"].view.get().nest.length === n, n);
+    let frames = 0;
+    const frame = (t, exported = false) =>
+      page.evaluate(
+        async ({ t, name, exported }) => {
+          await window.renderlyViewer.settled();
+          window.compoundFrames ??= {};
+          window.compoundFrames[name] = exported
+            ? await window.renderlyExports.exportPixels(t)
+            : await window.renderlyViewer.preview.readFrame(t);
+          return name;
+        },
+        { t, name: `frame ${frames++}`, exported },
+      );
+    const largest = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const x = window.compoundFrames[a];
+          const y = window.compoundFrames[b];
+          if (x.length !== y.length) return Infinity;
+          let max = 0;
+          for (let i = 0; i < x.length; i++) max = Math.max(max, Math.abs(x[i] - y[i]));
+          return max;
+        },
+        { a, b },
+      );
+    const T = 2.5 * SECOND;
+    const [p1, , top] = clips(await state(page)).map((c) => c.id);
+    const middle = async (id) => {
+      const b = await box(page, id);
+      return [b.x + b.width / 2, b.y + b.height / 2];
+    };
+    const flat = await tracks();
+    const before = await frame(T);
+    const undos = (await view()).undos;
+
+    // --- by mouse ---
+    const make = page.getByRole("button", { name: "Make a compound clip of the selected clips" });
+    check(await make.isDisabled(), "nothing selected: there is nothing to make a compound of");
+    await page.mouse.click(...(await middle(p1)));
+    await page.keyboard.down("Shift");
+    await page.mouse.click(...(await middle(top)));
+    await page.keyboard.up("Shift");
+    await make.click();
+    let now = await view();
+    const compound = now.selection[0];
+    check(
+      now.undos === undos + 1 &&
+        now.names.join() === "Main,Compound 1" &&
+        now.selection.length === 1,
+      `one undo step makes it and selects it: ${JSON.stringify(now)}`,
+    );
+    const inParent = await frame(T);
+    check((await largest(before, inParent)) === 0, "the picture is the same as before");
+    await page.waitForTimeout(800); // its thumbnails, for the screenshots
+    await bothThemes(page, "compound-parent");
+    // A compound takes no transition, curve or sound effects of its own: those rows are not there.
+    check(
+      !(await tabNames(page, "Inspector sections")).includes("Transition"),
+      "a compound has no Transition tab",
+    );
+    await inspectorTab(page, "Audio");
+    await bothThemes(page, "compound-audio");
+    await inspectorTab(page, "Speed");
+    await bothThemes(page, "compound-speed");
+    await inspectorTab(page, "Video");
+
+    await page.evaluate((t) => window.renderlyTimeline["options"].view.set({ playhead: t }), T);
+    await page.mouse.dblclick(...(await middle(compound)));
+    await atDepth(1);
+    now = await view();
+    check(
+      now.undos === undos + 1 && now.playhead === T && (await crumb()).join() === "Main,Compound 1",
+      `a double click opens it at the same moment, with the way back: ${JSON.stringify([now, await crumb()])}`,
+    );
+    await until(page, (s) => window.renderlyViewer.duration === s, 4 * SECOND);
+    check((await largest(before, await frame(T))) === 0, "the viewer shows the compound's picture");
+    check(
+      clips(await state(page))
+        .map((c) => c.id)
+        .sort()
+        .join() === [p1, top].sort().join(),
+      "the timeline shows the clips inside",
+    );
+    await page.waitForTimeout(800);
+    await bothThemes(page, "compound-inside");
+
+    // An edit inside: the top clip deleted, one undo step; the parent's picture follows.
+    await page.mouse.click(...(await middle(top)));
+    await page.keyboard.press("Delete");
+    now = await view();
+    check(now.undos === undos + 2 && now.depth === 1, "the edit inside is one undo step");
+    const inside = await frame(T);
+    check((await largest(before, inside)) > 20, "the edit changes the picture inside");
+    await page
+      .getByRole("navigation", { name: "Open sequences" })
+      .getByRole("button", { name: "Main" })
+      .click();
+    await atDepth(0);
+    now = await view();
+    check(
+      now.playhead === T && now.selection.join() === compound && (await crumb()).length === 0,
+      `back on the parent at the same moment, the compound selected: ${JSON.stringify(now)}`,
+    );
+    await until(page, (s) => window.renderlyViewer.duration === s, 8 * SECOND);
+    const after = await frame(T);
+    check((await largest(after, inside)) === 0, "the edit inside shows in the parent's picture");
+    check((await largest(after, await frame(T, true))) === 0, "preview equals export");
+
+    // --- by keyboard ---
+    await page.locator(".timeline__canvas").focus();
+    await page.keyboard.press("Alt+Enter");
+    await atDepth(1);
+    await page.keyboard.press("Control+z");
+    await until(page, (n) => window.renderlyTimeline.sequence.tracks[1]?.clips.length === n, 1);
+    check((await view()).depth === 1, "undoing an edit inside stays inside");
+    check((await largest(before, await frame(T))) === 0, "and brings the picture back");
+    // The transport and a marker work on the open sequence.
+    await page.keyboard.press("Home");
+    await until(page, () => window.renderlyTimeline["options"].view.get().playhead === 0);
+    await page.keyboard.press("m");
+    await page.keyboard.press("Space");
+    await until(page, (t) => window.renderlyTimeline["options"].view.get().playhead > t, SECOND);
+    await page.keyboard.press("Space");
+    await until(page, () => !window.renderlyTimeline["options"].view.get().playing);
+    const marked = await page.evaluate(() =>
+      window.renderlyTimeline["options"].store.project.sequences.map((s) => s.markers.length),
+    );
+    check(marked.join() === "0,1", `the marker went into the compound: ${marked}`);
+    await page.keyboard.press("End");
+    await until(
+      page,
+      (t) => window.renderlyTimeline["options"].view.get().playhead === t,
+      4 * SECOND,
+    );
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Alt+Shift+Enter");
+    await atDepth(0);
+    check((await view()).selection.join() === compound, "Alt+Shift+Enter goes back to the parent");
+
+    // Expand: the clips are back as they were before they were grouped.
+    await page.keyboard.press("Alt+Shift+G");
+    now = await view();
+    check(
+      (await tracks()) === flat && now.names.length === 1 && now.undos === undos + 2,
+      `expand gives the same project in one undo step: ${JSON.stringify(now)}`,
+    );
+    check((await largest(before, await frame(T))) === 0, "with the same picture");
+
+    // Grouped again by keyboard, opened while playing, then undone away from inside.
+    await page.keyboard.press("Alt+g");
+    now = await view();
+    check(now.names.length === 2 && now.selection.length === 1, "Alt+G makes a compound");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Space");
+    await until(page, () => window.renderlyTimeline["options"].view.get().playing);
+    await page.keyboard.press("Alt+Enter");
+    await atDepth(1);
+    check(!(await view()).playing, "opening pauses");
+    await page.keyboard.press("Control+z");
+    await atDepth(0);
+    await page.getByText("The open compound clip is gone", { exact: false }).waitFor();
+    now = await view();
+    check(
+      (await tracks()) === flat && now.names.length === 1,
+      "undoing the compound away from inside goes back to the parent",
+    );
+    await until(page, (s) => window.renderlyViewer.duration === s, 8 * SECOND);
+    check((await largest(before, await frame(T))) === 0, "and shows the parent's picture");
+    await page.keyboard.press("Control+Shift+z");
+    await until(
+      page,
+      () => window.renderlyTimeline["options"].store.project.sequences.length === 2,
+    );
+
+    // --- what the viewer shows ---
+    // The picture on screen follows the playhead into a compound and out of it, also when the
+    // parent's time lies past the end of the compound's sequence: 5 s is 1 s into p2.
+    const shown = async () => {
+      // The frame number burnt into the footage, away from the handles drawn over the picture.
+      const b = await page.locator(".viewer__canvas").first().boundingBox();
+      const clip = {
+        x: Math.round(b.x + b.width * 0.04),
+        y: Math.round(b.y + b.height * 0.4),
+        width: Math.round(b.width * 0.22),
+        height: Math.round(b.height * 0.2),
+      };
+      return (await page.screenshot({ clip })).toString("base64");
+    };
+    const steady = async (want, what) => {
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        if (want(await shown())) return;
+        await page.waitForTimeout(100);
+      }
+      await page.screenshot({ path: "test-results/compound-shown-failed.png" });
+      throw new Failure(`the viewer never showed ${what}`);
+    };
+    const p2 = await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      const clip = t.sequence.tracks[0].clips[1];
+      t["options"].view.set({ selection: [clip.id], playhead: 5 * S });
+      return clip.id;
+    }, SECOND);
+    await page.waitForTimeout(1500);
+    const atFive = await shown();
+    await page.locator(".timeline__canvas").focus();
+    await page.keyboard.press("Alt+g");
+    check((await view()).names.length === 3, `p2 (${p2}) becomes a second compound`);
+    await steady((png) => png === atFive, "the same picture after grouping");
+    await page.keyboard.press("Alt+Enter");
+    await atDepth(1);
+    check((await view()).playhead === SECOND, "5 s is 1 s into the second compound");
+    await page.waitForTimeout(1500);
+    await steady((png) => png === atFive, "the same frame inside the compound");
+    await page.keyboard.press("Home");
+    await steady((png) => png !== atFive, "another frame at the start");
+    await page.evaluate(
+      (S) => window.renderlyTimeline["options"].view.set({ playhead: S }),
+      SECOND,
+    );
+    await steady((png) => png === atFive, "the frame again");
+    await page.keyboard.press("Alt+Shift+Enter");
+    await atDepth(0);
+    check((await view()).playhead === 5 * SECOND, "and back at 5 s");
+    await page.waitForTimeout(1500);
+    await steady((png) => png === atFive, "the same frame back in the parent");
+    await page.keyboard.press("Control+z");
+
+    // --- export ---
+    const again = await page.evaluate(() => window.renderlyTimeline.sequence.tracks[0].clips[0].id);
+    await page.mouse.dblclick(...(await middle(again)));
+    await atDepth(1);
+    await page.evaluate(() => {
+      window.showSaveFilePicker = async () => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("outside", { create: true });
+        return dir.getFileHandle(window.saveAs, { create: true });
+      };
+    });
+    const note = page.locator("dialog[open] [data-sequence-note]");
+    const exportSound = async (name, only) => {
+      await page.evaluate((name) => (window.saveAs = name), name);
+      await page.keyboard.press("Control+e");
+      const dialog = page.locator("dialog[open]");
+      await dialog.waitFor();
+      await note.waitFor();
+      await dialog.getByRole("tab", { name: "Audio", exact: true }).click();
+      const field = dialog.locator('[role="combobox"]').first();
+      check(
+        (await field.textContent()).includes("The whole project"),
+        "the dialog offers the whole project first",
+      );
+      if (!only) await bothThemes(page, "compound-export");
+      if (only) await choose(page, field, { label: "Only Compound 1" });
+      const format = dialog.locator('[role="combobox"]').nth(1);
+      if (!(await format.textContent()).includes("WAV")) await choose(page, format, "wav");
+      const said = await note.textContent();
+      await dialog.getByRole("button", { name: "Export…", exact: true }).click();
+      await until(
+        page,
+        (name) =>
+          window.renderlyExports.jobs
+            .list()
+            .some((j) => j.label === name && ["done", "failed"].includes(j.state)),
+        name,
+        { timeout: 60_000 },
+      );
+      await page.keyboard.press("Escape");
+      const size = await page.evaluate(async (name) => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("outside");
+        return (await (await dir.getFileHandle(name)).getFile()).size;
+      }, name);
+      return { said, seconds: (size - 44) / (48_000 * 4) };
+    };
+    const whole = await exportSound("whole.wav", false);
+    const only = await exportSound("only.wav", true);
+    check(
+      Math.abs(whole.seconds - 8) < 0.05 && whole.said.includes("whole project"),
+      `with a compound open the whole project is exported: ${JSON.stringify(whole)}`,
+    );
+    check(
+      Math.abs(only.seconds - 4) < 0.05 && only.said.includes("by itself"),
+      `or the compound alone when chosen: ${JSON.stringify(only)}`,
+    );
+    const errors = await page.evaluate(() => window.renderlyViewer.errors ?? 0);
+    return `same picture grouped, open, left and expanded (max 0); an edit inside shows in the parent and in export (max 0); undone away goes back; exports ${whole.seconds.toFixed(2)} s whole, ${only.seconds.toFixed(2)} s alone; engine errors ${JSON.stringify(errors)}`;
   },
 
   async "track order: a header dragged within its group, Escape, undo, the header menu and the palette"({
@@ -7355,6 +7684,33 @@ const scenarios = {
       `  ${marked.visible} clips with effect marks and keys (${drawnMarks} marks drawn): median ${f(marked.median)} ms, p95 ${f(marked.p95)} ms, max ${f(marked.max)} ms (slowest ${marked.slowest})`,
     );
     check(drawnMarks > 50, `effect marks drawn on ${drawnMarks} clips`);
+    // The same clips in compounds of ten (S7.2): their thumbnails and waveforms come from inside.
+    const compounds = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const groups = t.sequence.tracks.flatMap((track) =>
+        Array.from({ length: Math.floor(track.clips.length / 10) }, (_, i) =>
+          track.clips.slice(i * 10, i * 10 + 10).map((c) => c.id),
+        ),
+      );
+      const id = (prefix, i) => prefix + String(i).padStart(15, "0");
+      store.transaction("Compounds", () => {
+        groups.forEach((clips, i) => {
+          const r = store.dispatch({
+            type: "compound.make",
+            payload: { clips, sequence: id("s", i), clip: id("c", i), name: `Compound ${i + 1}` },
+          });
+          if (!r.ok) throw new Error(JSON.stringify(r.error));
+        });
+        return true;
+      });
+      return groups.length;
+    });
+    const grouped = better(await measure(null), await measure(null));
+    const groupedClose = better(await measure(SECOND / 80), await measure(SECOND / 80));
+    log(
+      `  the same clips in ${compounds} compounds of ten: all on screen p95 ${f(grouped.p95)} ms, max ${f(grouped.max)} ms; ${groupedClose.visible} of them with filmstrips p95 ${f(groupedClose.p95)} ms, max ${f(groupedClose.max)} ms`,
+    );
     check(all.visible === 500, `all 500 clips on screen: ${all.visible}`);
     // The gate is the 95th percentile: single frames can be slow when the browser does other work.
     // The slow-machine pass loads the editor on purpose (to open races), so its drawing times
@@ -7365,6 +7721,8 @@ const scenarios = {
       check(all.p95 < 2, `500 clips: p95 ${f(all.p95)} ms < 2 ms`);
       check(close.p95 < 2, `filmstrips: p95 ${f(close.p95)} ms < 2 ms`);
       check(marked.p95 < 2, `effect marks and keys: p95 ${f(marked.p95)} ms < 2 ms`);
+      check(grouped.p95 < 2, `compounds: p95 ${f(grouped.p95)} ms < 2 ms`);
+      check(groupedClose.p95 < 2, `compounds close up: p95 ${f(groupedClose.p95)} ms < 2 ms`);
     }
     return `500 clips p95 ${f(all.p95)} ms (median ${f(all.median)}, max ${f(all.max)})`;
   },

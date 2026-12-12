@@ -89,6 +89,38 @@ one to go back or forward to it. <kbd>Esc</kbd> during a drag cancels it.
   the same moment of the clip's picture when you move, trim, split or speed up the clip, shows on
   the clip as a small flag, and is a snap point while dragging.
 
+## Compound clips
+
+A compound clip is several clips grouped into one. You can move, trim, scale, fade or add effects
+to the group as if it were a single clip, and open it at any time to edit what is inside.
+
+- **Make one:** select the clips, at least one of them on a video track, and choose **Make a
+  compound clip of the selected clips** (<kbd>Alt+G</kbd>) in the toolbar. The picture and sound stay
+  as they were. The compound goes on the lowest video track you took clips from; the button says
+  so when other clips are in the way there.
+- **Recognise one:** it has a stack icon before its name. Its thumbnails show the footage on top
+  inside. The inspector's **Compound clip** section says how many clips it holds.
+- **Open it:** double-click it, or select it and press <kbd>Alt+Enter</kbd>. The timeline and the
+  viewer now show what is inside, at the same moment. Everything works as usual there: playback,
+  markers, undo, the inspector.
+- **Go back:** the bar above the timeline shows the way, such as **Main › Compound 1**. Click a name
+  or press <kbd>Alt+Shift+Enter</kbd> to go up one level. Your edits show in the picture outside.
+- **Expand it:** **Expand the compound clip back into its clips** (<kbd>Alt+Shift+G</kbd>) puts the
+  clips back on the tracks. It needs a compound at normal speed with no settings or effects of its
+  own, and not trimmed through a clip inside; the button says what is in the way.
+
+Good to know:
+
+- Compounds can hold compounds, up to eight levels deep.
+- Copies of a compound clip share what is inside: an edit in one shows in all of them. The inspector
+  says when there are others.
+- What you set on the open sequence itself counts only when it plays by itself, not in the
+  compound: its background, in and out marks, track and master audio effects, and loudness.
+- Undo is for the whole project. If you undo the making of the compound you are in, the timeline
+  goes back to the sequence around it.
+- A compound clip can play at another constant speed, but takes no speed curve, transition or audio
+  effects of its own. Add those inside.
+
 ## The inspector's Video tab
 
 Select clips to change them in the inspector. The **Video** tab has:

@@ -362,6 +362,26 @@
       "name": "proxy",
       "tabler": "bolt",
       "usage": "Proxies: small copies of large footage that the preview plays instead"
+    },
+    {
+      "name": "compound",
+      "tabler": "stack-2",
+      "usage": "A compound clip: clips grouped into one, on the timeline and to make one"
+    },
+    {
+      "name": "compound-expand",
+      "tabler": "stack-pop",
+      "usage": "Expand a compound clip: put its clips back on the timeline"
+    },
+    {
+      "name": "compound-open",
+      "tabler": "corner-right-down",
+      "usage": "Open a compound clip to edit the clips inside it"
+    },
+    {
+      "name": "compound-leave",
+      "tabler": "corner-left-up",
+      "usage": "Go back from an open compound clip to the sequence it is in"
     }
   ]
 }

@@ -17,6 +17,7 @@ The preview is a styling reference: in the app the track area is drawn on one ca
 - At low zoom draw the peak envelope; at high zoom, where one pixel covers a few samples, draw the actual sample line.
 - **Selected**: a 2px `selection` outline drawn inside the clip's bounds with a 1px `selection-edge` line inside it, on top of the thumbnails. The fill does not change, so the clip's kind stays readable.
 - **Keyframes**: 8px `selection` diamonds with a 1px `selection-edge` ring, over the filmstrip.
+- **Compound clips**: the fill of a video clip, with the `compound` icon before the name. The filmstrip shows the footage that is on top inside at each moment, and the strip along the bottom the loudest of the sounds inside; a stretch where nothing inside has footage shows the plain clip colour. "Offline" shows when any media inside is offline.
 - **Offline media**: the clip keeps its position and size, shows a `warning` icon with the word "Offline", and loses its thumbnails.
 - **Disabled or hidden**: the clip is drawn at half strength; its label stays readable.
 - **Colour label**: a labelled clip is filled with its `label-*` colour instead of its kind's; nothing else about it changes. Wherever a label is chosen, its colour is named in words.

@@ -12,6 +12,10 @@ code as the preview, so the file looks like what you saw.
 - **Image:** the frame at the playhead as a PNG. **Export the frame at the playhead as an image…**
   (<kbd>Ctrl+Shift+E</kbd>) does this without the dialog.
 
+While a [compound clip](timeline.md#compound-clips) is open, the export is still of the whole
+project. The dialog says so, and its first field lets you choose **Only** the open compound instead.
+**Export the frame at the playhead as an image…** saves the frame you see in the viewer.
+
 ## Settings
 
 - **Preset:** Full HD 1080p, 4K UHD, Vertical 1080×1920, Square 1080×1080, Small web 720p, Master

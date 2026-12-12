@@ -1,7 +1,8 @@
 // Exporting in the editor frame: attaches the export actions to the registry, holds the export
 // dialog and the jobs list, and says when an export ends.
 
-import { isCaptionTrack, type ProjectStore, type Sequence, type ViewStore } from "@renderly/core";
+import { isCaptionTrack, markedRange, type ProjectStore, type ViewStore } from "@renderly/core";
+import { mainSequenceId, playheadAt } from "../compound/navigation";
 import { sidecarSubtitles } from "../captions/io";
 import { useToast } from "@renderly/ui/react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -15,13 +16,6 @@ import { fileName, fileType, type ExportKind, type ExportRange } from "./options
 import { JobsButton, type JobsPopoverHandle } from "./JobsList";
 import { deliver, isDownload, saveTarget } from "./save";
 import type { JobResult } from "@renderly/core";
-
-/** The sequence an export renders (the view's, else the first). */
-function exportedSequence(store: ProjectStore, view: ViewStore): Sequence | undefined {
-  const project = store.project;
-  const id = view.get().sequence;
-  return project.sequences.find((s) => s.id === id) ?? project.sequences[0];
-}
 
 /** Writes `text` (UTF-8) into `file`, then downloads it if it is a download target. */
 async function writeText(file: FileSystemFileHandle, text: string): Promise<void> {
@@ -49,8 +43,10 @@ export function ExportCentre({
     open: boolean;
     kind?: ExportKind;
     range?: ExportRange;
-    sequence: DialogSequence | null;
-  }>({ open: false, sequence: null });
+    /** What can be exported: the main sequence, then an open compound clip's (S7.2). */
+    sequences: readonly DialogSequence[];
+    chosen: number;
+  }>({ open: false, sequences: [], chosen: 0 });
   const latest = useRef({ toast, projectName });
   latest.current = { toast, projectName };
 
@@ -72,20 +68,32 @@ export function ExportCentre({
   );
 
   const api = useMemo<ExportApi>(() => {
-    const sequenceNow = (): DialogSequence | null => {
-      const snap = exports.snapshot();
-      if (!snap) return null;
-      return {
-        width: snap.width,
-        height: snap.height,
-        fps: snap.fps,
-        duration: snap.duration,
-        playhead: view.get().playhead,
-        selection: selectionRange(store, view),
-        captions: (exportedSequence(store, view)?.tracks ?? []).some(
-          (t) => isCaptionTrack(t) && t.clips.length > 0,
-        ),
-      };
+    // Exporting is of the whole project also while a compound clip is open (S7.2); the compound
+    // on screen is offered second.
+    const sequencesNow = (): DialogSequence[] => {
+      const now = view.get();
+      const main = mainSequenceId(store.project, now);
+      const ids = now.nest.length > 0 ? [main, now.sequence] : [main];
+      return ids.flatMap((id) => {
+        const sequence = store.project.sequences.find((s) => s.id === id);
+        const snap = sequence ? exports.snapshot({}, sequence.id) : null;
+        if (!sequence || !snap) return [];
+        const open = sequence.id === now.sequence;
+        const marked = sequence.range?.in !== undefined || sequence.range?.out !== undefined;
+        return [
+          {
+            id: sequence.id,
+            width: snap.width,
+            height: snap.height,
+            fps: snap.fps,
+            duration: snap.duration,
+            playhead: open ? now.playhead : playheadAt(store.project, now, 0),
+            selection: open ? selectionRange(store, view) : null,
+            marked: marked ? markedRange(sequence) : undefined,
+            captions: sequence.tracks.some((t) => isCaptionTrack(t) && t.clips.length > 0),
+          },
+        ];
+      });
     };
     return {
       jobs: exports.jobs,
@@ -94,7 +102,8 @@ export function ExportCentre({
           open: true,
           ...(options?.kind ? { kind: options.kind } : {}),
           ...(options?.range ? { range: options.range } : {}),
-          sequence: sequenceNow(),
+          sequences: sequencesNow(),
+          chosen: 0,
         }),
       exportFrame: () => {
         const choice = { ...lastChoice(), kind: "frame" as const };
@@ -136,6 +145,9 @@ export function ExportCentre({
     };
   }, [actions, api, exports]);
 
+  const chosen = dialog.sequences[dialog.chosen] ?? null;
+  const range = (dialog.chosen === 0 ? dialog.range : undefined) ?? chosen?.marked;
+  const nameOf = (id: string) => store.project.sequences.find((s) => s.id === id)?.name ?? "";
   return (
     <>
       <JobsButton ref={jobsList} jobs={exports.jobs} />
@@ -143,14 +155,32 @@ export function ExportCentre({
         open={dialog.open}
         onClose={() => setDialog((d) => ({ ...d, open: false }))}
         projectName={projectName}
-        sequence={dialog.sequence}
+        sequence={chosen}
+        {...(dialog.sequences.length > 1
+          ? {
+              sequences: {
+                options: dialog.sequences.map(({ id }, i) => ({
+                  value: id,
+                  label:
+                    i === 0
+                      ? t("export.sequence.main")
+                      : t("export.sequence.open", { name: nameOf(id) }),
+                })),
+                onChoose: (id) =>
+                  setDialog((d) => ({ ...d, chosen: d.sequences.findIndex((s) => s.id === id) })),
+              },
+            }
+          : {})}
         {...(dialog.kind ? { kind: dialog.kind } : {})}
-        {...(dialog.range ? { range: dialog.range } : {})}
+        {...(range ? { range } : {})}
         onStart={(choice, range, file, sidecars) => {
+          if (!chosen) return;
           const job =
-            choice.kind === "frame" ? exports.startFrame(file) : exports.start(choice, range, file);
+            choice.kind === "frame"
+              ? exports.startFrame(file, { sequence: chosen.id, playhead: chosen.playhead })
+              : exports.start(choice, range, file, undefined, chosen.id);
           // Subtitle files next to the video (S4.8): the caption pages of what is exported.
-          const sequence = exportedSequence(store, view);
+          const sequence = store.project.sequences.find((s) => s.id === chosen.id);
           for (const { format, file: target } of sidecars ?? []) {
             const text = sequence ? sidecarSubtitles(sequence, format, range) : null;
             if (!text) continue;

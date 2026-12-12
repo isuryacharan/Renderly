@@ -9,6 +9,7 @@ import { RailTabs, Splitter, type IconName } from "@renderly/ui/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ProjectLuts } from "../colour/luts";
 import { Inspector } from "../inspector/Inspector";
+import { Breadcrumb } from "../compound/Breadcrumb";
 import { Timeline } from "../timeline/Timeline";
 import { GraphEditor } from "../graph/GraphEditor";
 import { graphState } from "../graph/state";
@@ -277,6 +278,7 @@ export function Layout({
         onChange={set("timeline")}
       />
       <div className="editor__timeline" style={{ height: sizes.timeline }}>
+        <Breadcrumb project={project} view={view} />
         {/* The graph editor shows in the timeline's place; the timeline stays mounted. */}
         <div className="editor__timeline-body" hidden={graph}>
           <PanelBoundary name="timeline">
