@@ -51,6 +51,9 @@ importers:
       '@renderly/ai':
         specifier: workspace:*
         version: link:../../packages/ai
+      '@renderly/audio':
+        specifier: workspace:*
+        version: link:../../packages/audio
       '@renderly/core':
         specifier: workspace:*
         version: link:../../packages/core

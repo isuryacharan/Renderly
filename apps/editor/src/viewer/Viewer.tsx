@@ -25,6 +25,7 @@ import type { MeterState } from "./meters";
 import { EngineLink } from "./link";
 import { ViewerOverlay } from "./overlay";
 import { AlignMenu, useLayoutTools } from "./LayoutTools";
+import { VoiceOverNotice } from "../audio/VoiceOverBar";
 import { ProxySuggestionBanner, ProxyToggle } from "../proxies/ProxyControls";
 import { LagWatch, projectProxies } from "../proxies/proxies";
 import type { TextEditor } from "./text-edit/editor";
@@ -678,6 +679,7 @@ export function Viewer({
             <p>{t("scopes.magnifier.pixel", { x: magnified.texel[0], y: magnified.texel[1] })}</p>
           </div>
         )}
+        <VoiceOverNotice />
         <ViewerGpuNotice state={gpu} recent={health.recent} />
         {failed && (
           <p className="viewer__message" role="alert">

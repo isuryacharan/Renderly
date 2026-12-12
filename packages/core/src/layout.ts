@@ -16,6 +16,7 @@ import { CommandError, defineCommand } from "./commands";
 import { SetComponentFieldMany } from "./basic-commands";
 import { componentDefaults } from "./components";
 import { valueAt, type Key } from "./keyframes";
+import { deriveId } from "./ids";
 import { Flicks, Id, MARKER_COLORS, type Clip, type Project, type Sequence } from "./schema";
 import { flicksPerFrame } from "./time";
 import { sourceOffset } from "./timemap";
@@ -354,7 +355,7 @@ function locate(project: DProject, id: string) {
   for (const sequence of project.sequences)
     for (const track of sequence.tracks) {
       const clip = track.clips.find((c) => c.id === id);
-      if (clip) return { sequence, clip };
+      if (clip) return { sequence, track, clip };
     }
   throw new CommandError("not-found", `No clip ${id}`, "clip");
 }
@@ -443,5 +444,52 @@ export const RemoveClipMarkers = defineCommand({
     const left = (clip.markers ?? []).filter((m) => !ids.includes(m.id));
     if (left.length > 0) clip.markers = left;
     else delete clip.markers;
+  },
+});
+
+// --- beats (S8.4, decision 0050) ---
+
+type ClipMarker = NonNullable<Clip["markers"]>[number];
+
+const beatMarkerId = (t: number) => deriveId(`beat@${t}`);
+const beatMarkers = new WeakMap<object, boolean>();
+
+/**
+ * Whether beat detection made this marker and nobody moved it since: its id is worked out from
+ * its time, so nothing more has to be stored. A beat marker the person moves becomes their own.
+ */
+export function isBeatMarker(marker: ClipMarker): boolean {
+  let is = beatMarkers.get(marker);
+  if (is === undefined) beatMarkers.set(marker, (is = marker.id === beatMarkerId(marker.t)));
+  return is;
+}
+
+/**
+ * Puts clips' beat markers at the given source times, in one step: earlier beat markers go,
+ * markers the person made or moved stay. An empty list only removes.
+ */
+export const SetClipBeats = defineCommand({
+  type: "clipMarker.setBeats",
+  payload: z.strictObject({
+    clips: z.array(z.strictObject({ clip: Id, beats: z.array(Flicks).max(50_000) })).min(1),
+  }),
+  label: ({ clips }) => (clips.some((c) => c.beats.length > 0) ? "Mark beats" : "Remove beats"),
+  apply: (project, { clips }) => {
+    for (const { clip: id, beats } of clips) {
+      const { track, clip } = locate(project, id);
+      if (track.locked) throw new CommandError("rejected", `Track ${track.id} is locked`, "clips");
+      const kept = (clip.markers ?? []).filter((m) => m.id !== beatMarkerId(m.t));
+      const taken = new Set(kept.map((m) => m.id));
+      const markers = [...kept];
+      for (const t of new Set(beats)) {
+        const marker = beatMarkerId(t);
+        // The person moved the marker of this beat: it stays where they put it.
+        if (taken.has(marker)) continue;
+        markers.push({ id: marker, t, name: "", color: "accent", note: "" });
+      }
+      markers.sort((a, b) => a.t - b.t);
+      if (markers.length > 0) clip.markers = markers;
+      else delete clip.markers;
+    }
   },
 });

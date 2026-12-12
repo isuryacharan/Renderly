@@ -8,6 +8,7 @@ import { itemLibrary } from "../items/library";
 import {
   clipEnd,
   clipMarkerTimes,
+  isBeatMarker,
   createId,
   clipTiming,
   flicksPerFrame,
@@ -102,6 +103,9 @@ export type Tool = "select" | "blade";
 const SCROLLBAR = 10;
 /** The flag at the foot of a clip marker, in pixels (S5.5). */
 const MARK_FLAG = 7;
+/** A beat marker (S8.4): its tick's height, and the least room between two that are drawn, px. */
+const BEAT_TICK = 8;
+const BEAT_GAP = 4;
 /** Keyframe diamonds on clips, in pixels. */
 const KEY_SIZE = 8;
 /** Clips narrower than this are drawn as plain rectangles, batched per track. */
@@ -2543,10 +2547,21 @@ export class TimelineView {
       ctx.beginPath();
       ctx.rect(x0, y, w, h);
       ctx.clip();
+      // Beats (S8.4) come by the hundred: short ticks at the clip's foot, the closest left out.
+      let lastBeat = -Infinity;
       for (const { marker, time } of marks) {
         const mx = Math.round(timeToX(view, time)) + 0.5;
         if (mx < -MARK_FLAG || mx > width + MARK_FLAG) continue;
         const colour = labelColor(c, marker.color);
+        if (isBeatMarker(marker)) {
+          if (mx - lastBeat < BEAT_GAP) continue;
+          lastBeat = mx;
+          ctx.fillStyle = c.selectionEdge;
+          ctx.fillRect(mx - 1.5, y + h - BEAT_TICK - 1, 3, BEAT_TICK + 1);
+          ctx.fillStyle = colour;
+          ctx.fillRect(mx - 0.5, y + h - BEAT_TICK, 1, BEAT_TICK);
+          continue;
+        }
         ctx.beginPath();
         ctx.moveTo(mx, y);
         ctx.lineTo(mx, y + h);

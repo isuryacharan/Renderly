@@ -321,6 +321,17 @@
       "usage": "Space clips evenly down the picture"
     },
     {
+      "name": "microphone",
+      "tabler": "microphone",
+      "usage": "Record a voice-over; choose a microphone"
+    },
+    { "name": "stop", "tabler": "player-stop", "usage": "Stop a recording" },
+    {
+      "name": "beats",
+      "tabler": "metronome",
+      "usage": "Find the beats of a clip's sound and mark them on the clip"
+    },
+    {
       "name": "clip-marker",
       "tabler": "bookmark-plus",
       "usage": "Add a marker on a clip (it moves with the clip)"

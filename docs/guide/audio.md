@@ -41,6 +41,30 @@ played faster or slower).
 The meters beside the viewer show the master level while playing, and each track header shows its
 own level. They turn red above 0 dB, where the sound would clip.
 
+## Recording a voice-over
+
+The microphone button in the timeline's toolbar opens the voice-over bar. Press **Turn on the
+microphone**; your browser asks for permission the first time. Pick the microphone, check its level,
+put the playhead where you want to begin and press **Start recording**. After the count-in the
+timeline plays and records you; **Stop recording**, or pausing, ends the take.
+
+The take appears as a clip where the playhead was, on an audio track of its own, and as a file in
+the media library. One undo takes it away. Recordings are saved in the project while you speak, so
+if the tab closes unexpectedly, the take is put back when you open the project again, less its
+last two seconds or so. Nothing is uploaded.
+
+Use headphones, so the microphone does not record the timeline as well. Takes are lined up using
+the delays your devices report. If yours still land late (wireless headphones often report too
+little), raise **Adjust timing** for the next takes.
+
+## Finding beats
+
+Select clips with music and press the metronome button in the timeline's toolbar. Renderly marks
+the beats as small ticks at the foot of each clip. They snap like other markers and stay on the
+music when you trim the clip or change its speed. **Remove beat markers from the selected clips**
+in the command palette takes them away. Very fast music may be marked on every second beat, and
+sound without a steady beat is left unmarked.
+
 ## Loudness
 
 Beside the master meter, the transport shows the loudness of what has played since you pressed

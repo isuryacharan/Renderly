@@ -29,7 +29,7 @@ const isNotFound = (error: unknown) =>
 // --- copying into the project ---
 
 /** `clip.mp4`, then `clip (2).mp4`, `clip (3).mp4` ... whichever is free in `dir`. */
-async function freeFileName(dir: Dir, name: string): Promise<string> {
+export async function freeFileName(dir: Dir, name: string): Promise<string> {
   const dot = name.lastIndexOf(".");
   const stem = dot > 0 ? name.slice(0, dot) : name;
   const ext = dot > 0 ? name.slice(dot) : "";
