@@ -154,3 +154,41 @@ Costs: the engine receives copies of source curves, so a property read by many c
 many times; sizes are small (keys), and the copies keep each run independent. A baked link to an
 expression is exact only at frame times. Expressions on colours, choices and text wait for a
 later slice.
+
+## As built (S7.6)
+
+Schema version 30 (29 on its branch, renumbered at integration); `upgrade29to30` changes nothing stored. Where the
+build is more exact than the text above, or differs from it:
+
+- **Evaluation.** A driven property keeps its key list, and in the graph the list's first key
+  carries a `drive` (`packages/core/src/drive.ts`): the parsed expression and the copies of its
+  sources. `valueAt` runs it, so everything that reads keys (the compositor, text, masks, effects,
+  motion blur, the mix, the inspector) reads driven properties without a case of its own. Drives
+  are never stored.
+- **What can be driven** is asked of the component registry (`propertyOf`, `drivablePaths`), so a
+  new component's keyable numbers can be driven and read with no list to add to. Whole-number
+  fields cannot. A source component a clip does not hold reads as its defaults, unless it is one a
+  clip can hold several of. An effect parameter is not clamped to its pack's range.
+- **Stored expressions** may also hold `offset` (flicks a split or trim cut off) and `seed` (the
+  clip a split came from), so `time`, `frame` and `wiggle` go on unchanged across a cut.
+- **Cycles.** Besides cycles of properties, a delayed link in a loop of clips (through links,
+  parents or mattes) and a delayed link of a clip to itself are refused: splitting such a clip
+  would need endless splits. Beside the 32-link chain there is a limit of 256 reads for one
+  property, since a source read twice is copied twice.
+- **Splits** are exact for delays of whole frames, which is all the editor writes. With a delay off
+  the frame grid, a reader's last moment can read up to one frame past its source's cut.
+- **Settling.** A command run inside another leaves references alone; the outermost one settles
+  them once, so a paste over several tracks never bakes a link whose source lands a step later.
+- **Commands added**: `text.setCounter` (the counter's fields, or null to take it away).
+  `clip.stagger` refuses magnetic tracks and overlaps on one track. `layout.align` and
+  `layout.distribute` refuse a clip whose position is driven, and the viewer's handles do not drag
+  a driven field: both would set an own value that is not the one seen. Freeze frames keep the
+  value of the moment and drop the expression.
+- **Counter**: a counting text draws in the text's base style (runs apply to words, not digits).
+- **Names.** Adding a link names it after its clip ("Title 2.mp4" is `title_2`).
+- **Text with a changing opacity** keeps its built scene: opacity is applied at the draw
+  (`text-layouts.ts`). Found by the bench scenario of 300 linked opacities.
+- `packages/packs/src/validate.ts` imports the language by path, because the editor's Vite config
+  bundles that file and leaves packages named by name to Node, which cannot load them.
+
+Not done: links across a compound clip's edge (a link reads clips of its own sequence); drawing links between clips on the timeline; colours, choices and text, as above.

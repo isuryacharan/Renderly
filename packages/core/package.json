@@ -15,6 +15,7 @@
     "build:schema": "node scripts/build-schema.mjs"
   },
   "dependencies": {
+    "@renderly/expr": "workspace:*",
     "immer": "^11.2.10",
     "zod": "^4.6.7"
   },

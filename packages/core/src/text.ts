@@ -12,7 +12,13 @@
 
 import { isHexColour, keyToColour, valueAt, type Key } from "./keyframes";
 import { getPath, hasPath, pathParts, setPath } from "./paths";
-import type { RunStyleValue, StylePatchValue, TextRunValue, TextStyleValue } from "./text-schema";
+import type {
+  CounterGrouping,
+  RunStyleValue,
+  StylePatchValue,
+  TextRunValue,
+  TextStyleValue,
+} from "./text-schema";
 
 /** The `text` component as stored. */
 export interface TextComponent {
@@ -327,6 +333,25 @@ const LIMITS: Record<string, [number, number]> = {
   letterSpacing: [-1, 4],
   at: [0, 1],
 };
+
+/** A counter's settings besides its value. */
+export interface CounterFormat {
+  decimals: number;
+  prefix: string;
+  suffix: string;
+  grouping: CounterGrouping;
+}
+
+/** A counter's words for a value: "$12,345.60". Never "-0". */
+export function counterText(value: number, format: CounterFormat): string {
+  const fixed = Math.abs(value).toFixed(format.decimals);
+  const [whole = "0", fraction] = fixed.split(".");
+  const mark = { none: "", comma: ",", period: ".", space: "\u00a0" }[format.grouping];
+  const digits = mark ? whole.replace(/\B(?=(\d{3})+$)/g, mark) : whole;
+  const point = format.grouping === "period" ? "," : ".";
+  const sign = value < 0 && Number(fixed) !== 0 ? "-" : "";
+  return `${format.prefix}${sign}${digits}${fraction === undefined ? "" : point + fraction}${format.suffix}`;
+}
 
 /** The keyed style values at clip time `t`, by path relative to the style ("size", "fill.color"). */
 export function keyedStyle(

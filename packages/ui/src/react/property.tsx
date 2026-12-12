@@ -51,15 +51,32 @@ export interface KeyframeState {
     | undefined;
 }
 
+/** A property that can follow an expression or another property (a link). */
+export interface ExpressionState {
+  /** Its expression; null when several selected things have different ones; undefined: none. */
+  source?: string | null | undefined;
+  /** The links' names and what they read, for the tooltip. */
+  detail?: string | undefined;
+  /** The value typed or keyed is part of it ("value" in its text), so it can still be changed. */
+  usesValue?: boolean;
+  /** Opens the expression editor. */
+  onEdit: () => void;
+  /** Takes the expression away. */
+  onRemove: () => void;
+}
+
 /** Previous key, add/remove (right-click: easing), next key. */
 export function KeyframeControl({
   label,
   keyframe,
   disabled = false,
+  expression,
 }: {
   label: string;
   keyframe?: KeyframeState | undefined;
   disabled?: boolean;
+  /** Offers "Expression or link…" in the right-click menu. */
+  expression?: ExpressionState | undefined;
 }) {
   const state = keyframe?.state ?? "none";
   const diamond = `r-keyframe${state === "on" ? " r-keyframe--on" : state === "animated" ? " r-keyframe--animated" : ""}`;
@@ -96,16 +113,25 @@ export function KeyframeControl({
         }
         tooltip={
           state === "on"
-            ? "Remove keyframe · right-click: easing, before and after"
+            ? `Remove keyframe · right-click: easing, before and after${expression ? ", expression" : ""}`
             : state === "animated"
-              ? "Add keyframe · right-click: before and after"
-              : "Add keyframe"
+              ? `Add keyframe · right-click: before and after${expression ? ", expression" : ""}`
+              : `Add keyframe${expression ? " · right-click: expression or link" : ""}`
         }
         className="r-button r-button--icon r-button--sm"
         opensOn="contextmenu"
         onPress={keyframe.onToggle}
         disabled={disabled}
         items={[
+          ...(expression
+            ? [
+                { label: "Expression or link…", onSelect: expression.onEdit },
+                ...(expression.source !== undefined
+                  ? [{ label: "Remove the expression", onSelect: expression.onRemove }]
+                  : []),
+                "separator" as const,
+              ]
+            : []),
           ...(state === "on"
             ? [
                 ...EASES.map(([preset, name]) => ({
@@ -175,6 +201,14 @@ export interface PropertyRowProps {
    * such as frequencies; `min` must be above 0. Typed and stored values are unchanged.
    */
   scale?: "linear" | "log";
+  /** What typing accepts, when that is wider than the slider (default: `min` to `max`). */
+  typedRange?: readonly [number, number];
+  /**
+   * The property's expression, when it can have one. While it has, the row shows its text where
+   * the slider is (press it to edit), and the number is the property's own value when the
+   * expression uses it, else what the expression gives, not editable.
+   */
+  expression?: ExpressionState | undefined;
 }
 
 /** Slider positions of a logarithmic row (the range input works in these). */
@@ -199,7 +233,10 @@ export function PropertyRow({
   keyframe,
   keyable = true,
   scale = "linear",
+  expression,
+  typedRange = [min, max],
 }: PropertyRowProps) {
+  const driven = expression !== undefined && expression.source !== undefined;
   const drag = useRef<{ last: number } | null>(null);
   const clamp = (n: number) => Math.min(max, Math.max(min, n));
   const log = scale === "log" && min > 0 && max > min;
@@ -242,7 +279,7 @@ export function PropertyRow({
         className="r-property-row__label"
         title={label}
         onPointerDown={(event) => {
-          if (disabled || event.button !== 0) return;
+          if (disabled || driven || event.button !== 0) return;
           const target = event.currentTarget;
           target.setPointerCapture(event.pointerId);
           const startX = event.clientX;
@@ -275,67 +312,115 @@ export function PropertyRow({
       >
         {label}
       </span>
-      <input
-        type="range"
-        className={`r-slider${value === null ? " r-slider--mixed" : ""}`}
-        aria-label={value === null ? `${label}, mixed values` : label}
-        min={log ? 0 : min}
-        max={log ? LOG_STEPS : max}
-        step={log ? 1 : step}
-        value={log ? Math.round(toShare(shown) * LOG_STEPS) : shown}
-        {...(log && value !== null
-          ? {
-              "aria-valuetext": `${Number((value * display).toFixed(precision))}${unit ? ` ${unit}` : ""}`,
-            }
-          : {})}
-        disabled={disabled}
-        style={{ "--value": `${share}%` } as CSSProperties}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          const stop = begin(shown);
-          const up = () => {
-            removeEventListener("pointerup", up, true);
-            removeEventListener("pointercancel", up, true);
-            stop();
-            end();
-          };
-          addEventListener("pointerup", up, true);
-          addEventListener("pointercancel", up, true);
-        }}
-        onChange={(event) => {
-          const next = log
-            ? fromShare(Number(event.target.value) / LOG_STEPS)
-            : Number(event.target.value);
-          // A drag previews; a key on the focused slider commits at once.
-          if (drag.current) preview(next);
-          else onCommit(next);
-        }}
-        onDoubleClick={() => onCommit(defaultValue)}
-      />
+      {driven ? (
+        <ExpressionButton label={label} expression={expression} disabled={disabled} />
+      ) : (
+        <input
+          type="range"
+          className={`r-slider${value === null ? " r-slider--mixed" : ""}`}
+          aria-label={value === null ? `${label}, mixed values` : label}
+          min={log ? 0 : min}
+          max={log ? LOG_STEPS : max}
+          step={log ? 1 : step}
+          value={log ? Math.round(toShare(shown) * LOG_STEPS) : shown}
+          {...(log && value !== null
+            ? {
+                "aria-valuetext": `${Number((value * display).toFixed(precision))}${unit ? ` ${unit}` : ""}`,
+              }
+            : {})}
+          disabled={disabled}
+          style={{ "--value": `${share}%` } as CSSProperties}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            const stop = begin(shown);
+            const up = () => {
+              removeEventListener("pointerup", up, true);
+              removeEventListener("pointercancel", up, true);
+              stop();
+              end();
+            };
+            addEventListener("pointerup", up, true);
+            addEventListener("pointercancel", up, true);
+          }}
+          onChange={(event) => {
+            const next = log
+              ? fromShare(Number(event.target.value) / LOG_STEPS)
+              : Number(event.target.value);
+            // A drag previews; a key on the focused slider commits at once.
+            if (drag.current) preview(next);
+            else onCommit(next);
+          }}
+          onDoubleClick={() => onCommit(defaultValue)}
+        />
+      )}
       <NumericField
         size="sm"
-        label={`${label} value`}
+        label={driven && expression.usesValue ? `${label}, its own value` : `${label} value`}
+        readOnly={driven && !expression.usesValue}
         value={value === null ? null : value * display}
-        min={min * display}
-        max={max * display}
+        min={typedRange[0] * display}
+        max={typedRange[1] * display}
         step={step * display}
         precision={precision}
         {...(unit ? { unit } : {})}
-        onChange={(typed) => onCommit(clamp(typed / display))}
+        onChange={(typed) =>
+          onCommit(Math.min(typedRange[1], Math.max(typedRange[0], typed / display)))
+        }
       />
       {keyable ? (
-        <KeyframeControl label={label} keyframe={keyframe} disabled={disabled} />
+        <KeyframeControl
+          label={label}
+          keyframe={keyframe}
+          disabled={disabled}
+          expression={expression}
+        />
       ) : (
         <span className="r-keyframe-control r-keyframe-control--none" aria-hidden="true" />
       )}
-      <IconButton
-        icon="reset"
-        label={`Reset ${label}`}
-        size="sm"
-        disabled={disabled || value === defaultValue}
-        onClick={() => onCommit(defaultValue)}
-      />
+      {driven ? (
+        <IconButton
+          icon="close"
+          label={`Remove the expression of ${label}`}
+          size="sm"
+          disabled={disabled}
+          onClick={expression.onRemove}
+        />
+      ) : (
+        <IconButton
+          icon="reset"
+          label={`Reset ${label}`}
+          size="sm"
+          disabled={disabled || value === defaultValue}
+          onClick={() => onCommit(defaultValue)}
+        />
+      )}
     </div>
+  );
+}
+
+/** A driven property's expression, in the slider's place: press it to edit. */
+function ExpressionButton({
+  label,
+  expression,
+  disabled,
+}: {
+  label: string;
+  expression: ExpressionState;
+  disabled: boolean;
+}) {
+  const text = expression.source ?? "Mixed expressions";
+  return (
+    <button
+      type="button"
+      className="r-property-row__expression"
+      aria-label={`Edit the expression of ${label}: ${text}`}
+      title={expression.detail ? `${text}\n${expression.detail}` : text}
+      disabled={disabled}
+      onClick={expression.onEdit}
+    >
+      <Icon name="expression" />
+      <span>{text}</span>
+    </button>
   );
 }
 

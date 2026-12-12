@@ -16,6 +16,7 @@ import { AUDIO_EFFECT_TYPES, type AudioEffect, type AudioEffectType } from "./au
 import type { ChannelMap, FadeCurve } from "./components";
 import { stableHash } from "./evaluate";
 import type { Key } from "./keyframes";
+import { drivenSequence } from "./links";
 import type { Clip, Project, Sequence, Track } from "./schema";
 import { clipEnd, clipTiming, sequenceDuration } from "./timeline";
 import { trackTransitions } from "./transitions";
@@ -185,10 +186,12 @@ export function evaluateAudio(
 /** A sequence's tracks that sound and its voices, in its own time (unsorted). */
 function sequenceVoices(
   project: Project,
-  sequence: Sequence,
+  stored: Sequence,
   options: EvaluateAudioOptions,
   seen: ReadonlySet<string>,
 ): { tracks: AudioTrackInfo[]; voices: AudioVoice[] } {
+  // Expressions and links (S7.6) become data on the key lists, which the mix reads as any keys.
+  const sequence = drivenSequence(stored);
   const available = options.available ?? (() => true);
   const every = options.everyTrack === true;
   const normalise = options.loudness ?? "all";
@@ -376,7 +379,7 @@ function mapVoice(voice: AudioVoice, clip: Clip): AudioVoice | null {
 const values = (node: Record<string, unknown>) => {
   const out: Record<string, number | boolean> = {};
   for (const [key, value] of Object.entries(node))
-    if (key !== "type" && key !== "id" && key !== "enabled" && key !== "keys")
+    if (key !== "type" && key !== "id" && key !== "enabled" && key !== "keys" && key !== "exprs")
       if (typeof value === "number" || typeof value === "boolean") out[key] = value;
   return out;
 };

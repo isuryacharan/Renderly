@@ -398,6 +398,16 @@
       "name": "compound-leave",
       "tabler": "corner-left-up",
       "usage": "Go back from an open compound clip to the sequence it is in"
+    },
+    {
+      "name": "expression",
+      "tabler": "math-function",
+      "usage": "A property that follows an expression or a link"
+    },
+    {
+      "name": "stagger",
+      "tabler": "stairs-down",
+      "usage": "Start the selected clips one after another"
     }
   ]
 }

@@ -156,7 +156,10 @@ export const SetComponentFieldMany = defineCommand({
       field: z
         .string()
         .min(1)
-        .refine((f) => f !== "type" && f !== "keys", "cannot set `type` or `keys`"),
+        .refine(
+          (f) => !["type", "keys", "exprs"].includes(f),
+          "cannot set `type`, `keys` or `exprs`",
+        ),
       index: z.int().min(0).max(3).optional(),
       value: FieldValue.optional(),
       values: z.array(FieldValue).optional(),
@@ -335,7 +338,10 @@ export const SetComponentField = defineCommand({
     field: z
       .string()
       .min(1)
-      .refine((f) => f !== "type" && f !== "keys", "cannot set `type` or `keys`"),
+      .refine(
+        (f) => !["type", "keys", "exprs"].includes(f),
+        "cannot set `type`, `keys` or `exprs`",
+      ),
     value: z.union([z.number(), z.boolean(), z.string(), z.array(z.number()).min(1).max(4)]),
     /** A mask by its id (version 28); left out, the first. */
     mask: Id.optional(),

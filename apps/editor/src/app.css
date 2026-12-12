@@ -1654,3 +1654,46 @@ body {
 .viewer__magnifier p {
   margin: 0;
 }
+
+/* The expression of a property and its links (S7.6). */
+.links {
+  display: grid;
+  gap: var(--space-8);
+}
+.links__source > input {
+  font-family: var(--font-mono);
+}
+.links__state {
+  min-height: 16px;
+  color: var(--text);
+}
+.links__help,
+.links__baked,
+.links__now {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.links__heading {
+  margin: var(--space-8) 0 0;
+}
+.links__row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) minmax(0, 1.4fr) 72px 72px var(--control-md);
+  align-items: center;
+  gap: var(--space-8);
+}
+.links__name > input {
+  width: 100%;
+  font-family: var(--font-mono);
+}
+.links__baked {
+  grid-column: 2 / 5;
+}
+.links__now {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.links__columns {
+  margin-bottom: calc(-1 * var(--space-4));
+}

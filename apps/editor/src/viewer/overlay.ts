@@ -38,6 +38,8 @@ import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { TextEditor } from "./text-edit/editor";
 import { CameraHandles } from "./camera-handles";
+import { t } from "../i18n";
+import { followsExpression } from "../links/properties";
 import { LayoutLayer, rulersSetting } from "./layout-tools";
 import {
   drawMotionPath,
@@ -167,6 +169,8 @@ export class ViewerOverlay {
   private drag: Drag | null = null;
   private maskDrag: MaskDrag | null = null;
   private pathDrag: PathDrag | null = null;
+  /** Where a drag began that cannot move anything: the number it sets follows an expression. */
+  private refused: Point | null = null;
   /** The eyedropper is on: the next click on the picture picks a point. */
   picking = false;
   private guides: { x: number[]; y: number[] } = { x: [], y: [] };
@@ -329,6 +333,29 @@ export class ViewerOverlay {
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
     this.invalidate();
+  }
+
+  /**
+   * Refuses a drag of numbers that follow expressions (S7.6): it would set a value of their own
+   * that is not the one on screen. Said once the pointer moves, so a click only selects.
+   */
+  private refuse(e: PointerEvent, point: Point, clips: string[], type: string, fields: string[]) {
+    const all = this.sequence?.tracks.flatMap((track) => track.clips) ?? [];
+    if (
+      !clips.some((id) =>
+        followsExpression(
+          all.find((c) => c.id === id),
+          type,
+          fields,
+        ),
+      )
+    )
+      return false;
+    e.stopPropagation();
+    e.preventDefault();
+    this.refused = point;
+    this.invalidate();
+    return true;
   }
 
   private get sequence(): Sequence | undefined {
@@ -544,6 +571,17 @@ export class ViewerOverlay {
     e.preventDefault();
     const primary = selected[selected.length - 1];
     if (!primary) return;
+    const field = handle === "move" ? "position" : handle === "rotate" ? "rotation" : "scale";
+    if (
+      this.refuse(
+        e,
+        point,
+        selected.map((l) => l.clip),
+        "transform",
+        [field],
+      )
+    )
+      return;
     let gesture: Gesture;
     try {
       gesture = this.options.store.beginGesture(`viewer:${handle}`, "component.setMany");
@@ -585,6 +623,10 @@ export class ViewerOverlay {
       .reverse()
       .find((n) => Math.hypot(n.at.x - point.x, n.at.y - point.y) <= NULL_RADIUS + 3);
     if (!hit) return false;
+    if (this.refuse(e, point, [hit.clip], "transform", ["position"])) {
+      this.options.view.set({ selection: [hit.clip] });
+      return true;
+    }
     let gesture: Gesture;
     try {
       gesture = this.options.store.beginGesture("viewer:null", "component.setMany");
@@ -674,6 +716,12 @@ export class ViewerOverlay {
 
   private onMove(e: PointerEvent): void {
     const point = this.local(e);
+    if (this.refused) {
+      if (Math.hypot(point.x - this.refused.x, point.y - this.refused.y) < 4) return;
+      this.refused = null;
+      this.options.onError(t("links.error.drag"));
+      return;
+    }
     if (this.layout.pointerMove(e, point)) return;
     if (this.camera.pointerMove(e, point)) return;
     if (this.text.active && this.text.pointerMove(point)) return;
@@ -842,6 +890,7 @@ export class ViewerOverlay {
   }
 
   private onUp(): void {
+    this.refused = null;
     if (this.layout.pointerUp()) return;
     if (this.camera.pointerUp()) return;
     if (this.text.active && this.text.pointerUp()) return;
@@ -1161,6 +1210,9 @@ export class ViewerOverlay {
     const handle = frame && this.maskHandleNear(frame, point);
     const start = handle && frame?.fromScreen(point);
     if (!frame || !handle || !start) return false;
+    const field =
+      handle === "mask-move" ? "position" : handle === "mask-rotate" ? "rotation" : "size";
+    if (this.refuse(e, point, [layer.clip], "mask", [field])) return true;
     e.stopPropagation();
     e.preventDefault();
     let gesture: Gesture;

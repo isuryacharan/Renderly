@@ -16,6 +16,7 @@ import { graph } from "./graph";
 import { home } from "./home";
 import { inspector } from "./inspector";
 import { library } from "./library";
+import { links } from "./links";
 import { loudness } from "./loudness";
 import { scopes } from "./scopes";
 import { studio } from "./studio";
@@ -45,6 +46,7 @@ export const areas = {
   text,
   textEdit,
   graph,
+  links,
   loudness,
   compound,
   beats,
@@ -64,6 +66,7 @@ export const en = {
   ...library,
   ...studio,
   ...scopes,
+  ...links,
   ...loudness,
   ...store,
   ...captions,

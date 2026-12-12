@@ -145,7 +145,7 @@ a zoom.
 
 ## As built (S7.4)
 
-Built as decided (schema version 29 on its branch), with these additions and differences:
+Built as decided (schema version 29), with these additions and differences:
 
 - **Motion blur under a camera.** A picture, sticker or compound layer is sampled in one draw, its
   clipping boxes placed per sample too. A text is drawn once per sample and averaged in one more

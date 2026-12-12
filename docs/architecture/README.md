@@ -21,10 +21,11 @@ apps/editor            the application: home screen and editor (React panels, ca
   ├─ packages/storage  projects as folders: autosave, backups, one writer per project
   ├─ packages/text     text shaping and layout, glyph atlases
   ├─ packages/fonts    the font catalogue and font files
-  ├─ packages/packs    the pack format: schemas, validator, loaders, expressions, shader prelude
+  ├─ packages/packs    the pack format: schemas, validator, loaders, shader prelude
   ├─ packages/ai       on-device speech recognition
   ├─ packages/ui       the design system: tokens, styles, React base components, icons
   │
+  ├─ packages/expr     the expression language, used by packs and by property links
   └─ packages/core     the project model: schema, time, commands, store, evaluation
 ```
 

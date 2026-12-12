@@ -8,6 +8,8 @@ import "./audio-commands";
 import "./editing-commands";
 import "./text-commands";
 import "./compound-commands";
+import "./link-commands";
+import { linkProblems } from "./links";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
@@ -914,6 +916,11 @@ const editArb = fc.tuple(
     "expand",
     "expand",
     "nest",
+    // Property links (S7.6): set, with and without a delay, and removed; staggered clips.
+    "expr",
+    "expr",
+    "unexpr",
+    "stagger",
     "undo",
   ),
   pickArb,
@@ -947,6 +954,29 @@ function toCommand(
     return flag && first.id !== second.id ? [first.id, second.id] : [first.id];
   };
   const t = Math.abs(amount) + (pick.c % 7) * F;
+  const setExpression = (): Command | "undo" => {
+    const reader = clips[pick.a % Math.max(1, clips.length)];
+    const source = clips[pick.b % Math.max(1, clips.length)];
+    if (!reader || !source) return "undo";
+    const paths = ["opacity", "rotation", "position.x"];
+    return {
+      type: "expr.set",
+      payload: {
+        clip: reader.id,
+        component: "transform",
+        path: paths[pick.c % 3] as string,
+        source: flag ? "src * 0.5 + wiggle(2, 0.1)" : "src + time",
+        links: {
+          src: {
+            clip: source.id,
+            component: "transform",
+            path: paths[(pick.c >> 2) % 3] as string,
+            delay: flag ? 0 : Math.abs(amount) % s(2),
+          },
+        },
+      },
+    };
+  };
   switch (kind) {
     case "add":
     case "insert":
@@ -1196,6 +1226,28 @@ function toCommand(
         },
       };
     }
+    case "expr":
+      return setExpression();
+    case "unexpr": {
+      const exprsIn = (c: Clip) =>
+        (c.components as { type: string; exprs?: object }[]).find((k) => k.exprs)?.exprs;
+      const held = clips.find(exprsIn);
+      // Nothing to remove yet: set one.
+      if (!held) return setExpression();
+      return {
+        type: "expr.remove",
+        payload: {
+          clip: held.id,
+          component: "transform",
+          path: Object.keys(exprsIn(held) ?? {})[0] as string,
+        },
+      };
+    }
+    case "stagger":
+      return {
+        type: "clip.stagger",
+        payload: { clips: some(), step: pick.c % s(3), order: flag ? "track" : "selection" },
+      };
     case "reorder": {
       const moved = sequence.tracks[pick.b % sequence.tracks.length] as Track;
       const group = sequence.tracks.filter(
@@ -1234,15 +1286,18 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
         if (problems.length > 0) throw new Error(`${JSON.stringify(edit)}: ${problems.join("; ")}`);
         const nesting = nestingProblem(store.project.sequences);
         if (nesting) throw new Error(`${JSON.stringify(edit)}: ${nesting.message}`);
+        // No cycle, no link to nothing, no chain past its limit (S7.6).
+        const link = store.project.sequences.flatMap((q) => linkProblems(q))[0];
+        if (link) throw new Error(`${JSON.stringify(edit)}: ${link.message}`);
       });
       while (store.undo().ok);
       expect(serialiseProject({ ...store.project, revision: 0 })).toBe(original);
     }),
     // FUZZ_SEED replays a failing run's seed.
-    { numRuns: 1500, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
+    { numRuns: 2200, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
   );
   // Most edits should succeed; a fuzz test that only exercises refusals proves little. Each type
-  // must succeed often enough to matter (closing a gap is the rarest: about 40-60 per 1,500 runs
+  // must succeed often enough to matter (closing a gap is the rarest: about 25-60 per 2,200 runs
   // since S2.9 added its edits to the mix).
   const succeeded = [...counts].filter(([k]) => k.endsWith(" ok")).reduce((n, [, v]) => n + v, 0);
   const total = [...counts.values()].reduce((n, v) => n + v, 0);
@@ -1271,8 +1326,11 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "compound.make",
     "compound.expand",
     "track.move",
+    "expr.set",
+    "expr.remove",
+    "clip.stagger",
   ])
     expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
-  // 1,500 runs take ~1.3 s alone and ~2.5 s beside the other test files; the default 5 s limit
+  // 2,200 runs take ~1.3 s alone and ~2.5 s beside the other test files; the default 5 s limit
   // was hit once on a busy machine (2026-11-30).
 }, 30_000);

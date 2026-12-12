@@ -279,6 +279,7 @@ export function Timeline({
         <ActionButton id="clip.rotate" />
         <ActionButton id="clip.detachAudio" />
         <ActionButton id="clip.link" />
+        <ActionButton id="clip.stagger" />
         <ActionButton id="audio.crossfade" />
         <ActionButton id="compound.make" />
         <ActionButton id="compound.open" />

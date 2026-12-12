@@ -7,6 +7,8 @@
 // effect that cannot run (its shader does not compile) says why; one over its share of the frame
 // says it is slow.
 
+import { useExpressions } from "../links/expressions";
+import { shownClip } from "../links/properties";
 import {
   createId,
   effectItemKey,
@@ -29,6 +31,7 @@ import {
   Select,
   useToast,
   type EasePreset,
+  type ExpressionState,
   type KeyframeState,
 } from "@renderly/ui/react";
 import { useRef, useSyncExternalStore } from "react";
@@ -171,9 +174,23 @@ function EffectBlock({
     ...(actions.ctx.view.get().record ? { record: true } : {}),
   });
 
+  // A number that follows an expression shows what it gives (S7.6).
+  const driven = effectsOf(
+    shownClip(
+      store.project.sequences.find((s) =>
+        s.tracks.some((track) => track.clips.some((c) => c.id === clip.id)),
+      ),
+      clip,
+    ),
+  ).find((e) => e.id === effect.id);
+  const expression = useExpressions([clip], [effect as unknown as Record<string, unknown>], {
+    component: "effect",
+    effect: effect.id,
+  });
+
   /** The value a parameter shows at the playhead (its keys there, when it has keys). */
   const shown = (param: Param) => {
-    const keys = effect.keys?.[param.key];
+    const keys = (driven ?? effect).keys?.[param.key];
     const stored = keys?.length ? valueAt(keys, local) : effect.params[param.key];
     return paramValue(param, stored);
   };
@@ -185,7 +202,13 @@ function EffectBlock({
   const handlers = (param: string, index?: number, pair?: readonly [number, number]) => {
     const value = (v: number) =>
       index === undefined || !pair ? v : index === 0 ? [v, pair[1]] : [pair[0], v];
+    const declared = item?.item.params.find((p) => p.key === param);
     return {
+      expression: expression(
+        [`params.${param}${index === undefined ? "" : index === 0 ? ".x" : ".y"}`],
+        // A parameter at its default is stored with its first expression.
+        declared && !(param in effect.params) ? shown(declared) : undefined,
+      ),
       onBegin: () => {
         if (view.get().playing) actions.run("playback.pause");
         try {
@@ -432,6 +455,8 @@ export function EffectParamControl({
     index?: number,
     pair?: readonly [number, number],
   ) => {
+    /** Not in the studio, whose clip is not a project's. */
+    expression?: ExpressionState | undefined;
     onBegin: () => void;
     onPreview: (v: number) => void;
     onCommit: (v: number) => void;

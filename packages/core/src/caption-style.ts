@@ -42,7 +42,7 @@ export const CaptionStyleRef = z.strictObject({
 });
 export type CaptionStyleRefValue = z.infer<typeof CaptionStyleRef>;
 
-registerComponent("captionStyle", CaptionStyleRef.shape);
+registerComponent("captionStyle", CaptionStyleRef.shape, { still: true });
 
 /** `pack/item@version` of a caption style reference. */
 export const captionStyleKey = (ref: CaptionStyleRefValue) =>
@@ -89,7 +89,7 @@ export const CaptionLook = z.strictObject({
 });
 export type CaptionLookValue = z.output<typeof CaptionLook>;
 
-registerComponent("captionLook", CaptionLook.shape);
+registerComponent("captionLook", CaptionLook.shape, { still: true });
 
 /** Which words an animator acts on, by where the spoken word is. */
 export const CAPTION_SELECTS = ["all", "active", "spoken", "upcoming", "notActive"] as const;

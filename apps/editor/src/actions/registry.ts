@@ -189,6 +189,8 @@ export interface ActionContext {
   beats?: Beats | null;
   /** Recording a voice-over (S8.4); attached by the editor frame. */
   voiceOver?: VoiceOverUiApi | null;
+  /** The windows of property links (S7.6); attached by the editor frame. */
+  links?: LinksUiApi | null;
 }
 
 /** Recording a voice-over (S8.4): its bar and the work behind it. */
@@ -196,6 +198,24 @@ export interface VoiceOverUiApi {
   readonly open: boolean;
   setOpen(on: boolean): void;
   readonly service: VoiceOver;
+}
+
+/** The numbers an expression is edited for: the same ones of every clip listed (S7.6). */
+export interface ExpressionEditTarget {
+  clips: string[];
+  component: string;
+  /** The id of an effect, an audio effect or a mask. */
+  effect?: string;
+  /** Paths below the component; several when they move together (a linked scale). */
+  paths: string[];
+  /** An effect's parameter that is not stored yet: the value to store first. */
+  unstored?: unknown;
+}
+
+/** Property links (S7.6): the windows. */
+export interface LinksUiApi {
+  edit(target: ExpressionEditTarget): void;
+  stagger(): void;
 }
 
 /** Loudness (S8.1): the dialog and the work behind it. */

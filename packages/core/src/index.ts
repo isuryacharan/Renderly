@@ -174,10 +174,38 @@ export {
   SetSpeed,
   SetTrackFlags,
   SplitClips,
+  StaggerClips,
   deleteClips,
   TrimClips,
   withLinked,
 } from "./timeline-commands";
+export { RemoveExpression, SetCounter, SetExpression } from "./link-commands";
+export {
+  bakeBinding,
+  bindingsOf,
+  drivablePaths,
+  drivenClip,
+  drivenSequence,
+  hasExpressions,
+  isLive,
+  linkNameProblem,
+  linkProblems,
+  MAX_LINK_CHAIN,
+  MAX_LINK_READS,
+  namedComponent,
+  parseProperty,
+  propertyOf,
+  tryExpression,
+  type ExpressionTarget,
+  type ExpressionTrial,
+} from "./links";
+export {
+  EXPRESSION_VARIABLES,
+  PROPERTY_FUNCTIONS,
+  readSource,
+  type Drive,
+  type DriveSource,
+} from "./drive";
 export {
   AddCamera,
   AddMask,
@@ -560,3 +588,4 @@ export {
   type AlignEdge,
   type Box,
 } from "./layout";
+export type { Expression, LinkBinding } from "./components";

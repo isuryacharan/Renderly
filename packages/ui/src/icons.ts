@@ -319,6 +319,10 @@ export const ICONS = {
   "compound-open": [["path",{"d":"M6 6h6a3 3 0 0 1 3 3v10l-4 -4m8 0l-4 4"}]],
   /** Go back from an open compound clip to the sequence it is in. Tabler: corner-left-up. */
   "compound-leave": [["path",{"d":"M18 18h-6a3 3 0 0 1 -3 -3v-10l-4 4m8 0l-4 -4"}]],
+  /** A property that follows an expression or a link. Tabler: math-function. */
+  "expression": [["path",{"d":"M3 19a2 2 0 0 0 2 2c2 0 2 -4 3 -9s1 -9 3 -9a2 2 0 0 1 2 2"}],["path",{"d":"M5 12h6"}],["path",{"d":"M15 12l6 6"}],["path",{"d":"M15 18l6 -6"}]],
+  /** Start the selected clips one after another. Tabler: stairs-down. */
+  "stagger": [["path",{"d":"M22 21h-5v-5h-5v-5h-5v-5h-5"}],["path",{"d":"M18 3v7"}],["path",{"d":"M15 7l3 3l3 -3"}]],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

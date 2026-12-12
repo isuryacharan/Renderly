@@ -69,6 +69,9 @@ import { fontCatalogue } from "../fonts/catalogue";
 import { defaultChoice, FontPicker } from "../fonts/FontPicker";
 import { t } from "../i18n";
 import { GradientEditor } from "./ParamEditors";
+import { CounterSection } from "./CounterSection";
+import { useExpressions } from "../links/expressions";
+import { shownClip } from "../links/properties";
 
 type Command = { type: string; payload: Record<string, unknown> };
 type Result = { ok: boolean; error?: { message: string } };
@@ -140,10 +143,15 @@ function useTextEditor(
   const ids = clips.map((c) => c.id);
   const texts = caption ? [] : clips.map((clip) => textOf(clip) as TextComponent);
   const range = caption ? null : parseSelection(selection, ids);
+  const expression = useExpressions(caption ? [] : clips, texts as never, { component: "text" });
+  const sequence = store.project.sequences.find((s) =>
+    s.tracks.some((track) => track.clips.some((c) => c.id === ids[0])),
+  );
   const styles =
     caption?.styles ??
-    clips.map((clip, i) => {
-      const text = texts[i] as TextComponent;
+    clips.map((clip) => {
+      // A number that follows an expression shows what it gives (S7.6).
+      const text = textOf(shownClip(sequence, clip)) as TextComponent;
       const local = playhead - clip.start;
       if (range && range.clip === clip.id) {
         const span = resolveSpans(text, local).find(
@@ -247,7 +255,9 @@ function useTextEditor(
       pair[index] = v;
       return pair;
     };
+    const axis = index === undefined ? "" : index === 0 ? ".x" : ".y";
     return {
+      expression: expression([`style.${path}${axis}`]),
       onBegin: () => {
         if (view.get().playing) actions.run("playback.pause");
         gesture.current = begin(`inspector:text.${path}`, command(path, full(0)));
@@ -397,6 +407,7 @@ export function TextSection({
         </p>
       )}
       <ContentSection store={store} clip={one} editor={editor} readOnly={readOnly} />
+      <CounterSection store={store} clips={clips} readOnly={readOnly} />
       <FontSection project={project} editor={editor} readOnly={readOnly} />
       <FillSection editor={editor} readOnly={readOnly} />
       <StrokesSection editor={editor} single={one !== undefined} readOnly={readOnly} />
@@ -695,6 +706,8 @@ function ContentSection({
     <PropertySection title={t("text.content")}>
       {content === null ? (
         <p className="inspector__note text-small">{t("text.content.many")}</p>
+      ) : clip?.components.some((c) => (c as { type: string }).type === "counter") ? (
+        <p className="inspector__note text-small">{t("links.counter.note")}</p>
       ) : (
         <div className="inspector__text-content">
           <label className="r-label text-caption" htmlFor={id}>

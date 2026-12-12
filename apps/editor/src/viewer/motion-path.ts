@@ -15,6 +15,7 @@ import {
   type Mat3,
   type Sequence,
 } from "@renderly/core";
+import { followsExpression } from "../links/properties";
 import type { colors } from "@renderly/ui/tokens";
 
 type Point = { x: number; y: number };
@@ -64,6 +65,8 @@ export function motionPathOf(
   const transform = clip.components.find((c) => (c as { type: string }).type === "transform") as
     { keys?: Record<string, Key[]>; separated?: string[] } | undefined;
   if (transform?.separated?.includes("position")) return null;
+  // A position that follows an expression (S7.6) does not go where its keys say.
+  if (followsExpression(clip, "transform", ["position"])) return null;
   const keys = transform?.keys?.["position"];
   if (!keys || keys.length < 2 || !Array.isArray(keys[0]?.v)) return null;
   return {

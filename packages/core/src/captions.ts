@@ -100,15 +100,20 @@ export function wordOrderProblem(
  * - `paging`: the settings `captions.repaginate` breaks pages and lines with.
  * - `language`: a BCP 47 tag when known (direction, and the recogniser's language in S4.7).
  */
-registerComponent("captions", {
-  words: z.array(CaptionWord).superRefine((words, ctx) => {
-    const problem = wordOrderProblem(words);
-    if (problem) ctx.addIssue({ code: "custom", path: [problem.index], message: problem.message });
-  }),
-  original: z.array(OriginalWord).default([]),
-  paging: CaptionPaging.default(() => ({ ...DEFAULT_PAGING })),
-  language: z.string().min(2).max(35).optional(),
-});
+registerComponent(
+  "captions",
+  {
+    words: z.array(CaptionWord).superRefine((words, ctx) => {
+      const problem = wordOrderProblem(words);
+      if (problem)
+        ctx.addIssue({ code: "custom", path: [problem.index], message: problem.message });
+    }),
+    original: z.array(OriginalWord).default([]),
+    paging: CaptionPaging.default(() => ({ ...DEFAULT_PAGING })),
+    language: z.string().min(2).max(35).optional(),
+  },
+  { still: true },
+);
 
 export interface CaptionsComponent {
   type: "captions";

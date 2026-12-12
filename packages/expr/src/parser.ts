@@ -2,7 +2,7 @@
 // see docs/packs/expressions.md for the grammar. Never throws on bad input: every problem is a
 // `ParseFailure` with a message and the character offset (UTF-16 index) where it was found.
 
-import { EXPRESSION_CONSTANTS, lookupFunction } from "./functions";
+import { EXPRESSION_CONSTANTS, type ExpressionFunction, lookupFunction } from "./functions";
 
 /** Longest source accepted, in UTF-16 code units. */
 export const MAX_EXPRESSION_LENGTH = 512;
@@ -158,6 +158,7 @@ class Parser {
   constructor(
     private readonly tokens: Token[],
     private readonly variables: ReadonlySet<string>,
+    private readonly host: readonly ExpressionFunction[],
   ) {}
 
   private peek(): Token {
@@ -284,7 +285,7 @@ class Parser {
     if (t.t === "num") return this.make({ k: "num", v: t.v }, t.at, []);
     if (t.t === "name") {
       const called = this.isOp("(");
-      const fn = lookupFunction(t.v);
+      const fn = lookupFunction(t.v) ?? this.host.find((f) => f.name === t.v);
       const constant = Object.hasOwn(EXPRESSION_CONSTANTS, t.v);
       if (!called) {
         const value = constant ? EXPRESSION_CONSTANTS[t.v] : undefined;
@@ -342,21 +343,32 @@ class Parser {
 }
 
 /** Check a declared variable name: an identifier that is not a function or constant name. */
-export function variableProblem(name: string): string | undefined {
+export function variableProblem(
+  name: string,
+  host: readonly ExpressionFunction[] = [],
+): string | undefined {
   if (!IDENTIFIER.test(name)) return `The variable name '${name}' is not a valid name`;
-  if (lookupFunction(name) || Object.hasOwn(EXPRESSION_CONSTANTS, name)) {
+  if (
+    lookupFunction(name) ||
+    Object.hasOwn(EXPRESSION_CONSTANTS, name) ||
+    host.some((f) => f.name === name)
+  ) {
     return `The variable name '${name}' is reserved`;
   }
   return undefined;
 }
 
-/** Parse `source` into a tree. Unknown names are errors; `variables` are the only names allowed. */
+/**
+ * Parse `source` into a tree. Unknown names are errors; `variables` are the only names allowed.
+ * `host` adds functions to the fixed list; `evaluateTree` is given what runs them.
+ */
 export function parseTree(
   source: string,
   variables: readonly string[],
+  host: readonly ExpressionFunction[] = [],
 ): { ok: true; node: Node } | { ok: false; error: ParseFailure } {
   for (const name of variables) {
-    const problem = variableProblem(name);
+    const problem = variableProblem(name, host);
     if (problem !== undefined) return { ok: false, error: { message: problem, offset: 0 } };
   }
   if (source.length > MAX_EXPRESSION_LENGTH) {
@@ -370,7 +382,7 @@ export function parseTree(
   }
   try {
     const tokens = tokenize(source);
-    return { ok: true, node: new Parser(tokens, new Set(variables)).parse() };
+    return { ok: true, node: new Parser(tokens, new Set(variables), host).parse() };
   } catch (e) {
     if (e instanceof Failure) return { ok: false, error: { message: e.message, offset: e.offset } };
     throw e;

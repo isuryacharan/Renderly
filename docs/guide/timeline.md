@@ -163,6 +163,30 @@ one to move every keyframe at that time.
 The **Animation presets** in the library's **Presets** tab (and the inspector's Animation tab for
 text) add ready-made keyframes, which you can then edit.
 
+## Expressions and links
+
+A number in the inspector can follow another clip's number, or a small formula.
+
+1. Right-click the number's keyframe diamond and choose **Expression or link…**.
+2. Press **Add a link**, choose the clip and the property, and set a delay in frames if it should
+   follow later. The link's name is now a word you can use in the expression.
+3. Change the expression if you like: `title * 0.5`, `value + wiggle(2, 0.1)`, `time * 100`. The
+   window shows what it gives at the playhead, or what is wrong with it.
+4. Press **Apply**.
+
+`value` is the number's own setting or keyframes. `wiggle(2, 0.1)` moves it at random about twice a
+second by up to 0.1. Numbers are as the project stores them: 1 is 100%, and a position is a share
+of the frame (0.1 is a tenth of its width).
+
+The row then shows the expression in place of the slider. Press it to change it, or the cross at
+the row's end to remove it. Two numbers cannot follow each other in a circle. If you delete a clip
+that others follow, they keep the movement it gave them.
+
+## Staggering clips
+
+Select two or more clips on tracks whose magnet is off, and press **Stagger the selected clips** in
+the timeline's toolbar. Each clip then starts a step after the one before it.
+
 ## Speed
 
 The **Speed** tab sets a clip's speed: **Constant** (a speed or a duration) or a **Curve** that

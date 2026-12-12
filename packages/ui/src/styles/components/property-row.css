@@ -51,6 +51,47 @@
   cursor: ew-resize;
 }
 
+/* A driven property: its expression where the slider is (press to edit). */
+.r-property-row__expression {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  height: var(--control-sm);
+  padding: 0 var(--space-6);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: left;
+  cursor: pointer;
+}
+.r-property-row__expression > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.r-property-row__expression .r-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.r-property-row__expression:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.r-property-row__expression:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.r-property-row__expression:disabled {
+  color: var(--text-disabled);
+  cursor: default;
+}
+
 /* Keyframe control: previous key, the diamond (add or remove; right-click: easing), next key. */
 .r-keyframe-control {
   display: flex;

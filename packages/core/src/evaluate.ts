@@ -21,7 +21,15 @@ import {
   type MaskShape,
   MASK_TEXT_FONT,
 } from "./components";
-import { behaviourOf, isHexColour, keyToColour, progressAt, valueAt, type Key } from "./keyframes";
+import {
+  behaviourOf,
+  isDriven,
+  isHexColour,
+  keyToColour,
+  progressAt,
+  valueAt,
+  type Key,
+} from "./keyframes";
 import {
   clampBand,
   clampWheel,
@@ -32,6 +40,7 @@ import {
   type HslBand,
   type Wheel,
 } from "./colour-depth";
+import { drivenSequence } from "./links";
 import { pathDirection } from "./motion-path";
 import { clipEnd, clipTiming, sequenceDuration, sourceSpan } from "./timeline";
 import { sourceOffset, type ClipTiming } from "./timemap";
@@ -51,7 +60,14 @@ import {
   type CaptionStyleResolver,
   type GraphCaption,
 } from "./caption-frame";
-import { baseStyleAt, resolveSpans, type TextComponent, type TextSpan } from "./text";
+import {
+  baseStyleAt,
+  counterText,
+  resolveSpans,
+  type CounterFormat,
+  type TextComponent,
+  type TextSpan,
+} from "./text";
 import {
   activeTextAnimations,
   type ActiveTextAnimation,
@@ -159,9 +175,10 @@ function orientation(transform: LayerTransform, keys: TransformKeys, t: number):
           ? behaviourOf(whole).after
           : "hold"
       : "hold";
-  if (whole && whole.length > 1 && outside !== "hold") {
-    // Past the keys a looping, ping-ponging or continuing position (S5.2) keeps moving: its
-    // direction is the motion's own, measured over a thousandth of a second like the axes below.
+  if (whole && (isDriven(whole) || (whole.length > 1 && outside !== "hold"))) {
+    // A driven position (S7.6) moves as its expression says; past the keys a looping, ping-ponging
+    // or continuing one (S5.2) keeps moving. Its direction is the motion's own, measured over a
+    // thousandth of a second like the axes below.
     const a = valueAt(whole, t - h) as number[];
     const b = valueAt(whole, t + h) as number[];
     d = [(b[0] ?? 0) - (a[0] ?? 0), (b[1] ?? 0) - (a[1] ?? 0)];
@@ -170,7 +187,7 @@ function orientation(transform: LayerTransform, keys: TransformKeys, t: number):
     d = pathDirection(whole, i, p);
   } else if (keys.positionX || keys.positionY) {
     const axis = (list: Key[] | undefined) =>
-      list && list.length > 1
+      list && (list.length > 1 || isDriven(list))
         ? (valueAt(list, t + h) as number) - (valueAt(list, t - h) as number)
         : 0;
     d = [axis(keys.positionX), axis(keys.positionY)];
@@ -687,6 +704,8 @@ export interface GraphText {
    * the base text style; `frameTextAt` shows the page on screen at each time.
    */
   caption?: GraphCaption;
+  /** A counter (version 30, S7.6): the number shown instead of `content`, and its keys. */
+  counter?: CounterFormat & { value: number; keys?: Key[] };
 }
 
 /**
@@ -743,9 +762,17 @@ export function frameTextAt(
     };
   }
   const base = baseStyleAt(text, t);
+  const { counter } = text;
+  let content = text.content;
+  if (counter) {
+    const keyed = counter.keys?.length ? valueAt(counter.keys, t) : counter.value;
+    const value = typeof keyed === "number" ? keyed : counter.value;
+    content = counterText(Math.min(1e15, Math.max(-1e15, value)), counter);
+  }
   return {
-    content: text.content,
-    spans: resolveSpans(text, t),
+    content,
+    // A counter is one run of the text's own style: runs are ranges of the content it replaces.
+    spans: resolveSpans(counter ? { ...text, content, runs: [] } : text, t),
     align: base.align,
     lineSpacing: base.lineSpacing,
     boxMode: text.boxMode,
@@ -986,6 +1013,10 @@ function textOf(clip: Clip, project: Project): GraphText | undefined {
     };
   const text = componentOf<TextComponent>(clip, "text");
   if (!text) return undefined;
+  const counter = componentOf<
+    CounterFormat & { value: number; keys?: Record<string, Key[]> } & Record<string, unknown>
+  >(clip, "counter");
+  const counting = counter?.keys?.["value"];
   const animation = componentOf<TextAnimationSlots>(clip, "textAnimation");
   const slots: TextAnimationSlots = {};
   for (const slot of ["in", "out", "loop"] as const) {
@@ -1011,6 +1042,18 @@ function textOf(clip: Clip, project: Project): GraphText | undefined {
     ...(Object.keys(slots).length > 0 ? { animation: slots } : {}),
     duration: clip.duration,
     ...(pinned.length > 0 ? { packs: pinned.map((p) => ({ ...p })) } : {}),
+    ...(counter
+      ? {
+          counter: {
+            value: counter.value,
+            decimals: counter.decimals,
+            prefix: counter.prefix,
+            suffix: counter.suffix,
+            grouping: counter.grouping,
+            ...(counting?.length ? { keys: counting } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -1326,7 +1369,7 @@ export const MAX_PARENT_DEPTH = 16;
 export function parentLinks(
   sequence: Pick<Sequence, "tracks" | "width" | "height" | "fps">,
   clip: Clip,
-  byId: ReadonlyMap<string, Clip> = clipsById(sequence),
+  byId: ReadonlyMap<string, Clip> = clipsById(drivenSequence(sequence)),
 ): ParentLink[] | undefined {
   if (parentOf(clip) === undefined) return undefined;
   const frame = flicksPerFrame(sequence.fps);
@@ -1405,9 +1448,10 @@ export function camerasByTrack(
  * the cameras above them. They draw nothing; the viewer shows a handle at each.
  */
 export function nullsAt(
-  sequence: Pick<Sequence, "tracks" | "width" | "height" | "fps">,
+  stored: Pick<Sequence, "tracks" | "width" | "height" | "fps">,
   t: number,
 ): { clip: string; track: string; transform: LayerTransform }[] {
+  const sequence = drivenSequence(stored);
   const byId = clipsById(sequence);
   const out: { clip: string; track: string; transform: LayerTransform }[] = [];
   const cameras = camerasByTrack(sequence, PLAYED, byId);
@@ -1540,11 +1584,13 @@ function nested(own: GraphClip, ctx: LowerContext, clip: Clip): GraphClip | null
 /** A sequence's drawing layers, bottom first (see `evaluateSequence`). */
 function lowerSequence(
   project: Project,
-  sequence: Sequence,
+  stored: Sequence,
   options: EvaluateOptions,
   skipped: SequenceGraph["skipped"],
   ctx: LowerContext,
 ): GraphLayer[] {
+  // Expressions and links (S7.6) become data on the key lists: nothing below knows of them.
+  const sequence = drivenSequence(stored);
   const available = options.available ?? (() => true);
   const layers: GraphLayer[] = [];
   const aspect = sequence.width / sequence.height;
