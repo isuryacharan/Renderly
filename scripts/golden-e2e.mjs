@@ -214,6 +214,28 @@ async function main() {
       );
       if (!pass) failed++;
     }
+    // Retiming (S9.5): the frames made halfway between two frames of scenes whose movement is
+    // known, against the scene drawn at that time, and the footage blur against the scene
+    // averaged over the open shutter. `least` is the lowest PSNR in dB flow may reach.
+    await closePage(page);
+    page = await openPage();
+    const least = { pan: 50, crossing: 34, turn: 45, zoom: 45, fast: 45, still: 60 };
+    for (const r of await page.evaluate(() => window.golden.retime())) {
+      // Across a cut nothing is made up: every way gives the frame before the cut.
+      const made =
+        r.scene === "cut"
+          ? r.flow.every((db, i) => db === r.nearest[i])
+          : r.flow.every((db) => db >= least[r.scene]) &&
+            (r.scene === "still" || r.flow.every((db, i) => db > r.blend[i] + 3));
+      const blended = r.scene === "cut" || r.blendError <= 1;
+      const smeared =
+        r.scene === "cut" || r.scene === "still" ? r.blurred >= r.sharp - 0.1 : r.blurred > r.sharp;
+      const pass = made && blended && smeared;
+      log(
+        `${pass ? "PASS" : "FAIL"} retime: ${r.scene} — dB at 1/4, 1/2, 3/4: nearest ${r.nearest}, blend ${r.blend} (within ${r.blendError.toFixed(2)} steps of the mix), flow ${r.flow}; blur at 180° ${r.blurred} dB (sharp ${r.sharp})`,
+      );
+      if (!pass) failed++;
+    }
     // Compounds' intermediates (S7.2): reserved while drawn, released after, refused past the
     // ceiling with the layers still drawn.
     const budget = await page.evaluate(() => window.golden.compoundBudget());

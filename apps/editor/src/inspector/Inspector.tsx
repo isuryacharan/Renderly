@@ -45,6 +45,7 @@ import { AudioSection } from "./AudioSection";
 import { AudioEffectsSection } from "./AudioEffectsSection";
 import { CanvasSection } from "./CanvasSection";
 import { SpeedSection } from "./SpeedSection";
+import { RetimeSection } from "./RetimeSection";
 import { AnimationSection } from "./AnimationSection";
 import { itemLibrary } from "../items/library";
 import { ColourSection } from "./ColourSection";
@@ -152,6 +153,8 @@ export function Inspector({
   const first = [...all][0];
   // Speed applies to clips that play media (not compound clips or text).
   const timed = [...all].filter((clip) => clip.media !== undefined);
+  // Footage that moves (S9.5): clips with a picture from a file that plays.
+  const filmed = clips.filter((clip) => clip.media !== undefined && clip.speed > 0);
   // Adjustment layers have no picture of their own: only their opacity and colour apply.
   const pictures = clips.filter((clip) => !isAdjustment(clip));
   const adjustments = clips.filter(isAdjustment);
@@ -293,7 +296,14 @@ export function Inspector({
             />
           </>
         )}
-        {tab === "speed" && <SpeedSection store={store} clips={timed} readOnly={readOnly} />}
+        {tab === "speed" && (
+          <>
+            <SpeedSection store={store} clips={timed} readOnly={readOnly} />
+            {filmed.length > 0 && (
+              <RetimeSection store={store} clips={filmed} readOnly={readOnly} />
+            )}
+          </>
+        )}
       </div>
     </div>
   );

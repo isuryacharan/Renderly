@@ -65,7 +65,8 @@ export function retimePhase(
   // A cut within the decoder's margin of the frame's edge shows the frame itself.
   const phase = at <= REVERSE_MARGIN / 2 ? 0 : Math.min(1, at / span);
   const frame = run.retime?.frame ?? 0;
-  const { hold: _hold, ...moving } = run;
+  const moving = { ...run };
+  delete moving.hold;
   const from = Math.max(run.start, t - Math.floor(frame / 2));
   const to = Math.min(run.end, t + Math.ceil(frame / 2));
   const passed = to > from ? (sourceTime(moving, to) - sourceTime(moving, from)) / (to - from) : 0;

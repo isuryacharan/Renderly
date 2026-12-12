@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   IDENTITY,
   plan,
+  quickRun,
   runAt,
   runIdAt,
   sourceTime,
@@ -124,5 +125,39 @@ describe("layers", () => {
     const wanted = wantedRuns(layered, 10, { minAhead: 2, lookahead: 0, maxStreams: 8 });
     expect(wanted.current).toEqual([top[0], layered.layers[0]?.ids[0]]);
     expect(wanted.ahead).toEqual([top[1], top[2]]);
+  });
+});
+
+describe("reversed and retimed cuts (S9.5)", () => {
+  const flow = { interpolation: "flow", shutter: 0, frame: 10 } as const;
+
+  it("merges continuous footage played backwards from the same end, and nothing else", () => {
+    const back = (from: number, to: number, start: number, reverse = 100): Cut => ({
+      ...cut(0, from, to, start),
+      reverse,
+    });
+    expect(toRuns([back(0, 10, 0), back(10, 25, 10)])).toEqual([
+      { source: 0, in: 0, out: 25, start: 0, end: 25, layer: 0, transform: IDENTITY, reverse: 100 },
+    ]);
+    expect(toRuns([back(0, 10, 0), cut(0, 10, 25, 10)])).toHaveLength(2);
+    expect(toRuns([back(0, 10, 0), back(10, 25, 10, 90)])).toHaveLength(2);
+  });
+
+  it("keeps retimed cuts and cuts with a quick copy as they are", () => {
+    expect(
+      toRuns([
+        { ...cut(0, 0, 10, 0), retime: flow },
+        { ...cut(0, 10, 25, 10), retime: flow },
+      ]),
+    ).toHaveLength(2);
+    const quick = { source: 3, reverse: 60 };
+    const runs = toRuns([
+      { ...cut(0, 0, 10, 0), reverse: 100, quick },
+      { ...cut(0, 10, 25, 10), reverse: 100, quick },
+    ]);
+    expect(runs).toHaveLength(2);
+    // Moving pictures read the copy; the run itself still names the footage.
+    expect(quickRun(runs[0]!)).toMatchObject({ source: 3, reverse: 60, in: 0, out: 10 });
+    expect(runs[0]).toMatchObject({ source: 0, reverse: 100 });
   });
 });

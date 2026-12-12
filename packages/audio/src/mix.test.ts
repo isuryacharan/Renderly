@@ -71,6 +71,19 @@ describe("planMix", () => {
     expect(plan.voices.map((lane) => lane.map((v) => v.start))).toEqual([[0, 2 * RATE], [RATE]]);
     expect(plan.lanes[0]?.[1]).toMatchObject({ source: 0, in: 0, out: sec(2), start: sec(2) });
   });
+
+  it("keeps a reversed voice's reading direction on its lane (S9.5)", () => {
+    const plan = planMix(
+      graph([
+        voice({ in: sec(1), reverse: sec(10) }),
+        voice({ clip: "d", start: sec(1), end: sec(2) }),
+      ]),
+      () => 0,
+      RATE,
+    );
+    expect(plan.lanes[0]?.[0]).toMatchObject({ in: sec(1), out: sec(2), reverse: sec(10) });
+    expect(plan.lanes[0]?.[1]).not.toHaveProperty("reverse");
+  });
 });
 
 describe("Mixer", () => {

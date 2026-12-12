@@ -1,11 +1,20 @@
 // The retime lab (S9.5, decision 0052): reads footage backwards through the real decode worker and
-// compares it with the same footage read forwards. `scripts/retime-e2e.mjs` drives it.
+// compares it with the same footage read forwards; makes reverse copies; and times the retimer.
+// `pnpm bench --only retime` drives it.
 
 import "@renderly/ui/fonts.css";
 import "@renderly/ui/styles.css";
 import "./spike.css";
 import { betweenCost, betweenTest, smearTest, type BetweenScene } from "@renderly/engine";
-import { createDecodeClient, FLICKS_PER_SECOND, type DecodedFrame } from "@renderly/media";
+import {
+  createDecodeClient,
+  FLICKS_PER_SECOND,
+  REVERSE_BOX,
+  transcodeProxy,
+  type DecodedFrame,
+} from "@renderly/media";
+
+const inputOf = (file: string | Blob) => (typeof file === "string" ? { url: file } : file);
 
 /** A picture's fingerprint (FNV-1a over its luma and chroma bytes). */
 async function digest(frame: VideoFrame): Promise<string> {
@@ -26,7 +35,7 @@ interface Read {
 
 /** Plays a range and keeps each frame's time and fingerprint, letting each go as it is read. */
 async function readAll(
-  url: string,
+  url: string | Blob,
   from: number,
   to: number,
   read?: { reverse?: number; extra?: boolean; holdBytes?: number },
@@ -34,7 +43,7 @@ async function readAll(
 ) {
   const client = createDecodeClient();
   try {
-    const info = await client.open({ url });
+    const info = await client.open(inputOf(url));
     if (!info.ok) throw new Error(info.reason);
     const frames: Read[] = [];
     let chain: Promise<unknown> = Promise.resolve();
@@ -78,7 +87,7 @@ async function readAll(
 
 /** Reads [from, to) of a file both ways and reports every difference. */
 async function checkReverse(options: {
-  url: string;
+  url: string | Blob;
   from: number;
   to: number;
   holdMB?: number;
@@ -104,7 +113,7 @@ async function checkReverse(options: {
   const client = createDecodeClient();
   let seekWrong = 0;
   try {
-    await client.open({ url: options.url });
+    await client.open(inputOf(options.url));
     const n = options.seeks ?? 8;
     for (let k = 0; k < n; k++) {
       const i = Math.floor(((k + 0.5) / n) * back.frames.length);
@@ -132,10 +141,15 @@ async function checkReverse(options: {
 }
 
 /** How fast a file reads backwards, without looking at the pictures. */
-async function reverseSpeed(options: { url: string; from: number; to: number; holdMB?: number }) {
+async function reverseSpeed(options: {
+  url: string | Blob;
+  from: number;
+  to: number;
+  holdMB?: number;
+}) {
   const sec = (s: number) => Math.round(s * FLICKS_PER_SECOND);
   const client = createDecodeClient();
-  const info = await client.open({ url: options.url });
+  const info = await client.open(inputOf(options.url));
   client.terminate();
   if (!info.ok) throw new Error(info.reason);
   const D = info.duration;
@@ -161,6 +175,19 @@ const flowCost = (width: number, height: number) =>
 const smear = (scene: BetweenScene, shutter = 180, width = 960, height = 540) =>
   smearTest(new OffscreenCanvas(16, 16), scene, shutter, width, height);
 
-const lab = { checkReverse, reverseSpeed, between, smear, flowCost };
+/** A reverse copy of source seconds [from, to), as the editor makes one, and how long it took. */
+async function reverseCopy(options: { url: string; from: number; to: number }) {
+  const root = await navigator.storage.getDirectory();
+  const handle = await root.getFileHandle("reverse-copy.mp4", { create: true });
+  const started = performance.now();
+  const result = await transcodeProxy({ url: options.url }, await handle.createWritable(), {
+    box: REVERSE_BOX,
+    range: { from: options.from * FLICKS_PER_SECOND, to: options.to * FLICKS_PER_SECOND },
+  });
+  return { ...result, ms: performance.now() - started, file: await handle.getFile() };
+}
+
+const lab = { reverseCopy, checkReverse, reverseSpeed, between, smear, flowCost };
 export type RetimeLab = typeof lab;
 (globalThis as unknown as { retimeLab: RetimeLab }).retimeLab = lab;
+Object.assign(window, { pageReadyAt: performance.now() });

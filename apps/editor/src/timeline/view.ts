@@ -24,6 +24,8 @@ import {
   sequenceDuration,
   snapTargets,
   sourceOffset,
+  isReversed,
+  reversedFrom,
   speedCurveOf,
   trackTransitions,
   transitionOf,
@@ -2098,6 +2100,7 @@ export class TimelineView {
         media.id,
         sound?.stream ?? 0,
         clip.in,
+        isReversed(clip) ? "reversed" : "",
         clip.speed,
         JSON.stringify(speedCurveOf(clip) ?? null),
         clip.duration,
@@ -2121,7 +2124,6 @@ export class TimelineView {
       ctx.drawImage(image, timeToX(view, clip.start), top, clipWidth, height);
       return;
     }
-    const perSecond = 705_600_000;
     const timing = clipTiming(clip);
     // One outline for the whole clip, along the top of the bars and back along the bottom: one
     // shape fills much faster than a rectangle per pixel.
@@ -2132,9 +2134,12 @@ export class TimelineView {
     for (let x = from; x < to; x++) {
       const t0 = xToTime(view, x) - clip.start;
       const t1 = t0 + view.zoom;
-      const s0 = (clip.in + sourceOffset(timing, t0)) / perSecond;
-      const s1 = (clip.in + sourceOffset(timing, t1)) / perSecond;
-      const peak = peaks.peakBetween(s0, Math.max(s1, s0 + 1 / perSecond));
+      const peak = peakOver(
+        peaks,
+        clip.in + sourceOffset(timing, t0),
+        clip.in + sourceOffset(timing, t1),
+        reversedFrom(this.project, clip),
+      );
       bars[x - from] = peak < 0 ? 0.5 : Math.max(0.5, (peak / 255) * half);
     }
     ctx.beginPath();
@@ -2172,12 +2177,15 @@ export class TimelineView {
     const mid = height / 2;
     const half = Math.max(1, height / 2 - 2);
     const columns = Math.ceil(width);
-    const perSecond = 705_600_000;
+    const from = reversedFrom(this.project, clip);
     const timing = clipTiming(clip);
     const bar = (c: number) => {
-      const s0 = (clip.in + sourceOffset(timing, c * zoom)) / perSecond;
-      const s1 = (clip.in + sourceOffset(timing, (c + 1) * zoom)) / perSecond;
-      const peak = peaks.peakBetween(s0, Math.max(s1, s0 + 1 / perSecond));
+      const peak = peakOver(
+        peaks,
+        clip.in + sourceOffset(timing, c * zoom),
+        clip.in + sourceOffset(timing, (c + 1) * zoom),
+        from,
+      );
       return peak < 0 ? 0.5 : Math.max(0.5, (peak / 255) * half);
     };
     const bars = Float32Array.from({ length: columns }, (_, c) => bar(c));
@@ -2352,7 +2360,9 @@ export class TimelineView {
             : clip.speed !== 1
               ? `${Number(clip.speed.toFixed(2))}×`
               : "";
-      const name = pace ? `${base} · ${pace}` : base;
+      const name = [base, isReversed(clip) ? t("timeline.reversed") : "", pace]
+        .filter(Boolean)
+        .join(" · ");
       const left = Math.min(x1, width) - textX - spacing.space6 - (effects ? FX_SIZE + 4 : 0);
       if (left > 8) {
         ctx.font = this.font("small");
@@ -2576,14 +2586,20 @@ export class TimelineView {
     const width = Math.max(2, Math.round(tileW * dpr));
     const height = Math.max(2, Math.round(stripH * dpr));
     const last = Math.max(0, media.duration - 1);
+    // A clip played backwards counts its source from the end (S9.5): its slots are its own.
+    const backwards = isReversed(clip);
+    const strip = backwards ? `${media.id}<` : media.id;
     const tile = (tx: number, k: number) => {
-      const key = thumbKey(media.id, level, k);
+      const key = thumbKey(strip, level, k);
       let bitmap = this.thumbs.get(key);
       if (!bitmap) {
         wants.push({
           key,
           media: media.id,
-          time: Math.min(Math.max(0, k * slot + slot / 2), last),
+          time: Math.min(
+            Math.max(0, backwards ? media.duration - k * slot - slot / 2 : k * slot + slot / 2),
+            last,
+          ),
           priority: Math.abs(tx + tileW / 2 - centre),
           width,
           height,
@@ -2591,7 +2607,7 @@ export class TimelineView {
         });
         // A coarser picture already cached stands in while this one loads.
         for (let up = 1; !bitmap && up <= 6; up++)
-          bitmap = this.thumbs.get(thumbKey(media.id, level + up, Math.floor(k / 2 ** up)));
+          bitmap = this.thumbs.get(thumbKey(strip, level + up, Math.floor(k / 2 ** up)));
       }
       // The clip's own shape cuts the first and last tiles; tiles are never squeezed, and a 1px
       // gap in the clip colour separates them.
@@ -2694,4 +2710,14 @@ function drawIcon(
   ctx.lineJoin = "round";
   for (const path of paths) ctx.stroke(path);
   ctx.restore();
+}
+
+/**
+ * The loudest peak over source times [s0, s1), in flicks. For a clip played backwards they count
+ * back from `reversed` (S9.5), and the peaks are the file's own.
+ */
+function peakOver(peaks: Peaks, s0: number, s1: number, reversed: number | undefined): number {
+  const end = Math.max(s1, s0 + 1);
+  const [from, to] = reversed === undefined ? [s0, end] : [reversed - end, reversed - s0];
+  return peaks.peakBetween(from / FLICKS_PER_SECOND, to / FLICKS_PER_SECOND);
 }

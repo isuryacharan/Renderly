@@ -59,6 +59,8 @@ interface OpenFile {
   codec: string;
   /** Timestamp of the first video frame, in seconds. Source time 0 maps to it. */
   first: number;
+  /** Every frame is a key frame, as far as its first packets say. */
+  intra: boolean;
   credits: CreditGate;
 }
 
@@ -117,6 +119,7 @@ export function serveDecoder(endpoint: Endpoint): void {
       const first = await video.getFirstTimestamp();
       const end = await video.computeDuration();
       const packets = new EncodedPacketSink(video);
+      const intra = await allIntra(packets);
       file = {
         input: media,
         samples: new VideoSampleSink(video),
@@ -125,11 +128,12 @@ export function serveDecoder(endpoint: Endpoint): void {
         config,
         codec,
         first,
+        intra,
         credits: new CreditGate(maxFramesInFlight),
       };
       return {
         ok: true,
-        intra: await allIntra(packets),
+        intra,
         duration: secondsToFlicks(end - first),
         width: await video.getDisplayWidth(),
         height: await video.getDisplayHeight(),
@@ -224,6 +228,7 @@ export function serveDecoder(endpoint: Endpoint): void {
         until: f.first + flicksToSeconds(reverse - to + REVERSE_MARGIN),
         ...(read.extra ? { extra: true } : {}),
         ...(read.holdBytes === undefined ? {} : { holdBytes: read.holdBytes }),
+        intra: f.intra,
         pace: () => paces.get(id) ?? 0,
         cancelled: () => current !== id,
         deliver: (frame, timestamp, duration, decodeMs) => {

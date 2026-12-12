@@ -668,11 +668,16 @@ const mediaLab = {
    * frame counts, each frame's time since the first against the source's, key packets, size,
    * rotation, and the frame number read from every proxy frame against the source frame's.
    */
-  async compareProxy(source: string, proxyPath: string) {
+  async compareProxy(source: string, proxyPath: string, from = 0) {
     let dir = await navigator.storage.getDirectory();
     const parts = proxyPath.split("/");
     for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
-    const proxyFile = await (await dir.getFileHandle(parts.at(-1) ?? "")).getFile();
+    let proxyFile: Blob = await (await dir.getFileHandle(parts.at(-1) ?? "")).getFile();
+    // A reverse copy (S9.5) is an analysis cache entry: the video follows the entry's header.
+    if (proxyPath.endsWith(".entry")) {
+      const head = new DataView(await proxyFile.slice(0, 8).arrayBuffer());
+      proxyFile = proxyFile.slice(8 + head.getUint32(4, true));
+    }
     const sourceFile = await (await outsideFile(source)).getFile();
     const open = async (file: Blob) => {
       const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
@@ -692,6 +697,9 @@ const mediaLab = {
     };
     const a = await open(sourceFile);
     const b = await open(proxyFile);
+    // A copy of the stretch from `from` seconds on: its frames against the source's from there.
+    const skipped = a.times.findIndex((t) => t >= from - 1e-6);
+    a.times = a.times.slice(skipped).map((t) => t - from);
     let maxTimeDiff = 0;
     for (let i = 0; i < Math.min(a.times.length, b.times.length); i++)
       maxTimeDiff = Math.max(maxTimeDiff, Math.abs((a.times[i] ?? 0) - (b.times[i] ?? 0)));
@@ -708,7 +716,7 @@ const mediaLab = {
       ctx.drawImage(frame, 0, 0, width, height);
       frame.close();
       sample.close();
-      if (readCode(ctx, width, height) !== index % (1 << CODE_BITS)) codesWrong++;
+      if (readCode(ctx, width, height) !== (index + skipped) % (1 << CODE_BITS)) codesWrong++;
       index++;
     }
     const result = {

@@ -8,10 +8,13 @@
 // the budget allows; a group of pictures longer than that is decoded again from its key frame for
 // each stretch in it, so long groups cost more than one decode a frame.
 //
+// A file in which every frame is a key frame needs none of that (a proxy, a reverse copy): its
+// packets are fed to one decoder last first, and the frames come out as they are wanted.
+//
 // Frames come out of the source itself: nothing here loses quality.
 
 import type { EncodedPacket, EncodedPacketSink } from "mediabunny";
-import { decodeRange, type RangeDecodeOptions } from "./range-decode";
+import { decodeRange, feedDecoder, type RangeDecodeOptions } from "./range-decode";
 
 /** A frame of the file, in presentation order. */
 export interface FrameTime {
@@ -91,6 +94,8 @@ export interface ReverseDecodeOptions extends Omit<RangeDecodeOptions, "from" | 
   extra?: boolean;
   /** Bytes of decoded frames held at most (at least one frame is always held). */
   holdBytes?: number;
+  /** The file is taken to be all key frames; one that turns out not to be is still decoded. */
+  intra?: boolean;
 }
 
 interface Held {
@@ -123,6 +128,14 @@ export async function decodeReverse(options: ReverseDecodeOptions): Promise<numb
   let last = first.timestamp;
   let ended = false;
   let wantsExtra = options.extra === true;
+  let sent = 0;
+  if (options.intra) {
+    const fed = await decodeKeysBackwards(options, first);
+    sent = fed.sent;
+    if (fed.rest === null || cancelled()) return sent;
+    // A frame that needs others: on from there the long way.
+    last = fed.rest;
+  }
   let held = new Set<Held[]>();
 
   /** Decodes the stretch before the last one; null when there is nothing left. */
@@ -155,7 +168,6 @@ export async function decodeReverse(options: ReverseDecodeOptions): Promise<numb
     return frames;
   };
 
-  let sent = 0;
   let coming: Promise<Held[] | null> | null = null;
   try {
     let current = await next();
@@ -186,6 +198,64 @@ export async function decodeReverse(options: ReverseDecodeOptions): Promise<numb
     closeAll();
     if (coming) void coming.then(closeAll, closeAll);
   }
+}
+
+/** Packets read ahead of the decoder when feeding key frames backwards. */
+const READ_AHEAD = 4;
+
+/**
+ * Feeds key packets to one decoder from `first` back to the range's end. `rest` is the time of the
+ * first packet met that is no key frame, or null when the range was finished (or stopped).
+ */
+async function decodeKeysBackwards(
+  options: ReverseDecodeOptions,
+  first: EncodedPacket,
+): Promise<{ sent: number; rest: number | null }> {
+  const { packets, until, extra, cancelled, deliver } = options;
+  let rest: number | null = null;
+  let stopped = false;
+  async function* backwards(): AsyncGenerator<EncodedPacket> {
+    // Times first (metadata only), each packet's bytes read ahead of the decoder.
+    const coming: Promise<EncodedPacket | null>[] = [];
+    let at: EncodedPacket | null = first;
+    let left = extra ? 1 : 0;
+    const more = async () => {
+      while (at && coming.length < READ_AHEAD) {
+        if (at.type !== "key") {
+          rest = at.timestamp;
+          at = null;
+          return;
+        }
+        if (at.timestamp + at.duration <= until && left-- <= 0) {
+          at = null;
+          return;
+        }
+        const { timestamp } = at;
+        const read = packets.getPacket(timestamp);
+        read.catch(() => {});
+        coming.push(read);
+        at = await packets.getPacket(timestamp - BEFORE, { metadataOnly: true });
+      }
+    };
+    await more();
+    while (coming.length > 0) {
+      const packet = await (coming.shift() as Promise<EncodedPacket | null>);
+      if (packet) yield packet;
+      await more();
+    }
+  }
+  const sent = await feedDecoder(
+    {
+      ...options,
+      deliver: async (...frame) => {
+        const on = await deliver(...frame);
+        if (!on) stopped = true;
+        return on;
+      },
+    },
+    { source: backwards(), wanted: () => true, ends: () => false, skips: () => false },
+  );
+  return { sent, rest: stopped || cancelled() ? null : rest };
 }
 
 /** The frames shown from `key` up to the next key frame, ascending. */

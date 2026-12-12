@@ -18,7 +18,7 @@ export type ProxyRequest =
       kind: "make";
       file: MediaInput;
       target: FileSystemFileHandle;
-      options?: Pick<ProxyOptions, "seconds" | "range" | "box">;
+      options?: Pick<ProxyOptions, "seconds" | "range" | "box" | "prefix">;
     }
   | { id: number; kind: "cancel" }
   /** Holds every transcode between frames, or lets them go on (decision 0048, low tier). */

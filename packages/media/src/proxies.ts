@@ -26,7 +26,7 @@ export interface Proxies {
     file: MediaInput,
     target: FileSystemFileHandle,
     report: (progress: { done: number; total: number }) => void,
-    options?: Pick<ProxyOptions, "seconds" | "range" | "box">,
+    options?: Pick<ProxyOptions, "seconds" | "range" | "box" | "prefix">,
   ): ProxyTask;
   /** Whether a file is all-intra, and its longest keyframe gap in seconds (first packets). */
   gop(file: Blob): Promise<{ intra: boolean; longestGap: number }>;

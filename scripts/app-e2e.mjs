@@ -1869,7 +1869,9 @@ const scenarios = {
     const sources = [0, 7, 30, 45, 58];
     await read("forward", at(...sources));
     let before = await steps();
-    await dispatch({ type: "clip.reverse", payload: { clips: [id], reversed: true } });
+    await inspectorTab(page, "Speed");
+    const direction = page.getByRole("group", { name: "Direction" });
+    await direction.getByRole("button", { name: "Backwards" }).click();
     check((await steps()) === before + 1, "reversing is one undo step");
     await read("back", at(...sources.map((k) => 59 - k)));
     const reversed = await largest("forward", "back");
@@ -1904,7 +1906,10 @@ const scenarios = {
         Math.abs(pitch[i] - (400 + 400 * (2 - t - 0.05))) <= 25,
         `the reversed tone at ${t} s is ${pitch[i]} Hz`,
       );
-    await dispatch({ type: "clip.reverse", payload: { clips: [id], reversed: false } });
+    await shots(page, page.locator("body"), "reverse-speed-tab");
+    before = await steps();
+    await direction.getByRole("button", { name: "Forwards" }).click();
+    check((await steps()) === before + 1, "playing forwards again is one undo step");
 
     // A quarter of the speed. Motion of the disc per output frame, away from the cut at frame 40.
     await dispatch({ type: "clip.speed", payload: { clips: [id], speed: 0.25 } });
@@ -1940,8 +1945,19 @@ const scenarios = {
         payload: { clips: [id], component: "retime", field: "interpolation", value },
       });
     const motion = {};
-    for (const mode of ["nearest", "blend", "flow"]) {
-      await set(mode);
+    const between = page.getByRole("group", { name: "In between" });
+    for (const [mode, label] of [
+      ["nearest", "Nearest"],
+      ["blend", "Blend"],
+      ["flow", "Smooth"],
+    ]) {
+      before = await steps();
+      await between.getByRole("button", { name: label }).click();
+      // "Nearest" is what a clip starts with: choosing it again changes nothing.
+      check(
+        (await steps()) === before + (mode === "nearest" ? 0 : 1),
+        `choosing ${label} is one undo step`,
+      );
       await read(mode, times);
       motion[mode] = spread(await centres(mode));
     }
@@ -1966,6 +1982,24 @@ const scenarios = {
         `${mode}: export differs from the preview by ${d}`,
       );
     }
+    // The footage blur: typed in its row, the frame changes, and export still equals the preview.
+    await set("flow");
+    const blur = page.getByRole("textbox", { name: "Blur value", exact: true });
+    await blur.fill("180");
+    await blur.press("Enter");
+    await read("blurred", at(41, 46));
+    check(
+      Math.max(...(await versus("blurred", at(41, 46)))) === 0,
+      "with the footage blur the export differs from the preview",
+    );
+    const changed = await page.evaluate(() => {
+      const [a, b] = [window.frames_.blurred[0], window.frames_.flow[1]];
+      return a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i])), 0);
+    });
+    check(changed > 20, `the footage blur changed the frame by ${changed} steps at most`);
+    await shots(page, page.locator("body"), "retime-speed-tab");
+    await blur.fill("0");
+    await blur.press("Enter");
     // Across the cut nothing is made up: every frame is one of the two beside it.
     const around = [156, 157, 158, 159, 160];
     await read("cut", at(...around));
@@ -1977,6 +2011,203 @@ const scenarios = {
       `frames made across the cut differ from the footage's: ${cut}`,
     );
     return `reversed frames within ${Math.max(...reversed)} step of the source's, export equal (max 0), reversed tone ${pitch.join(", ")} Hz, sound equal (${mix.maxDifference}); at 0.25x: nearest ${say(motion.nearest)}, blend ${say(motion.blend)}, flow ${say(motion.flow)}; preview equals export; the cut holds`;
+  },
+
+  async "reverse copies: 4K footage played backwards is copied in the background, played from the copy, and exported from the original"({
+    context,
+  }) {
+    const FPS = 60;
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      await mediaLab.makeLongGop("back4k.mp4", {
+        seconds: 12,
+        width: 3840,
+        height: 2160,
+        fps: 60,
+        gop: 2,
+      });
+      const folder = await mediaLab.createProject("Backwards");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["back4k.mp4"]);
+      await mediaLab.close();
+      return folder;
+    });
+    let page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    // Source 6 to 11 s, played backwards.
+    const id = await page.evaluate((fps) => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const S = 705_600_000;
+      const run = (type, payload) => {
+        const result = store.dispatch({ type, payload });
+        if (!result.ok) throw new Error(result.error.message);
+      };
+      run("sequence.set", { sequence: t.sequence.id, fps: [fps, 1] });
+      t.addMedia(t["project"].media[0], 0, null);
+      const clip = t.sequence.tracks[0].clips[0];
+      run("clip.trim", { clips: [clip.id], edge: "end", delta: -S });
+      run("clip.trim", { clips: [clip.id], edge: "start", delta: 6 * S });
+      t["options"].view.set({ selection: [clip.id], playhead: 0 });
+      return clip.id;
+    }, FPS);
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await page.evaluate(() => window.renderlyActions.run("clip.reverse"));
+    const frames = [0, 100, 299];
+    const atRest = () =>
+      page.evaluate(
+        async ({ frames, fps }) => {
+          await window.renderlyViewer.settled();
+          const F = 705_600_000 / fps;
+          const hashes = [];
+          for (const k of frames) {
+            const bytes = await window.renderlyViewer.preview.readFrame(Math.round(k * F));
+            const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+            hashes.push([...digest].map((b) => b.toString(16)).join(""));
+          }
+          return hashes;
+        },
+        { frames, fps: FPS },
+      );
+    const jobs = () =>
+      page.evaluate(() =>
+        JSON.parse(
+          JSON.stringify(
+            window.renderlyExports.jobs.list().filter((job) => job.kind === "reverse"),
+          ),
+        ),
+      );
+    await until(
+      page,
+      () =>
+        window.renderlyExports.jobs
+          .list()
+          .some((j) => j.kind === "reverse" && ["done", "failed"].includes(j.state)),
+      null,
+      { timeout: 120_000 },
+    );
+    const [job, ...others] = await jobs();
+    check(job.state === "done", `the copy ended ${job.state}: ${JSON.stringify(job.result)}`);
+    check(others.length === 0, "more than one copy was made");
+    // Source 5 to 12 s: the clip's 6 to 11 with half a second more, on the 5 s grid.
+    check(job.progress.total === 420, `the copy has ${JSON.stringify(job)} frames, not 420`);
+
+    // The copy's frames are the source's, at the source's times.
+    const lab2 = await openLab(context);
+    const compared = await lab2.evaluate(async (folder) => {
+      const walk = async (dir, path) => {
+        for await (const entry of dir.values()) {
+          if (entry.kind === "directory") {
+            const found = await walk(entry, `${path}/${entry.name}`);
+            if (found) return found;
+          } else if (entry.name.endsWith(".entry")) return `${path}/${entry.name}`;
+        }
+        return null;
+      };
+      let dir = await navigator.storage.getDirectory();
+      const base = `projects/${folder}/cache/analysis/reverse`;
+      for (const part of base.split("/")) dir = await dir.getDirectoryHandle(part);
+      return mediaLab.compareProxy("back4k.mp4", await walk(dir, base), 5);
+    }, folder);
+    await lab2.close();
+    log(`  copy: ${JSON.stringify(compared)} in ${job.ms} ms`);
+    check(compared.proxyFrames === 420 && compared.decoded === 420, "the copy lacks frames");
+    check(compared.proxyKeys === 420, "the copy is not all key frames");
+    check(compared.maxTimeDiff < 1e-9, `the copy's frame times are off by ${compared.maxTimeDiff}`);
+    check(compared.codesWrong === 0, `${compared.codesWrong} frames of the copy are another frame`);
+    check(compared.width === 1920 && compared.height === 1080, "the copy is not 1920×1080");
+
+    // Plays 4 s and reads the frame number off the screen at every refresh.
+    await page.bringToFront();
+    const play = () =>
+      page.evaluate(async (fps) => {
+        const view = window.renderlyTimeline["options"].view;
+        view.set({ playhead: 0 });
+        await window.renderlyViewer.settled();
+        const screen = document.querySelector(".viewer__stage canvas");
+        const small = new OffscreenCanvas(960, 540);
+        const g = small.getContext("2d", { willReadFrequently: true });
+        // The frame number `makeLongGop` draws: twelve bars across the top quarter.
+        const code = () => {
+          const row = g.getImageData(0, 67, 960, 1).data;
+          let n = 0;
+          for (let bit = 0; bit < 12; bit++) if (row[(bit * 80 + 40) * 4] > 128) n |= 1 << bit;
+          return n;
+        };
+        const seen = [];
+        window.renderlyActions.run("playback.toggle");
+        const S = 705_600_000;
+        while (view.get().playhead < 4 * S) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const { playhead, playing } = view.get();
+          if (!playing && playhead > 0) break;
+          g.drawImage(screen, 0, 0, 960, 540);
+          seen.push([playhead, code()]);
+        }
+        const { dropped, late } = window.renderlyViewer.stats;
+        window.renderlyActions.run("playback.toggle");
+        // Playing backwards, the picture is the source's at the media's end less the clip's time.
+        const t0 = window.renderlyTimeline;
+        const clip = t0.sequence.tracks[0].clips[0];
+        const last = t0["project"].media[0].duration - clip.in;
+        const want = (t) => Math.ceil(((last - t) / S) * fps - 0.01) - 1;
+        const off = seen.filter(([t]) => t > S / 2).map(([t, code]) => Math.abs(want(t) - code));
+        return { refreshes: seen.length, worst: Math.max(...off), dropped, late };
+      }, FPS);
+    const copied = await play();
+    log(`  played from the copy: ${JSON.stringify(copied)}`);
+    check(copied.worst <= 3, `the picture was ${copied.worst} frames away from the playhead`);
+
+    // At rest and in an export the picture is the original's, copy or no copy.
+    const withCopy = await atRest();
+    const matches = await page.evaluate(
+      async ({ frames, fps }) => {
+        const worst = [];
+        for (const k of frames) {
+          const t = Math.round((k * 705_600_000) / fps);
+          const shown = await window.renderlyViewer.preview.readFrame(t);
+          const exported = await window.renderlyExports.exportPixels(t);
+          worst.push(shown.reduce((m, v, i) => Math.max(m, Math.abs(v - exported[i])), 0));
+        }
+        return worst;
+      },
+      { frames, fps: FPS },
+    );
+    check(
+      matches.every((m) => m === 0),
+      `the export differs from the preview by ${matches}`,
+    );
+
+    // Opened again: the copy is found, and no job runs.
+    await page.evaluate(() => window.renderlyTimeline["options"].view.set({ playhead: 0 }));
+    await page.goto("about:blank");
+    page = await openEditor(context, folder, page);
+    const reopened = Date.now();
+    await until(page, () => window.renderlyReverse?.list().some((c) => c.file !== null), null, {
+      timeout: 20_000,
+    });
+    const found = Date.now() - reopened;
+    check((await jobs()).length === 0, "the copy was made again");
+
+    // Without the copy: the same pictures at rest, so nothing at rest came from it.
+    await page.evaluate(() => window.renderlyReverse.dispose());
+    const without = await page.evaluate(async () => {
+      const copies = window.renderlyReverse;
+      copies.covering = () => null;
+      await window.renderlyViewer.settled();
+      await window.renderlyViewer.sync();
+      return true;
+    });
+    check(without, "the copies were not switched off");
+    const alone = await atRest();
+    check(
+      alone.every((h, i) => h === withCopy[i]),
+      "a picture at rest depends on the copy",
+    );
+    await page.bringToFront();
+    const live = await play();
+    log(`  played from the original: ${JSON.stringify(live)}`);
+    return `a 7 s 4K60 copy in ${(job.ms / 1000).toFixed(1)} s (${(compared.bytes / 1e6).toFixed(1)} MB), 420 of 420 frames right; played within ${copied.worst} frames of the playhead, ${copied.dropped} dropped (from the original: ${live.worst}, ${live.dropped}); preview at rest equals export (max 0) and does not read the copy; found again ${found} ms after opening; clip ${id}`;
   },
 
   async "scopes: four scopes and the magnifier"({ context }) {

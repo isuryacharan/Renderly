@@ -113,6 +113,12 @@ export function betweenTest(
   const truth = makeTarget(width, height);
   const result: Record<string, number[]> = {};
   const images: Record<string, Float32Array> = {};
+  lab.draw(scene, 0, truth);
+  const first = lab.read(truth);
+  lab.draw(scene, 1, truth);
+  const second = lab.read(truth);
+  /** The most a blended picture is off the same mix worked out here, in 8-bit steps. */
+  let blendError = 0;
   for (const interpolation of ["nearest", "blend", "flow"] as Interpolation[])
     result[interpolation] = [0.25, 0.5, 0.75].map((phase) => {
       retimer.draw(
@@ -127,6 +133,11 @@ export function betweenTest(
       lab.draw(scene, phase, truth);
       const made = lab.read(out);
       const real = lab.read(truth);
+      if (interpolation === "blend")
+        made.forEach((v, i) => {
+          const mixed = (first[i] as number) * (1 - phase) + (second[i] as number) * phase;
+          blendError = Math.max(blendError, Math.abs(v - mixed) * 255);
+        });
       if (phase === 0.5) {
         images[interpolation] = made;
         images["truth"] = real;
@@ -136,7 +147,7 @@ export function betweenTest(
   const measured = retimer.counts.measured;
   retimer.dispose();
   lab.dispose();
-  return { result, measured, images: { width, height, ...images } };
+  return { result, blendError, measured, images: { width, height, ...images } };
 }
 
 /**

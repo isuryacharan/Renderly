@@ -428,6 +428,83 @@ const scenarios = {
   },
 
   /**
+   * Retiming (S9.5, decision 0052). The retimer's cost per frame at 1080p and 4K (a blended
+   * picture, one made from the flow, the same blurred, and the first picture of a new pair, whose
+   * flow is measured); footage at a quarter of its speed played with flow and the blur; and 4K60
+   * read backwards: from the file itself and from a reverse copy, and how fast a copy is made.
+   */
+  async retime(context) {
+    const lab = await openPage(context, "/retime.html");
+    const cost = [];
+    for (const [w, h] of [
+      [1920, 1080],
+      [3840, 2160],
+    ])
+      cost.push(await lab.evaluate(([w, h]) => window.retimeLab.flowCost(w, h), [w, h]));
+    const backwards = await lab.evaluate(async () => {
+      const url = `${location.origin}/__test-media/file/a_4k60_h264_120mbps_7min.mp4`;
+      const span = { from: 5, to: 15 };
+      const original = await window.retimeLab.reverseSpeed({ url, ...span, holdMB: 384 });
+      const { file, ms, frames } = await window.retimeLab.reverseCopy({ url, ...span });
+      const copy = await window.retimeLab.reverseSpeed({ url: file, from: 0, to: 10 });
+      const check = await window.retimeLab.checkReverse({ url: file, from: 1, to: 8 });
+      return { original, copy, check, copyMB: file.size / 1e6, copyFps: (frames * 1000) / ms };
+    });
+    await lab.close();
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 8 : 20;
+    const plays = {};
+    for (const [name, file, retime] of [
+      ["1080p60 nearest", "b_1080p60_h264_1min.mp4", null],
+      ["1080p60 flow", "b_1080p60_h264_1min.mp4", { interpolation: "flow", shutter: 0 }],
+      ["1080p60 flow and blur", "b_1080p60_h264_1min.mp4", { interpolation: "flow", shutter: 180 }],
+      [
+        "4K60 flow and blur",
+        "a_4k60_h264_120mbps_7min.mp4",
+        { interpolation: "flow", shutter: 180 },
+      ],
+    ]) {
+      plays[name] = await page.evaluate(
+        async ({ seconds, file, retime, F }) => {
+          const R = window.previewResults;
+          const duration = (seconds + 4) * F;
+          const span = duration / 4;
+          const cut = {
+            ...R.layerList([{ source: 0, inFrame: 600, frames: 60 }])[0],
+            timing: { duration, span },
+            ...(retime ? { retime: { ...retime, frame: F / 60 } } : {}),
+          };
+          await window.preview.load(
+            [{ url: `/__test-media/file/${file}` }],
+            [{ ...cut, out: cut.in + span }],
+          );
+          window.preview.setPreviewScale(1);
+          await new Promise((r) => setTimeout(r, 1000));
+          R.history.length = 0;
+          window.preview.play(0);
+          await new Promise((r) => setTimeout(r, seconds * 1000));
+          const h = R.history;
+          const l = h.at(-1);
+          await R.pause();
+          const playing = h.slice(2).filter((x) => x.playing);
+          const ticks = playing.map((x) => x.tickMeanMs).sort((a, b) => a - b);
+          return {
+            fpsMin: Math.min(...playing.map((x) => x.fps)),
+            presented: l.presented,
+            dropped: l.dropped,
+            late: l.late,
+            tickMedianMs: ticks[Math.floor(ticks.length / 2)] ?? null,
+          };
+        },
+        { seconds, file, retime, F },
+      );
+      log(`retime ${name}: ${JSON.stringify(plays[name])}`);
+    }
+    await page.close();
+    return { cost, backwards, plays };
+  },
+
+  /**
    * Scopes (S6.4): 4K60 playback with all four scopes on. Every presented frame should get its
    * scopes (frames counted by the renderer against its fps, and received by the page), each
    * costing under 1 ms: GPU time from timer queries, and the worker's CPU time.
@@ -1513,6 +1590,38 @@ function compare(r) {
               )
               .join("; "),
             r.motionBlur["16 samples"].fpsMin >= 59,
+          ),
+        ]
+      : []),
+    ...(r.retime
+      ? [
+          row(
+            "Pictures made between frames, per frame (S9.5)",
+            "flow with the footage blur < 4 ms at 4K, a new pair included",
+            r.retime.cost
+              .map(
+                (c) =>
+                  `${c.size}: blend ${c.blendMs} ms, flow ${c.flowMs}, with blur ${c.flowBlurMs}, new pair ${c.flowNewPairMs}, ${c.memoryMB} MB`,
+              )
+              .join("; "),
+            r.retime.cost.every((c) => c.flowNewPairMs + c.flowBlurMs < 4),
+          ),
+          row(
+            "Footage at 0.25× with flow and blur (S9.5)",
+            "60 fps at 1080p and 4K, < 0.5% dropped",
+            Object.entries(r.retime.plays)
+              .map(([n, p]) => `${n}: ${p.fpsMin} fps min, ${p.dropped} of ${p.presented} dropped`)
+              .join("; "),
+            Object.entries(r.retime.plays).every(
+              ([n, p]) =>
+                n.includes("nearest") || (p.fpsMin >= 59 && p.dropped < p.presented / 200),
+            ),
+          ),
+          row(
+            "4K60 backwards (S9.5)",
+            "a reverse copy reads at ≥ 60 fps, every frame right",
+            `the original ${Math.round(r.retime.backwards.original.fps)} fps (first frame ${Math.round(r.retime.backwards.original.firstMs)} ms), its copy ${Math.round(r.retime.backwards.copy.fps)} fps (${Math.round(r.retime.backwards.copy.firstMs)} ms); 10 s copied at ${Math.round(r.retime.backwards.copyFps)} fps into ${Math.round(r.retime.backwards.copyMB)} MB`,
+            r.retime.backwards.copy.fps >= 60 && r.retime.backwards.check.wrong === 0,
           ),
         ]
       : []),

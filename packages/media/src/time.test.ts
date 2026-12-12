@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { FLICKS_PER_SECOND, lookupSeconds, secondsToFlicks, sourceFlicks } from "./time";
+import {
+  FLICKS_PER_SECOND,
+  lookupSeconds,
+  REVERSE_MARGIN,
+  reversedInterval,
+  reversedLookup,
+  secondsToFlicks,
+  sourceFlicks,
+} from "./time";
 
 describe("flicks", () => {
   it("represents common frame intervals as whole numbers", () => {
@@ -39,5 +47,46 @@ describe("flicks", () => {
 
   it("rounds seconds to whole flicks", () => {
     expect(Number.isInteger(secondsToFlicks(1 / 3))).toBe(true);
+  });
+});
+
+describe("reversed time (S9.5)", () => {
+  const F = FLICKS_PER_SECOND;
+  const D = 10 * F;
+
+  it("turns a frame's interval round, starting a millisecond early", () => {
+    const got = reversedInterval(2 * F, F / 50, D);
+    expect(got.start).toBe(8 * F - F / 50);
+    expect(got.time).toBe(got.start - REVERSE_MARGIN);
+    expect(got.time + got.duration).toBe(8 * F);
+  });
+
+  it("starts the first frame of a read no later than the read", () => {
+    const got = reversedInterval(2 * F, F / 50, D, 7 * F);
+    expect(got.time).toBe(7 * F);
+    expect(got.time + got.duration).toBe(8 * F);
+  });
+
+  it("looks up the same frame backwards as forwards, at every rate and on millisecond times", () => {
+    for (const [fps, rounded] of [
+      [24, false],
+      [30, true],
+      [60, true],
+      [60, false],
+    ] as const) {
+      const at = (n: number) => (rounded ? Math.round((n * 1000) / fps) / 1000 : n / fps);
+      const first = 0.042;
+      for (let n = 0; n < fps * 10 - 1; n++) {
+        // On the edge between frames n and n + 1, reversed playback is about to show frame n.
+        const time = D - Math.round(((n + 1) * F) / fps);
+        const lookup = reversedLookup(D, time, first) - first;
+        expect(lookup).toBeGreaterThan(at(n));
+        expect(lookup).toBeLessThan(at(n + 1));
+      }
+    }
+  });
+
+  it("never looks before the first frame", () => {
+    expect(reversedLookup(D, D + F, 3)).toBe(lookupSeconds(0, 3));
   });
 });

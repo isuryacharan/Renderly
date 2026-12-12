@@ -1667,7 +1667,8 @@ export function serveRenderer(scope: RendererScope): void {
     const next = toTimeline(
       usable.map((cut) => {
         if (!cut.quick || sources[cut.quick.source]?.info) return cut;
-        const { quick: _quick, ...rest } = cut;
+        const rest = { ...cut };
+        delete rest.quick;
         return rest;
       }),
     );
