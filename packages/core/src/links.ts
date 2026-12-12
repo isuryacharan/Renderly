@@ -673,7 +673,7 @@ export function sameExpressions(
  * The expressions of copied clips (decision 0042): links inside the copied set (`ids`: old id to
  * new) point at the copies, links to a clip `there` (the sequence pasted into) are kept, and any
  * other is baked from `origin`, the sequence the clips were copied from (without it, the
- * expression is dropped). Effects and masks keep their ids unless `effects` renames them. Pure.
+ * expression is dropped). Effects and masks keep their ids in a copy. Pure.
  */
 export function remapLinks<C extends { components: readonly unknown[] }>(
   clip: C,
