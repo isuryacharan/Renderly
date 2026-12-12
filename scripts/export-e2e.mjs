@@ -109,6 +109,24 @@ function until(target, fn, arg, options = {}) {
 }
 
 class Failure extends Error {}
+
+/** The longest a scenario may take (the slowest takes about 90 s; minutes on a software GPU). */
+const LIMIT = process.argv.includes("--software") ? 20 * 60_000 : 5 * 60_000;
+
+/**
+ * `work`, or a failure after `ms`. A tab that crashes while it exports answers nothing more and
+ * Playwright reports no crash, so whatever waits on it would wait for good.
+ */
+function within(ms, work) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`no answer after ${ms / 1000} s (a crashed tab?)`)),
+      ms,
+    );
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
 const pageErrors = [];
 function check(condition, message) {
   if (!condition) throw new Failure(message);
@@ -1082,22 +1100,33 @@ async function main() {
       await context.addInitScript(stubSavePicker);
       const reset = await openLab(context);
       await reset.evaluate(() => mediaLab.reset());
+      const narrow = await reset.evaluate(async () => {
+        const hints = await navigator.userAgentData?.getHighEntropyValues(["bitness", "wow64"]);
+        return hints?.wow64 || hints?.bitness === "32";
+      });
       await reset.close();
+      // These force three workers, for which a 32-bit browser has too little address space; the
+      // app gives such a browser one (budgetsFor). `pnpm verify` runs them in Edge as well.
+      if (name.startsWith("parallel:") && narrow) {
+        log(`SKIP ${name}: a 32-bit browser always exports in one pass`);
+        await context.close();
+        continue;
+      }
       const started = Date.now();
       pageErrors.length = 0;
       try {
-        const detail = await run({ context });
+        const detail = await within(LIMIT, run({ context }));
         check(pageErrors.length === 0, `uncaught page errors: ${pageErrors.join("; ")}`);
         log(`PASS ${name} (${Date.now() - started} ms)${detail ? ` — ${detail}` : ""}`);
       } catch (error) {
         failed++;
         log(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`);
       } finally {
-        await context.close();
+        await within(10_000, context.close()).catch((error) => log(`closing: ${error.message}`));
       }
     }
   } finally {
-    await browser.close();
+    await within(10_000, browser.close()).catch((error) => log(`closing: ${error.message}`));
     await stop(server);
   }
   log(failed === 0 ? "all checks passed" : `${failed} check(s) failed`);

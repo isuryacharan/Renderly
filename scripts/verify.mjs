@@ -123,6 +123,12 @@ for (let i = 1; i <= repeat; i++) {
             name: `M4 exit in Edge${pass}`,
             command: `pnpm test:ai --browser msedge --only "M4 exit"`,
           },
+          // So do exports split over several workers.
+          {
+            suite: "export",
+            name: `export, several workers in Edge${pass}`,
+            command: `pnpm test:export --browser msedge --only "parallel:"`,
+          },
         ]),
   );
   if (slowSeek > 0)
@@ -146,6 +152,12 @@ steps.push({
   name: "export, software video",
   command: `pnpm test:export --browser ${browser} --software`,
 });
+if (browser !== "msedge")
+  steps.push({
+    suite: "export-sw",
+    name: "export, several workers in Edge, software video",
+    command: `pnpm test:export --browser msedge --software --only "parallel:"`,
+  });
 // CI runs the accessibility check on a software GPU, where every focus-ring screenshot waits
 // for the viewer's frame (the M3 batch's hover previews made one wait over 30 s there).
 steps.push({

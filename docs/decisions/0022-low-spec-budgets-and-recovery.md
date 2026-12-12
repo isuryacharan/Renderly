@@ -34,6 +34,8 @@ part of the same pass and are not decided here.
   the way it is built when a project opens (one well-tested path).
 - **Bitness of the browser.** Reserving a large WebAssembly memory to see whether it fails (slow,
   and reserves memory at start), or the `bitness` client hint (free; unknown elsewhere).
+  Correction (2026-12-13): `bitness` is the processor's. A 32-bit browser on 64-bit Windows says
+  64 there and only `wow64` gives it away, so until then it got the high tier's budgets.
 
 ## Decision
 

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { budgetsFor, HIGH_BUDGETS, isSoftwareRenderer, UNKNOWN_DEVICE, withGpu } from "./device";
+import {
+  addressWidth,
+  budgetsFor,
+  HIGH_BUDGETS,
+  isSoftwareRenderer,
+  UNKNOWN_DEVICE,
+  withGpu,
+} from "./device";
 
 const machine = (memoryGB: number | null, cores: number | null, more = {}) => ({
   ...UNKNOWN_DEVICE,
@@ -34,6 +41,16 @@ describe("budgetsFor", () => {
     expect(budgetsFor(machine(8, 8)).exportWorkers).toBe(2);
     expect(budgetsFor(machine(8, 4)).exportWorkers).toBe(1);
     expect(budgetsFor(machine(2, 8)).exportWorkers).toBe(1);
+    // A 32-bit browser's tab runs out of address space with three workers (decision 0051).
+    expect(budgetsFor({ ...machine(8, 28), bitness: 32 }).exportWorkers).toBe(1);
+  });
+
+  it("knows a 32-bit browser on 64-bit Windows, whose bitness hint is the processor's", () => {
+    expect(addressWidth({ bitness: "64", wow64: true })).toBe(32);
+    expect(addressWidth({ bitness: "64", wow64: false })).toBe(64);
+    expect(addressWidth({ bitness: "64" })).toBe(64);
+    expect(addressWidth({ bitness: "32", wow64: false })).toBe(32);
+    expect(addressWidth({})).toBe(null);
     expect(budgetsFor({ ...machine(8, 28), softwareGpu: true }).exportWorkers).toBe(1);
   });
 

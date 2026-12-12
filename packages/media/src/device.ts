@@ -172,6 +172,13 @@ export function isSoftwareRenderer(renderer: string): boolean {
 }
 
 /**
+ * The browser's address width from its client hints. `bitness` is the processor's: a 32-bit
+ * browser on 64-bit Windows says 64 there, and only `wow64` gives it away.
+ */
+export const addressWidth = (hints: { bitness?: string; wow64?: boolean }): 32 | 64 | null =>
+  hints.wow64 || hints.bitness === "32" ? 32 : hints.bitness === "64" ? 64 : null;
+
+/**
  * The browser's address width, where it says (Chromium's client hints). Probing WebAssembly
  * memory instead would reserve a gigabyte of address space at start, which a 32-bit browser
  * can least afford; speech recognition probes it in a worker of its own when it needs to.
@@ -179,13 +186,14 @@ export function isSoftwareRenderer(renderer: string): boolean {
 async function bitness(): Promise<32 | 64 | null> {
   const data = (
     globalThis.navigator as Navigator & {
-      userAgentData?: { getHighEntropyValues(hints: string[]): Promise<{ bitness?: string }> };
+      userAgentData?: {
+        getHighEntropyValues(hints: string[]): Promise<{ bitness?: string; wow64?: boolean }>;
+      };
     }
   )?.userAgentData;
   if (!data) return null;
   try {
-    const { bitness } = await data.getHighEntropyValues(["bitness"]);
-    return bitness === "32" ? 32 : bitness === "64" ? 64 : null;
+    return addressWidth(await data.getHighEntropyValues(["bitness", "wow64"]));
   } catch {
     return null;
   }

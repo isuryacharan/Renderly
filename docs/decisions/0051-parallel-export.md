@@ -125,6 +125,8 @@ The dip is the encoder's rate control starting again. Joins are at cuts where th
 - **Fixed here:** an export hung for good when one output frame passed more source frames than a
   decoder may have out (a clip at 10×, or FPS lag on a fast clip). `FrameQueue.passed` gives the
   passed frames back while waiting. The exporter before this slice hangs on the same project.
+- **Fixed at integration:** three workers crash the tab of a 32-bit browser 3-4 s into an export.
+  Such a browser gets one worker, but it was not recognised on 64-bit Windows (0022's correction).
 - **Not fixed:** an export with five or more video layers at once never ends: there are four
   decoders and each layer holds one.
 - **Not fixed:** exporting 4K60 HEVC now and then writes a wrong source frame (about 3 % of
