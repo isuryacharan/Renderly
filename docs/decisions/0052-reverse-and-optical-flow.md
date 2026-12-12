@@ -1,6 +1,6 @@
 # 0052. Reverse, smooth slow motion and footage motion blur
 
-- Status: Proposed
+- Status: Accepted (by the lead session on the owner's behalf while the owner was away, 2026-12-13)
 - Date: 2026-12-12
 - Slice: S9.5
 
