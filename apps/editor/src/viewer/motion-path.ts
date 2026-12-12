@@ -5,7 +5,16 @@
 // own length) unless Alt is held. Positions come from core's `valueAt`, so the drawn path is the
 // motion that plays.
 
-import { flicksPerFrame, valueAt, type Clip, type Key, type Sequence } from "@renderly/core";
+import {
+  applyMatrix,
+  flicksPerFrame,
+  invertMatrix,
+  valueAt,
+  type Clip,
+  type Key,
+  type Mat3,
+  type Sequence,
+} from "@renderly/core";
 import type { colors } from "@renderly/ui/tokens";
 
 type Point = { x: number; y: number };
@@ -21,6 +30,12 @@ export interface MotionPath {
   keys: readonly Key[];
   /** Flicks per frame of the sequence. */
   frame: number;
+  /**
+   * Everything above the clip's own transform at the playhead, its parents and the cameras filming
+   * it (core `outerAt`), in pixels of a frame of `size`; null when there is nothing.
+   */
+  outer: Mat3 | null;
+  size: readonly [number, number];
 }
 
 export interface TangentHit {
@@ -35,7 +50,11 @@ const HANDLE = 4;
 const MOST = 4000;
 
 /** The path of `clipId`, or null when its position is not keyed as a moving pair. */
-export function motionPathOf(sequence: Sequence, clipId: string): MotionPath | null {
+export function motionPathOf(
+  sequence: Sequence,
+  clipId: string,
+  outer: (clip: Clip) => Mat3 | null = () => null,
+): MotionPath | null {
   let clip: Clip | undefined;
   for (const track of sequence.tracks) {
     clip = track.clips.find((c) => c.id === clipId);
@@ -53,14 +72,33 @@ export function motionPathOf(sequence: Sequence, clipId: string): MotionPath | n
     duration: clip.duration,
     keys,
     frame: flicksPerFrame(sequence.fps),
+    outer: outer(clip),
+    size: [sequence.width, sequence.height],
   };
 }
 
 /** A position (shares of the frame from its centre) on screen. */
-const screenOf = (v: readonly number[], p: Picture): Point => ({
-  x: p.x + (0.5 + (v[0] ?? 0)) * p.width,
-  y: p.y + (0.5 + (v[1] ?? 0)) * p.height,
-});
+function screenOf(path: MotionPath, v: readonly number[], p: Picture): Point {
+  const { outer, size } = path;
+  let [x, y] = [0.5 + (v[0] ?? 0), 0.5 + (v[1] ?? 0)];
+  if (outer) {
+    const at = applyMatrix(outer, x * size[0], y * size[1]);
+    [x, y] = [at[0] / size[0], at[1] / size[1]];
+  }
+  return { x: p.x + x * p.width, y: p.y + y * p.height };
+}
+
+/** The position (as `screenOf` takes it) a screen point stands for. */
+function positionFrom(path: MotionPath, point: Point, p: Picture): [number, number] {
+  const { outer, size } = path;
+  let [x, y] = [(point.x - p.x) / p.width, (point.y - p.y) / p.height];
+  const inverse = outer && invertMatrix(outer);
+  if (inverse) {
+    const at = applyMatrix(inverse, x * size[0], y * size[1]);
+    [x, y] = [at[0] / size[0], at[1] / size[1]];
+  }
+  return [x - 0.5, y - 0.5];
+}
 
 const positionAt = (path: MotionPath, t: number) => valueAt(path.keys, t) as number[];
 
@@ -73,7 +111,7 @@ export function tangentHandles(
   const out: { hit: TangentHit; key: Point; at: Point }[] = [];
   path.keys.forEach((k, index) => {
     const v = k.v as number[];
-    const key = screenOf(v, p);
+    const key = screenOf(path, v, p);
     for (const side of ["pathIn", "pathOut"] as const) {
       const tangent = k[side];
       if (!tangent || (tangent[0] === 0 && tangent[1] === 0)) continue;
@@ -83,7 +121,7 @@ export function tangentHandles(
       out.push({
         hit: { index, side },
         key,
-        at: screenOf([(v[0] ?? 0) + tangent[0], (v[1] ?? 0) + tangent[1]], p),
+        at: screenOf(path, [(v[0] ?? 0) + tangent[0], (v[1] ?? 0) + tangent[1]], p),
       });
     }
   });
@@ -106,7 +144,7 @@ export function drawMotionPath(
   const samples = Math.min(MOST, Math.max(64, Math.ceil(((last - first) / path.frame) * 4)));
   ctx.beginPath();
   for (let i = 0; i <= samples; i++) {
-    const q = screenOf(positionAt(path, first + ((last - first) * i) / samples), p);
+    const q = screenOf(path, positionAt(path, first + ((last - first) * i) / samples), p);
     if (i === 0) ctx.moveTo(q.x, q.y);
     else ctx.lineTo(q.x, q.y);
   }
@@ -124,7 +162,7 @@ export function drawMotionPath(
   ctx.strokeStyle = c.selectionEdge;
   ctx.lineWidth = 1;
   for (let f = 0; f <= frames; f += stride) {
-    const q = screenOf(positionAt(path, first + f * path.frame), p);
+    const q = screenOf(path, positionAt(path, first + f * path.frame), p);
     ctx.beginPath();
     ctx.arc(q.x, q.y, DOT, 0, Math.PI * 2);
     ctx.fill();
@@ -153,7 +191,7 @@ export function drawMotionPath(
   const local = playhead - path.start;
   for (const k of path.keys) {
     if (k.t < 0 || k.t > path.duration) continue;
-    const q = screenOf(k.v as number[], p);
+    const q = screenOf(path, k.v as number[], p);
     ctx.beginPath();
     ctx.rect(q.x - KEY / 2, q.y - KEY / 2, KEY, KEY);
     ctx.fillStyle = k.t === local ? c.selection : c.surfaceRaised;
@@ -195,10 +233,8 @@ export function tangentPayload(
   if (!key) return null;
   const v = key.v as number[];
   const round = (x: number) => Math.round(x * 1e6) / 1e6;
-  const tangent: [number, number] = [
-    round((point.x - p.x) / p.width - 0.5 - (v[0] ?? 0)),
-    round((point.y - p.y) / p.height - 0.5 - (v[1] ?? 0)),
-  ];
+  const at = positionFrom(path, point, p);
+  const tangent: [number, number] = [round(at[0] - (v[0] ?? 0)), round(at[1] - (v[1] ?? 0))];
   const payload: Record<string, unknown> = {
     clip: path.clip,
     component: "transform",

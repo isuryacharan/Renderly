@@ -51,6 +51,30 @@
       "path": "animations/slow-push.json"
     },
     {
+      "type": "animation",
+      "path": "animations/push-in.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/pull-out.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/pan-left.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/pan-right.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/whip.json"
+    },
+    {
+      "type": "animation",
+      "path": "animations/ken-burns.json"
+    },
+    {
       "type": "curve",
       "path": "curves/ramp-up.json"
     },

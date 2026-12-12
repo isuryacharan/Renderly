@@ -38,13 +38,14 @@ export class Pass {
 
   /**
    * `premultiplied`: blend over the target with premultiplied alpha instead of replacing it.
+   * `add`: add to the target (a sum of pictures, each weighted by its own shader).
    * `complete`: `fragment` is a whole shader with its own version line (a pack pass, assembled by
    * the pack runtime), drawn with PASS_VERTEX.
    */
   constructor(
     fragment: string,
     uniforms: Record<string, THREE.IUniform>,
-    options: { premultiplied?: boolean; complete?: boolean } = {},
+    options: { premultiplied?: boolean; add?: boolean; complete?: boolean } = {},
   ) {
     this.material = new THREE.RawShaderMaterial({
       ...(options.complete
@@ -71,7 +72,16 @@ export class Pass {
             blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
             transparent: true,
           }
-        : { blending: THREE.NoBlending }),
+        : options.add
+          ? {
+              blending: THREE.CustomBlending,
+              blendSrc: THREE.OneFactor,
+              blendDst: THREE.OneFactor,
+              blendSrcAlpha: THREE.OneFactor,
+              blendDstAlpha: THREE.OneFactor,
+              transparent: true,
+            }
+          : { blending: THREE.NoBlending }),
     });
     const mesh = new THREE.Mesh(fullScreen, this.material);
     mesh.frustumCulled = false;

@@ -29,13 +29,15 @@ export async function applyItem(
   view: ViewStore,
   key: string,
   clips: readonly string[],
+  /** An animation preset's keys run over the whole clip instead of its own time. */
+  stretch = false,
 ): Promise<ApplyResult> {
   const loaded = await itemLibrary.load(key);
   if (!loaded.ok) return loaded;
   const result =
     loaded.item.kind === "sticker"
       ? addSticker(store, view, loaded.item)
-      : applyPreset(store, view, loaded.item, clips);
+      : applyPreset(store, view, loaded.item, clips, stretch);
   if (result.ok) libraryPrefs.used(key);
   return result;
 }
@@ -45,6 +47,7 @@ export function applyPreset(
   view: ViewStore,
   entry: PresetEntry,
   clips: readonly string[],
+  stretch = false,
 ): ApplyResult {
   if (clips.length === 0) return fail("Select a picture clip to apply the preset to.");
   const name = entry.def.name;
@@ -55,6 +58,7 @@ export function applyPreset(
       payload: {
         clips: [...clips],
         name,
+        ...(stretch ? { stretch: true } : {}),
         preset: {
           kind,
           ...(duration === undefined ? {} : { duration: Math.round(duration * FLICKS_PER_SECOND) }),

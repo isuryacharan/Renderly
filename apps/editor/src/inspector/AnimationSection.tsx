@@ -4,7 +4,7 @@
 // the shared "Save as pack item" button, used by the Colour and Speed tabs too.
 
 import type { Clip } from "@renderly/core";
-import { Button, Dialog, PropertySection } from "@renderly/ui/react";
+import { Button, Dialog, PropertyChoice, PropertySection } from "@renderly/ui/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ActionTextButton, useActions } from "../actions/react";
 import { t } from "../i18n";
@@ -12,6 +12,7 @@ import { itemLibrary } from "../items/library";
 import type { SavedKind } from "../items/personal-pack";
 
 const KINDS = [
+  ["animation-camera", "inspector.animation.camera"],
   ["animation-in", "inspector.animation.in"],
   ["animation-out", "inspector.animation.out"],
   ["animation-combo", "inspector.animation.combo"],
@@ -25,14 +26,40 @@ export function AnimationSection({ clips, readOnly }: { clips: Clip[]; readOnly:
   // The app's presets are small: fetch their packs as soon as the tab shows.
   useEffect(() => void itemLibrary.loadKinds(["animation", "curve", "adjustment"]), []);
   const presets = itemLibrary.entries("presets");
+  // A preset may run over the whole clip instead of its own time (decision 0043).
+  const [stretch, setStretch] = useState(false);
+  // Camera moves are listed together, whichever end of the clip they run at.
+  const groupOf = (p: (typeof presets)[number]) =>
+    p.category.startsWith("animation-") && p.tags.includes("camera")
+      ? "animation-camera"
+      : p.category;
   return (
     <PropertySection title={t("inspector.animation.section")}>
       <p className="text-small inspector__hint">{t("inspector.animation.hint")}</p>
+      <PropertyChoice label={t("inspector.animation.length")}>
+        <div
+          className="r-segmented r-segmented--sm"
+          role="group"
+          aria-label={t("inspector.animation.length")}
+        >
+          {([false, true] as const).map((on) => (
+            <button
+              key={String(on)}
+              type="button"
+              aria-pressed={stretch === on}
+              disabled={readOnly}
+              onClick={() => setStretch(on)}
+            >
+              {on ? t("inspector.animation.length.clip") : t("inspector.animation.length.own")}
+            </button>
+          ))}
+        </div>
+      </PropertyChoice>
       {presets.every((p) => !p.category.startsWith("animation-")) && (
         <p className="text-small">{t("inspector.animation.none")}</p>
       )}
       {KINDS.map(([category, label]) => {
-        const list = presets.filter((p) => p.category === category);
+        const list = presets.filter((p) => groupOf(p) === category);
         if (list.length === 0) return null;
         return (
           <div key={category} className="inspector__group" role="group" aria-label={t(label)}>
@@ -40,7 +67,7 @@ export function AnimationSection({ clips, readOnly }: { clips: Clip[]; readOnly:
             <div className="inspector__toggles">
               {list.map((preset) => (
                 <span key={preset.key} title={preset.description}>
-                  <ActionTextButton id="presets.apply" args={{ key: preset.key }}>
+                  <ActionTextButton id="presets.apply" args={{ key: preset.key, stretch }}>
                     {preset.name}
                   </ActionTextButton>
                 </span>

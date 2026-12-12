@@ -1,7 +1,13 @@
 // From a project's evaluated sequence (core `evaluateSequence`) to the engine's edit list. The
 // editor and the benchmark both go through here, so the benchmark measures what the editor plays.
 
-import { flicksPerFrame, type GraphClip, type SequenceGraph } from "@renderly/core";
+import {
+  cameraMoves,
+  camerasOver,
+  flicksPerFrame,
+  type GraphClip,
+  type SequenceGraph,
+} from "@renderly/core";
 import type { Cut, MotionBlurUse } from "./timeline";
 
 /** A clip's track matte (S7.5), and its id when it is a matte's source (found by it). */
@@ -23,8 +29,19 @@ export function cutsFromGraph(
 ): Cut[] {
   const cuts: Cut[] = [];
   const use: MotionBlurUse = { frame: flicksPerFrame(graph.fps), ...graph.motionBlur };
-  // Motion blur (S5.6): clips that move with it on carry the sequence's shutter and samples.
-  const blur = (clip: GraphClip) => (clip.motionBlur ? { motionBlur: use } : {});
+  // Motion blur (S5.6): clips that move with it on carry the sequence's shutter and samples, and so
+  // do those a camera with it on moves (S7.4), texts included, for that camera's movement alone.
+  const blur = (clip: GraphClip) =>
+    clip.motionBlur
+      ? { motionBlur: use }
+      : camerasOver(clip).some((c) => c.motionBlur === true && cameraMoves(c))
+        ? { motionBlur: { ...use, cameraOnly: true as const } }
+        : {};
+  /** What places a clip above its own transform: its parents (S7.3) and the cameras (S7.4). */
+  const placed = (clip: GraphClip) => ({
+    ...(clip.parents ? { parents: clip.parents } : {}),
+    ...(clip.cameras ? { cameras: clip.cameras } : {}),
+  });
   // Inlined from compound clips (S7.2): the chain, the clock and the window's length.
   const nest = (clip: GraphClip) =>
     clip.chain
@@ -47,7 +64,7 @@ export function cutsFromGraph(
           muted: true,
           adjustment: true,
           ...(clip.keys ? { keys: clip.keys } : {}),
-          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...placed(clip),
           ...refsOf(clip),
           ...nest(clip),
         });
@@ -65,8 +82,9 @@ export function cutsFromGraph(
           muted: true,
           text: clip.text,
           ...(clip.keys ? { keys: clip.keys } : {}),
-          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...placed(clip),
           ...refsOf(clip),
+          ...blur(clip),
           ...nest(clip),
         });
         continue;
@@ -83,7 +101,7 @@ export function cutsFromGraph(
           muted: true,
           sticker: clip.sticker,
           ...(clip.keys ? { keys: clip.keys } : {}),
-          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...placed(clip),
           ...refsOf(clip),
           ...blur(clip),
           ...(clip.freeze ? { freeze: true } : {}),
@@ -104,7 +122,7 @@ export function cutsFromGraph(
         // A freeze frame is silent.
         muted: layer.muted || clip.freeze === true,
         ...(clip.keys ? { keys: clip.keys } : {}),
-        ...(clip.parents ? { parents: clip.parents } : {}),
+        ...placed(clip),
         ...refsOf(clip),
         ...blur(clip),
         ...(clip.freeze ? { freeze: true } : {}),
@@ -133,7 +151,7 @@ export function cutsFromGraph(
           transform: clip.transform,
           muted: true,
           ...(clip.keys ? { keys: clip.keys } : {}),
-          ...(clip.parents ? { parents: clip.parents } : {}),
+          ...placed(clip),
           ...blur(clip),
           ...(clip.freeze ? { freeze: true } : {}),
           ...(clip.origin !== undefined ? { origin: clip.origin } : {}),

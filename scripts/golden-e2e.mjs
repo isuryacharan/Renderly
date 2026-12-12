@@ -6,6 +6,7 @@
 //
 //   pnpm test:golden                    installed Edge
 //   pnpm test:golden --browser chrome   installed Chrome (CI)
+//   pnpm test:golden --only camera      the cases whose name contains the text, nothing else
 
 import { execSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -131,7 +132,11 @@ async function main() {
         return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "unknown";
       }),
     );
-    const cases = await page.evaluate(() => window.golden.cases());
+    // --only <text>: just the cases whose name contains it, without the other checks.
+    const only = arg("only");
+    const cases = (await page.evaluate(() => window.golden.cases())).filter(
+      (name) => !only || name.includes(only),
+    );
     for (const [index, name] of cases.entries()) {
       if (index > 0 && index % 100 === 0) {
         await closePage(page);
@@ -155,6 +160,11 @@ async function main() {
           saveImage(join(dir, `${file}.${kind}.png`), images[kind]);
         log(`  wrote the pictures to test-results/golden/${file}.*.png`);
       }
+    }
+    if (only) {
+      log(failed === 0 ? `${cases.length} matching cases pass` : `${failed} case(s) failed`);
+      process.exitCode = failed === 0 && cases.length > 0 ? 0 : 1;
+      return;
     }
     // The pack runtime (S3.2): determinism of every built-in item and both test packs, and a
     // shader that does not compile reported once against the author's file and line.

@@ -83,6 +83,12 @@ export const HOST_UNIFORMS = {
     kinds: ["effect", "transition"],
     doc: "The size in pixels of the target the current pass writes.",
   },
+  layerScale: {
+    glsl: "u_layerScale",
+    type: "float",
+    kinds: ["effect", "transition"],
+    doc: "How much the finished clip is magnified above its own transform, by cameras, compounds and parents: 1 without them, 4 under a camera zoomed to 400%. Multiply sizes in pixels by it so they follow the zoom.",
+  },
 } as const satisfies Record<string, HostUniform>;
 
 export type HostInputName = keyof typeof HOST_UNIFORMS;

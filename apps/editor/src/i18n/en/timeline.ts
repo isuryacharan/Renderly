@@ -15,6 +15,7 @@ export const timeline = {
   "timeline.trackName.effect": "E{n}",
 
   // Track header controls. {name} is the track's name.
+  "timeline.track.filmed": "Seen through a camera on a track above",
   "timeline.track.resize": "Resize {name}",
   "timeline.track.level": "{name} level",
   "timeline.track.moreFor": "More actions for {name}",

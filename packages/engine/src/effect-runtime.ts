@@ -670,6 +670,7 @@ function uniformNames(program: EffectProgram, pass: Readonly<Record<string, unkn
     "u_seed",
     "u_random",
     "u_targetSize",
+    "u_layerScale",
     ...program.params.map((p) => `p_${p.key}`),
     ...program.targets.map((t) => `t_${t.name}`),
     ...Object.keys(program.uniforms),

@@ -13,6 +13,7 @@ import {
   flicksPerFrame,
   FLICKS_PER_SECOND,
   isAdjustment,
+  isCamera,
   isNull,
   isText,
   captionsOf,
@@ -2338,11 +2339,13 @@ export class TimelineView {
           ? textWords(clip) || "Text"
           : isNull(clip)
             ? "Null"
-            : isAdjustment(clip)
-              ? "Adjustment layer"
-              : clip.sticker
-                ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
-                : (media?.name ?? this.sequenceName(clip) ?? "");
+            : isCamera(clip)
+              ? "Camera"
+              : isAdjustment(clip)
+                ? "Adjustment layer"
+                : clip.sticker
+                  ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
+                  : (media?.name ?? this.sequenceName(clip) ?? "");
       // Clips at another speed say so after their name.
       const pace =
         clip.speed === 0

@@ -79,13 +79,20 @@ import {
   MAX_CLIP_PLANES,
   MAX_MOTION_SAMPLES,
   nestScale,
+  outerScale,
   placedMatrices,
   placedMatrix,
   type Placement,
 } from "@renderly/core";
 import type { Size } from "./layout";
 import { applyMatte, matteGlsl, matteUniforms, needsFullMask } from "./matte-shader";
-import { layerCoordinate, layerFromFrame, layerPlanes, sampleMatrices } from "./reference";
+import {
+  layerClip,
+  layerCoordinate,
+  layerFromFrame,
+  layerPlanes,
+  sampleMatrices,
+} from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { StickerRuntime, type StickerData } from "./sticker-runtime";
 import { BackgroundImages, coverScale, type BackgroundImageData } from "./background-image";
@@ -128,6 +135,8 @@ uniform sampler2D tCover;
 // compound's box: each plane (a, b, c) keeps a x + b y + c >= 0, in frame pixels from the top-left.
 uniform int uPlanes;
 uniform vec3 uPlane[${MAX_CLIP_PLANES}];
+// 1: a camera's blur moves the boxes (S7.4): the planes are in layer pixels, for each sample.
+uniform int uPlanePerSample;
 in vec2 vUv;
 out vec4 fragColor;
 
@@ -138,6 +147,17 @@ bool insidePlanes(vec2 px) {
     if (dot(uPlane[i].xy, px) + uPlane[i].z < 0.0) return false;
   }
   return true;
+}
+
+/** True when frame pixel \`px\` is inside the planes (at any sample, when each has its own). */
+bool insideBoxes(vec2 px) {
+  if (uPlanePerSample == 0) return insidePlanes(px);
+  for (int i = 0; i < ${MAX_MOTION_SAMPLES}; i++) {
+    if (i >= uSamples) break;
+    vec3 h = uSampleFromFrame[i] * vec3(px, 1.0);
+    if (insidePlanes(h.xy / h.z)) return true;
+  }
+  return false;
 }
 
 `;
@@ -152,7 +172,7 @@ bool layerAt(out vec4 color) {
   color = vec4(0.0);
   if (uDrawSerial < 0) return false;
   vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
-  if (!insidePlanes(d * uSize)) return false;
+  if (!insideBoxes(d * uSize)) return false;
   if (uProcessed == 1) {
     // Keyed, graded, blurred and through its effects already; effects may reach past the
     // picture's edges. The mask sits where the frame's own placement puts it.
@@ -172,6 +192,7 @@ bool layerAt(out vec4 color) {
   for (int i = 0; i < ${MAX_MOTION_SAMPLES}; i++) {
     if (i >= uSamples) break;
     vec3 h = uSampleFromFrame[i] * vec3(d * uSize, 1.0);
+    if (uPlanePerSample == 1 && !insidePlanes(h.xy / h.z)) continue;
     vec2 p = h.xy / (h.z * uSize) + 0.5;
     vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
     if (any(lessThan(p, lo)) || any(greaterThan(p, hi))) continue;
@@ -214,7 +235,7 @@ bool layerAt(out vec4 color) {
   color = vec4(0.0);
   if (uDrawSerial < 0) return false;
   vec2 d = vec2(vUv.x, 1.0 - vUv.y);                  // frame coordinates, y down
-  if (!insidePlanes(d * uSize)) return false;
+  if (!insideBoxes(d * uSize)) return false;
   vec2 px = uBox * uSize;
   bool processed = uProcessed == 1;
   vec2 lo = 0.5 - 0.5 * uBox + uCrop.xy * uBox;
@@ -227,6 +248,7 @@ bool layerAt(out vec4 color) {
   for (int i = 0; i < ${MAX_MOTION_SAMPLES}; i++) {
     if (i >= n) break;
     vec3 h = (processed ? uLayerFromFrame : uSampleFromFrame[i]) * vec3(d * uSize, 1.0);
+    if (!processed && uPlanePerSample == 1 && !insidePlanes(h.xy / h.z)) continue;
     vec2 p = h.xy / (h.z * uSize) + 0.5;               // layer, 0..1 (y down)
     vec2 picture = (p - (0.5 - 0.5 * uBox)) / uBox;
     bool inside = !(any(lessThan(p, lo)) || any(greaterThan(p, hi)));
@@ -465,6 +487,7 @@ function mappingUniforms(): Record<string, THREE.IUniform> {
     uCoverOn: { value: 0 },
     tCover: { value: null },
     uPlanes: { value: 0 },
+    uPlanePerSample: { value: 0 },
     uPlane: { value: Array.from({ length: MAX_CLIP_PLANES }, () => new THREE.Vector3()) },
   };
 }
@@ -523,6 +546,27 @@ void main() {
   if (uInvert == 1) m = 1.0 - m;
   float o = (uHasPrev == 1 ? texture(tPrev, vUv).r : 1.0) * m;
   fragColor = vec4(o, o, o, 1.0);
+}`;
+
+/**
+ * One sample of a text under a moving camera with motion blur (S7.4), added to the mean at its
+ * weight, where its compounds' boxes have it.
+ */
+const SUM = /* glsl */ `
+uniform sampler2D tImage;
+uniform float uWeight;
+uniform vec2 uSize;
+uniform int uPlanes;
+uniform vec3 uPlane[${MAX_CLIP_PLANES}];
+in vec2 vUv;
+out vec4 fragColor;
+void main() {
+  vec2 px = vec2(vUv.x, 1.0 - vUv.y) * uSize;
+  for (int i = 0; i < ${MAX_CLIP_PLANES}; i++) {
+    if (i >= uPlanes) break;
+    if (dot(uPlane[i].xy, px) + uPlane[i].z < 0.0) discard;
+  }
+  fragColor = texture(tImage, vUv) * uWeight;
 }`;
 
 /** How deep track mattes nest (decision 0042): each level has targets of its own. */
@@ -592,6 +636,17 @@ export class Compositor {
     uLuma: { value: 0 },
     uInvert: { value: 0 },
   });
+  private readonly sum = new Pass(
+    SUM,
+    {
+      tImage: { value: null },
+      uWeight: { value: 1 },
+      uSize: { value: new THREE.Vector2(2, 2) },
+      uPlanes: { value: 0 },
+      uPlane: { value: Array.from({ length: MAX_CLIP_PLANES }, () => new THREE.Vector3()) },
+    },
+    { add: true },
+  );
   private readonly pick = new Pass(PICK, {
     tImage: { value: null },
     uAt: { value: new THREE.Vector2() },
@@ -621,6 +676,8 @@ export class Compositor {
   private disposed = false;
   /** A clip as it sits in the frame, keyed and graded: what its pack effects read. */
   private placed: THREE.WebGLRenderTarget | null = null;
+  /** A text's mean over a camera's blur samples (S7.4). */
+  private textBlur: THREE.WebGLRenderTarget | null = null;
   /** A transition's two clips, each drawn whole as it sits in the frame. */
   private sides: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null = null;
   /** Layers refused a target because of the memory ceiling, since the last reset. */
@@ -791,6 +848,7 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.releaseMaskText();
+    this.releaseTextBlur();
     this.releaseCovers();
     this.releaseGroups();
     this.effects.releaseTargetsAll();
@@ -961,7 +1019,7 @@ export class Compositor {
     const mode = blendIndex(t.blend);
     const bounds =
       ordered.length === 0 && mode === 0 && !needsFullMask(t.mask)
-        ? placedBounds(t, draw.group?.box ?? [1, 1], this.size, undefined)
+        ? placedBounds(t, draw.group?.box ?? [1, 1], this.size, draw.motion)
         : null;
     this.drawPicture(picture, draw, processed, mode, true, bounds);
   }
@@ -1001,8 +1059,7 @@ export class Compositor {
   private drawSticker(draw: LayerDraw): boolean {
     const sticker = draw.sticker;
     if (!sticker) return false;
-    const share = footprintShare(draw.transform, draw.motion) * nestScale(draw.transform.nest);
-    const target = this.layerTarget(draw.layer, Math.min(1, share));
+    const target = this.layerTarget(draw.layer, footprintShare(draw.transform, draw.motion));
     if (!target) return false;
     const box = this.stickers.draw(draw.layer, sticker.key, sticker.time, target);
     if (!box) return false;
@@ -1044,14 +1101,62 @@ export class Compositor {
     const mode = blendIndex(t.blend);
     // S7.1: with no effects, mask or blend mode, nothing reads the text's picture beyond its
     // ink, so only that part is drawn, and only that part of the composite.
-    const bounded = steps.length === 0 && mode === 0 && !t.mask;
-    const picture = this.texts.draw(text.text, text.time, t, this.size, bounded);
+    const bounded = steps.length === 0 && mode === 0 && !t.mask && !draw.motion;
+    const picture = this.textPicture(draw, bounded);
     if (!picture) return;
     const processed =
       (steps.length > 0 ? this.effects.run(steps, picture.texture, this.size) : null) ??
       picture.texture;
     const region = bounded ? this.texts.lastRegion() : null;
     this.drawPicture(picture, draw, processed, mode, true, region);
+  }
+
+  /**
+   * A text draw's words placed in the frame; with a camera's blur (S7.4) their mean over its
+   * samples, each clipped by its own compounds' boxes. Null while its fonts load. Without memory
+   * for the mean, the text is drawn once, where the frame has it.
+   */
+  private textPicture(draw: LayerDraw, bounded = false): THREE.WebGLRenderTarget | null {
+    const text = draw.text;
+    if (!text) return null;
+    const t = draw.transform;
+    const motion = draw.motion?.slice(0, MAX_MOTION_SAMPLES);
+    const sum = motion ? this.textBlurTarget() : null;
+    if (!motion || !sum) return this.texts.draw(text.text, text.time, t, this.size, bounded);
+    const r = this.renderer;
+    r.setRenderTarget(sum);
+    r.setClearColor(new THREE.Color(0, 0, 0), 0);
+    r.clear(true, false, false);
+    const u = this.sum.uniforms;
+    for (const p of motion) {
+      const at = { ...t, ...p };
+      const picture = this.texts.draw(text.text, text.time, at, this.size);
+      if (!picture) return null;
+      (u["tImage"] as THREE.IUniform).value = picture.texture;
+      (u["uWeight"] as THREE.IUniform).value = 1 / motion.length;
+      (u["uSize"]?.value as THREE.Vector2).set(this.size.width, this.size.height);
+      setPlanes(u, layerPlanes(at, this.size.width, this.size.height, this.planeSkip));
+      this.sum.run(r, sum);
+    }
+    return sum;
+  }
+
+  /** The mean of a blurred text's samples; null past the memory ceiling. */
+  private textBlurTarget(): THREE.WebGLRenderTarget | null {
+    if (this.textBlur) return this.textBlur;
+    const { width, height } = this.size;
+    if (!this.budget.reserve(`${this.name}text blur`, halfFloatTargetBytes(width, height))) {
+      this.refused++;
+      return null;
+    }
+    this.textBlur = makeTarget(width, height);
+    return this.textBlur;
+  }
+
+  private releaseTextBlur(): void {
+    this.textBlur?.dispose();
+    this.textBlur = null;
+    this.budget.release(`${this.name}text blur`);
   }
 
   /**
@@ -1104,7 +1209,11 @@ export class Compositor {
     const target = this.layers.get(draw.layer);
     if (!tr || !target) return;
     const { width, height } = this.size;
-    const host = transitionHostValues(tr.pair, tr.pair.use, tr.t, width, height);
+    const host = {
+      ...transitionHostValues(tr.pair, tr.pair.use, tr.t, width, height),
+      // Its outgoing clip's before the cut, its incoming clip's after (decision 0043).
+      layerScale: outerScale((tr.t < tr.pair.at ? tr.from : tr.to).transform, width, height),
+    };
     const key = effectItemKey(tr.pair.use);
     if (this.scripted?.has(key)) {
       const sides = this.sideTargets();
@@ -1289,7 +1398,11 @@ export class Compositor {
         program,
         slot: program.slot,
         params: use.params,
-        host: hostValues(use, draw.clipTime ?? 0, this.size.width, this.size.height),
+        host: {
+          ...hostValues(use, draw.clipTime ?? 0, this.size.width, this.size.height),
+          // An adjustment layer is in screen space (decision 0043).
+          layerScale: draw.adjustment ? 1 : outerScale(t, this.size.width, this.size.height),
+        },
       });
     }
     return bySlot(steps);
@@ -1393,14 +1506,9 @@ export class Compositor {
       : [own];
     // Compounds (S7.2): the boxes of the compounds it is inlined from (an isolated compound's
     // picture is clipped by its own and its outer ones).
-    const planes = layerPlanes(t, this.size.width, this.size.height, this.planeSkip).slice(
-      0,
-      3 * MAX_CLIP_PLANES,
-    );
-    (u["uPlanes"] as THREE.IUniform).value = planes.length / 3;
-    const slotsP = u["uPlane"]?.value as THREE.Vector3[];
-    for (let i = 0; i * 3 < planes.length; i++)
-      slotsP[i]?.set(planes[i * 3] ?? 0, planes[i * 3 + 1] ?? 0, planes[i * 3 + 2] ?? 0);
+    const clip = layerClip(t, draw.motion, this.size.width, this.size.height, this.planeSkip);
+    (u["uPlanePerSample"] as THREE.IUniform).value = clip.perSample ? 1 : 0;
+    setPlanes(u, clip.planes);
     (u["uSamples"] as THREE.IUniform).value = samples.length;
     const slots = u["uSampleFromFrame"]?.value as THREE.Matrix3[];
     samples.forEach((m, i) => slots[i]?.set(...m));
@@ -1498,12 +1606,7 @@ export class Compositor {
     if (source.sticker && !this.drawSticker(source)) return false;
     if (source.text) {
       // A text source: its words placed in the frame (its own masks and effects are not applied).
-      const picture = this.texts.draw(
-        source.text.text,
-        source.text.time,
-        source.transform,
-        this.size,
-      );
+      const picture = this.textPicture(source);
       if (!picture) return false;
       (this.copy.uniforms["tImage"] as THREE.IUniform).value = picture.texture;
       this.copy.run(this.renderer, into);
@@ -1701,6 +1804,7 @@ export class Compositor {
     this.releasePlaced();
     this.releaseSides();
     this.releaseMaskText();
+    this.releaseTextBlur();
     this.releaseCovers();
     this.releaseGroups();
     this.backgroundImages.dispose();
@@ -1721,6 +1825,7 @@ export class Compositor {
       this.backgroundImage,
       this.coverMask,
       this.coverMatte,
+      this.sum,
       this.full?.normal,
       this.full?.blended,
     ])
@@ -1794,6 +1899,15 @@ export class FrameCache {
   }
 }
 
+/** Gives a program its clip planes (`insidePlanes`). */
+function setPlanes(u: Record<string, THREE.IUniform>, all: readonly number[]): void {
+  const planes = all.slice(0, 3 * MAX_CLIP_PLANES);
+  (u["uPlanes"] as THREE.IUniform).value = planes.length / 3;
+  const slots = u["uPlane"]?.value as THREE.Vector3[];
+  for (let i = 0; i * 3 < planes.length; i++)
+    slots[i]?.set(planes[i * 3] ?? 0, planes[i * 3 + 1] ?? 0, planes[i * 3 + 2] ?? 0);
+}
+
 /** `draws` without the draws in `drop` (also inside compounds). */
 function withoutDraws(draws: readonly LayerDraw[], drop: ReadonlySet<LayerDraw>): LayerDraw[] {
   return draws
@@ -1843,13 +1957,13 @@ export function placedBounds(
 
 /**
  * The share of the frame's size a sticker's picture is kept at (S7.1): twice the largest size it
- * is shown at, rounded up to a power of two (so a small change of scale keeps the target), from
+ * is shown at (its compounds and cameras included), rounded up to a power of two (so a small change of scale keeps the target), from
  * 1/32 to the whole frame. Shown at half size or more, it keeps the whole frame's size, as
  * before.
  */
 export function footprintShare(t: Transform, motion?: readonly Placement[]): number {
-  const scales = [t, ...(motion ?? [])].map((p) =>
-    Math.max(Math.abs(p.scaleX), Math.abs(p.scaleY)),
+  const scales = [t, ...(motion ?? [])].map(
+    (p) => Math.max(Math.abs(p.scaleX), Math.abs(p.scaleY)) * nestScale(p.nest ?? t.nest),
   );
   const shown = Math.max(...scales);
   if (!(shown > 0)) return 1 / 32;

@@ -359,6 +359,11 @@
       "usage": "A null: a handle other clips can follow (add one, its handle in the viewer)"
     },
     {
+      "name": "camera",
+      "tabler": "viewfinder",
+      "usage": "A camera that films the tracks below it (add one; a track seen through one)"
+    },
+    {
       "name": "proxy",
       "tabler": "bolt",
       "usage": "Proxies: small copies of large footage that the preview plays instead"

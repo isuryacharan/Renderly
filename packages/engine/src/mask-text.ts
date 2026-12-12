@@ -12,7 +12,7 @@
 
 import {
   applyMatrix,
-  placedMatrix,
+  layerMatrix,
   TextStyle,
   type GraphText,
   type MaskValues,
@@ -41,9 +41,11 @@ export function textMaskDraw(
   // matrix: the text is drawn there with the clip's turn, scale and mirroring, anchored at it.
   const fx = t.flipX ? -1 : 1;
   const fy = t.flipY ? -1 : 1;
-  // A parented clip's chain (S7.3) stays on the text's transform: the centre is the clip's own.
-  const own = t.parents ? { ...t, parents: [] } : t;
-  const [cx, cy] = applyMatrix(placedMatrix(own, W, H), mask.x * box[0] * W, mask.y * box[1] * H);
+  // What is above the clip's own transform (parents, compounds, cameras: decisions 0041-0043)
+  // stays on the text's, so the centre is worked out in the frame the clip itself is placed in.
+  const [w, h] = t.nest?.size ?? [W, H];
+  const own = { ...t, parents: [] };
+  const [cx, cy] = applyMatrix(layerMatrix(own, w, h), mask.x * box[0] * w, mask.y * box[1] * h);
   const em = mask.height * box[1] * H;
   const style = TextStyle.parse({
     font: { family: mask.font.family, weight: mask.font.weight, italic: mask.font.italic },
@@ -61,8 +63,8 @@ export function textMaskDraw(
     },
     transform: {
       ...t,
-      x: cx / W - 0.5,
-      y: cy / H - 0.5,
+      x: cx / w - 0.5,
+      y: cy / h - 0.5,
       anchorX: 0,
       anchorY: 0,
       rotation: t.rotation + fx * fy * mask.rotation,

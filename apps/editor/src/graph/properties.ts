@@ -70,6 +70,9 @@ function transformField(
   }
 }
 
+/** Components placed like a transform: a clip's own, and a camera's viewfinder (S7.4). */
+const placed = (type: string) => type === "transform" || type === "camera";
+
 /** A property's id. */
 export const propertyId = (component: string, effect: string | undefined, field: string) =>
   `${component}|${effect ?? ""}|${field}`;
@@ -94,11 +97,11 @@ export function graphProperties(
       return i < 0 ? TRANSFORM_ORDER.length : i;
     };
     const entries = Object.entries(c.keys);
-    if (c.type === "transform") entries.sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : 1));
+    if (placed(c.type)) entries.sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : 1));
     for (const [field, keys] of entries) {
       if (keys.length === 0) continue;
       const dims = Array.isArray(keys[0]?.v) ? (keys[0]?.v as number[]).length : 1;
-      const known = c.type === "transform" ? transformField(field, size) : null;
+      const known = placed(c.type) ? transformField(field, size) : null;
       out.push({
         id: propertyId(c.type, effect, field),
         component: c.type,

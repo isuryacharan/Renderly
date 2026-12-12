@@ -1,0 +1,22 @@
+{
+  "id": "push-in",
+  "name": "Push in",
+  "description": "The camera holds, then moves in on the picture by the end of the clip.",
+  "category": "camera",
+  "tags": ["camera", "zoom", "scale"],
+  "kind": "out",
+  "duration": 2,
+  "keys": {
+    "scale": [
+      {
+        "t": 0,
+        "v": 1,
+        "ease": [0.45, 0, 0.25, 1]
+      },
+      {
+        "t": 1,
+        "v": 1.4
+      }
+    ]
+  }
+}

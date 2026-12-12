@@ -262,6 +262,8 @@ export interface HostValues {
   seed: number;
   /** Transitions only: the eased progress, 0 to 1. */
   progress?: number;
+  /** The scale above the clip's own transform (core `outerScale`, decision 0043); 1 when left out. */
+  layerScale?: number;
 }
 
 /** The host values a use of an effect has at a clip time, at an output size. */
@@ -362,6 +364,7 @@ export function passUniforms(
     u_seed: { kind: "uint", value: host.seed >>> 0 },
     u_random: { kind: "float", value: random01(host.seed >>> 0, host.frame >>> 0) },
     u_targetSize: { kind: "vec2", value: targetSize },
+    u_layerScale: { kind: "float", value: host.layerScale ?? 1 },
   };
   if (program.kind === "transition")
     out["u_progress"] = { kind: "float", value: host.progress ?? 0 };

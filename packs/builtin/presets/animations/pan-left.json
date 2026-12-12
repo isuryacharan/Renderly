@@ -1,0 +1,31 @@
+{
+  "id": "pan-left",
+  "name": "Pan left",
+  "description": "The camera travels left across the picture, a little closer so no edge shows.",
+  "category": "camera",
+  "tags": ["camera", "position"],
+  "kind": "combo",
+  "keys": {
+    "scale": [
+      {
+        "t": 0,
+        "v": 1.2
+      },
+      {
+        "t": 1,
+        "v": 1.2
+      }
+    ],
+    "position": [
+      {
+        "t": 0,
+        "v": [-0.1, 0],
+        "ease": [0.45, 0, 0.25, 1]
+      },
+      {
+        "t": 1,
+        "v": [0.1, 0]
+      }
+    ]
+  }
+}
