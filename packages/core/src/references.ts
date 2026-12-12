@@ -12,6 +12,7 @@ import {
   PLACEMENT_KEYS,
   type Placement,
 } from "./evaluate";
+import { bindingsOf, readerCut, remapLinks, repointLinks } from "./links";
 import {
   decomposePlacement,
   IDENTITY_MATRIX,
@@ -257,22 +258,47 @@ export function splitReferences<C extends AnyClip, T extends AnyTrack>(
   right: C,
   t: number,
   split: (track: T, clip: C, t: number) => C,
+  frame: number,
 ): void {
-  const referrers: { clip: C; track: T }[] = [];
+  // Where a reader is cut: at `t`, or for a delayed link (S7.6, decision 0044) that much later.
+  const cut = (delay: number) => readerCut(t, delay, frame);
+  const referrers: { clip: C; track: T; cuts: number[] }[] = [];
   for (const track of sequence.tracks)
-    for (const clip of track.clips)
-      if (clip !== left && clip !== right && referencesOf(clip).some((r) => r.target === left.id))
-        referrers.push({ clip: clip as C, track });
+    for (const clip of track.clips) {
+      if (clip === left || clip === right) continue;
+      const cuts = [
+        ...(referencesOf(clip).some((r) => r.target === left.id) ? [t] : []),
+        ...bindingsOf(clip)
+          .filter((b) => b.clip === left.id)
+          .map((b) => cut(b.delay)),
+      ];
+      if (cuts.length > 0)
+        referrers.push({
+          clip: clip as C,
+          track,
+          cuts: [...new Set(cuts)].sort((a, b) => a - b),
+        });
+    }
   const wasSource = referrers.some(({ clip }) => find(clip, "matte")?.["source"] === left.id);
-  for (const { clip, track } of referrers) {
-    if (clip.start + clip.duration <= t) continue;
-    if (clip.start >= t) repoint(clip, left.id, right.id);
-    else repoint(split(track, clip, t), left.id, right.id);
+  for (const { clip, track, cuts } of referrers) {
+    let rest = clip;
+    for (const at of cuts) {
+      // A cascade may have cut it here already: go on in the part that covers the next cut.
+      rest =
+        (track.clips as readonly C[]).find(
+          (c) => c.start < at && at < c.start + c.duration && (c === rest || c.start > clip.start),
+        ) ?? rest;
+      if (rest.start < at && at < rest.start + rest.duration) rest = split(track, rest, at);
+    }
   }
-  // Right halves a cascade made (a referrer cut because its own parent was) start at `t` too.
+  // Every half that starts at or after its cut reads the right half, those a cascade made (a
+  // referrer cut because its own parent was) included, and so does a link to the clip itself.
   for (const track of sequence.tracks)
-    for (const clip of track.clips)
-      if (clip !== left && clip !== right && clip.start >= t) repoint(clip, left.id, right.id);
+    for (const clip of track.clips) {
+      if (clip === left) continue;
+      if (clip !== right && clip.start >= t) repoint(clip, left.id, right.id);
+      repointLinks(clip, left.id, right.id, cut);
+    }
   // A matte source is hidden over its whole span. A half no clip reads as its matte any more
   // would be drawn, so it is disabled in the same step and no frame changes (owner, 2026-12-11).
   if (!wasSource) return;
@@ -288,7 +314,11 @@ export function splitReferences<C extends AnyClip, T extends AnyTrack>(
 
 /** Points every reference to `from` in the sequence at `to` (a rejoin keeps the left clip). */
 export function repointReferences(sequence: AnySequence, from: string, to: string): void {
-  for (const track of sequence.tracks) for (const clip of track.clips) repoint(clip, from, to);
+  for (const track of sequence.tracks)
+    for (const clip of track.clips) {
+      repoint(clip, from, to);
+      repointLinks(clip, from, to);
+    }
 }
 
 // --- placement ---
@@ -316,11 +346,19 @@ export function storedPlacement(clip: { components: readonly unknown[] }): Place
   };
 }
 
-/** Whether a clip's placement has keys (it moves over time). */
+/** Whether a clip's placement has keys or an expression (it moves over time). */
 export function hasPlacementKeys(clip: { components: readonly unknown[] }): boolean {
   const keys = find(clip, "transform")?.["keys"] as Record<string, unknown[]> | undefined;
-  return PLACEMENT_KEYS.some((field) => (keys?.[field]?.length ?? 0) > 0);
+  return (
+    PLACEMENT_KEYS.some((field) => (keys?.[field]?.length ?? 0) > 0) || hasPlacementLinks(clip)
+  );
 }
+
+/** Whether an expression drives a clip's placement (S7.6). */
+const hasPlacementLinks = (clip: { components: readonly unknown[] }) =>
+  Object.keys((find(clip, "transform")?.["exprs"] as object | undefined) ?? {}).some((path) =>
+    (PLACEMENT_KEYS as readonly string[]).includes(path.split(".")[0] as string),
+  );
 
 /**
  * Writes a solved own matrix into a clip's transform (anchor kept). False, changing nothing, when
@@ -475,15 +513,18 @@ function releaseParent(
  * References of copied clips (decision 0042): references to clips inside the copied set take the
  * copies' ids (`ids`: old id → new id); references to clips outside it are kept when `sequence`
  * (where they are pasted) still holds that clip, otherwise dropped (a parent keeps its own values,
- * a matte is removed). Pure: returns new clips, the input untouched.
+ * a matte is removed, a link is baked from `origin`, the sequence the clips were copied from, or
+ * its expression dropped without it: decision 0044). Pure: returns new clips, the input untouched.
  */
 export function remapReferences<C extends { components: readonly unknown[] }>(
   clips: readonly C[],
   ids: ReadonlyMap<string, string>,
   sequence: AnySequence | null,
+  origin: AnySequence | null = null,
 ): C[] {
   const there = new Set(sequence?.tracks.flatMap((t) => t.clips.map((c) => c.id)) ?? []);
-  return clips.map((clip) => {
+  return clips.map((copied) => {
+    const clip = remapLinks(copied, ids, there, origin);
     const refs = referencesOf(clip);
     if (refs.length === 0) return clip;
     const components: Component[] = [];

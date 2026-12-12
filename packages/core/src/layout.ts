@@ -16,6 +16,7 @@ import { CommandError, defineCommand } from "./commands";
 import { SetComponentFieldMany } from "./basic-commands";
 import { componentDefaults } from "./components";
 import { valueAt, type Key } from "./keyframes";
+import { drivenClip } from "./links";
 import { Flicks, Id, MARKER_COLORS, type Clip, type Project, type Sequence } from "./schema";
 import { flicksPerFrame } from "./time";
 import { sourceOffset } from "./timemap";
@@ -159,7 +160,15 @@ function pictureClips(project: DProject, sequenceId: string, ids: readonly strin
             "clips",
           );
         if (track.locked) throw new CommandError("rejected", "The track is locked", "clips");
-        return clip as Clip;
+        const driven = (componentOf(clip as Clip, "transform")?.["exprs"] ?? {}) as object;
+        if (Object.keys(driven).some((path) => path.startsWith("position.")))
+          throw new CommandError(
+            "rejected",
+            "A clip's position follows an expression: remove it to line the clip up",
+            "clips",
+          );
+        // Its box as it is drawn, a driven scale or turn (S7.6) included.
+        return drivenClip<Clip>(sequence as Sequence, clip.id) ?? (clip as Clip);
       }
       throw new CommandError("not-found", `No clip ${id} in this sequence`, "clips");
     }),

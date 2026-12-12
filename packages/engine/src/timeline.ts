@@ -516,6 +516,7 @@ export function textsChange(timeline: Timeline, a: Flicks, b: Flicks): boolean {
         masksMove(run.transform) ||
         run.transform.effects.length > 0 ||
         run.text?.keys !== undefined ||
+        run.text?.counter?.keys !== undefined ||
         run.text?.animation !== undefined ||
         // A caption clip shows another page, or another spoken word, as time passes (S4.8).
         run.text?.caption !== undefined)

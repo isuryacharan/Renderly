@@ -3,11 +3,13 @@
 //
 // Each component type registers a Zod schema for its own fields. Every component may also carry
 // keyframes under `keys`: per property, a list of { t, v, ease } with `t` in flicks relative to
-// the clip start.
+// the clip start; and expressions under `exprs`: per number, its text and links (links.ts).
 
+import { MAX_EXPRESSION_LENGTH } from "@renderly/expr";
 import { z } from "./zod";
 import { ID_PATTERN } from "./ids";
-import { textAnimationFields, textFields } from "./text-schema";
+import { FLICKS_PER_SECOND } from "./time";
+import { counterFields, textAnimationFields, textFields } from "./text-schema";
 import { curveProblem } from "./timemap";
 import { loudnessFields } from "./loudness-schema";
 import { curvesFields, hslFields, wheelsFields } from "./colour-depth";
@@ -46,36 +48,168 @@ export const Keyframe = z.strictObject({
   pathOut: z.tuple([z.number(), z.number()]).optional(),
 });
 
-export const Keys = z.record(
-  z.string(),
-  z
-    .array(Keyframe)
-    .min(1)
-    .refine(
-      (list) =>
-        list.every(
-          (key, i) =>
-            (key.before === undefined || i === 0) &&
-            (key.after === undefined || i === list.length - 1),
-        ),
-      "`before` belongs on the first key and `after` on the last",
-    ),
-);
+const KeyList = z
+  .array(Keyframe)
+  .min(1)
+  .refine(
+    (list) =>
+      list.every(
+        (key, i) =>
+          (key.before === undefined || i === 0) &&
+          (key.after === undefined || i === list.length - 1),
+      ),
+    "`before` belongs on the first key and `after` on the last",
+  );
+
+export const Keys = z.record(z.string(), KeyList);
+
+/** The furthest a link may lag behind its source, or run ahead of it: an hour. */
+export const MAX_LINK_DELAY = 3600 * FLICKS_PER_SECOND;
+
+/**
+ * What a name in a property's expression stands for (version 29, S7.6, decision 0044). Live: a
+ * number of another clip of the same sequence (`path` in its `component`; `effect` names a
+ * repeatable component or a mask by its id), read `delay` flicks earlier. Baked: the values a
+ * link was reading when its source went away, in this clip's time, clamped to `from` and `to`;
+ * `axis` is the element when its keys are a pair's.
+ */
+export const LinkBinding = z.union([
+  z.strictObject({
+    clip: z.string().regex(ID_PATTERN, "must be a 16-character id"),
+    component: z.string().min(1),
+    effect: z.string().regex(ID_PATTERN, "must be a 16-character id").optional(),
+    path: z.string().min(1).max(128),
+    delay: z.int().min(-MAX_LINK_DELAY).max(MAX_LINK_DELAY).default(0),
+  }),
+  z.strictObject({
+    baked: z.strictObject({
+      value: z.number(),
+      keys: KeyList.optional(),
+      axis: z.union([z.literal(0), z.literal(1)]).optional(),
+      from: z.int().optional(),
+      to: z.int().optional(),
+    }),
+  }),
+]);
+export type LinkBinding = z.infer<typeof LinkBinding>;
+
+/**
+ * A property's expression (version 29, S7.6): its text in the expression language
+ * (docs/packs/expressions.md) and what its names are bound to. `offset` (flicks) is added to the
+ * clip time it sees and `seed` is the clip id `wiggle` is seeded by: a split or a trimmed start
+ * writes them, so the motion does not change.
+ */
+export const Expression = z.strictObject({
+  source: z.string().min(1).max(MAX_EXPRESSION_LENGTH),
+  links: z.record(z.string(), LinkBinding).default({}),
+  offset: z.int().optional(),
+  seed: z.string().regex(ID_PATTERN, "must be a 16-character id").optional(),
+});
+export type Expression = z.infer<typeof Expression>;
 
 type ComponentShape = Record<string, z.ZodType>;
 
 const registry = new Map<string, z.ZodObject>();
+/** Fields no expression may drive or read, by type: true for all of a component's. */
+const stillFields = new Map<string, true | readonly string[]>();
 let version = 0;
 
+const RESERVED = ["type", "keys", "exprs"];
+
 /**
- * Registers a component type. `fields` must not include `type` or `keys`; those are added. Call
- * at module load, before any document is parsed.
+ * Registers a component type. `fields` must not include `type`, `keys` or `exprs`; those are
+ * added. Any number in it, and either axis of a pair of numbers, can hold an expression and be
+ * linked to (S7.6), except whole numbers and the fields listed in `still`, which the evaluator
+ * does not read over time (true: none of them). Call at module load, before any document is
+ * parsed.
  */
-export function registerComponent(type: string, fields: ComponentShape): void {
+export function registerComponent(
+  type: string,
+  fields: ComponentShape,
+  { still }: { still?: true | readonly string[] } = {},
+): void {
   if (registry.has(type)) throw new Error(`Component type "${type}" is already registered`);
-  if ("type" in fields || "keys" in fields) throw new Error("`type` and `keys` are reserved");
-  registry.set(type, z.strictObject({ type: z.literal(type), ...fields, keys: Keys.optional() }));
+  if (RESERVED.some((name) => name in fields))
+    throw new Error("`type`, `keys` and `exprs` are reserved");
+  registry.set(
+    type,
+    z.strictObject({
+      type: z.literal(type),
+      ...fields,
+      keys: Keys.optional(),
+      exprs: z.record(z.string(), Expression).optional(),
+    }),
+  );
+  if (still) stillFields.set(type, still);
   version++;
+}
+
+/** The range of a number an expression may drive. */
+export interface NumberRange {
+  min?: number;
+  max?: number;
+}
+
+/** The smallest step over a bound a value may not touch (a scale is never 0). */
+const ABOVE = 1e-6;
+
+/**
+ * The range of the number at `path` in a component of `type`, from its schema ("position.x" is a
+ * pair's first element); null when the path names no number an expression may drive.
+ */
+export function drivableRange(type: string, path: string): NumberRange | null {
+  const schema = registry.get(type);
+  const still = stillFields.get(type);
+  const parts = path.split(".");
+  const last = parts[parts.length - 1] as string;
+  if (!schema || still === true || RESERVED.includes(parts[0] as string)) return null;
+  if (still?.includes(parts[0] as string) || /^\d+$/.test(last)) return null;
+  type Def = {
+    type: string;
+    innerType?: z.ZodType;
+    shape?: ComponentShape;
+    items?: z.ZodType[];
+    element?: z.ZodType;
+    valueType?: z.ZodType;
+    options?: z.ZodType[];
+  };
+  let node: z.ZodType | undefined = schema;
+  const bare = (s: z.ZodType | undefined): z.ZodType | undefined => {
+    for (let at = s; at; at = (at.def as unknown as Def).innerType)
+      if (!(at.def as unknown as Def).innerType) return at;
+    return undefined;
+  };
+  for (const [i, part] of parts.entries()) {
+    const def: Def | undefined = bare(node)?.def as unknown as Def | undefined;
+    if (!def) return null;
+    // An effect's parameter: what it stores says whether it is a number (its pack has its range).
+    if (def.type === "union") return i === parts.length - 1 && /^[xy]$/.test(part) ? {} : null;
+    if (def.type === "object" && def.shape && Object.hasOwn(def.shape, part))
+      node = def.shape[part];
+    else if (def.type === "tuple" && def.items?.length === 2 && /^[xy]$/.test(part))
+      node = def.items[part === "x" ? 0 : 1];
+    else if (def.type === "array" && /^\d+$/.test(part)) node = def.element;
+    else if (def.type === "record") node = def.valueType;
+    else return null;
+  }
+  const end = bare(node);
+  const kind = (end?.def as unknown as Def | undefined)?.type;
+  if (kind === "union") return {};
+  if (!end || kind !== "number") return null;
+  const bag = end._zod.bag as {
+    format?: string;
+    minimum?: number;
+    maximum?: number;
+    exclusiveMinimum?: number;
+    exclusiveMaximum?: number;
+  };
+  if (bag.format !== undefined && /int/.test(bag.format)) return null;
+  const min = bag.exclusiveMinimum !== undefined ? bag.exclusiveMinimum + ABOVE : bag.minimum;
+  const max = bag.exclusiveMaximum !== undefined ? bag.exclusiveMaximum - ABOVE : bag.maximum;
+  return {
+    ...(min !== undefined && Number.isFinite(min) ? { min } : {}),
+    ...(max !== undefined && Number.isFinite(max) ? { max } : {}),
+  };
 }
 
 export function componentTypes(): string[] {
@@ -209,20 +343,28 @@ export const FADE_CURVES = ["linear", "equalPower", "slow", "fast", "sCurve"] as
 export type FadeCurve = (typeof FADE_CURVES)[number];
 
 /** A clip's fade in from its start and fade out to its end, in flicks, each with a shape (version 4). */
-registerComponent("audioFade", {
-  in: z.int().min(0).default(0),
-  out: z.int().min(0).default(0),
-  inCurve: z.enum(FADE_CURVES).default("linear"),
-  outCurve: z.enum(FADE_CURVES).default("linear"),
-});
+registerComponent(
+  "audioFade",
+  {
+    in: z.int().min(0).default(0),
+    out: z.int().min(0).default(0),
+    inCurve: z.enum(FADE_CURVES).default("linear"),
+    outCurve: z.enum(FADE_CURVES).default("linear"),
+  },
+  { still: true },
+);
 
 /**
  * Clips that move, trim, split and delete together (version 4): a video clip and its detached
  * sound. Every clip with the same `group` is linked.
  */
-registerComponent("link", {
-  group: z.string().regex(ID_PATTERN, "must be a 16-character id"),
-});
+registerComponent(
+  "link",
+  {
+    group: z.string().regex(ID_PATTERN, "must be a 16-character id"),
+  },
+  { still: true },
+);
 
 /**
  * Cuts the picture back from each edge, as a fraction of the fitted picture (version 3). The
@@ -305,16 +447,20 @@ registerComponent("wheels", wheelsFields);
  * - `curve`: speed over the clip's source (timemap.ts): points from x 0 to 1, each a speed of
  *   MIN_SPEED to MAX_SPEED. Without one the speed is constant.
  */
-registerComponent("speed", {
-  keepPitch: z.boolean().default(true),
-  curve: z
-    .array(z.strictObject({ x: z.number().min(0).max(1), v: z.number() }))
-    .superRefine((points, ctx) => {
-      const problem = curveProblem(points);
-      if (problem) ctx.addIssue({ code: "custom", message: problem });
-    })
-    .optional(),
-});
+registerComponent(
+  "speed",
+  {
+    keepPitch: z.boolean().default(true),
+    curve: z
+      .array(z.strictObject({ x: z.number().min(0).max(1), v: z.number() }))
+      .superRefine((points, ctx) => {
+        const problem = curveProblem(points);
+        if (problem) ctx.addIssue({ code: "custom", message: problem });
+      })
+      .optional(),
+  },
+  { still: true },
+);
 
 /**
  * Shapes of a mask (version 7; `circle` version 11; `star`, `heart`, `polygon` and `text` version
@@ -541,27 +687,37 @@ export type TransitionEasing = z.infer<typeof TransitionEasing>;
  * - `params`: stored values by parameter key, as an effect's (not keyframed: a transition is short
  *   and its parameters shape the whole of it).
  */
-registerComponent("transitionOut", {
-  pack: z.string().min(1).max(64),
-  item: z.string().min(1).max(64),
-  version: z.string().regex(/^\d+\.\d+\.\d+$/, "must be MAJOR.MINOR.PATCH"),
-  duration: z.int().positive(),
-  overlap: z.boolean().default(true),
-  easing: TransitionEasing.default("linear"),
-  params: z.record(z.string(), EffectParamValue).default({}),
-});
+registerComponent(
+  "transitionOut",
+  {
+    pack: z.string().min(1).max(64),
+    item: z.string().min(1).max(64),
+    version: z.string().regex(/^\d+\.\d+\.\d+$/, "must be MAJOR.MINOR.PATCH"),
+    duration: z.int().positive(),
+    overlap: z.boolean().default(true),
+    easing: TransitionEasing.default("linear"),
+    params: z.record(z.string(), EffectParamValue).default({}),
+  },
+  { still: true },
+);
 
 /**
  * A text clip's text (version 13, S4.3; text-schema.ts): the content, its style, style runs over
  * ranges of it, and how the block is sized. A text clip has no source and sits on a text track.
  */
-registerComponent("text", textFields);
+registerComponent("text", textFields, { still: ["runs", "width"] });
+
+/**
+ * A text clip's counter (version 29, S7.6): its content is replaced by a number that keys or an
+ * expression move (text-schema.ts; text.ts `counterText` writes it).
+ */
+registerComponent("counter", counterFields);
 
 /**
  * A text clip's animations (version 13, S4.5): an in, an out and a loop slot, each optional
  * (text-animation.ts evaluates them).
  */
-registerComponent("textAnimation", textAnimationFields);
+registerComponent("textAnimation", textAnimationFields, { still: true });
 
 /**
  * Audio effects on a clip (version 26, S8.2, decision 0047): an equaliser, a compressor and a
@@ -581,7 +737,7 @@ export const REPEATABLE_COMPONENTS: readonly string[] = ["effect", ...AUDIO_EFFE
  * the volume, worked out by `loudness.normalizeClips` from the clip's measured loudness, with the
  * measurement and target it came from. Never keyed.
  */
-registerComponent("loudness", loudnessFields);
+registerComponent("loudness", loudnessFields, { still: true });
 
 /**
  * Component types only their own commands change: their values are worked out from a measurement,

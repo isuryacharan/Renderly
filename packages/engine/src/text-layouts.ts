@@ -517,6 +517,7 @@ interface StillScene {
 function isStill(text: GraphText): boolean {
   return (
     !text.caption &&
+    !text.counter?.keys &&
     !Object.values(text.keys ?? {}).some((keys) => keys.length > 0) &&
     !Object.values(text.animation ?? {}).some(Boolean)
   );

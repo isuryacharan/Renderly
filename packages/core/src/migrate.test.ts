@@ -166,6 +166,10 @@ describe("upgrades", () => {
     "utf8",
   );
 
+  const v28 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v28.project.json"),
+    "utf8",
+  );
   const v27 = readFileSync(
     join(import.meta.dirname, "..", "fixtures", "holiday-edit.v27.project.json"),
     "utf8",
@@ -207,7 +211,7 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 27 projects to exactly the current fixture", () => {
+  it("upgrade version 1 to 28 projects to exactly the current fixture", () => {
     for (const old of [
       v1,
       v2,
@@ -236,6 +240,7 @@ describe("upgrades", () => {
       v25,
       v26,
       v27,
+      v28,
     ]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));

@@ -173,10 +173,34 @@ export {
   SetSpeed,
   SetTrackFlags,
   SplitClips,
+  StaggerClips,
   deleteClips,
   TrimClips,
   withLinked,
 } from "./timeline-commands";
+export { RemoveExpression, SetCounter, SetExpression } from "./link-commands";
+export {
+  bakeBinding,
+  bindingsOf,
+  drivenClip,
+  drivenSequence,
+  hasExpressions,
+  isLive,
+  linkNameProblem,
+  linkProblems,
+  MAX_LINK_CHAIN,
+  MAX_LINK_READS,
+  namedComponent,
+  parseProperty,
+  propertyOf,
+} from "./links";
+export {
+  EXPRESSION_VARIABLES,
+  PROPERTY_FUNCTIONS,
+  readSource,
+  type Drive,
+  type DriveSource,
+} from "./drive";
 export { AddMask, AddNull, MoveMask, RemoveMask, SetMatte, SetParent } from "./reference-commands";
 export { maskOn, newMaskId } from "./mask-target";
 export {

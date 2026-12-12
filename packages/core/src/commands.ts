@@ -8,6 +8,7 @@
 import type { Draft } from "immer";
 import type { z } from "./zod";
 import type { Project } from "./schema";
+import { settleLinks } from "./links";
 import { settleReferences } from "./references";
 
 export interface Command<T extends string = string, P = unknown> {
@@ -66,30 +67,33 @@ export function failure(code: FailureCode, message: string, path?: string): Fail
   return { code, message, ...(path === undefined ? {} : { path }), hint: HINTS[code] };
 }
 
-/** Thrown by `apply` to reject a command. The store turns it into a typed failure. */
-export class CommandError extends Error {
-  constructor(
-    readonly code: "not-found" | "rejected",
-    message: string,
-    readonly path?: string,
-  ) {
-    super(message);
-  }
-}
+export { CommandError } from "./command-error";
 
 const registry = new Map<string, CommandDefinition<unknown>>();
+
+/** How many commands are applying: one may call another's `apply`. */
+let nested = 0;
 
 export function defineCommand<P>(definition: CommandDefinition<P>): CommandDefinition<P> {
   if (registry.has(definition.type))
     throw new Error(`Command "${definition.type}" is already registered`);
   // Every command releases the references it leaves dangling (decision 0042): a deleted parent's
-  // children move up its chain, a deleted matte source's users lose their matte. Commands that
-  // call another's `apply` settle twice, which changes nothing the second time.
+  // children move up its chain, a deleted matte source's users lose their matte, and a link to
+  // something that is gone keeps the values it was reading (decision 0044). A command that calls
+  // another's `apply` settles once, at its own end: a paste puts clips on one track after
+  // another, and until the last one is in, clips may name others that are still to come.
   const settled: CommandDefinition<P> = {
     ...definition,
     apply: (project, payload) => {
-      definition.apply(project, payload);
+      nested++;
+      try {
+        definition.apply(project, payload);
+      } finally {
+        nested--;
+      }
+      if (nested > 0) return;
       settleReferences(project);
+      settleLinks(project);
     },
   };
   registry.set(definition.type, settled as CommandDefinition<unknown>);

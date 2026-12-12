@@ -30,6 +30,8 @@ import {
 import {
   behaviourOf,
   cycles,
+  isHexColour,
+  keyToColour,
   placeBehaviour,
   shiftKeys as shiftKeyList,
   valueAt,
@@ -61,6 +63,7 @@ import {
   type ClipTiming,
   type CurvePoint,
 } from "./timemap";
+import { drivenClip, shiftExpressions } from "./links";
 import { splitReferences } from "./references";
 
 type DProject = Draft<Project>;
@@ -228,6 +231,7 @@ function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DCli
     recut(clip, 0, at, offset);
   }
   shiftKeys(right, offset);
+  shiftExpressions(right, offset, clip.id);
   // The right half is linked to its partners' right halves (split at the same time), not to the
   // left halves: its group is derived from the old one and the cut time.
   const link = (right.components as Record<string, unknown>[]).find((c) => c["type"] === "link");
@@ -247,8 +251,13 @@ function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DCli
   // no frame changes; straddling ones are cut here too (decision 0042).
   const sequence = project.sequences.find((s) => s.tracks.includes(track));
   if (sequence)
-    splitReferences(sequence, clip, right as DClip, t, (on, referrer, at) =>
-      splitAt(project, on, referrer, at),
+    splitReferences(
+      sequence,
+      clip,
+      right as DClip,
+      t,
+      (on, referrer, at) => splitAt(project, on, referrer, at),
+      frameOf(sequence),
     );
   return right as DClip;
 }
@@ -263,6 +272,7 @@ function trimStartTo(clip: DClip, start: number): void {
   clip.duration -= offset;
   clip.start = start;
   shiftKeys(clip, offset);
+  shiftExpressions(clip, offset);
 }
 
 function removeClip(track: DTrack, clip: DClip): void {
@@ -680,6 +690,74 @@ export const MoveClips = defineCommand({
   },
 });
 
+/**
+ * Staggers clips: each starts `step` after the one before it, the first where it is. The order is
+ * the one given ("selection") or the tracks' as the timeline shows them, top first ("track"). A
+ * plain move, no links. Linked partners move with their clip and count as one with it.
+ */
+export const StaggerClips = defineCommand({
+  type: "clip.stagger",
+  payload: z.strictObject({
+    clips: IdList,
+    /** Flicks between one start and the next; snapped to the frame grid. 0 starts them together. */
+    step: z.int().min(0),
+    order: z.enum(["selection", "track"]).default("selection"),
+    mode: Mode.default("overwrite"),
+    linked: Linked,
+  }),
+  label: ({ clips }) => `Stagger ${plural(clips.length, "clip")}`,
+  apply: (project, { clips: named, step: rawStep, order, mode, linked }) => {
+    const found = locateClips(project, named);
+    const sequence = found[0]?.sequence;
+    if (!sequence) return;
+    const step = snap(rawStep, frameOf(sequence));
+    if (order === "track") {
+      // As drawn: pictures from the highest index down, then sound in index order.
+      const rank = (track: DTrack) => {
+        const index = sequence.tracks.indexOf(track);
+        return track.kind === "audio" ? index : -1 - index;
+      };
+      found.sort((a, b) => rank(a.track) - rank(b.track) || a.clip.start - b.clip.start);
+    }
+    const moves = new Map<string, number>();
+    let next: number | undefined;
+    for (const { clip } of found) {
+      if (moves.has(clip.id)) continue; // a partner of a clip already placed
+      next = next === undefined ? clip.start : next + step;
+      const delta = next - clip.start;
+      for (const id of linked ? withLinked(project, [clip.id]) : [clip.id])
+        if (!moves.has(id)) moves.set(id, delta);
+    }
+    const moving = locateClips(project, [...moves.keys()]);
+    if (moving.every(({ clip }) => moves.get(clip.id) === 0)) return;
+    const groups = new Map<DTrack, Clip[]>();
+    for (const { track, clip } of moving) {
+      if (track.magnetic)
+        throw new CommandError(
+          "rejected",
+          "Clips on a magnetic track sit end to end: switch its magnet off, or move them to other tracks",
+          "clips",
+        );
+      const copy = clone(clip);
+      copy.start += moves.get(clip.id) ?? 0;
+      if (copy.start < 0)
+        throw new CommandError("rejected", "A linked clip would start before 0", "clips");
+      groups.set(track, [...(groups.get(track) ?? []), copy]);
+    }
+    for (const group of groups.values()) {
+      group.sort((a, b) => a.start - b.start);
+      if (group.some((c, i) => i > 0 && c.start < clipEnd(group[i - 1] as Clip)))
+        throw new CommandError(
+          "rejected",
+          "Two clips on one track would overlap: use a longer step, or put them on different tracks",
+          "step",
+        );
+    }
+    for (const { track, clip } of moving) removeClip(track, clip);
+    for (const [track, group] of groups) place(project, track, group, mode, 0);
+  },
+});
+
 export const TrimClips = defineCommand({
   type: "clip.trim",
   payload: z.strictObject({
@@ -911,7 +989,8 @@ export const FreezeFrame = defineCommand({
       throw new CommandError("rejected", "The clip is not at that time", "t");
     const length = Math.max(frame, snap(duration, frame));
     const local = at - clip.start;
-    const still = clone(clip);
+    // With its expressions as data on its keys (S7.6): the still keeps what they show here.
+    const still = clone(drivenClip<Clip>(sequence, clip.id) ?? clip);
     still.id = id;
     still.start = at;
     still.duration = length;
@@ -924,6 +1003,14 @@ export const FreezeFrame = defineCommand({
       for (const [field, list] of Object.entries(keys))
         if (list.length > 0) {
           const value = valueAt(list, local);
+          // An effect's parameter, a colour's from its components.
+          const params = component["type"] === "effect" ? component["params"] : undefined;
+          if (params) {
+            const held = params as Record<string, unknown>;
+            held[field] =
+              isHexColour(held[field]) && Array.isArray(value) ? keyToColour(value) : value;
+            continue;
+          }
           // One axis of a separated pair (S5.3) freezes into the pair's element.
           const axis = axisOf(field);
           const pair = axis && component[axis.pair];

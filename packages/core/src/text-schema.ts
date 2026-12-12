@@ -206,6 +206,23 @@ export const textFields = {
   width: z.number().min(1).max(40_000).default(960),
 };
 
+/** How a counter's whole part is grouped in thousands; "period" also makes the decimal mark ",". */
+export const COUNTER_GROUPINGS = ["none", "comma", "period", "space"] as const;
+export type CounterGrouping = (typeof COUNTER_GROUPINGS)[number];
+
+/**
+ * The `counter` component (version 29, S7.6, decision 0044): a text clip holding it shows `value`
+ * as a number instead of its content. `value` can be keyed or driven by an expression.
+ */
+export const counterFields = {
+  value: z.number().min(-1e15).max(1e15).default(0),
+  /** Digits after the decimal mark (the value is rounded to them). */
+  decimals: z.int().min(0).max(6).default(0),
+  prefix: z.string().max(32).default(""),
+  suffix: z.string().max(32).default(""),
+  grouping: z.enum(COUNTER_GROUPINGS).default("comma"),
+};
+
 // --- animators (S4.5) ---
 
 export const ANIMATOR_UNITS = ["character", "word", "line", "all"] as const;

@@ -395,6 +395,15 @@ export function upgrade27to28(document: Record<string, unknown>): Record<string,
   });
 }
 
+/**
+ * 28 → 29 (property links, S7.6, decision 0044): nothing stored changes. A component may now hold
+ * `exprs` beside its `keys`, and a text clip a `counter`; older projects have neither, so every
+ * frame and every mix is as before.
+ */
+export function upgrade28to29(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -423,6 +432,7 @@ const UPGRADES: Record<number, Upgrade> = {
   25: upgrade25to26,
   26: upgrade26to27,
   27: upgrade27to28,
+  28: upgrade28to29,
 };
 
 export function migrate(raw: unknown): MigrateResult {
