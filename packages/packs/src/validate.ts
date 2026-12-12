@@ -3,7 +3,7 @@
 // registry's CI, so they always agree.
 
 import type { z } from "./zod";
-import { type Expr, MAX_EXPRESSION_LENGTH, parseExpression } from "./expr/index";
+import { type Expr, MAX_EXPRESSION_LENGTH, parseExpression } from "@renderly/expr";
 import {
   aiInputUniform,
   expressionHostVariables,

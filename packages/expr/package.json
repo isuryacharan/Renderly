@@ -1,0 +1,20 @@
+{
+  "name": "@renderly/expr",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The expression language: packs shape parameters with it, and projects drive properties with it. No dependencies, no DOM, no GPU: runs in workers and tests.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tree": "./src/tree.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "fast-check": "^4.11.0",
+    "typescript": "~6.0.3"
+  }
+}

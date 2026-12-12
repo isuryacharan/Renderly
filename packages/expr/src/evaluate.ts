@@ -12,27 +12,35 @@ function read(values: Readonly<Record<string, number>>, name: string): number {
   return typeof v === "number" ? finite(v) : 0;
 }
 
-export function evaluateTree(node: Node, values: Readonly<Record<string, number>>): number {
+/** Runs a function the host added to the language (see `parseTree`). */
+export type HostCall = (name: string, args: readonly number[]) => number;
+
+export function evaluateTree(
+  node: Node,
+  values: Readonly<Record<string, number>>,
+  host?: HostCall,
+): number {
   switch (node.k) {
     case "num":
       return node.v;
     case "var":
       return read(values, node.name);
     case "neg":
-      return finite(-evaluateTree(node.a, values));
+      return finite(-evaluateTree(node.a, values, host));
     case "cond":
-      return evaluateTree(node.c, values) !== 0
-        ? evaluateTree(node.a, values)
-        : evaluateTree(node.b, values);
+      return evaluateTree(node.c, values, host) !== 0
+        ? evaluateTree(node.a, values, host)
+        : evaluateTree(node.b, values, host);
     case "call": {
       const fn = lookupFunction(node.fn);
-      if (!fn) return 0; // unreachable: the parser only makes calls to known functions
-      const args = node.args.map((arg) => evaluateTree(arg, values));
+      const args = node.args.map((arg) => evaluateTree(arg, values, host));
+      // Not in the fixed list: one of the host's, which the parser was told about.
+      if (!fn) return host ? finite(host(node.fn, args)) : 0;
       return finite(fn.fn(...args));
     }
     case "bin": {
-      const a = evaluateTree(node.a, values);
-      const b = evaluateTree(node.b, values);
+      const a = evaluateTree(node.a, values, host);
+      const b = evaluateTree(node.b, values, host);
       switch (node.op) {
         case "+":
           return finite(a + b);
