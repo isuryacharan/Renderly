@@ -196,6 +196,18 @@ describe("beats of clips", () => {
     expect(beatsInClip({ ...clip(a), speed: 1.5 }, analysis).length).toBe(5);
   });
 
+  it("counts a reversed clip's beats back from the end of its file (S9.5)", () => {
+    const length = 10 * SEC;
+    const forwards = beatsInClip({ ...clip(a), in: 0, duration: length, speed: 1 }, analysis);
+    const backwards = beatsInClip(
+      { ...clip(a), in: 0, duration: length, speed: 1 },
+      analysis,
+      length,
+    );
+    expect(forwards.length).toBeGreaterThan(0);
+    expect(backwards).toEqual(forwards.map((time) => length - time).reverse());
+  });
+
   it("says when there is no beat, when it failed, and nothing after a cancel", async () => {
     answer = async () => ({ ok: true, value: { beats: [], tempo: 0, clarity: 0.1 } });
     expect(await beats.mark()).toEqual({

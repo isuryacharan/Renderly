@@ -22,6 +22,7 @@ import { itemLibrary } from "../items/library";
 import { captionStyles } from "../captions/caption-styles";
 import { onTextFontFeed, textFontFeed } from "../fonts/text-fonts";
 import { onProjectProxies, projectProxies } from "../proxies/proxies";
+import { onReverseCopies, reverseCopies } from "../reverse/copies";
 import { transitionLibrary } from "../effects/transitions";
 import {
   audioGraphHash,
@@ -301,6 +302,16 @@ export class EngineLink {
       }),
     );
     this.cleanup.push(() => unsubscribeProxies?.());
+    // A reverse copy made or gone: what reversed clips play from changes (decision 0052).
+    let unsubscribeCopies: (() => void) | null = null;
+    this.cleanup.push(
+      onReverseCopies((copies) => {
+        unsubscribeCopies?.();
+        unsubscribeCopies = copies?.subscribe(() => void this.sync()) ?? null;
+        void this.sync();
+      }),
+    );
+    this.cleanup.push(() => unsubscribeCopies?.());
     this.cleanup.push(status.subscribe(() => this.sync()));
     this.cleanup.push(
       view.select(
@@ -653,6 +664,12 @@ export class EngineLink {
       const file = fileOf(media);
       return file ? (projectProxies?.pictureFile(media) ?? file) : null;
     };
+    // Footage played backwards may have a copy to read while the picture moves (decision 0052);
+    // a proxy needs none.
+    const copyOf = (media: string, from: number, to: number) =>
+      fileOf(media) && !projectProxies?.pictureFile(media)
+        ? (reverseCopies?.covering(media, from, to) ?? null)
+        : null;
     // Caption styles (S4.8) are text items, sent by key; one not loaded yet starts loading here.
     captionStyles.ensure(project);
     const graph = evaluateSequence(project, sequence.id, {
@@ -662,12 +679,20 @@ export class EngineLink {
     const sound = evaluateAudio(project, sequence.id, {
       available: (media) => fileOf(media) !== null,
     });
-    // Hash the files too: a relinked item is a different file under the same media id.
+    // Hash the files too: a relinked item is a different file under the same media id. A file the
+    // engine does not have yet (-1) is told from none at all: a reverse copy appears that way.
     const files = [
       ...graph.layers.flatMap((l) => l.clips.map((c) => pictureFileOf(c.media))),
       ...sound.voices.map((v) => fileOf(v.media)),
+      ...graph.layers.flatMap((l) =>
+        l.clips.map((c) =>
+          c.reverse === undefined
+            ? null
+            : (copyOf(c.media, c.reverse - c.out, c.reverse - c.in)?.file ?? null),
+        ),
+      ),
     ];
-    const hash = `${graphHash(graph)}:${audioGraphHash(sound)}:${files.map((f) => (f ? this.indexOf(f, false) : -1)).join(",")}:${this.heldOpen}`;
+    const hash = `${graphHash(graph)}:${audioGraphHash(sound)}:${files.map((f) => (f ? this.indexOf(f, false) : "")).join(",")}:${this.heldOpen}`;
     if (hash === this.sentHash) return;
     const added: File[] = [];
     const indexFor = (file: File | null) => {
@@ -681,11 +706,19 @@ export class EngineLink {
     };
     const source = (media: string) => indexFor(fileOf(media));
     const pictureFiles = new Set<File>();
-    const cuts = cutsFromGraph(graph, (media) => {
-      const file = pictureFileOf(media);
-      if (file) pictureFiles.add(file);
-      return indexFor(file);
-    });
+    const cuts = cutsFromGraph(
+      graph,
+      (media) => {
+        const file = pictureFileOf(media);
+        if (file) pictureFiles.add(file);
+        return indexFor(file);
+      },
+      (media, from, to) => {
+        const copy = copyOf(media, from, to);
+        const index = copy && indexFor(copy.file);
+        return copy && index !== null ? { source: index, start: copy.start } : null;
+      },
+    );
     // The mix plays the sequence's sound, every track of it (S2.4), over the same sources.
     const mix = planMix(sound, source, OUTPUT_SAMPLE_RATE);
     const held = this.heldOpen;

@@ -31,6 +31,9 @@ export const timeline = {
   "timeline.track.solo": "Solo {name}",
   "timeline.track.unsolo": "Stop soloing {name}",
 
+  // After the name of a clip that plays backwards (S9.5).
+  "timeline.reversed": "Reversed",
+
   "timeline.empty.readOnly": "The timeline is empty.",
   "timeline.empty": "Drag media here from the library.",
 } as const;

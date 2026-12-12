@@ -15,6 +15,7 @@ import {
   type Clip,
   type Key,
   type Track,
+  isReversed,
 } from "@renderly/core";
 import { EDITING_ACTIONS } from "./editing-actions";
 import { KEYFRAME_ACTIONS } from "./keyframe-actions";
@@ -49,6 +50,16 @@ function pictureSelection(ctx: ActionContext): Clip[] {
       ?.tracks.filter((track) => track.kind === "video" && !track.locked)
       .flatMap((track) => track.clips)
       .filter((clip) => selected.has(clip.id)) ?? []
+  );
+}
+/** The selected clips that can play backwards (S9.5): video or sound that plays. */
+function reversible(ctx: ActionContext): Clip[] {
+  const selected = new Set(ctx.view.get().selection);
+  return (
+    sequenceOf(ctx)
+      ?.tracks.filter((track) => !track.locked)
+      .flatMap((track) => track.clips)
+      .filter((clip) => selected.has(clip.id) && clip.media !== undefined && clip.speed > 0) ?? []
   );
 }
 const canTransform = (ctx: ActionContext) => writable(ctx) && pictureSelection(ctx).length > 0;
@@ -520,6 +531,22 @@ export const EDITOR_ACTIONS: Action[] = [
         });
         if (result.ok) ctx.view.set({ selection: [id] });
       });
+    },
+  },
+  {
+    id: "clip.reverse",
+    label: "Play the selected clips backwards",
+    group: "Timeline",
+    icon: "reverse",
+    enabled: (ctx) => writable(ctx) && reversible(ctx).length > 0,
+    pressed: (ctx) => reversible(ctx).length > 0 && reversible(ctx).every(isReversed),
+    run: (ctx) => {
+      const clips = reversible(ctx);
+      const result = ctx.store.dispatch({
+        type: "clip.reverse",
+        payload: { clips: clips.map((c) => c.id), reversed: !clips.every(isReversed) },
+      });
+      if (!result.ok) ctx.notify?.(result.error.message);
     },
   },
   {

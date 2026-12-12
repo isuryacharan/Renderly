@@ -64,4 +64,33 @@ describe("cutsFromGraph", () => {
     const cuts = cutsFromGraph(graph, (m) => (m === "m1" ? 0 : null));
     expect(cuts.map((c) => c.start)).toEqual([0, 30]);
   });
+
+  it("gives reversed clips their copy, and retimed ones the sequence's frame (S9.5)", () => {
+    const [layer] = graph.layers;
+    const [clip] = layer!.clips;
+    const retime = { interpolation: "flow", shutter: 180 } as const;
+    const one = {
+      ...graph,
+      layers: [{ ...layer!, clips: [{ ...clip!, reverse: 500, retime }] }],
+    };
+    const asked: unknown[] = [];
+    const [cut] = cutsFromGraph(
+      one,
+      () => 0,
+      (...range) => {
+        asked.push(range);
+        return { source: 4, start: 300 };
+      },
+    );
+    // Source times 390 to 490 of the file; the copy begins at 300, so it counts down from 200.
+    expect(asked).toEqual([["m1", 390, 490]]);
+    expect(cut).toMatchObject({
+      source: 0,
+      reverse: 500,
+      quick: { source: 4, reverse: 200 },
+      retime: { ...retime, frame: 705_600_000 / 30 },
+    });
+    // Without a copy, and for export, which is never given one.
+    expect(cutsFromGraph(one, () => 0)[0]).not.toHaveProperty("quick");
+  });
 });

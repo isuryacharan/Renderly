@@ -210,6 +210,21 @@ describe("what a compound holds", () => {
     ]);
   });
 
+  it("reads footage played backwards inside from the end of its file (S9.5)", () => {
+    const reversed = clip("a", 0, 2, { in: s(3), components: [{ type: "reverse" }] as never });
+    const p = project([
+      sequence(MAIN, "Main", []),
+      sequence(A, "A", [track("v1", "video", [reversed])]),
+    ]);
+    const length = p.media.find((m) => m.id === AV)?.duration ?? 0;
+    const contents = new CompoundContentsCache().get(p, A);
+    if (!contents) throw new Error("no contents");
+    expect(pictureAt(contents, s(1))?.source(s(1))).toBe(length - s(4));
+    expect(soundsBetween(contents, 0, s(1)).map(({ from, to }) => [from, to])).toEqual([
+      [length - s(3), length - s(4)],
+    ]);
+  });
+
   it("leaves out hidden, muted and unsoloed tracks, clips turned off, and draws the top track", () => {
     const one = (extra: object, tops: unknown[] = []) => {
       const p = project([

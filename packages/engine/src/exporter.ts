@@ -70,6 +70,8 @@ import { GifWriter, gifDelays } from "./gif";
 import { containRect } from "./layout";
 import { MemoryBudget, decodedFrameBytes } from "./memory";
 import { Presenter } from "./present";
+import { Retimer } from "./retime";
+import { drawRetimed, readOf, seekRun } from "./retime-layer";
 import {
   runIdAt,
   sourceTime,
@@ -333,6 +335,9 @@ export function serveExporter(endpoint: Endpoint): void {
     readonly shown: ({ run: number; time: number; duration: number } | null)[];
     /** Per layer index, under FPS lag: the run and hold start its picture is for. */
     readonly held: (string | null)[];
+    /** Pictures between source frames (S9.5), and per layer index the frame they start from. */
+    readonly retimer: Retimer;
+    readonly pairs: ({ run: number; a: TimelineFrame } | null)[];
 
     constructor(
       readonly sources: MediaInput[],
@@ -349,6 +354,7 @@ export function serveExporter(endpoint: Endpoint): void {
       });
       this.shown = this.timeline.layers.map(() => null);
       this.held = this.timeline.layers.map(() => null);
+      this.pairs = this.timeline.layers.map(() => null);
       this.canvas = new OffscreenCanvas(settings.width, settings.height);
       this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvas,
@@ -364,6 +370,7 @@ export function serveExporter(endpoint: Endpoint): void {
       this.renderer.setSize(settings.width, settings.height, false);
       this.canvas.addEventListener("webglcontextlost", () => (this.lost = true));
       this.uploader = new FrameUploader(this.renderer);
+      this.retimer = new Retimer(this.renderer, this.budget);
       this.compositor = new Compositor(this.renderer, this.budget);
       this.compositor.resize({ width: settings.width, height: settings.height });
       this.compositor.setBackground(settings.background ?? BLACK_BACKGROUND);
@@ -461,7 +468,7 @@ export function serveExporter(endpoint: Endpoint): void {
       if (stream.stopped) return;
       if (run.freeze) {
         // A freeze frame: one exact frame, shown for the whole run.
-        const decoded = await slot.client.seek(run.in, "exact");
+        const decoded = await seekRun(slot.client, run, run.in, "exact");
         if (decoded && !stream.stopped)
           stream.queue.push({ decoded, time: run.start, duration: run.end - run.start });
         else decoded?.release();
@@ -470,7 +477,7 @@ export function serveExporter(endpoint: Endpoint): void {
         slot.busy = false;
         return;
       }
-      const playback = slot.client.play(from, run.out, (decoded) => {
+      const onFrame = (decoded: DecodedFrame) => {
         if (stream.stopped) {
           decoded.release();
           return;
@@ -481,7 +488,8 @@ export function serveExporter(endpoint: Endpoint): void {
           duration: timelineDuration(run, decoded.time, decoded.duration),
         });
         stream.wake?.();
-      });
+      };
+      const playback = slot.client.play(from, run.out, onFrame, 0, readOf(run));
       stream.stop = playback.stop;
       await playback.done;
       stream.ended = true;
@@ -523,15 +531,52 @@ export function serveExporter(endpoint: Endpoint): void {
       }
     }
 
+    /** A retimed layer's picture at `t`, from the frame there and the one after it (S9.5). */
+    private async drawRetimed(i: number, layer: number, id: number, t: number): Promise<void> {
+      const run = this.timeline.runs[id] as Run;
+      const frame = await this.frameAt(id, shownTime(run, t));
+      if (frame) {
+        this.dropPair(i);
+        this.pairs[i] = { run: id, a: frame };
+      }
+      const pair = this.pairs[i];
+      const info = this.infos[run.source];
+      if (!pair || !info) return;
+      drawRetimed({
+        retimer: this.retimer,
+        compositor: this.compositor,
+        uploader: this.uploader,
+        layer,
+        run,
+        rotation: info.rotation,
+        t,
+        a: pair.a.decoded,
+        b: this.streams.get(id)?.queue.peek()?.decoded ?? null,
+      });
+      this.shown[i] = { run: id, time: pair.a.time, duration: pair.a.duration };
+    }
+
+    private dropPair(i: number): void {
+      this.pairs[i]?.a.decoded.release();
+      this.pairs[i] = null;
+    }
+
     /** Composites output frame time `t` into the canvas. */
     async render(t: number): Promise<void> {
       this.schedule(t);
       for (const [i, { layer }] of this.timeline.layers.entries()) {
         const id = runIdAt(this.timeline, i, t);
+        if (this.pairs[i] && this.pairs[i]?.run !== id) this.dropPair(i);
         if (id < 0) {
           this.shown[i] = null;
           continue;
         }
+        if (this.timeline.runs[id]?.retime) {
+          await this.drawRetimed(i, layer, id, t);
+          continue;
+        }
+        // Not retimed (any more): its pictures' memory goes back.
+        this.retimer.release(layer);
         const frame = await this.frameAt(id, t);
         const run = this.timeline.runs[id] as Run;
         // FPS lag: the picture of a hold stays until the next hold starts (fps-lag.ts).
@@ -576,6 +621,8 @@ export function serveExporter(endpoint: Endpoint): void {
 
     dispose(): void {
       for (const stream of [...this.streams.values()]) this.retire(stream);
+      for (const i of this.pairs.keys()) this.dropPair(i);
+      this.retimer.dispose();
       this.compositor.dispose();
       this.uploader.dispose();
       this.presenter.dispose();

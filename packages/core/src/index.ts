@@ -179,6 +179,16 @@ export {
   TrimClips,
   withLinked,
 } from "./timeline-commands";
+export { ReverseClips } from "./reverse-command";
+export {
+  INTERPOLATIONS,
+  isReversed,
+  retimeOf,
+  reversedFrom,
+  reversedSource,
+  type Interpolation,
+  type Retime,
+} from "./reverse";
 export { RemoveExpression, SetCounter, SetExpression } from "./link-commands";
 export {
   bakeBinding,

@@ -171,6 +171,10 @@ export const PasteAttributes = defineCommand({
       .refine(
         (c) => c.every((x) => x.type !== "loudness"),
         "cannot paste loudness: it is measured per clip",
+      )
+      .refine(
+        (c) => c.every((x) => x.type !== "reverse"),
+        "cannot paste reverse: clips are reversed by the reverse command",
       ),
     /** The source's speed (average), used when a `speed` component is pasted. */
     speed: z.number().min(0).optional(),

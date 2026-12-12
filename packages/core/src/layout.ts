@@ -494,7 +494,7 @@ export const RemoveClipMarkers = defineCommand({
 
 type ClipMarker = NonNullable<Clip["markers"]>[number];
 
-const beatMarkerId = (t: number) => deriveId(`beat@${t}`);
+export const beatMarkerId = (t: number) => deriveId(`beat@${t}`);
 const beatMarkers = new WeakMap<object, boolean>();
 
 /**

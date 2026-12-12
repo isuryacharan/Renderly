@@ -194,6 +194,22 @@ changes speed through the clip, drawn in the curve editor or chosen from the pre
 chooses whether the sound keeps its pitch or follows the speed. Changing a clip's speed changes
 its length; on the main track the clips after it move up.
 
+**Direction** plays the clip **Forwards** or **Backwards**, picture and sound; **Play the selected
+clips backwards** in the command palette does the same. Large footage is hard to play backwards
+straight from its file, so a smaller copy is made in the background (see the jobs list). Until it
+is ready the clip may stutter while playing. A paused picture and every export always use your
+original file.
+
+**Footage motion**, in the same tab, is for footage that moves:
+
+- **In between** chooses what to show when a clip plays slower than it was filmed. **Nearest**
+  repeats frames, **Blend** fades from one to the next, and **Smooth** works out how things move
+  and draws them on their way. Smooth gives the best slow motion for most footage. Where the
+  light flashes or things change shape quickly, Blend can look better.
+- **Blur** adds the motion blur of a camera with a slower shutter, following what moves in the
+  picture; 180° is a film camera's usual shutter. To blur a clip that you move with keyframes, use
+  **Motion blur** in the Video tab instead.
+
 ## Transitions
 
 A transition plays across the cut between two clips on a video track.

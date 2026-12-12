@@ -15,7 +15,7 @@ import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATE
 import { linkProblems } from "./links";
 import { referenceProblems } from "./references";
 
-export const CURRENT_VERSION = 30;
+export const CURRENT_VERSION = 31;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;

@@ -40,6 +40,8 @@ export interface Budgets {
   decoderPool: number;
   /** Frames one decoder may have out at once (S0.2's credit). */
   framesInFlight: number;
+  /** Decoded frames a clip played backwards may hold in memory, in MB (decision 0052). */
+  reverseHoldMB: number;
   /** The render worker's GPU memory ceiling, in MB (accounted, S0.6). */
   gpuMemoryMB: number;
   /** Exact composites kept for scrubbing (S0.7). */
@@ -60,6 +62,7 @@ export interface Budgets {
 export const HIGH_BUDGETS: Omit<Budgets, "tier" | "reasons" | "probeWorkers"> = {
   decoderPool: 6,
   framesInFlight: 6,
+  reverseHoldMB: 384,
   gpuMemoryMB: 1536,
   frameCacheEntries: 12,
   filmstripBitmaps: 600,
@@ -71,6 +74,7 @@ export const HIGH_BUDGETS: Omit<Budgets, "tier" | "reasons" | "probeWorkers"> = 
 const MEDIUM: typeof HIGH_BUDGETS = {
   decoderPool: 4,
   framesInFlight: 5,
+  reverseHoldMB: 192,
   gpuMemoryMB: 768,
   frameCacheEntries: 8,
   filmstripBitmaps: 300,
@@ -82,6 +86,7 @@ const MEDIUM: typeof HIGH_BUDGETS = {
 const LOW: typeof HIGH_BUDGETS = {
   decoderPool: 3,
   framesInFlight: 4,
+  reverseHoldMB: 96,
   gpuMemoryMB: 384,
   frameCacheEntries: 4,
   filmstripBitmaps: 150,

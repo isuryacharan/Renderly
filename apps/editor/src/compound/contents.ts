@@ -10,6 +10,7 @@ import {
   clipEnd,
   clipTiming,
   MAX_NESTING,
+  reversedFrom,
   sourceOffset,
   type Clip,
   type MediaItem,
@@ -94,12 +95,17 @@ function flatten(project: Project, sequence: Sequence, visited: Set<Sequence>, d
       const media = project.media.find((m) => m.id === clip.media);
       if (!media) continue;
       const timing = clipTiming(clip);
+      // Played backwards (S9.5), a clip's source times count back from the end of its file.
+      const reversed = reversedFrom(project, clip);
       const piece: Piece = {
         media,
         stream: Math.min(audioOf(clip)?.stream ?? 0, Math.max(0, (media.audio?.streams ?? 1) - 1)),
         start: clip.start,
         end: clipEnd(clip),
-        source: (t) => clip.in + sourceOffset(timing, t - clip.start),
+        source: (t) => {
+          const s = clip.in + sourceOffset(timing, t - clip.start);
+          return reversed === undefined ? s : reversed - s;
+        },
       };
       if (shows && media.video) found.pictures.push(piece);
       if (heard && media.audio) found.sounds.push(piece);

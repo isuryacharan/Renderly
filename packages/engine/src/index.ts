@@ -184,3 +184,4 @@ export {
   type ScopeComparison,
   type ScopePicture,
 } from "./scopes-golden";
+export { betweenCost, betweenTest, smearTest, type BetweenScene } from "./retime-scenes";

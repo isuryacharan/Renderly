@@ -248,11 +248,11 @@ describe("evaluating expressions", () => {
   });
 
   it("drives a camera, and reads one (S7.4 with S7.6)", () => {
-    const camera = { ...clip("k", 0, 60, undefined, [{ type: "camera" }]), media: undefined };
-    const { media: _, ...sourceless } = camera;
+    const camera: Partial<Clip> = clip("k", 0, 60, undefined, [{ type: "camera" }]);
+    delete camera.media;
     const s = store(
       ...stacked(clip("a", 0, 60, { rotation: 0 })),
-      track("v9", "effect", [sourceless as unknown as Clip]),
+      track("v9", "effect", [camera as Clip]),
     );
     const placed = (f: number) => {
       const layer = frameAt(evaluateSequence(s.project, SEQ), f * FRAME).layers.find(

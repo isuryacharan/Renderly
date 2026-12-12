@@ -11,6 +11,7 @@ import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { Background, Id, MotionBlur, type Project } from "./schema";
 import { clipEnd, sourceDuration } from "./timeline";
+import { pack } from "./timeline-commands";
 import { flicksPerFrame, isSupportedRate, type Rate } from "./time";
 
 const Size = z
@@ -76,7 +77,7 @@ type DProject = Draft<Project>;
 function regrid(project: DProject, sequence: DProject["sequences"][number], rate: Rate): void {
   const frame = flicksPerFrame(rate);
   const snap = (t: number) => Math.round(t / frame) * frame;
-  for (const track of sequence.tracks)
+  for (const track of sequence.tracks) {
     for (const clip of track.clips) {
       const start = snap(clip.start);
       let end = snap(clipEnd(clip));
@@ -95,6 +96,9 @@ function regrid(project: DProject, sequence: DProject["sequences"][number], rate
       clip.start = start;
       clip.duration = end - start;
     }
+    // A clip stopped at the end of its media leaves a gap, which a magnetic track has none of.
+    pack(track);
+  }
   for (const marker of sequence.markers) marker.t = snap(marker.t);
   // In and out marks move to the new grid too, at least a frame apart.
   const range = sequence.range;

@@ -412,6 +412,14 @@ export function upgrade29to30(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 30 → 31 (reverse and retime, S9.5, decision 0052): nothing stored changes. Clips may now hold a
+ * `reverse` and a `retime` component; older clips have neither, so every frame is as before.
+ */
+export function upgrade30to31(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -442,6 +450,7 @@ const UPGRADES: Record<number, Upgrade> = {
   27: upgrade27to28,
   28: upgrade28to29,
   29: upgrade29to30,
+  30: upgrade30to31,
 };
 
 export function migrate(raw: unknown): MigrateResult {

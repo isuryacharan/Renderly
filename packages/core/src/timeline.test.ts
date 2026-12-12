@@ -10,6 +10,7 @@ import "./text-commands";
 import "./compound-commands";
 import "./link-commands";
 import { linkProblems } from "./links";
+import "./reverse-command";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
@@ -921,6 +922,8 @@ const editArb = fc.tuple(
     "expr",
     "unexpr",
     "stagger",
+    // Played backwards and forwards again (S9.5).
+    "reverse",
     "undo",
   ),
   pickArb,
@@ -1258,6 +1261,11 @@ function toCommand(
         payload: { sequence: sequence.id, tracks: [moved.id], to: pick.c % group.length },
       };
     }
+    case "reverse":
+      return {
+        type: "clip.reverse",
+        payload: { clips: some(), reversed: pick.a % 3 > 0, linked: pick.c % 2 === 0 },
+      };
     case "lock":
       return {
         type: "track.set",
@@ -1294,11 +1302,11 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
       expect(serialiseProject({ ...store.project, revision: 0 })).toBe(original);
     }),
     // FUZZ_SEED replays a failing run's seed.
-    { numRuns: 2200, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
+    { numRuns: 3000, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
   );
   // Most edits should succeed; a fuzz test that only exercises refusals proves little. Each type
-  // must succeed often enough to matter (closing a gap is the rarest: about 25-60 per 2,200 runs
-  // since S2.9 added its edits to the mix).
+  // must succeed often enough to matter (closing a gap is the rarest: about 25-60 per 3,000 runs
+  // since S2.9 added its edits to the mix; more runs since S7.6 and S9.5 added theirs).
   const succeeded = [...counts].filter(([k]) => k.endsWith(" ok")).reduce((n, [, v]) => n + v, 0);
   const total = [...counts.values()].reduce((n, v) => n + v, 0);
   expect(succeeded / total).toBeGreaterThan(0.5);
@@ -1329,8 +1337,9 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "expr.set",
     "expr.remove",
     "clip.stagger",
+    "clip.reverse",
   ])
     expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
-  // 2,200 runs take ~1.3 s alone and ~2.5 s beside the other test files; the default 5 s limit
+  // 3,000 runs take ~2 s alone and ~2.5 s beside the other test files; the default 5 s limit
   // was hit once on a busy machine (2026-11-30).
 }, 30_000);

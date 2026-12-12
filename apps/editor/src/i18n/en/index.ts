@@ -18,6 +18,7 @@ import { inspector } from "./inspector";
 import { library } from "./library";
 import { links } from "./links";
 import { loudness } from "./loudness";
+import { reverse } from "./reverse";
 import { scopes } from "./scopes";
 import { studio } from "./studio";
 import { text } from "./text";
@@ -38,6 +39,7 @@ export const areas = {
   timeline,
   library,
   studio,
+  reverse,
   scopes,
   store,
   captions,
@@ -65,6 +67,7 @@ export const en = {
   ...timeline,
   ...library,
   ...studio,
+  ...reverse,
   ...scopes,
   ...links,
   ...loudness,

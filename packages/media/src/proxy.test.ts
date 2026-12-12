@@ -6,6 +6,7 @@ import {
   proxyBitrate,
   proxyEncoderConfigs,
   proxySize,
+  REVERSE_BOX,
 } from "./proxy";
 
 describe("which sources get a proxy", () => {
@@ -46,6 +47,13 @@ describe("proxy size", () => {
         expect(Math.abs(size.width - w * fit)).toBeLessThanOrEqual(1);
         expect(Math.abs(size.height - h * fit)).toBeLessThanOrEqual(1);
       }
+  });
+
+  it("fits another box: a reverse copy keeps 1080p (S9.5)", () => {
+    expect(proxySize(3840, 2160, REVERSE_BOX)).toEqual({ width: 1920, height: 1080 });
+    expect(proxySize(2160, 3840, REVERSE_BOX)).toEqual({ width: 1080, height: 1920 });
+    expect(proxySize(1920, 1080, REVERSE_BOX)).toEqual({ width: 1920, height: 1080 });
+    expect(proxySize(1280, 720, REVERSE_BOX)).toEqual({ width: 1280, height: 720 });
   });
 
   it("does not grow a frame inside the box", () => {

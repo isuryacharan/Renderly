@@ -100,6 +100,14 @@ export async function entryPath(
 const MAGIC = [0x52, 0x41, 0x4e, 0x31]; // "RAN1"
 
 export type Payload = "json" | "bytes";
+/**
+ * An entry too large to hold in memory (a reverse copy, S9.5): its header says `file` and no
+ * length, since it is written before the payload, which runs to the end of the file. A file only
+ * appears whole (`createWritable` swaps it in on close), so it needs no length to be trusted.
+ */
+const FILE_PAYLOAD = "file";
+/** The most of a file entry that is read to find its header. */
+const HEADER_READ = 4096;
 
 interface EntryHeader {
   media: string;
@@ -116,6 +124,16 @@ export function encodeEntry(header: Omit<EntryHeader, "bytes">, payload: Uint8Ar
   new DataView(out.buffer).setUint32(4, head.length, true);
   out.set(head, 8);
   out.set(payload, 8 + head.length);
+  return out;
+}
+
+/** The bytes a file entry begins with; its payload follows. */
+export function fileEntryPrefix(media: string, key: string): Uint8Array {
+  const head = new TextEncoder().encode(JSON.stringify({ media, key, payload: FILE_PAYLOAD }));
+  const out = new Uint8Array(8 + head.length);
+  out.set(MAGIC, 0);
+  new DataView(out.buffer).setUint32(4, head.length, true);
+  out.set(head, 8);
   return out;
 }
 
@@ -440,6 +458,91 @@ export class AnalysisCache {
     })().finally(() => this.running.delete(id));
     this.running.set(id, task);
     return task;
+  }
+
+  // --- entries written straight to disk ---
+
+  /**
+   * Where to write an entry too large for memory: write `prefix`, then the payload, to `target`,
+   * close it and call `keepFile` (or `dropFile` when it was given up). Null when this tab may not
+   * write.
+   */
+  async newFile(
+    key: AnalysisKey,
+  ): Promise<{ target: FileSystemFileHandle; prefix: Uint8Array } | null> {
+    if (!this.writable()) return null;
+    await this.load();
+    const { media, canonical, folders, file } = await this.placeOf(key);
+    const dir = (await folderAt(this.project, folders, true)) as Dir;
+    return {
+      target: await dir.getFileHandle(file, { create: true }),
+      prefix: fileEntryPrefix(media, canonical),
+    };
+  }
+
+  /** Counts an entry written through `newFile`, and evicts for it. False when it is not there. */
+  keepFile(key: AnalysisKey): Promise<boolean> {
+    return this.serial(async () => {
+      const index = await this.load();
+      const { path } = await this.placeOf(key);
+      const blob = await this.entryFile(key);
+      if (!blob || blob.size === 0) return false;
+      index.set(path, { bytes: blob.size, used: this.now() });
+      this.uses.delete(path);
+      this.dirty = true;
+      this.stats.writes++;
+      await this.evict(path);
+      this.scheduleFlush();
+      return true;
+    });
+  }
+
+  async dropFile(key: AnalysisKey): Promise<void> {
+    if (this.writable()) await this.drop((await this.placeOf(key)).path);
+  }
+
+  /** A file entry's payload, read from disk as it is needed; null when there is none. */
+  async getFile(key: AnalysisKey): Promise<File | null> {
+    const { path, media, canonical } = await this.placeOf(key);
+    const blob = await this.entryFile(key);
+    const head = blob && new Uint8Array(await blob.slice(0, HEADER_READ).arrayBuffer());
+    const prefix = fileEntryPrefix(media, canonical);
+    if (
+      !blob ||
+      !head ||
+      blob.size <= prefix.length ||
+      prefix.length > head.length ||
+      prefix.some((byte, i) => head[i] !== byte)
+    ) {
+      this.stats.misses++;
+      return null;
+    }
+    this.stats.hits++;
+    if (this.writable()) {
+      this.uses.set(path, this.now());
+      this.scheduleFlush();
+    }
+    return new File([blob.slice(prefix.length)], `${path.split("/")[2] ?? ""}`, {
+      lastModified: blob.lastModified,
+    });
+  }
+
+  private async placeOf(key: AnalysisKey) {
+    const media = mediaFolder(key.media.fingerprint, key.media.stream);
+    const { path, canonical } = await entryPath(media, keyMaterial(key));
+    const file = path.split("/")[2] as string;
+    return { media, path, canonical, file, folders: ["cache", "analysis", key.kind, media] };
+  }
+
+  private async entryFile(key: AnalysisKey): Promise<File | null> {
+    const { folders, file } = await this.placeOf(key);
+    try {
+      const dir = await folderAt(this.project, folders, false);
+      return dir ? await (await dir.getFileHandle(file)).getFile() : null;
+    } catch (error) {
+      if (isMissing(error)) return null;
+      throw error;
+    }
   }
 
   /** Entries and bytes kept (writer tab: from the index; loads it). */

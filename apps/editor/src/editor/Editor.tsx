@@ -2,6 +2,7 @@
 // status, and lays out the four panels. The panels are empty frames until M2 fills them.
 
 import { ProjectProxies, setProjectProxies } from "../proxies/proxies";
+import { ReverseCopies, setReverseCopies } from "../reverse/copies";
 import { ViewStore, type Project } from "@renderly/core";
 import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/storage";
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
@@ -291,18 +292,42 @@ function Frame({
       proxies.dispose();
     };
   }, [proxies]);
+  // Copies of reversed footage for playback (S9.5, decision 0052), in the same jobs list.
+  const copies = useMemo(
+    () =>
+      new ReverseCopies(
+        analysisCacheFor(session),
+        session.store,
+        status,
+        exports.jobs,
+        () => session.role === "writer",
+        (media) => proxies.pictureFile(media) !== null,
+      ),
+    [session, status, exports, proxies],
+  );
+  useEffect(() => {
+    setReverseCopies(copies);
+    const unsubscribe = proxies.subscribe(() => copies.later());
+    return () => {
+      unsubscribe();
+      setReverseCopies(null);
+      copies.dispose();
+    };
+  }, [copies, proxies]);
   useEffect(() => {
     // Low-spec devices: proxy jobs wait while the preview plays (decision 0048).
     const lowTier = budgets().tier === "low";
     if (!lowTier) return;
     let playing = view.get().playing;
     proxies.playing(playing, lowTier);
+    copies.playing(playing, lowTier);
     return view.subscribe(() => {
       if (view.get().playing === playing) return;
       playing = view.get().playing;
       proxies.playing(playing, lowTier);
+      copies.playing(playing, lowTier);
     });
-  }, [proxies, view]);
+  }, [proxies, copies, view]);
   useEffect(() => {
     // Dev builds only: how outside changes are noticed (decision 0026), for the checks.
     if (!import.meta.env.DEV) return;

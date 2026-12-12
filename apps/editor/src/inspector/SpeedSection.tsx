@@ -16,6 +16,7 @@ import {
   speedAt,
   speedCurveOf,
   sourceOffset,
+  isReversed,
   clipTiming,
   FLICKS_PER_SECOND,
   type Clip,
@@ -122,6 +123,7 @@ export function SpeedSection({
   );
   useEffect(() => void itemLibrary.loadKinds(["curve"]), []);
   const packCurves = itemLibrary.curves("speed");
+  const toast = useToast();
   const [selected, setSelected] = useState(0);
   const view = useActions().ctx.view;
   const playhead = useSyncExternalStore(
@@ -146,7 +148,17 @@ export function SpeedSection({
   const duration = shared(timed.map((clip) => clip.duration));
   const keepPitch = shared(timed.map(keepPitchOf));
   const preset = curve ? SPEED_PRESETS.find((p) => sameCurve(p.points, curve))?.id : undefined;
-  const isDefault = !curved && speed === 1 && keepPitch === true;
+  const reversed = shared(timed.map(isReversed));
+  const isDefault = !curved && speed === 1 && keepPitch === true && reversed === false;
+  /** Turns the clips to play forwards or backwards; their linked sound turns with them. */
+  const turn = (backwards: boolean) => {
+    const result = store.dispatch({
+      type: "clip.reverse",
+      payload: { clips: ids, reversed: backwards },
+    });
+    if (!result.ok) toast(result.error.message, { kind: "danger" });
+    return result.ok;
+  };
   const point = curve?.[Math.min(selected, curve.length - 1)];
   const index = curve ? Math.min(selected, curve.length - 1) : 0;
 
@@ -176,8 +188,35 @@ export function SpeedSection({
     <PropertySection
       title={t("inspector.speed")}
       resetDisabled={readOnly || isDefault}
-      onReset={() => command.commit({ speed: 1, keepPitch: true })}
+      onReset={() =>
+        store.transaction(t("inspector.speed.resetStep"), () => {
+          if (reversed !== false && !turn(false)) return false;
+          command.commit({ speed: 1, keepPitch: true });
+          return true;
+        })
+      }
     >
+      {!compound && (
+        <PropertyChoice label={t("inspector.speed.direction")}>
+          <div
+            className="r-segmented r-segmented--sm"
+            role="group"
+            aria-label={t("inspector.speed.direction")}
+          >
+            {[false, true].map((backwards) => (
+              <button
+                key={String(backwards)}
+                type="button"
+                aria-pressed={reversed === backwards}
+                disabled={readOnly}
+                onClick={() => reversed !== backwards && turn(backwards)}
+              >
+                {backwards ? t("inspector.speed.backwards") : t("inspector.speed.forwards")}
+              </button>
+            ))}
+          </div>
+        </PropertyChoice>
+      )}
       {!compound && (
         <PropertyChoice label={t("inspector.speed.mode")}>
           <div

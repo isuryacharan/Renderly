@@ -18,6 +18,16 @@ const refsOf = (clip: GraphClip): Pick<Cut, "clip" | "matte" | "matteSource"> =>
 });
 
 /**
+ * The reverse copy of a media item holding source time [from, to) (decision 0052): its index in
+ * the source list and the source time it begins at; null when there is none. Preview only.
+ */
+export type QuickCopies = (
+  media: string,
+  from: number,
+  to: number,
+) => { source: number; start: number } | null;
+
+/**
  * One cut per clip on every drawing layer; layer numbers are the graph's (0 is the bottom), and
  * layer 0's sound is muted when its track is. `source` gives a media item's index in the engine's
  * source list, or null to leave its clips out (the file cannot be read). A transition's pieces
@@ -26,9 +36,21 @@ const refsOf = (clip: GraphClip): Pick<Cut, "clip" | "matte" | "matteSource"> =>
 export function cutsFromGraph(
   graph: SequenceGraph,
   source: (media: string) => number | null,
+  quick?: QuickCopies,
 ): Cut[] {
   const cuts: Cut[] = [];
   const use: MotionBlurUse = { frame: flicksPerFrame(graph.fps), ...graph.motionBlur };
+  // Reversed footage, and pictures made between frames (S9.5).
+  const quickOf = (clip: GraphClip, reverse: number): Pick<Cut, "quick"> => {
+    const copy = quick?.(clip.media, reverse - clip.out, reverse - clip.in);
+    return copy ? { quick: { source: copy.source, reverse: reverse - copy.start } } : {};
+  };
+  const footage = (clip: GraphClip): Pick<Cut, "reverse" | "quick" | "retime"> => ({
+    ...(clip.reverse !== undefined
+      ? { reverse: clip.reverse, ...quickOf(clip, clip.reverse) }
+      : {}),
+    ...(clip.retime ? { retime: { ...clip.retime, frame: use.frame } } : {}),
+  });
   // Motion blur (S5.6): clips that move with it on carry the sequence's shutter and samples, and so
   // do those a camera with it on moves (S7.4), texts included, for that camera's movement alone.
   const blur = (clip: GraphClip) =>
@@ -121,6 +143,7 @@ export function cutsFromGraph(
         transform: clip.transform,
         // A freeze frame is silent.
         muted: layer.muted || clip.freeze === true,
+        ...footage(clip),
         ...(clip.keys ? { keys: clip.keys } : {}),
         ...placed(clip),
         ...refsOf(clip),
@@ -150,6 +173,7 @@ export function cutsFromGraph(
           layer: graph.layers.length + index,
           transform: clip.transform,
           muted: true,
+          ...footage(clip),
           ...(clip.keys ? { keys: clip.keys } : {}),
           ...placed(clip),
           ...blur(clip),

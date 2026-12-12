@@ -382,6 +382,23 @@ export const inspector = {
   "inspector.speed": "Speed",
   "inspector.speed.freeze": "A freeze frame holds one frame: it has no speed.",
   "inspector.speed.mode": "Mode",
+  // S9.5: which way the footage plays; a clip that plays backwards.
+  "inspector.speed.direction": "Direction",
+  "inspector.speed.resetStep": "Reset the speed",
+  "inspector.speed.forwards": "Forwards",
+  "inspector.speed.backwards": "Backwards",
+  // S9.5: the pictures between two source frames of slowed footage, and a blur along its movement.
+  "inspector.retime": "Footage motion",
+  "inspector.retime.between": "In between",
+  "inspector.retime.nearest": "Nearest",
+  "inspector.retime.nearest.note": "Each source frame is held until the next one.",
+  "inspector.retime.blend": "Blend",
+  "inspector.retime.blend.note": "Fades from each source frame to the next.",
+  "inspector.retime.flow": "Smooth",
+  "inspector.retime.flow.note": "Follows the movement in the footage to make the frames between.",
+  "inspector.retime.blur": "Blur",
+  "inspector.retime.note":
+    "In between shows when a clip plays slower than it was filmed. Blur follows what moves in the picture; 180° is a film camera's shutter.",
   "inspector.speed.modeLabel": "Speed mode",
   "inspector.speed.constant": "Constant",
   "inspector.speed.curve": "Curve",

@@ -25,6 +25,7 @@ import {
   type ParentLink,
 } from "@renderly/core";
 import {
+  betweenTest,
   compare,
   compareScopes,
   referenceComposite,
@@ -33,6 +34,7 @@ import {
   renderGoldenReady,
   runTransformAt,
   scopeTestPictures,
+  smearTest,
   testPattern,
   toTransform,
   type BackgroundImageData,
@@ -1374,6 +1376,17 @@ void Promise.all([
         effectErrors: () => ({ ...effectErrors }),
         // Scopes (S6.4): GPU counts of known pictures against the CPU reference.
         scopes: () => compareScopes(document.createElement("canvas"), scopeTestPictures()),
+        // Frames made between two others and the footage blur (S9.5), against the scenes they are
+        // of: PSNR in dB (decision 0052).
+        retime: () => {
+          const canvas = () => new OffscreenCanvas(16, 16);
+          const scenes = ["pan", "crossing", "turn", "zoom", "fast", "cut", "still"] as const;
+          return scenes.map((scene) => {
+            const { result, blendError } = betweenTest(canvas(), scene, 640, 360);
+            const { blurred, sharp } = smearTest(canvas(), scene, 180, 640, 360);
+            return { scene, ...result, blendError, blurred, sharp };
+          });
+        },
         textCases: () => textSet !== null,
         keys: () => ({ broken: `${loaded.broken.pack}/${loaded.broken.item.id}@1.0.0` }),
         compoundBudget,

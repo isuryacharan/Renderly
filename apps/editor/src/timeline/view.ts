@@ -26,6 +26,8 @@ import {
   sequenceDuration,
   snapTargets,
   sourceOffset,
+  isReversed,
+  reversedFrom,
   speedCurveOf,
   trackTransitions,
   transitionOf,
@@ -91,7 +93,7 @@ import {
 } from "./geometry";
 import { onCanvasRestored } from "../gpu/canvas-loss";
 import { thumbKey, Thumbnails, type ThumbRequest } from "./thumbnails";
-import type { Waveforms } from "./waveforms";
+import type { Peaks, Waveforms } from "./waveforms";
 import { wheelStore } from "./wheel-settings";
 
 /** Waveform pictures kept, and the widest clip (CSS pixels) drawn through one. */
@@ -2191,20 +2193,24 @@ export class TimelineView {
     const peaks = media && !offline ? (this.options.waveforms?.get(media, stream) ?? null) : null;
     if (!media || !peaks) return null;
     const timing = clipTiming(clip);
+    const reversed = reversedFrom(this.project, clip);
     return {
       key: [
         media.id,
         stream,
         clip.in,
+        reversed === undefined ? "" : "reversed",
         clip.speed,
         JSON.stringify(speedCurveOf(clip) ?? null),
         peaks.filled,
       ].join(":"),
-      between: (t0, t1) => {
-        const s0 = (clip.in + sourceOffset(timing, t0)) / FLICKS;
-        const s1 = (clip.in + sourceOffset(timing, t1)) / FLICKS;
-        return peaks.peakBetween(s0, Math.max(s1, s0 + 1 / FLICKS));
-      },
+      between: (t0, t1) =>
+        peakOver(
+          peaks,
+          clip.in + sourceOffset(timing, t0),
+          clip.in + sourceOffset(timing, t1),
+          reversed,
+        ),
     };
   }
 
@@ -2229,11 +2235,12 @@ export class TimelineView {
           inside,
           clip.in + t0 * clip.speed,
           clip.in + t1 * clip.speed,
-        ))
-          loudest = Math.max(
-            loudest,
-            of.get(piece)?.peakBetween(from / FLICKS, Math.max(to, from + 1) / FLICKS) ?? 0,
-          );
+        )) {
+          // Footage played backwards (S9.5) runs from later to earlier in its file.
+          const s0 = Math.min(from, to);
+          const s1 = Math.max(from, to, s0 + 1);
+          loudest = Math.max(loudest, of.get(piece)?.peakBetween(s0 / FLICKS, s1 / FLICKS) ?? 0);
+        }
         return loudest;
       },
     };
@@ -2450,7 +2457,9 @@ export class TimelineView {
             : clip.speed !== 1
               ? `${Number(clip.speed.toFixed(2))}×`
               : "";
-      const name = pace ? `${base} · ${pace}` : base;
+      const name = [base, isReversed(clip) ? t("timeline.reversed") : "", pace]
+        .filter(Boolean)
+        .join(" · ");
       const left = Math.min(x1, width) - textX - spacing.space6 - (effects ? FX_SIZE + 4 : 0);
       if (left > 8) {
         ctx.font = this.font("small");
@@ -2684,9 +2693,10 @@ export class TimelineView {
     const centre = this.width / 2;
     const width = Math.max(2, Math.round(tileW * dpr));
     const height = Math.max(2, Math.round(stripH * dpr));
+    const backwards = isReversed(clip);
     const tile = (tx: number, k: number) => {
       const priority = Math.abs(tx + tileW / 2 - centre);
-      const bitmap = this.thumbnail(media, level, k, priority, width, height, wants);
+      const bitmap = this.thumbnail(media, level, k, priority, width, height, wants, backwards);
       // The clip's own shape cuts the first and last tiles; tiles are never squeezed, and a 1px
       // gap in the clip colour separates them.
       if (bitmap) ctx.drawImage(bitmap, tx, top, tileW - 1, stripH);
@@ -2716,22 +2726,28 @@ export class TimelineView {
     width: number,
     height: number,
     wants: ThumbRequest[],
+    backwards = false,
   ) {
-    const key = thumbKey(media.id, level, k);
+    // A clip played backwards counts its source from the end (S9.5): its slots are its own.
+    const strip = backwards ? `${media.id}<` : media.id;
+    const key = thumbKey(strip, level, k);
     let bitmap = this.thumbs.get(key);
     if (bitmap) return bitmap;
     const slot = 2 ** level;
     wants.push({
       key,
       media: media.id,
-      time: Math.min(Math.max(0, k * slot + slot / 2), Math.max(0, media.duration - 1)),
+      time: Math.min(
+        Math.max(0, backwards ? media.duration - k * slot - slot / 2 : k * slot + slot / 2),
+        Math.max(0, media.duration - 1),
+      ),
       priority,
       width,
       height,
       rotation: media.video?.rotation ?? 0,
     });
     for (let up = 1; !bitmap && up <= 6; up++)
-      bitmap = this.thumbs.get(thumbKey(media.id, level + up, Math.floor(k / 2 ** up)));
+      bitmap = this.thumbs.get(thumbKey(strip, level + up, Math.floor(k / 2 ** up)));
     return bitmap;
   }
 
@@ -2868,4 +2884,14 @@ function drawIcon(
   ctx.lineJoin = "round";
   for (const path of paths) ctx.stroke(path);
   ctx.restore();
+}
+
+/**
+ * The loudest peak over source times [s0, s1), in flicks. For a clip played backwards they count
+ * back from `reversed` (S9.5), and the peaks are the file's own.
+ */
+function peakOver(peaks: Peaks, s0: number, s1: number, reversed: number | undefined): number {
+  const end = Math.max(s1, s0 + 1);
+  const [from, to] = reversed === undefined ? [s0, end] : [reversed - end, reversed - s0];
+  return peaks.peakBetween(from / FLICKS, to / FLICKS);
 }

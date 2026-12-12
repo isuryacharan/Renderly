@@ -8,7 +8,7 @@
 // - Skipping. Frames before the first wanted frame that nothing references (H.264 nal_ref_idc 0)
 //   are not decoded at all, as in exact seek.
 
-import type { EncodedPacketSink } from "mediabunny";
+import type { EncodedPacket, EncodedPacketSink } from "mediabunny";
 import { avcLengthSize, isNonReferenceAvc } from "./nal";
 
 export interface RangeDecodeOptions {
@@ -44,7 +44,7 @@ const MAX_AHEAD = 4;
 const REORDER_MARGIN_SECONDS = 0.25;
 
 export async function decodeRange(options: RangeDecodeOptions): Promise<number> {
-  const { packets, config, codec, from, end, pace, cancelled, deliver } = options;
+  const { packets, config, codec, from, end, cancelled } = options;
   const first = await packets.getPacket(from, { metadataOnly: true });
   const key = await packets.getKeyPacket(from);
   if (!first || !key || cancelled()) return 0;
@@ -61,6 +61,37 @@ export async function decodeRange(options: RangeDecodeOptions): Promise<number> 
   // Output arrives in presentation order; keep only frames in [first, end).
   const lowest = first.timestamp * 1e6 - 1;
   const highest = end * 1e6 - 1;
+  return feedDecoder(options, {
+    // packets() preloads ahead of the consumer; fetching one packet at a time instead left the
+    // decoder waiting on cold byte-range reads for up to ~180 ms in the S0.5 stress run.
+    source: packets.packets(key),
+    wanted: (timestamp) => timestamp >= lowest && timestamp <= highest,
+    ends: (packet) =>
+      packet.timestamp >= end + REORDER_MARGIN_SECONDS ||
+      (packet.type === "key" && packet.timestamp >= end),
+    skips: (packet) =>
+      lengthSize !== null &&
+      packet.type === "delta" &&
+      packet.timestamp < first.timestamp &&
+      isNonReferenceAvc(packet.data, lengthSize),
+  });
+}
+
+export interface DecoderFeed {
+  /** Packets in the order they are decoded. */
+  source: AsyncIterable<EncodedPacket>;
+  /** Whether the frame with this timestamp (whole microseconds) is delivered. */
+  wanted: (timestamp: number) => boolean;
+  ends: (packet: EncodedPacket) => boolean;
+  skips: (packet: EncodedPacket) => boolean;
+}
+
+/** Feeds one decoder from `feed`, paced and with back-pressure; how many frames it delivered. */
+export async function feedDecoder(
+  options: Pick<RangeDecodeOptions, "config" | "pace" | "cancelled" | "deliver">,
+  feed: DecoderFeed,
+): Promise<number> {
+  const { config, pace, cancelled, deliver } = options;
   const ready: VideoFrame[] = [];
   // Frame timestamps are whole microseconds; map them back to the exact packet times.
   const exact = new Map<number, { timestamp: number; duration: number }>();
@@ -81,7 +112,7 @@ export async function decodeRange(options: RangeDecodeOptions): Promise<number> 
     });
   const decoder = new VideoDecoder({
     output: (frame) => {
-      if (frame.timestamp < lowest || frame.timestamp > highest) {
+      if (!feed.wanted(frame.timestamp)) {
         submitted.delete(frame.timestamp);
         frame.close();
       } else {
@@ -141,18 +172,10 @@ export async function decodeRange(options: RangeDecodeOptions): Promise<number> 
   try {
     decoder.configure(config);
     let lastSubmit = -Infinity;
-    // packets() preloads ahead of the consumer; fetching one packet at a time instead left the
-    // decoder waiting on cold byte-range reads for up to ~180 ms in the S0.5 stress run.
-    for await (const packet of packets.packets(key)) {
+    for await (const packet of feed.source) {
       if (cancelled() || stopped || failure) break;
-      if (packet.timestamp >= end + REORDER_MARGIN_SECONDS) break;
-      if (packet.type === "key" && packet.timestamp >= end) break;
-      const skippable =
-        lengthSize !== null &&
-        packet.type === "delta" &&
-        packet.timestamp < first.timestamp &&
-        isNonReferenceAvc(packet.data, lengthSize);
-      if (!skippable) {
+      if (feed.ends(packet)) break;
+      if (!feed.skips(packet)) {
         await waitForRoom();
         if (stopped || cancelled()) break;
         const wait = lastSubmit + pace() - performance.now();

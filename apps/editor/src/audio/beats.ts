@@ -5,6 +5,7 @@
 
 import {
   clipTiming,
+  isReversed,
   type Clip,
   type JobResult,
   type Jobs,
@@ -23,13 +24,19 @@ export function beatsKey(item: Pick<MediaItem, "fingerprint">, stream = 0): Anal
   return { media: { fingerprint: item.fingerprint, stream }, kind: "beats", model: BEATS_MODEL };
 }
 
-/** The beats (source times) inside the stretch of source a clip plays. */
+/**
+ * The beats inside the stretch of source a clip plays, in the clip's source time. A clip played
+ * backwards (S9.5) counts that from the end of its file: `reversed` is the file's length.
+ */
 export function beatsInClip(
   clip: Pick<Clip, "in" | "duration" | "speed" | "components">,
   analysis: BeatAnalysis,
+  reversed?: number,
 ): number[] {
   const end = clip.in + clipTiming(clip).span;
-  return analysis.beats.map((b) => b.t).filter((time) => time >= clip.in && time < end);
+  const times = analysis.beats.map((b) => (reversed === undefined ? b.t : reversed - b.t));
+  if (reversed !== undefined) times.reverse();
+  return times.filter((time) => time >= clip.in && time < end);
 }
 
 /** How it went, for a toast; nothing to say after a cancel. */
@@ -163,7 +170,7 @@ export class Beats {
         const clip = now.get(id);
         const analysis = found.get(`${item.id}/${stream}`);
         if (!clip || clip.media !== item.id || !analysis) return [];
-        const beats = beatsInClip(clip, analysis);
+        const beats = beatsInClip(clip, analysis, isReversed(clip) ? item.duration : undefined);
         return beats.length > 0 ? [{ clip: id, beats }] : [];
       });
       if (clips.length === 0) return { ok: false, message: t("beats.none") };
