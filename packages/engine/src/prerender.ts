@@ -135,6 +135,7 @@ export function pictureAt(
       },
       ...(!draw.sticker &&
       !draw.generator &&
+      !draw.shape &&
       (transform.cutout || transform.effects.some((e) => content.readsPersons(effectItemKey(e))))
         ? { persons: need(content.persons()) }
         : {}),
@@ -148,6 +149,7 @@ export function pictureAt(
       ...(draw.sticker
         ? { sticker: [need(content.sticker(draw.sticker.key)), draw.sticker.time] }
         : {}),
+      ...(draw.shape ? { shape: [draw.shape.shape, draw.shape.time] } : {}),
       ...(draw.generator
         ? {
             generator: [
@@ -180,7 +182,7 @@ export function pictureAt(
               drawOf(draw.transition.to),
             ],
           }
-        : draw.adjustment || draw.text || draw.sticker || draw.generator || draw.group
+        : draw.adjustment || draw.text || draw.shape || draw.sticker || draw.generator || draw.group
           ? {}
           : { picture: (decoded.get(draw.layer) as (() => unknown) | undefined)?.() ?? null }),
     };
@@ -255,6 +257,7 @@ export class RangeKeys {
       ...timeline.adjustments.map((l) => ({ ...l, adjustment: true })),
       ...timeline.stickers,
       ...timeline.texts,
+      ...timeline.shapes,
     ].sort((a, b) => a.layer - b.layer);
     layers.forEach(({ runs, ...layer }, order) => {
       for (const run of runs)
@@ -377,7 +380,9 @@ export function rangeLoads(timeline: Timeline, fps: Rate): RangeLoad[] {
     // One clip after another on a layer does not draw twice at once.
     const byLayer = [
       ...timeline.layers.map(({ ids }) => ids.map((id) => timeline.runs[id] as Run)),
-      ...[...timeline.adjustments, ...timeline.stickers, ...timeline.texts].map((l) => l.runs),
+      ...[...timeline.adjustments, ...timeline.stickers, ...timeline.texts, ...timeline.shapes].map(
+        (l) => l.runs,
+      ),
     ];
     for (const runs of byLayer) {
       const keys = new Set<string>();

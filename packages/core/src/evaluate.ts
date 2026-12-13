@@ -48,6 +48,7 @@ import {
   clipTiming,
   imageOf,
   isImage,
+  isShape,
   sequenceDuration,
   sourceDuration,
   sourceSpan,
@@ -84,6 +85,8 @@ import {
   type FrameCaption,
   type TextAnimationSlots,
 } from "./text-animation";
+import { shapeAt, type GraphShape, type ShapeComponent } from "./shape";
+import type { ShapeTree } from "./shape-schema";
 import type { TEXT_ALIGNS } from "./text-schema";
 import type { Rate } from "./time";
 import { clockAt, MAX_NESTING, nestAt, type ChainLink, type Clock, type Nest } from "./compound";
@@ -455,6 +458,8 @@ export interface GraphClip {
   adjustment?: true;
   /** A text clip (version 13): no media (`media` is ""); its text, resolved per frame. */
   text?: GraphText;
+  /** A shape clip (version 37): no media (`media` is ""); its tree and keys. */
+  shape?: GraphShape;
   /** The transform without animation (and where nothing is keyed). */
   transform: LayerTransform;
   /** Keyframes of the transform's fields, when it is animated. */
@@ -1698,7 +1703,7 @@ function nested(own: GraphClip, ctx: LowerContext, clip: Clip): GraphClip | null
     base: own.in,
   };
   // A text, an adjustment layer: no source. A freeze frame, or a compound frozen: one source time.
-  if (own.text || own.adjustment) return { ...out, in: 0, out: b - a };
+  if (own.text || own.shape || own.adjustment) return { ...out, in: 0, out: b - a };
   const sourceAt = (t: number) => sourceTimeOf(out, t);
   if (own.freeze || ctx.clock.rate === 0) {
     const s = own.freeze ? own.in : sourceAt(a);
@@ -1877,6 +1882,34 @@ function lowerSequence(
             adjustment: true,
             transform: transformOf(clip, effectsOf(clip, project, ctx.rate), aspect),
             ...(keys ? { keys } : {}),
+          },
+          clip,
+        );
+        continue;
+      }
+      const shape = componentOf<ShapeComponent>(clip, "shape");
+      if (shape && isShape(clip)) {
+        const keys = keysOf(clip);
+        const refs = refsOf(clip);
+        const graphShape: GraphShape = {
+          root: shape.root,
+          nodes: shape.nodes,
+          ...(shape.keys && Object.keys(shape.keys).length > 0 ? { keys: shape.keys } : {}),
+        };
+        push(
+          {
+            clip: clip.id,
+            media: "",
+            in: 0,
+            out: clip.duration,
+            start: clip.start,
+            duration: clip.duration,
+            shape: graphShape,
+            transform: transformOf(clip, effectsOf(clip, project, ctx.rate), aspect),
+            ...(keys ? { keys } : {}),
+            ...refs,
+            ...(cameras ? { cameras } : {}),
+            ...(blurs(clip, keys, refs.parents, seen) ? { motionBlur: true as const } : {}),
           },
           clip,
         );
@@ -2078,6 +2111,8 @@ export interface FrameLayer {
   generator?: EffectUse;
   /** A text clip's text at this time (`media` is ""). */
   text?: FrameText;
+  /** A shape clip's tree at this time, keys applied (`media` is ""). */
+  shape?: ShapeTree;
   /** Source time shown; reversed source time when `reverse` is set (`GraphClip.reverse`). */
   sourceTime: number;
   reverse?: number;
@@ -2248,8 +2283,10 @@ export function frameAt(
             ),
           }
         : {}),
-      // A text has no source: its look at a time is in `text` (and the transform, effects).
-      sourceTime: clip.text ? 0 : sourceTimeOf(clip, t),
+      ...(clip.shape ? { shape: shapeAt(clip.shape, clipTimeOf(clip, t)) } : {}),
+      // A text or a shape has no source: its look at a time is in `text` or `shape` (and the
+      // transform, effects).
+      sourceTime: clip.text || clip.shape ? 0 : sourceTimeOf(clip, t),
       ...(clip.reverse !== undefined ? { reverse: clip.reverse } : {}),
       ...(clip.retime ? { retime: clip.retime } : {}),
       ...(clip.retime && clip.retime.shutter > 0
@@ -2293,6 +2330,7 @@ export function frameAt(
       l.sticker ?? null,
       l.generator ?? null,
       l.text ?? null,
+      ...(l.shape ? [l.shape] : []),
       l.sourceTime,
       l.reverse ?? null,
       l.retime ?? null,
@@ -2355,6 +2393,7 @@ export function graphHash(graph: SequenceGraph): string {
         c.sticker ?? null,
         c.generator ?? null,
         c.text ?? null,
+        ...(c.shape ? [c.shape] : []),
         c.in,
         c.out,
         c.start,

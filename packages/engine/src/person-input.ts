@@ -63,7 +63,7 @@ export function personNeeds(
     const picture = pictures.get(draw.layer);
     // An image clip (decision 0064) or a generator (S12.1) is not decoded footage: there is no mask for it, and the
     // layer's last footage must not lend it one.
-    if (!picture || draw.sticker || draw.generator || needs.has(draw.layer)) continue;
+    if (!picture || draw.sticker || draw.generator || draw.shape || needs.has(draw.layer)) continue;
     if (!compositor.inputsOf(draw.transform).includes(PERSON)) continue;
     needs.set(draw.layer, { input: PERSON, media: picture.media, time: picture.time });
   }

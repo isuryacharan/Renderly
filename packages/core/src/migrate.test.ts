@@ -32,6 +32,7 @@ import {
   upgrade33to34,
   upgrade34to35,
   upgrade35to36,
+  upgrade36to37,
   upgradedMaskId,
   upgrade18to19,
   upgrade19to20,
@@ -174,6 +175,10 @@ describe("upgrades", () => {
     "utf8",
   );
 
+  const v36 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v36.project.json"),
+    "utf8",
+  );
   const v35 = readFileSync(
     join(import.meta.dirname, "..", "fixtures", "holiday-edit.v35.project.json"),
     "utf8",
@@ -284,6 +289,7 @@ describe("upgrades", () => {
       v33,
       v34,
       v35,
+      v36,
     ]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
@@ -334,6 +340,13 @@ describe("upgrades", () => {
     const document = JSON.parse(v28) as Record<string, unknown>;
     const before = JSON.stringify(document);
     expect(upgrade28to29(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("36 → 37 changes nothing stored, without touching the input", () => {
+    const document = JSON.parse(v36) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade36to37(document)).toEqual(document);
     expect(JSON.stringify(document)).toBe(before);
   });
 

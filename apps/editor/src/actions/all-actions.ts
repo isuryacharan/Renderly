@@ -21,6 +21,7 @@ import { RECORDING_ACTIONS } from "./recording-actions";
 import type { Action } from "./registry";
 import { SCOPE_ACTIONS } from "./scope-actions";
 import { SOUND_TOOL_ACTIONS } from "./sound-tool-actions";
+import { SHAPE_ACTIONS } from "./shape-actions";
 import { STUDIO_ACTIONS } from "./studio-actions";
 import { TRANSCRIPT_ACTIONS } from "./transcript-actions";
 import { SUGGESTION_ACTIONS } from "./suggestion-actions";
@@ -48,4 +49,5 @@ export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   TRANSCRIPT_ACTIONS,
   AUTOMATION_ACTIONS,
   SUGGESTION_ACTIONS,
+  SHAPE_ACTIONS,
 ];

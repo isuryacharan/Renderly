@@ -1182,6 +1182,22 @@ body {
   background: var(--accent-subtle);
   color: var(--accent-text);
 }
+/* S10.3: a shape's parts, each a step in from the group it is in. */
+.inspector__shape-tree {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 0 var(--space-4);
+  list-style: none;
+}
+.inspector__shape-tree > li {
+  padding-left: calc(var(--depth) * var(--space-12));
+}
+.inspector__shape-tree .r-button[aria-pressed="true"] {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}
 /* S3.5: a newer installed version of the effect's pack, and the button that moves this clip to it. */
 .inspector__effect-update {
   display: flex;

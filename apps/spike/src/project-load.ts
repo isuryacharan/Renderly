@@ -48,7 +48,7 @@ const normalise = (cuts: readonly Cut[]) =>
       const t = toTransform(cut.transform);
       return {
         // Stickers, texts and adjustment layers read no source (a sticker's is ignored).
-        source: cut.adjustment || cut.text || cut.sticker ? -1 : cut.source,
+        source: cut.adjustment || cut.text || cut.shape || cut.sticker ? -1 : cut.source,
         sticker: cut.sticker ?? null,
         in: cut.in,
         out: cut.out,
@@ -57,6 +57,7 @@ const normalise = (cuts: readonly Cut[]) =>
         motionBlur: cut.motionBlur !== undefined,
         adjustment: cut.adjustment === true,
         text: cut.text ?? null,
+        shape: cut.shape ?? null,
         transform: {
           ...t,
           grade: { ...NO_GRADE_VALUES, ...t.grade },
@@ -120,7 +121,7 @@ function colourComponents(t: Transform) {
 
 /**
  * Builds the project for `cuts` over `sources` (with their opened sizes and durations), as the
- * editor would: footage on video tracks, adjustment layers on effect tracks, texts on text tracks
+ * editor would: footage on video tracks, adjustment layers on effect tracks, shapes on video tracks, texts on text tracks
  * (`text.add`, then their animations), LUTs added to the project (`lut.add`) and pack effects put
  * on clips with `effect.add`. Each layer is one track, in layer order.
  */
@@ -203,10 +204,14 @@ function buildProject(
         continue;
       }
       const transform = transformComponent(t, cut);
-      const components = [...(transform ? [transform] : []), ...colourComponents(t)];
+      const components = [
+        ...(transform ? [transform] : []),
+        ...colourComponents(t),
+        ...(cut.shape ? [{ type: "shape", ...cut.shape }] : []),
+      ];
       const sticker = cut.sticker && stickerRef(cut.sticker);
       clips.push(
-        cut.adjustment
+        cut.adjustment || cut.shape
           ? { id, start: cut.start, duration: cut.out - cut.in, components }
           : sticker
             ? { id, sticker, start: cut.start, duration: cut.out - cut.in, in: cut.in, components }

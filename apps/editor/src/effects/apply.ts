@@ -8,6 +8,7 @@ import {
   FLICKS_PER_SECOND,
   isCamera,
   isGenerator,
+  isShape,
   type Clip,
   type ProjectStore,
   type Sequence,
@@ -22,7 +23,10 @@ import { libraryPrefs } from "./prefs";
 export const takesEffects = (track: Track, clip: Clip) =>
   !track.locked &&
   ((track.kind === "video" &&
-    (clip.media !== undefined || clip.sticker !== undefined || isGenerator(clip))) ||
+    (clip.media !== undefined ||
+      clip.sticker !== undefined ||
+      isGenerator(clip) ||
+      isShape(clip))) ||
     (track.kind === "effect" &&
       clip.media === undefined &&
       clip.sequence === undefined &&

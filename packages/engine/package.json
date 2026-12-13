@@ -17,6 +17,7 @@
     "@renderly/media": "workspace:*",
     "@renderly/packs": "workspace:*",
     "@renderly/text": "workspace:*",
+    "@renderly/vector": "workspace:*",
     "mediabunny": "^1.66.4",
     "three": "^0.187.0"
   },

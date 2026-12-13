@@ -36,6 +36,7 @@ import {
   type BackgroundSettings,
   type BlendMode,
   type EffectUse,
+  type GraphShape,
   type GraphText,
   type KeyValues,
   type Mat3,
@@ -43,12 +44,15 @@ import {
   type Placement,
   type TransitionUse,
 } from "@renderly/core";
+import { edgeCoverage, ruleCoverage } from "@renderly/vector";
 import { BLACK_BACKGROUND, BLUR_TAPS, blurPlan, fillZoom, hexColor } from "./blend";
 import type { CutPair, Transform } from "./timeline";
 import { LUMA, grainNoise, isNoGrade, planGrade, toEncoded, toLinear, type Grade } from "./grade";
 import { applyCdl, bandArray, cdlFromWheels, curvesReference, hslReference } from "./grade-depth";
 import type { LutData } from "./grade-shader";
-import { gaussianWeights, invert, quadAt, type TextScene } from "./text-scene";
+import { gaussianWeights, invert, quadAt, RAMP_SIZE, type TextScene } from "./text-scene";
+import { shapeSceneAt } from "./shape-layout";
+import { gradientAt, type ShapeScene } from "./shape-scene";
 import { coverScale } from "./background-image";
 import { HEART_HALF, HEART_MIDDLE } from "./matte-shader";
 
@@ -296,6 +300,11 @@ export interface ReferenceLayer {
     /** Its scene at each of `motion`'s placements, when a camera's blur moves it (S7.4). */
     samples?: readonly TextScene[];
   };
+  /**
+   * A shape clip (S10.3): both renderers build its scene (shape-layout.ts) and draw it in their
+   * own way.
+   */
+  shape?: { shape: GraphShape; time: number };
   /**
    * A text mask (version 18): the scene of its words placed in the frame (mask-text.ts
    * `textMaskDraw`, built by the caller with the same fonts), whose alpha is the mask.
@@ -1055,12 +1064,14 @@ function coverageOf(
       }
   if (matte) {
     const source = matte.source;
-    const picture = source.text
-      ? source.text.scene
-        ? placedText(source, width, height).data
-        : null
-      : new Float32Array(width * height * 4);
-    if (picture && !source.text)
+    const picture = source.shape
+      ? placedInk(source, width, height).data
+      : source.text
+        ? source.text.scene
+          ? placedInk(source, width, height).data
+          : null
+        : new Float32Array(width * height * 4);
+    if (picture && !source.text && !source.shape)
       drawLayer(
         picture,
         width,
@@ -1125,8 +1136,8 @@ function drawLayer(
   );
   const processed = layer.placed
     ? withEffects(layer, layer.placed, effect)
-    : layer.text?.scene
-      ? withEffects(layer, placedText(layer, width, height), effect)
+    : layer.text?.scene || layer.shape
+      ? withEffects(layer, placedInk(layer, width, height), effect)
       : effect !== undefined && transform.effects.length > 0
         ? withEffects(layer, placedPicture(width, height, layer), effect)
         : null;
@@ -1212,22 +1223,26 @@ const insideAny = (
     : insidePlanes(planes, px + 0.5, py + 0.5));
 
 /**
- * A text clip's picture of the frame: its scene, or the mean of its scenes at a camera's blur
- * samples (S7.4), each clipped by its own compounds' boxes.
+ * A text's or a shape's picture of the frame: its scene, or the mean of its scenes at the motion
+ * blur samples (S5.6, S7.4), each clipped by its own compounds' boxes.
  */
-function placedText(layer: ReferenceLayer, width: number, height: number): Image {
-  const text = layer.text;
-  const scenes = layer.motion && text?.samples?.length ? text.samples : null;
-  if (!scenes) return textPicture(text?.scene as TextScene, width, height);
+function placedInk(layer: ReferenceLayer, width: number, height: number): Image {
+  const { text, shape } = layer;
+  const picture = (at: Transform, scene?: TextScene | null) =>
+    shape
+      ? shapePicture(shapeSceneAt(shape.shape, shape.time, at, { width, height }), width, height)
+      : textPicture(scene as TextScene, width, height);
+  const motion = shape || text?.samples?.length ? layer.motion : undefined;
+  if (!motion) return picture(layer.transform, text?.scene);
   const data = new Float32Array(width * height * 4);
-  scenes.forEach((scene, i) => {
-    const picture = textPicture(scene, width, height).data;
-    const nest = layer.motion?.[i]?.nest ?? layer.transform.nest;
+  motion.forEach((p, i) => {
+    const sample = picture({ ...layer.transform, ...p }, text?.samples?.[i]).data;
+    const nest = p.nest ?? layer.transform.nest;
     const planes = scaledPlanes(nest, width, height).slice(layer.planeSkip ?? 0);
     for (let p = 0; p < width * height; p++) {
       if (!insideAny(planes, false, [], p % width, Math.floor(p / width))) continue;
       for (let c = p * 4; c < p * 4 + 4; c++)
-        data[c] = (data[c] ?? 0) + (picture[c] ?? 0) / scenes.length;
+        data[c] = (data[c] ?? 0) + (sample[c] ?? 0) / motion.length;
     }
   });
   return { width, height, data };
@@ -1458,6 +1473,54 @@ export function textPicture(scene: TextScene, width: number, height: number): Im
         const a = s[3] ?? 0;
         if (a <= 0 && (s[0] ?? 0) <= 0 && (s[1] ?? 0) <= 0 && (s[2] ?? 0) <= 0) continue;
         for (let k = 0; k < 4; k++) picture[o + k] = (s[k] ?? 0) + (picture[o + k] ?? 0) * (1 - a);
+      }
+  }
+  return { width, height, data: picture };
+}
+
+/**
+ * A shape scene drawn on the CPU (decision 0057), as shape-runtime.ts draws it on the GPU: each
+ * paint's edges summed into signed areas, in double precision, then its rule, its ink at the
+ * pixel's centre, and "over" the picture so far. Premultiplied, rows top first.
+ */
+export function shapePicture(scene: ShapeScene, width: number, height: number): Image {
+  const picture = new Float32Array(width * height * 4);
+  for (const paint of scene.paints) {
+    const [x0, y0, x1, y1] = paint.rect;
+    const [w, h] = [x1 - x0, y1 - y0];
+    const sums = new Float64Array(w * h);
+    for (let i = 0; i < paint.edges.length; i += 4) {
+      const [ax, ay, bx, by] = paint.edges.subarray(i, i + 4) as unknown as [
+        number,
+        number,
+        number,
+        number,
+      ];
+      const right = Math.ceil(Math.max(ax, bx));
+      for (let x = Math.floor(Math.min(ax, bx)); x < right; x++)
+        for (let y = Math.floor(Math.min(ay, by)); y < h; y++)
+          sums[y * w + x] = (sums[y * w + x] ?? 0) + edgeCoverage(ax, ay, bx, by, x, y);
+    }
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const cover = ruleCoverage(sums[y * w + x] ?? 0, paint.rule) * paint.opacity;
+        if (cover <= 0) continue;
+        let color: readonly number[] = paint.color;
+        const g = paint.gradient;
+        if (g) {
+          const t = Math.min(1, Math.max(0, gradientAt(g, x0 + x + 0.5, y0 + y + 0.5)));
+          const f = t * (RAMP_SIZE - 1);
+          const i = Math.min(RAMP_SIZE - 2, Math.floor(f));
+          const o = (g.row * RAMP_SIZE + i) * 4;
+          color = [0, 1, 2, 3].map((k) => {
+            const from = scene.ramps[o + k] ?? 0;
+            return from + ((scene.ramps[o + 4 + k] ?? 0) - from) * (f - i);
+          });
+        }
+        const o = ((y0 + y) * width + x0 + x) * 4;
+        const under = 1 - (color[3] ?? 0) * cover;
+        for (let k = 0; k < 4; k++)
+          picture[o + k] = (color[k] ?? 0) * cover + (picture[o + k] ?? 0) * under;
       }
   }
   return { width, height, data: picture };

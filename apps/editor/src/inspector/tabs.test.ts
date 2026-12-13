@@ -55,6 +55,13 @@ describe("inspector tabs", () => {
     ]);
     // A camera (S7.4): its viewfinder and camera moves only.
     expect(inspectorTabs({ ...none, clips: 1, cameras: 1 })).toEqual(["video", "animation"]);
+    // A shape (S10.3): its parts first; no colour or transition.
+    expect(inspectorTabs({ ...none, pictures: 1, clips: 1, shapes: 1 })).toEqual([
+      "shape",
+      "video",
+      "animation",
+      "effects",
+    ]);
     // A text clip with a video clip: what either has.
     expect(inspectorTabs({ ...none, pictures: 2, clips: 2, texts: 1, timed: 1 })).toEqual([
       "text",

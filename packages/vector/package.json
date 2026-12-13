@@ -1,0 +1,19 @@
+{
+  "name": "@renderly/vector",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Vector paths: curves, flattening, strokes, trims, offsets, round corners, repeaters and arc length. No dependencies, no DOM, no GPU: runs in workers and tests.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "fast-check": "^4.11.0",
+    "typescript": "~6.0.3"
+  }
+}

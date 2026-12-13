@@ -255,11 +255,11 @@ function uploadFrame(
 ): LayerDraw[] {
   const upload = (
     layer: number,
-    { image, box, adjustment, lut, transform, sticker, generator, text }: ReferenceLayer,
+    { image, box, adjustment, lut, transform, sticker, generator, text, shape }: ReferenceLayer,
   ): void => {
     if (lut && transform.lut) compositor.setLut(transform.lut, lut);
-    // A sticker's or a generator's picture and a text are drawn by the compositor itself.
-    if (adjustment || sticker || generator || text) return;
+    // A sticker's or a generator's picture, a text and a shape are drawn by the compositor itself.
+    if (adjustment || sticker || generator || text || shape) return;
     // Also says that the picture is another one (its person matte is worked out again).
     compositor.setPictureBox(layer, box ?? [1, 1]);
     const target = compositor.layerTarget(layer);
@@ -273,7 +273,17 @@ function uploadFrame(
   };
   const draw = (
     layer: number,
-    { transform, adjustment, seed, clipTime, sticker, generator, text, motion }: ReferenceLayer,
+    {
+      transform,
+      adjustment,
+      seed,
+      clipTime,
+      sticker,
+      generator,
+      text,
+      shape,
+      motion,
+    }: ReferenceLayer,
   ) => ({
     layer,
     transform,
@@ -282,6 +292,7 @@ function uploadFrame(
     ...(sticker ? { sticker } : {}),
     ...(generator ? { generator } : {}),
     ...(text ? { text: { text: text.text, time: text.time } } : {}),
+    ...(shape ? { shape: { shape: shape.shape, time: shape.time } } : {}),
     ...(seed === undefined ? {} : { seed }),
     ...(clipTime === undefined ? {} : { clipTime }),
   });

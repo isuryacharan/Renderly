@@ -268,7 +268,9 @@ function clipKind(clip: Clip): string {
   if (clip.sticker) return "sticker";
   const types = clip.components.map((c) => (c as { type: string }).type);
   return (
-    ["text", "captions", "camera", "null"].find((type) => types.includes(type)) ?? "adjustment"
+    ["text", "captions", "camera", "null", "shape", "generator"].find((type) =>
+      types.includes(type),
+    ) ?? "adjustment"
   );
 }
 

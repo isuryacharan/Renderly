@@ -66,6 +66,7 @@ import { textGolden } from "./golden-text";
 import { linkDeterminism, motionCases, motionDeterminism } from "./golden-motion";
 import { compoundCases } from "./golden-compound";
 import { cameraGolden } from "./golden-camera";
+import { shapeGolden } from "./golden-shapes";
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -1238,6 +1239,8 @@ async function determinism(frames = 12, only = "") {
       changesPicture: !same(cold, plain),
     });
   }
+  // With a text to look for, only the cases made with the page's own pictures.
+  if (only) return results;
   // Motion blur (S5.6): a blurred clip's frame, cold and after playing, and without its samples.
   // Property links (S7.6) the same way: a wiggle holds no state either.
   const movingClips = { ...motionDeterminism(base, overlay), ...linkDeterminism(base, overlay) };
@@ -1380,7 +1383,13 @@ void Promise.all([
         HEIGHT,
       );
       Object.assign(CASES, cameras.cases);
-      stickerDeterminism = { ...stickerDeterminism, ...cameras.determinism };
+      const shapes = shapeGolden({ base, overlay, negative }, loaded);
+      Object.assign(CASES, shapes.cases);
+      stickerDeterminism = {
+        ...stickerDeterminism,
+        ...cameras.determinism,
+        ...shapes.determinism,
+      };
       Object.assign(window, {
         golden: {
           cases: () => Object.keys(CASES),

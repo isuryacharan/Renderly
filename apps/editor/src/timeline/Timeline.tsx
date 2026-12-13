@@ -37,6 +37,7 @@ import { TimelineView } from "./view";
 import { applyEffect, applyOnNewAdjustment, currentSequence } from "../effects/apply";
 import { transitionLibrary } from "../effects/transitions";
 import { transitionFields } from "../actions/transition-actions";
+import { addShapeId, NEW_SHAPES } from "../actions/shape-actions";
 import { addStyledId } from "../actions/text-actions";
 import { Waveforms } from "./waveforms";
 import { analysisCacheFor } from "../editor/analysis";
@@ -303,6 +304,15 @@ export function Timeline({
         <ActionButton id="timeline.snapping" />
         <ActionButton id="timeline.insertMode" />
         <ActionButton id="beats.mark" />
+        {/* Shapes (S10.3): at the playhead. */}
+        <MenuButton
+          label={<Icon name="shape" />}
+          aria-label={t("shape.addMenu")}
+          tooltip={t("shape.addMenu")}
+          className="r-button r-button--icon r-button--sm"
+          disabled={!actions.isEnabled(addShapeId("rectangle"))}
+          items={NEW_SHAPES.map((kind) => actionItem(actions, addShapeId(kind)))}
+        />
         <ActionButton id="voiceOver.open" />
         <ActionButton id="graph.lane" />
         <span className="r-toolbar__spacer" />

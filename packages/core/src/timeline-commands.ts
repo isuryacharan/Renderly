@@ -46,6 +46,7 @@ import {
   isGenerator,
   isSourceless,
   isStill,
+  isShape,
   isText,
   sourceAt,
   sourceDuration,
@@ -628,8 +629,12 @@ export const AddClips = defineCommand({
           throw new CommandError("rejected", "a caption track holds caption clips", `${where}`);
       } else if (input.sequence === undefined) {
         // A text clip (version 13): no source, on a text track (text-commands.ts adds them).
+        // A shape (version 37): no source, on a video track.
         // An adjustment layer: no source, on an effect track.
-        if (track.kind !== "effect" && track.kind !== "text")
+        const shape = input.components.some((c) => c["type"] === "shape");
+        if (shape && track.kind !== "video")
+          throw new CommandError("rejected", "a shape goes on a video track", `${where}`);
+        if (!shape && track.kind !== "effect" && track.kind !== "text")
           throw new CommandError(
             "rejected",
             "an adjustment layer goes on an effect track",
@@ -956,11 +961,12 @@ export const SetSpeed = defineCommand({
   label: ({ clips }) => `Change the speed of ${plural(clips.length, "clip")}`,
   apply: (project, { clips, speed, curve, keepPitch, linked }) => {
     const all = linked ? withLinked(project, clips) : clips;
-    // Freeze frames, text clips (version 13: no source to play faster) and still images (version
+    // Freeze frames, text clips (version 13) and shapes (version 37: no source to play faster) and still images (version
     // 33) are left as they are.
     // A remapped clip's speed is its remap's (S9.6); only its pitch is set here.
     const timed = locateClips(project, all).filter(
-      ({ clip }) => clip.speed > 0 && !isText(clip) && !isStill(project as Project, clip),
+      ({ clip }) =>
+        clip.speed > 0 && !isText(clip) && !isShape(clip) && !isStill(project as Project, clip),
     );
     const found =
       speed === undefined && curve === undefined

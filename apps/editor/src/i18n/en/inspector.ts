@@ -18,6 +18,7 @@ export const inspector = {
   "inspector.tab.captions": "Captions",
   "inspector.tab.text": "Text",
   "inspector.tab.generator": "Generator",
+  "inspector.tab.shape": "Shape",
   "inspector.tab.video": "Video",
   "inspector.tab.animation": "Animation",
   "inspector.tab.colour": "Colour",

@@ -73,3 +73,5 @@ record.
 | [0053](0053-noise-reduction-and-ducking.md) | Noise reduction with a learned, stored profile; ducking under detected speech | Accepted (for the owner) |
 | [0059](0059-person-masks-and-ai-inputs.md) | Person masks, cut-outs and the AI inputs of effects | Accepted (for the owner) |
 | [0061](0061-generators.md) | Generators | Accepted (for the owner) |
+| [0057](0057-shape-rasterisation.md) | Shape rasterisation: signed-area coverage on the GPU | Accepted (for the owner) |
+| [0058](0058-shape-model.md) | Shape clips and their model | Accepted (for the owner) |

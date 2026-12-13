@@ -18,6 +18,7 @@ import {
   isCamera,
   isGenerator,
   isNull,
+  isShape,
   captionsOf,
   isCaptionTrack,
   isText,
@@ -59,6 +60,8 @@ import { EffectsSection, GeneratorSection } from "./EffectsSection";
 import { generatorName } from "../effects/generators";
 import { ChromaKeySection, MaskSection } from "./MaskSection";
 import { TransitionSection } from "./TransitionSection";
+import { ShapeSection } from "./ShapeSection";
+import { shapeLabel } from "../shapes/shape";
 import { CaptionLookSection, TextSection } from "./TextSection";
 import { TextAnimationSection } from "./TextAnimationSection";
 import { CameraSection } from "./CameraSection";
@@ -186,7 +189,9 @@ export function Inspector({
   // Text clips (S4.3): their Text tab, and transform, blending, mask, animation and effects; the
   // crop, key, colour and transitions are for pictures with a source.
   const texts = pictures.filter(isText);
-  const sourced = drawnPictures.filter((clip) => !isText(clip));
+  // Shapes (S10.3): the same, with their Shape tab.
+  const shapes = pictures.filter(isShape);
+  const sourced = drawnPictures.filter((clip) => !isText(clip) && !isShape(clip));
   // People are looked for in footage: not in a sticker or a compound (S11.1).
   const footage = sourced.filter((clip) => clip.media);
   // People are found in footage, not in image files (decisions 0059 and 0064).
@@ -198,6 +203,7 @@ export function Inspector({
     timed: timed.length,
     sounding: sounding.length,
     texts: texts.length,
+    shapes: shapes.length,
     captions: captions.length,
     nulls: nulls.length,
     compounds: compounds.length,
@@ -247,6 +253,7 @@ export function Inspector({
         {tab === "generator" && (
           <GeneratorSection store={store} clips={generators} readOnly={readOnly} />
         )}
+        {tab === "shape" && <ShapeSection store={store} clips={shapes} readOnly={readOnly} />}
         {tab === "video" && (
           <>
             {compounds.length === 1 && all.size === 1 && (
@@ -317,7 +324,7 @@ export function Inspector({
             store={store}
             project={project}
             sequence={sequence}
-            clips={drawn.filter((clip) => !isText(clip))}
+            clips={drawn.filter((clip) => !isText(clip) && !isShape(clip))}
             readOnly={readOnly}
             luts={luts}
           />
@@ -362,6 +369,7 @@ const TAB_LABELS: Record<InspectorTab, string> = {
   captions: t("inspector.tab.captions"),
   text: t("inspector.tab.text"),
   generator: t("inspector.tab.generator"),
+  shape: t("inspector.tab.shape"),
   video: t("inspector.tab.video"),
   animation: t("inspector.tab.animation"),
   colour: t("inspector.tab.colour"),
@@ -466,6 +474,7 @@ export function clipName(project: Project, clip: Clip | undefined): string {
   if (isText(clip)) return textLabel(clip) || t("inspector.tab.text");
   const generator = generatorName(clip);
   if (generator !== null) return generator;
+  if (isShape(clip)) return shapeLabel(clip);
   if (clip.media !== undefined)
     return project.media.find((m) => m.id === clip.media)?.name ?? t("inspector.clip");
   return project.sequences.find((s) => s.id === clip.sequence)?.name ?? t("inspector.clip");
