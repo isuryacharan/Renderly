@@ -1852,8 +1852,9 @@ function compare(r) {
       : []),
     ...(r.camera
       ? [
-          [
-            "Ten layers over 4K60 under a keyed camera, 60 fps",
+          row(
+            "Ten layers over 4K60 under a keyed camera (S7.4)",
+            "60 fps, < 0.5% dropped, nothing refused",
             `${r.camera.plain.fpsMin} fps min, ${r.camera.plain.droppedPercent}% dropped, ` +
               `render ${r.camera.plain.tickMedianMs} ms median, GPU ${r.camera.plain.gpuPeakMB} MB peak, ` +
               `${r.camera.plain.refused} refused; with motion blur ${r.camera.blurred.fpsMin} fps min, ` +
@@ -1861,7 +1862,7 @@ function compare(r) {
             r.camera.plain.fpsMin >= 59 &&
               r.camera.plain.droppedPercent < 0.5 &&
               r.camera.plain.refused === 0,
-          ],
+          ),
         ]
       : []),
     ...(r.linkedLayers
