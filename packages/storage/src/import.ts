@@ -102,6 +102,7 @@ const CODEC_NAMES: Record<string, string> = {
   flac: "FLAC",
   ac3: "AC-3",
   eac3: "E-AC-3",
+  webp: "WebP",
 };
 
 /** "avc" → "H.264", "pcm-s16" → "PCM". */

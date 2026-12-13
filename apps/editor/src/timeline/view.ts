@@ -6,6 +6,9 @@
 
 import { itemLibrary } from "../items/library";
 import {
+  hasPicture,
+  isImage,
+  shownSize,
   clipEnd,
   clipMarkerTimes,
   isBeatMarker,
@@ -1294,7 +1297,7 @@ export class TimelineView {
   appendMedia(mediaId: string): boolean {
     const media = this.project.media.find((m) => m.id === mediaId);
     if (!media) return false;
-    const kind = media.video ? "video" : "audio";
+    const kind = hasPicture(media) ? "video" : "audio";
     const track = this.rows.find((row) => row.track.kind === kind && !row.track.locked);
     return this.addMedia(
       media,
@@ -1447,7 +1450,7 @@ export class TimelineView {
     const media = id ? this.project.media.find((m) => m.id === id) : undefined;
     const sequence = this.sequence;
     if (!media || !sequence || this.options.readOnly()) return null;
-    const kind: Track["kind"] = media.video ? "video" : "audio";
+    const kind: Track["kind"] = hasPicture(media) ? "video" : "audio";
     const { x, y } = this.local(e);
     const rows = this.rows;
     const cy = this.contentY(y);
@@ -1614,7 +1617,7 @@ export class TimelineView {
       let track = trackId;
       if (track === null) {
         track = createId();
-        const kind = media.video ? "video" : "audio";
+        const kind = hasPicture(media) ? "video" : "audio";
         const added = this.options.store.dispatch({
           type: "track.add",
           payload: {
@@ -1991,7 +1994,7 @@ export class TimelineView {
   private drawGhost(ghost: Ghost, rows: Row[], view: View): void {
     const { ctx } = this;
     const c = colors[this.theme];
-    const kind = ghost.media.video ? "video" : "audio";
+    const kind = hasPicture(ghost.media) ? "video" : "audio";
     const y =
       RULER_HEIGHT + (ghost.row ? ghost.row.y : rowsHeight(rows)) - this.scrollY + CLIP_INSET;
     const h = (ghost.row?.height ?? (kind === "video" ? 72 : 48)) - CLIP_INSET * 2;
@@ -2377,7 +2380,7 @@ export class TimelineView {
     const stripBottom = y + h - (hasAudioStrip ? AUDIO_STRIP : 0);
 
     // Filmstrip, pinned to source time.
-    if (kind === "video" && media?.video && !offline && stripBottom - stripTop > 8) {
+    if (kind === "video" && media && hasPicture(media) && !offline && stripBottom - stripTop > 8) {
       this.drawFilmstrip(clip, media, x0, Math.min(x1, width), stripTop, stripBottom, view, wants);
     }
     if (inside && stripBottom - stripTop > 8)
@@ -2669,13 +2672,11 @@ export class TimelineView {
     view: View,
     wants: ThumbRequest[],
   ): void {
-    const video = media.video;
-    if (!video) return;
+    const shape = shownSize(media);
+    if (!shape) return;
     const { ctx, dpr } = this;
     const stripH = bottom - top;
-    const sideways = video.rotation === 90 || video.rotation === 270;
-    const aspect = sideways ? video.height / video.width : video.width / video.height;
-    const tileW = stripH * aspect;
+    const tileW = stripH * (shape.width / shape.height);
     // Source flicks per screen pixel.
     const perPx = view.zoom * clip.speed;
     // Tiles sit on a grid of source time (one tile = `span` source flicks), so trimming reveals or
@@ -2728,6 +2729,23 @@ export class TimelineView {
     wants: ThumbRequest[],
     backwards = false,
   ) {
+    // An image file (decision 0064) has one picture for every tile: its first frame.
+    if (isImage(media)) {
+      const key = thumbKey(media.id, 0, 0);
+      const bitmap = this.thumbs.get(key);
+      if (!bitmap)
+        wants.push({
+          key,
+          media: media.id,
+          time: 0,
+          priority,
+          width,
+          height,
+          rotation: 0,
+          image: true,
+        });
+      return bitmap;
+    }
     // A clip played backwards counts its source from the end (S9.5): its slots are its own.
     const strip = backwards ? `${media.id}<` : media.id;
     const key = thumbKey(strip, level, k);
@@ -2780,10 +2798,9 @@ export class TimelineView {
     const xAt = (m: number) => x0 - 1 + (m * tileW - (origin / span) * tileW);
     for (let m = Math.floor((left - xAt(0)) / tileW); xAt(m) < right; m++) {
       const piece = pictureAt(inside, clip.speed === 0 ? clip.in : (m + 0.5) * span);
-      const video = piece?.media.video;
-      if (!piece || !video) continue;
-      const sideways = video.rotation === 90 || video.rotation === 270;
-      const aspect = sideways ? video.height / video.width : video.width / video.height;
+      const shape = piece && shownSize(piece.media);
+      if (!piece || !shape) continue;
+      const aspect = shape.width / shape.height;
       const w = Math.min(tileW, stripH * aspect);
       const h = w / aspect;
       const source = piece.source(clip.speed === 0 ? clip.in : (m + 0.5) * span);

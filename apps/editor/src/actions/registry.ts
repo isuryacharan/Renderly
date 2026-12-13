@@ -371,6 +371,8 @@ export interface Action {
   keys?: readonly string[];
   /** Only when focus is inside an element matching this selector. */
   scope?: string;
+  /** While the action cannot run its key is left to the browser (paste). */
+  passThrough?: boolean;
   /** A key held down repeats the action. */
   repeat?: boolean;
   /**
@@ -610,6 +612,7 @@ export class Actions {
     const scoped = candidates.find((a) => a.scope && target?.closest(a.scope));
     const action = scoped ?? candidates.find((a) => !a.scope);
     if (!action) return false;
+    if (action.passThrough && !this.isEnabled(action.id)) return false;
     if (event.repeat && !action.repeat) {
       event.preventDefault();
       return true;

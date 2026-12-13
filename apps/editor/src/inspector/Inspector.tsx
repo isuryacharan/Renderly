@@ -5,6 +5,8 @@
 // gesture: one undo step, Escape cancels.
 
 import {
+  imageOf,
+  isStill,
   BLEND_MODES,
   componentDefaults,
   isSeparated,
@@ -158,11 +160,15 @@ export function Inspector({
     );
   const all = new Set([...clips, ...sounding, ...captions]);
   const first = [...all][0];
-  // Speed applies to clips that play media or a compound's sequence (not text).
-  const timed = [...all].filter((clip) => clip.media !== undefined || clip.sequence !== undefined);
+  // Speed applies to clips that play media or a compound's sequence (not text, not a still image).
+  const timed = [...all].filter(
+    (clip) => (clip.media !== undefined && !isStill(project, clip)) || clip.sequence !== undefined,
+  );
   const compounds = clips.filter((clip) => clip.sequence !== undefined);
   // Footage that moves (S9.5): clips with a picture from a file that plays.
-  const filmed = clips.filter((clip) => clip.media !== undefined && clip.speed > 0);
+  const filmed = clips.filter(
+    (clip) => clip.media !== undefined && !imageOf(project, clip) && clip.speed > 0,
+  );
   // Adjustment layers have no picture of their own: only their opacity and colour apply.
   // Cameras (S7.4) film what is below them: their viewfinder and camera moves, nothing that draws.
   const cameras = clips.filter(isCamera);

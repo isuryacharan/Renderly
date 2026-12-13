@@ -462,6 +462,8 @@ export interface SequenceBasis {
   effects?: ExportSettings["effects"];
   /** Sticker items the sticker clips show (S3.10). */
   stickers?: ExportSettings["stickers"];
+  /** Image files image clips show (decision 0064). */
+  images?: ExportSettings["images"];
   /** Fonts text clips use (S4.3). */
   fonts?: ExportSettings["fonts"];
   /** Text-related pack items the texts name (S4.5 text animations, S4.8 caption styles). */
@@ -484,6 +486,7 @@ export function toSettings(
       : {}),
     ...(basis.effects ? { effects: basis.effects } : {}),
     ...(basis.stickers ? { stickers: basis.stickers } : {}),
+    ...(basis.images && Object.keys(basis.images).length > 0 ? { images: basis.images } : {}),
     ...(basis.fonts?.length ? { fonts: basis.fonts } : {}),
     ...(basis.textItems && Object.keys(basis.textItems).length > 0
       ? { textItems: basis.textItems }

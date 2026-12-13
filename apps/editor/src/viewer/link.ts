@@ -42,6 +42,7 @@ import {
   type ViewStore,
 } from "@renderly/core";
 import {
+  mediaImageKey,
   cutsFromGraph,
   effectDataKey,
   OUTPUT_SAMPLE_RATE,
@@ -58,6 +59,7 @@ import {
 import type { AudioOutput } from "@renderly/audio";
 import type { MediaStatus } from "../editor/media-status";
 import { MeterState } from "./meters";
+import { imageData } from "../export/images";
 import { t } from "../i18n";
 import { codecName } from "@renderly/storage";
 
@@ -86,6 +88,8 @@ export class EngineLink {
   /** Why a source's sound cannot play, by source index (none: it plays, or has no sound). */
   private readonly soundReasons = new Map<number, string>();
   private sourceCount = 0;
+  /** The image files (decision 0064) the renderer has, by key. */
+  private readonly sentImages = new Map<string, File>();
   private sentHash: string | null = null;
   /** The timeline plays at least to here (a recording is running, S8.4); 0 when not. */
   private heldOpen = 0;
@@ -682,7 +686,7 @@ export class EngineLink {
     // Hash the files too: a relinked item is a different file under the same media id. A file the
     // engine does not have yet (-1) is told from none at all: a reverse copy appears that way.
     const files = [
-      ...graph.layers.flatMap((l) => l.clips.map((c) => pictureFileOf(c.media))),
+      ...graph.layers.flatMap((l) => l.clips.map((c) => (c.image ? null : pictureFileOf(c.media)))),
       ...sound.voices.map((v) => fileOf(v.media)),
       ...graph.layers.flatMap((l) =>
         l.clips.map((c) =>
@@ -692,6 +696,18 @@ export class EngineLink {
         ),
       ),
     ];
+    // Image files travel by key, not as sources: they are decoded whole, not as streams. One kept
+    // by an offline or removed item is taken away once the edit list no longer names it.
+    const images = new Map<string, File>();
+    for (const clip of graph.layers.flatMap((l) => l.clips)) {
+      const file = clip.image ? fileOf(clip.media) : null;
+      if (file) images.set(mediaImageKey(clip.media), file);
+    }
+    for (const [key, file] of images) {
+      if (this.sentImages.get(key) === file) continue;
+      this.sentImages.set(key, file);
+      this.preview.setImage(key, imageData(project, key, file));
+    }
     const hash = `${graphHash(graph)}:${audioGraphHash(sound)}:${files.map((f) => (f ? this.indexOf(f, false) : "")).join(",")}:${this.heldOpen}`;
     if (hash === this.sentHash) return;
     const added: File[] = [];
@@ -743,6 +759,11 @@ export class EngineLink {
     if (before.playing && this.preview.readPlayhead().playing && loaded.refresh !== undefined)
       this.updateRefreshes.push(Math.max(0, loaded.refresh - before.refreshes) + 1);
     this.lastUpdateMs = performance.now() - started;
+    for (const key of [...this.sentImages.keys()])
+      if (!images.has(key)) {
+        this.sentImages.delete(key);
+        this.preview.setImage(key, null);
+      }
     this.updates++;
     this.sentHash = hash;
     this.pictureFiles = [...pictureFiles];

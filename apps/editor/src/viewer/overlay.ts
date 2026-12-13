@@ -10,6 +10,7 @@
 // eyedropper is on, a click on the picture picks a point instead (`onPick`, frame fractions).
 
 import {
+  shownSize,
   applyMatrix,
   invertMatrix,
   evaluateSequence,
@@ -1115,20 +1116,9 @@ export class ViewerOverlay {
     if (!mask || !sequence) return null;
     const t = layer.transform;
     // The share of the frame the clip's fitted picture covers, as the uploader works it out.
-    const media = this.options.store.project.media.find((m) => m.id === layer.media)?.video;
-    const turned = media && media.rotation % 180 !== 0;
-    const box = media
-      ? pictureBox(
-          fitUvScale(
-            {
-              width: turned ? media.height : media.width,
-              height: turned ? media.width : media.height,
-            },
-            sequence,
-            t.fit,
-          ),
-        )
-      : ([1, 1] as const);
+    const media = this.options.store.project.media.find((m) => m.id === layer.media);
+    const shape = media && shownSize(media);
+    const box = shape ? pictureBox(fitUvScale(shape, sequence, t.fit)) : ([1, 1] as const);
     const size: [number, number] = [box[0] * sequence.width, box[1] * sequence.height];
     const flipX = t.flipX ? -1 : 1;
     const flipY = t.flipY ? -1 : 1;

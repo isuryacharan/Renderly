@@ -2,6 +2,8 @@
 // the shortcuts list (?) shows this whole table.
 
 import {
+  imageOf,
+  isStill,
   canMatte,
   createId,
   cutPoints,
@@ -59,7 +61,13 @@ function reversible(ctx: ActionContext): Clip[] {
     sequenceOf(ctx)
       ?.tracks.filter((track) => !track.locked)
       .flatMap((track) => track.clips)
-      .filter((clip) => selected.has(clip.id) && clip.media !== undefined && clip.speed > 0) ?? []
+      .filter(
+        (clip) =>
+          selected.has(clip.id) &&
+          clip.media !== undefined &&
+          !imageOf(ctx.store.project, clip) &&
+          clip.speed > 0,
+      ) ?? []
   );
 }
 const canTransform = (ctx: ActionContext) => writable(ctx) && pictureSelection(ctx).length > 0;
@@ -81,7 +89,11 @@ function freezeSource(ctx: ActionContext): Clip | null {
     .filter((track) => track.kind === "video" && !track.locked && !track.hidden)
     .flatMap((track) =>
       track.clips.filter(
-        (clip) => clip.media !== undefined && clip.start <= t && t < clip.start + clip.duration,
+        (clip) =>
+          clip.media !== undefined &&
+          !isStill(ctx.store.project, clip) &&
+          clip.start <= t &&
+          t < clip.start + clip.duration,
       ),
     );
   return under.find((clip) => selected.has(clip.id)) ?? under[under.length - 1] ?? null;
