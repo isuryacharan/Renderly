@@ -1,6 +1,6 @@
 # 0055: Prerendered ranges
 
-- Status: proposed
+- Status: accepted on the owner's behalf while the owner was away, 2026-12-13
 - Date: 2026-12-13
 - Slice: S9.3
 
@@ -175,6 +175,15 @@ The 4K drops come now and then where one range's decoder hands over to the next,
 the ranges whose frames changed, seen through a separate reading of core's `frameAt`: the same set
 every time. Leaving the source time out, weakening the shape or keeping layer numbers in the key each
 fail it. Looking a project over after an edit takes 9 ms with 1,000 clips (501 ranges).
+
+**Done-when items not met as written.** "Matches live rendering frame for frame" is met for the
+frame shown, not for its bytes: the picture is within the tolerance above. Isolated compound pictures
+are not cached, for the reason given under "Considered and not done". Full rate was measured at 4K60 with
+heavy grain in two runs of three; the third dropped 0.6% of its frames, over the bench's 0.5%.
+
+**Decided while the owner was away:** the look (a 3 px line along the top of the ruler, solid, dashed
+or dotted, and a "Rendered parts" menu on the timeline toolbar), judged against the design system in
+dark and light; automatic rendering on by default; the 2 GiB limit; no keys for the new actions.
 
 Differences from the plan and limits:
 
