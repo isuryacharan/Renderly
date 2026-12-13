@@ -377,7 +377,7 @@ const scenarios = {
     // 24 s: eight clips, with everything that could carry state from one frame to the next.
     const page = await exportProject(context, "Parallel frames", 8);
     await loadSource(context);
-    const done = await page.evaluate(() => {
+    const done = await page.evaluate(async (S) => {
       const t = window.renderlyTimeline;
       const { store, view } = t["options"];
       const id = (n) => String(n).padStart(16, "0");
