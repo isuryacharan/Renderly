@@ -21,6 +21,7 @@ import {
   DEFAULT_REVIEW,
   restoresForWords,
   reviewOf,
+  soundingSpeech,
   speechKey,
   spokenAt,
   transcriptOf,
@@ -305,8 +306,12 @@ describe("words.remove", () => {
     ];
     const level: LevelOf = (_m, _s, a, b) =>
       (a < s(1) && b > s(0.5)) || (a < s(2.8) && b > s(1.88)) ? 0.5 : 0;
-    const talk = heard({ media: TALK, stream: 0, language: "en", words });
-    const view = transcriptOf(store.project, SEQ, talk);
+    const talk = soundingSpeech({ media: TALK, stream: 0, language: "en", words }, level);
+    expect(talk.words[0]!.end / SEC).toBeCloseTo(1.03, 2);
+    // What sounds before 2.0 s is the start of w1.
+    expect(talk.words[1]!.start / SEC).toBeCloseTo(1.88, 2);
+    expect(talk.words[2]).toEqual(words[2]);
+    const view = transcriptOf(store.project, SEQ, heard(talk));
     const cuts = cutsForWords(
       store.project,
       SEQ,
@@ -314,7 +319,8 @@ describe("words.remove", () => {
       new Set(view.words.filter((w) => w.text === "w1").map((w) => w.id)),
       level,
     );
-    expect(cuts.ranges[0]!.from / SEC).toBeGreaterThan(1.8);
+    // In the breath before w1 sounds, not where the recogniser put it.
+    expect(cuts.ranges[0]!.from / SEC).toBeGreaterThan(1.68);
     expect(cuts.ranges[0]!.from / SEC).toBeLessThanOrEqual(1.88);
     expect(remove(["w1"]).ranges[0]!.from).not.toBe(cuts.ranges[0]!.from);
     const [pause] = reviewOf(store.project, SEQ, view, {
@@ -322,8 +328,7 @@ describe("words.remove", () => {
       keepSilence: 0,
       level,
     });
-    // As far back as w0's middle: its end is not known better than that.
-    expect(pause!.start / SEC).toBeCloseTo(1.25, 1);
+    expect(pause!.start / SEC).toBeCloseTo(1.03, 1);
     expect(pause!.end / SEC).toBeCloseTo(1.88, 1);
   });
 

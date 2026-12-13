@@ -287,11 +287,6 @@ export type LevelOf = (media: string, stream: number, from: number, to: number) 
 const MS = FLICKS_PER_SECOND / 1000;
 /** Recognised times are this far off at most, as a rule: the cut is looked for this far around. */
 const SLACK = 80 * MS;
-/**
- * Recognisers stretch a word over the pause after it, so where nothing near is quiet the cut is
- * looked for this far into the words, never past their middles.
- */
-const WIDE = 250 * MS;
 /** Sound under this share of the speech's own level counts as quiet. */
 const QUIET = 0.12;
 /** Of a long pause beside deleted words, this much at most goes or stays with them. */
@@ -310,34 +305,10 @@ interface CutContext {
 }
 
 /**
- * The quietest frame edge in [lo, hi], or further into the words on either side when the sound
- * there is not quiet beside theirs and it is further on. `into` says how far a side may go.
- */
-function quietCut(
-  c: CutContext,
-  [lo, hi]: [number, number],
-  ideal: number,
-  word: TranscriptWord,
-  into: (reach: number) => [number, number],
-): number {
-  const near = quietest(c, lo, hi, ideal);
-  const loud = c.level?.(c.media, c.stream, word.source.start, word.source.end) ?? 0;
-  if (near.level <= loud * QUIET) return near.t;
-  const [a, b] = into(WIDE);
-  const wide = quietest(c, Math.min(lo, a), Math.max(hi, b), ideal);
-  return wide.level < near.level / 2 ? wide.t : near.t;
-}
-
-/**
  * The frame edge in [lo, hi] (media time) with the least sound around it, the one nearest `ideal`
  * among equals; timeline time. Without a frame edge inside, the nearest one.
  */
-function quietest(
-  c: CutContext,
-  lo: number,
-  hi: number,
-  ideal: number,
-): { t: number; level: number } {
+function quietest(c: CutContext, lo: number, hi: number, ideal: number): number {
   const timing = clipTiming(c.clip);
   const time = (s: number) => c.clip.start + clipOffset(timing, s - c.clip.in);
   const source = (t: number) => c.clip.in + sourceOffset(timing, t - c.clip.start);
@@ -357,7 +328,52 @@ function quietest(
       bestDistance = distance;
     }
   }
-  return { t: best, level: bestLevel };
+  return best;
+}
+
+/** How far under a word's own peak its ends may fall and still be the word, not the pause. */
+const FAINT = 0.06;
+/** What is kept of the quiet around a word: soft sounds at its ends. */
+const TAIL = 30 * MS;
+/** Quiet this long inside a word is no part of one: longer than any stop in speech. */
+const GAP = 200 * MS;
+
+/**
+ * The same words without the pauses in them. Recognisers stretch a word over the pause beside it,
+ * up to the next word and often into its first sound, which would hide the pause and put cuts in
+ * the wrong place. A word keeps the longest stretch it sounds in; what sounds beyond the pause
+ * goes to the word it touches there. Words whose sound is not known stay as they are.
+ */
+export function soundingSpeech(speech: Speech, level: LevelOf): Speech {
+  const at = (from: number, to: number) => level(speech.media, speech.stream, from, to);
+  const words = speech.words.map((w) => ({ ...w }));
+  words.forEach((word, i) => {
+    const peak = at(word.start, word.end);
+    if (!peak) return;
+    const parts: { start: number; end: number }[] = [];
+    for (let s = word.start; s < word.end; s += LISTEN) {
+      const end = Math.min(word.end, s + LISTEN);
+      if ((at(s, end) ?? 1) <= peak * FAINT) continue;
+      const last = parts.at(-1);
+      if (last && s - last.end < GAP) last.end = end;
+      else parts.push({ start: s, end });
+    }
+    const length = (p: { start: number; end: number }) => p.end - p.start;
+    const own = parts.reduce<(typeof parts)[number] | undefined>(
+      (a, b) => (a && length(a) >= length(b) ? a : b),
+      undefined,
+    );
+    if (!own) return;
+    const [first, last] = [parts[0], parts.at(-1)];
+    const [before, next] = [words[i - 1], words[i + 1]];
+    if (first && first !== own && before && word.start - before.end < SLACK)
+      before.end = Math.max(before.end, first.end);
+    if (last && last !== own && next && next.start - word.end < SLACK)
+      next.start = Math.min(next.start, last.start);
+    word.start = Math.max(word.start, own.start - TAIL);
+    word.end = Math.min(word.end, own.end + TAIL);
+  });
+  return { ...speech, words };
 }
 
 export interface WordCuts {
@@ -454,20 +470,13 @@ function leadingCut(
   const start = c.clip.in;
   if (!before && s - start <= EDGE) return c.clip.start;
   const floor = before ? before.source.end : start;
-  const into = (reach: number): [number, number] => [
-    Math.max(start, floor - Math.min(reach, before ? half(before) : 0)),
-    s + Math.min(reach, half(word)),
-  ];
-  const [lo, hi] = into(SLACK);
-  return quietCut(
-    c,
-    // Words that touch are looked between a little into both.
-    [s - floor < SLACK ? lo : Math.max(start, s - BREATH, floor - SLACK), hi],
-    (Math.max(floor, s - BREATH) + s) / 2,
-    word,
-    // A pause long enough to show stays whole: the cut is in it.
-    s - floor < SLACK ? into : () => [s, hi],
+  // Words that touch are looked between a little into both.
+  const lo = Math.max(
+    start,
+    s - floor < SLACK ? floor - Math.min(SLACK, before ? half(before) : 0) : s - BREATH,
+    floor - SLACK,
   );
+  return quietest(c, lo, s + Math.min(SLACK, half(word)), (Math.max(floor, s - BREATH) + s) / 2);
 }
 
 function trailingCut(
@@ -477,20 +486,17 @@ function trailingCut(
 ): number {
   const e = word.source.end;
   const end = c.clip.in + sourceSpan(c.clip);
-  if (!next && end - e <= EDGE) return clipEnd(c.clip);
-  const s = next ? next.source.start : Infinity;
-  const touching = s - e < SLACK;
-  const into = (reach: number): [number, number] => [
-    e - Math.min(reach, half(word)),
-    Math.min(end, next && touching ? s + Math.min(reach, half(next)) : e + BREATH),
-  ];
-  if (!next) return quietCut(c, into(SLACK), e + BREATH / 2, word, into);
-  return quietCut(
+  if (!next) {
+    if (end - e <= EDGE) return clipEnd(c.clip);
+    return quietest(c, e - Math.min(SLACK, half(word)), e + BREATH, e + BREATH / 2);
+  }
+  const s = next.source.start;
+  const lo = s - e < SLACK ? e - Math.min(SLACK, half(word)) : Math.max(e, s - BREATH);
+  return quietest(
     c,
-    touching ? into(SLACK) : [Math.max(e, s - BREATH), Math.min(end, s)],
+    lo,
+    Math.min(end, s + (s - e < SLACK ? Math.min(SLACK, half(next)) : 0)),
     (Math.max(e, s - BREATH) + s) / 2,
-    word,
-    touching ? into : () => [e, Math.min(end, s)],
   );
 }
 
@@ -765,9 +771,7 @@ export function reviewOf(
 }
 
 /**
- * The longest quiet stretch between two words, media time; the whole pause without levels. Looked
- * for from the middle of one word to the middle of the next, as their ends may be stretched over
- * the pause.
+ * The longest quiet stretch between two words, media time; the whole pause without levels.
  */
 function quietStretch(
   a: TranscriptWord,
@@ -775,9 +779,9 @@ function quietStretch(
   loud: number,
   level: LevelOf | undefined,
 ): { from: number; to: number } | null {
-  const [from, to] = [a.source.end - half(a), b.source.start + half(b)];
-  if (!level || level(a.media, a.stream, from, to) === null)
-    return b.source.start > a.source.end ? { from: a.source.end, to: b.source.start } : null;
+  const [from, to] = [a.source.end, b.source.start];
+  if (to <= from) return null;
+  if (!level || level(a.media, a.stream, from, to) === null) return { from, to };
   let best: { from: number; to: number } | null = null;
   let open: number | null = null;
   for (let s = from; s < to; s += LISTEN) {

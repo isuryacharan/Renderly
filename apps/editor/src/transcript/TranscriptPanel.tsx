@@ -13,10 +13,12 @@ import {
   FLICKS_PER_SECOND,
   restoresForWords,
   reviewOf,
+  soundingSpeech,
   spokenAt,
   transcriptOf,
   wordKey,
   type LevelOf,
+  type Speech,
   type TranscriptParagraph,
   type TranscriptWord,
   type ViewStore,
@@ -66,11 +68,28 @@ export function TranscriptPanel({
     () => view.get().sequence,
   );
   const sequence = project.sequences.find((s) => s.id === sequenceId) ?? project.sequences[0];
-  const { recordings, words, skipped } = useSequenceSpeech(
-    project,
-    sequence,
-    analysisCacheFor(session),
-    visible,
+  const {
+    recordings,
+    words: kept,
+    skipped,
+  } = useSequenceSpeech(project, sequence, analysisCacheFor(session), visible);
+  // How loud a file is at a time, from the timeline's waveforms: where a cut is quietest.
+  const level = useCallback<LevelOf>(
+    (media, stream, from, to) => {
+      const item = store.project.media.find((m) => m.id === media);
+      const peaks = item && actions.ctx.timeline?.waveforms?.get(item, stream);
+      const peak = peaks?.peakBetween(from / FLICKS_PER_SECOND, to / FLICKS_PER_SECOND) ?? -1;
+      return peak < 0 ? null : peak / 255;
+    },
+    [store, actions],
+  );
+
+  const loudness = useLoudnessKnown(actions, recordings, visible);
+  // The words without the pauses the recogniser stretched them over, once the waveforms are known
+  // (`loudness`).
+  const words = useMemo(
+    () => new Map<string, Speech>([...kept].map(([k, v]) => [k, soundingSpeech(v, level)])),
+    [kept, level, loudness],
   );
   const transcript = useMemo(
     () => (visible && sequence ? transcriptOf(project, sequence.id, words) : NO_WORDS),
@@ -104,17 +123,6 @@ export function TranscriptPanel({
   /** Long runs of removed words shown in full, by any of their words. */
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
-  // How loud a file is at a time, from the timeline's waveforms: where a cut is quietest.
-  const level = useCallback<LevelOf>(
-    (media, stream, from, to) => {
-      const item = store.project.media.find((m) => m.id === media);
-      const peaks = item && actions.ctx.timeline?.waveforms?.get(item, stream);
-      const peak = peaks?.peakBetween(from / FLICKS_PER_SECOND, to / FLICKS_PER_SECOND) ?? -1;
-      return peak < 0 ? null : peak / 255;
-    },
-    [store, actions],
-  );
-
   // --- filler words and silences ---
 
   const [reviewing, setReviewing] = useState(false);
@@ -124,7 +132,6 @@ export function TranscriptPanel({
   });
   /** What the person ticked or unticked, by the word it is at: it outlives the cuts around it. */
   const [ticks, setTicks] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const loudness = useLoudnessKnown(actions, recordings, visible && reviewing);
   const items = useMemo(
     () =>
       reviewing && sequence
@@ -135,8 +142,7 @@ export function TranscriptPanel({
             language: (key) => words.get(key)?.language,
           })
         : [],
-    // `loudness`: the same question has another answer once the waveforms are known.
-    [reviewing, project, sequence, transcript, silence, level, words, loudness],
+    [reviewing, project, sequence, transcript, silence, level, words],
   );
   const ticked = items.filter((i) => ticks.get(i.at) ?? i.sure);
 
@@ -383,7 +389,7 @@ export function TranscriptPanel({
         <div className="transcript__toolbar">
           <ActionButton id="transcript.delete" />
           <ActionButton id="transcript.restore" />
-          <ActionButton id="transcript.review" />
+          <ActionTextButton id="transcript.review">{t("transcript.cleanUp")}</ActionTextButton>
           <span className="transcript__count text-caption" role="status">
             {span
               ? t("transcript.selected", { count: span.to - span.from + 1 })
@@ -466,7 +472,7 @@ export function TranscriptPanel({
               );
             })}
           </div>
-          <p className="transcript__note text-caption">{t("transcript.hint")}</p>
+          {!reviewing && <p className="transcript__note text-caption">{t("transcript.hint")}</p>}
         </>
       )}
     </div>
@@ -559,10 +565,7 @@ const Paragraph = memo(function Paragraph({
   );
 });
 
-/**
- * Changes once the recordings' waveforms are all known: what counts as silence is asked again
- * then.
- */
+/** Changes once the recordings' waveforms are all known: what is quiet is asked again then. */
 function useLoudnessKnown(
   actions: ReturnType<typeof useActionsRegistry>,
   recordings: readonly Recording[],
@@ -571,13 +574,17 @@ function useLoudnessKnown(
   const [tick, setTick] = useState(0);
   const latest = useRef(recordings);
   latest.current = recordings;
+  const which = recordings.map((r) => r.key).join(" ");
   useEffect(() => {
     if (!on) return;
     const known = () =>
       latest.current.every(
         ({ item, stream }) => actions.ctx.timeline?.waveforms?.get(item, stream)?.complete ?? false,
       );
-    if (known()) return;
+    if (known()) {
+      setTick((n) => n + 1);
+      return;
+    }
     let tries = 0;
     const timer = setInterval(() => {
       const done = known();
@@ -586,6 +593,6 @@ function useLoudnessKnown(
       if (done || ++tries > 240) clearInterval(timer);
     }, 250);
     return () => clearInterval(timer);
-  }, [on, actions]);
+  }, [on, actions, which]);
   return tick;
 }

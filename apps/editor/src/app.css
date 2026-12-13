@@ -1362,8 +1362,7 @@ body {
   gap: var(--space-8);
 }
 .transcript__toolbar,
-.transcript__missing,
-.transcript__review-bar {
+.transcript__missing {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1445,12 +1444,15 @@ body {
   padding-bottom: var(--space-8);
   border-bottom: 1px solid var(--border);
 }
-.transcript__review-bar .r-field {
-  width: 64px;
+.transcript__review-bar {
+  display: grid;
+  grid-template-columns: auto 72px;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
 }
 .transcript__review-list {
   align-self: stretch;
-  max-height: 240px;
+  max-height: 200px;
   overflow: auto;
 }
 .transcript__review-group {

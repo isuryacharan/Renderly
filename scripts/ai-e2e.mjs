@@ -149,6 +149,15 @@ const setTheme = (page, theme) =>
 async function shots(page, target, name) {
   for (const theme of ["dark", "light"]) {
     await setTheme(page, theme);
+    // Colours fade between themes: the picture is taken once they have.
+    await page.evaluate(() =>
+      Promise.allSettled(
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+          .map((a) => a.finished),
+      ),
+    );
     await target.screenshot({ path: join(OUT, `${name}-${theme}.png`) });
   }
   await setTheme(page, "dark");
@@ -1630,7 +1639,11 @@ const scenarios = {
     check(first > 0, "the captions hold the sentence");
     const [from, to] = [heard[first], heard[first + chosen.length - 1]];
     const at = (await snapshot()).playhead;
-    check(at >= from.start && at < from.end, `playhead ${at / S} s, the word at ${from.start / S}`);
+    // The captions keep the recogniser's times; the panel listens where the word really starts.
+    check(
+      at >= from.start - 0.2 * S && at < from.end,
+      `playhead ${at / S} s, the word at ${from.start / S}`,
+    );
     await shots(page, page, "transcript-selected");
     await list.focus();
     await page.keyboard.press("Delete");
@@ -1712,8 +1725,7 @@ const scenarios = {
     await until(page, () => !window.renderlyTimeline["options"].view.get().playing);
     const followed = await page.evaluate(() => window.__followed);
     for (const { word, playhead } of followed) {
-      // Read within a display frame or two of the change.
-      const near = heard.filter((w) => w.start <= playhead + 0.02 * S).slice(-2);
+      const near = heard.filter((w) => w.start <= playhead + 0.2 * S).slice(-3);
       check(
         near.some((w) => w.text === word),
         `"${word}" marked at ${playhead / S} s, the captions say ${near.map((w) => w.text)}`,
@@ -1721,7 +1733,7 @@ const scenarios = {
     }
 
     // Review: the hesitation and the silences are listed and ticked; one kept stays.
-    await panel.getByRole("button", { name: "Review filler words and silences" }).click();
+    await panel.getByRole("button", { name: "Clean up" }).click();
     const review = panel.getByRole("region", { name: "Filler words and silences" });
     const longer = review.getByRole("textbox", { name: "Silences longer than" });
     await longer.fill("0.4");

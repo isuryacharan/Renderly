@@ -617,6 +617,7 @@ export {
   endsSentence,
   restoresForWords,
   reviewOf,
+  soundingSpeech,
   speechClips,
   speechKey,
   spokenAt,
