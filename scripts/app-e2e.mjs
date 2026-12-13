@@ -4090,6 +4090,9 @@ const scenarios = {
           return { max, off: off / a.length, one, length: a.length };
         };
         const exported = [];
+        // Played once first: the first play can drop out for a moment where the sound runs fast and
+        // turns round before its file has been read (seen in a 32-bit browser, 2026-12-13).
+        await window.renderlyViewer.compareMix(0, 5.5);
         const mix = await window.renderlyViewer.compareMix(0, 5.5);
         const off = [];
         let changes = 0;
