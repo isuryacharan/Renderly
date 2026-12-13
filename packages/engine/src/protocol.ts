@@ -26,6 +26,17 @@ export interface LayerStats {
   decoding: boolean;
 }
 
+/** Person masks of the pictures composited (S11.1). */
+export interface PersonStats {
+  /** Over the last report interval: pictures with their own mask, and ones it was late for. */
+  exact: number;
+  waiting: number;
+  /** Layers of the picture on screen whose own mask is not here yet. */
+  now: number;
+  /** Why masks cannot be had for the picture on screen (no model here, a file offline). */
+  unavailable: string[];
+}
+
 export interface RenderStats {
   /** The lowest per-layer fps among layers showing something, over the last report interval. */
   fps: number;
@@ -99,6 +110,7 @@ export interface RenderStats {
   };
   /** The device's tier (decision 0022): its budgets are smaller below "high". */
   tier: DeviceTier;
+  persons: PersonStats;
   /** Pack effects (S3.2): those that cannot run, and the time per frame of those that ran. */
   effects: EffectStatus[];
   /**
@@ -174,6 +186,8 @@ export type ToRenderer =
     }
   /** The canvas's size in device pixels changed. */
   | { type: "resize"; size: Size }
+  /** Where AI inputs come from (S11.1, input-client.ts): the app's input service. */
+  | { type: "inputs"; port: MessagePort }
   /** Opens the sources and sets the edit list (null: one cut over the whole of source 0). */
   | {
       type: "load";

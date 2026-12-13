@@ -123,6 +123,8 @@ export interface Cut {
   matte?: GraphMatte;
   /** Another clip's matte source: drawn into that matte (`frameDraws`), never composited. */
   matteSource?: true;
+  /** The media item the source is (a proxy of): what its person masks are named by (S11.1). */
+  media?: string;
   /** Played backwards (S9.5): `in`, `out` and every source time are `reverse` - file time. */
   reverse?: Flicks;
   /** Preview only: a quick copy of the footage to read while the picture moves (`quickRun`). */
@@ -222,6 +224,8 @@ export interface Run {
   /** See `Cut`. */
   matteSource?: true;
   /** See `Cut`. */
+  media?: string;
+  /** See `Cut`. */
   reverse?: Flicks;
   /** See `Cut`. */
   quick?: QuickSource;
@@ -296,6 +300,7 @@ export const runAnimates = (run: Run) =>
   run.pair !== undefined;
 
 const sameTransform = (a: Transform, b: Transform) =>
+  JSON.stringify(a.cutout) === JSON.stringify(b.cutout) &&
   (Object.keys(IDENTITY) as (keyof Transform)[]).every((key) =>
     typeof a[key] === "object"
       ? JSON.stringify(a[key]) === JSON.stringify(b[key])
@@ -392,6 +397,7 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(cut.clip ? { clip: cut.clip } : {}),
         ...(cut.matte ? { matte: cut.matte } : {}),
         ...(cut.matteSource ? { matteSource: true as const } : {}),
+        ...(cut.media ? { media: cut.media } : {}),
         ...(cut.reverse !== undefined ? { reverse: cut.reverse } : {}),
         ...(cut.quick ? { quick: cut.quick } : {}),
         ...(cut.retime ? { retime: cut.retime } : {}),

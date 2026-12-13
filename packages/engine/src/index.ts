@@ -29,6 +29,9 @@ export type { LayerStats, RenderStats } from "./protocol";
 export { fitUvScale, pictureBox, viewRect } from "./layout";
 export type { Fit, PreviewScale, Rect, Size, ViewerView } from "./layout";
 export { createExporter } from "./export";
+export { setInputHost, type InputHost, type InputMask } from "./input-client";
+export type { PersonPicture } from "./person-matte";
+export type { PersonStats } from "./protocol";
 export type { ExportJob, Exporter, ExportProgress } from "./export";
 export type {
   ExportStages,
@@ -190,4 +193,5 @@ export {
   type ScopeComparison,
   type ScopePicture,
 } from "./scopes-golden";
+export { personTest, type PersonTest } from "./person-scenes";
 export { betweenCost, betweenTest, smearTest, type BetweenScene } from "./retime-scenes";

@@ -40,6 +40,7 @@ import {
   PRELUDE,
   random01,
   SLOTS,
+  type AiInput,
   type EffectItem,
   type Expr,
   type LoadedPack,
@@ -107,6 +108,8 @@ export interface EffectProgram {
   uniforms: Readonly<Record<string, Expr>>;
   /** Bloom over the result, 0 to 1 (0: none), or an expression for it. */
   bloom: number | Expr;
+  /** The AI inputs its passes read (S11.2): pictures the host binds as `u_<input>`. */
+  aiInputs?: readonly AiInput[];
   /** The app's own items only: their passes read uniforms the host works out (builtin-color.ts). */
   builtin?: true;
 }
@@ -180,6 +183,7 @@ export function buildProgram(
         passes,
         uniforms: parseAll(item.uniforms, variables, "uniform"),
         bloom,
+        ...(item.inputs.length > 0 ? { aiInputs: item.inputs } : {}),
       },
     };
   } catch (error) {

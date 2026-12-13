@@ -4,6 +4,7 @@
 // chunks for the first one. They start with the export and end with it; one that cannot start or
 // dies is done without.
 
+import { connectInputs } from "./input-client";
 import { cutEnd, type MixPlan } from "@renderly/audio";
 import {
   budgets,
@@ -90,10 +91,16 @@ function startExportWorker(name: string, onFailure: (reason: string) => void) {
     name,
   });
   let ended = false;
+  const inputLink = connectInputs();
+  if (inputLink)
+    worker.postMessage({ type: "inputs", port: inputLink.port } satisfies ToExporter, [
+      inputLink.port,
+    ]);
   const end = () => {
     ended = true;
     for (const watch of watches) watch.dispose();
     worker.terminate();
+    inputLink?.end();
     for (const decoder of decoders) decoder.terminate();
   };
   // An export can hold a software GPU for a while between frames, so the heartbeat allows 60 s.

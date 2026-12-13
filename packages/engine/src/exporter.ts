@@ -81,6 +81,14 @@ import {
 } from "./export-chunks";
 import { KEYFRAME_SECONDS, planChunks, videoBitrate } from "./export-plan";
 import { FrameQueue } from "./frame-queue";
+import { InputClient } from "./input-client";
+import {
+  givePersons,
+  pictured,
+  personNeeds,
+  personNeedsAhead,
+  type Pictured,
+} from "./person-input";
 import { FrameUploader } from "./frame-upload";
 import { GifWriter, gifDelays } from "./gif";
 import { containRect } from "./layout";
@@ -208,6 +216,8 @@ export const GPU_LOST_MESSAGE =
 export type ToExporter =
   /** Decoders for this worker, added to those it has. */
   | { type: "init"; decoders: MessagePort[] }
+  /** Where AI inputs come from (S11.1, input-client.ts): the app's input service. */
+  | { type: "inputs"; port: MessagePort }
   | {
       type: "start";
       id: number;
@@ -403,6 +413,9 @@ export function serveExporter(endpoint: Endpoint): void {
   const post = (message: FromExporter, transfer: Transferable[] = []) =>
     endpoint.postMessage(message, transfer);
 
+  /** AI inputs (S11.1): null without an input service, and clips are drawn without them. */
+  let inputs: InputClient | null = null;
+
   /** One export or parity render: its GL context, decoders and timeline. */
   class Job {
     readonly timeline: Timeline;
@@ -424,6 +437,10 @@ export function serveExporter(endpoint: Endpoint): void {
     readonly shown: ({ run: number; time: number; duration: number } | null)[];
     /** Per layer index, under FPS lag: the run and hold start its picture is for. */
     readonly held: (string | null)[];
+    /** What each layer's picture is of, for its person mask (S11.1). */
+    readonly pictures = new Map<number, Pictured>();
+    /** True once the export is to stop: a frame no longer waits for its masks. */
+    stopping: () => boolean = () => false;
     /** Pictures between source frames (S9.5), and per layer index the frame they start from. */
     readonly retimer: Retimer;
     readonly pairs: ({ run: number; a: TimelineFrame } | null)[];
@@ -483,6 +500,7 @@ export function serveExporter(endpoint: Endpoint): void {
     }
 
     async openSources(): Promise<void> {
+      inputs?.forget();
       // Pack effects' images are decoded before the first frame, so every frame has them.
       await this.compositor.effectsReady();
       // So are stickers' pictures (every frame of an animated one).
@@ -712,6 +730,7 @@ export function serveExporter(endpoint: Endpoint): void {
       const pair = this.pairs[i];
       const info = this.infos[run.source];
       if (!pair || !info) return;
+      this.picture(layer, pictured(run, pair.a.decoded, info, this.settings));
       drawRetimed({
         retimer: this.retimer,
         compositor: this.compositor,
@@ -764,11 +783,13 @@ export function serveExporter(endpoint: Endpoint): void {
         try {
           const info = this.infos[run.source];
           const target = this.compositor.layerTarget(layer);
-          if (info && target)
+          if (info && target) {
             this.compositor.setPictureBox(
               layer,
               this.uploader.upload(frame.decoded.frame, info.rotation, target, run.transform.fit),
             );
+            this.picture(layer, pictured(run, frame.decoded, info, target));
+          }
           this.shown[i] = { run: id, time: frame.time, duration: frame.duration };
         } finally {
           frame.decoded.release();
@@ -780,7 +801,9 @@ export function serveExporter(endpoint: Endpoint): void {
         if (!shown || id < 0) return [];
         return [runDraw(layer, this.timeline.runs[id] as Run, t)];
       });
-      this.compositor.composite(frameDraws(this.timeline, draws, t));
+      const frameOf = frameDraws(this.timeline, draws, t);
+      await this.persons(frameOf, t);
+      this.compositor.composite(frameOf);
       const texture = this.compositor.texture;
       const { width, height } = this.settings;
       if (texture)
@@ -791,6 +814,23 @@ export function serveExporter(endpoint: Endpoint): void {
         if (info) frames += slot.client.outstanding * decodedFrameBytes(info.width, info.height);
       }
       this.budget.set("frames", frames);
+    }
+
+    private picture(layer: number, of: Pictured | null): void {
+      if (of) this.pictures.set(layer, of);
+      else this.pictures.delete(layer);
+    }
+
+    /** Every frame gets its own person masks (S11.1): waits for them, and asks ahead. */
+    private async persons(draws: ReturnType<typeof frameDraws>, t: number): Promise<void> {
+      const needs = personNeeds(this.compositor, draws, this.pictures);
+      if (inputs && needs.size > 0)
+        await inputs.ready(
+          [...needs.values()],
+          personNeedsAhead(this.compositor, this.timeline, t),
+          this.stopping,
+        );
+      givePersons(this.compositor, inputs, needs, this.pictures);
     }
 
     /** The canvas as output frame `k`, for the encoder. The caller closes it. */
@@ -922,6 +962,7 @@ export function serveExporter(endpoint: Endpoint): void {
       });
     const hashes: number[] = [];
     const isCancelled = () => cancelled.has(id);
+    if (job) job.stopping = isCancelled;
     const writable = await file.createWritable();
 
     // Audio: the same mix as playback (lane-mix.ts), decoded by the same code into one ring per
@@ -1337,6 +1378,7 @@ export function serveExporter(endpoint: Endpoint): void {
           return;
         case "stop":
           stopped = true;
+          if (job) job.stopping = () => true;
           void work.then(() => {
             job?.dispose();
             port.close();
@@ -1557,6 +1599,9 @@ export function serveExporter(endpoint: Endpoint): void {
             owner: null,
             last: Promise.resolve(),
           });
+        return;
+      case "inputs":
+        inputs = new InputClient(message.port, undefined, true);
         return;
       case "start":
         exportJob(

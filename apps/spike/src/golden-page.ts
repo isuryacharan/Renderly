@@ -26,6 +26,7 @@ import {
 } from "@renderly/core";
 import {
   betweenTest,
+  personTest,
   compare,
   compareScopes,
   referenceComposite,
@@ -1378,6 +1379,8 @@ void Promise.all([
         scopes: () => compareScopes(document.createElement("canvas"), scopeTestPictures()),
         // Frames made between two others and the footage blur (S9.5), against the scenes they are
         // of: PSNR in dB (decision 0052).
+        // The cut-out and the person mask of effects (S11.1, S11.2) against a drawn person.
+        person: () => personTest(new OffscreenCanvas(16, 16)),
         retime: () => {
           const canvas = () => new OffscreenCanvas(16, 16);
           const scenes = ["pan", "crossing", "turn", "zoom", "fast", "cut", "still"] as const;
