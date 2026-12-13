@@ -9,19 +9,23 @@
 // - a model too big for the browser's WebAssembly memory: the real failure in a 32-bit browser,
 //   and in any browser the windows' plain words at 1,024 MB;
 // - the transcription window in the editor on an imported recording, in dark and light.
+// - editing by the transcript (S11.5): a recording transcribed from the Transcript tab, a sentence
+//   deleted, undone and restored, the spoken word followed, filler words and silences reviewed.
 // Every wait is for a condition. Screenshots go to test-results/ai-e2e/.
 //
 //   pnpm test:ai                      installed Edge
 //   pnpm test:ai --browser chrome     installed Chrome
 //   pnpm test:ai --only models        scenarios whose name contains "models"
 //   PORT=5441 pnpm test:ai            on another port (5441 by default)
+//   RENDERLY_TEST_MEDIA=<folder>      speech and models kept elsewhere (or --media; served on PORT + 1)
 
 /* global aiLab, mediaLab -- the labs' test hooks, used inside page.evaluate() */
 
 import { execSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { createServer } from "node:http";
+import { join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { chooseTab } from "./tabs.mjs";
@@ -37,8 +41,11 @@ const BASE = `http://localhost:${PORT}`;
 const root = fileURLToPath(new URL("..", import.meta.url));
 const OUT = join(root, "test-results", "ai-e2e");
 const FS = `${BASE}/@fs/${root.replace(/\\/g, "/").replace(/\/$/, "")}`;
-const LOCAL_MODELS = `${FS}/test-media/models/`;
-const SPEECH = join(root, "test-media", "speech");
+const mediaDir = arg("media", process.env.RENDERLY_TEST_MEDIA ?? null);
+const MEDIA = mediaDir ?? join(root, "test-media");
+const MEDIA_URL = mediaDir ? `http://localhost:${PORT + 1}` : `${FS}/test-media`;
+const LOCAL_MODELS = `${MEDIA_URL}/models/`;
+const SPEECH = join(MEDIA, "speech");
 const FAKE_SOURCE = "https://models.test/";
 
 const log = (...parts) => console.log(new Date().toISOString().slice(11, 19), ...parts);
@@ -89,6 +96,26 @@ async function stop(server) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline && (await up()))
     await new Promise((resolve) => setTimeout(resolve, 200));
+}
+
+/** Serves the files of a folder outside the repository, which the dev server does not read. */
+function serveMedia() {
+  if (!mediaDir) return null;
+  const server = createServer((request, response) => {
+    const file = normalize(join(MEDIA, decodeURIComponent(new URL(request.url, BASE).pathname)));
+    if (!file.startsWith(normalize(MEDIA)) || !existsSync(file) || !statSync(file).isFile()) {
+      response.writeHead(404, { "access-control-allow-origin": "*" }).end();
+      return;
+    }
+    response.writeHead(200, {
+      "access-control-allow-origin": "*",
+      "cross-origin-resource-policy": "cross-origin",
+      "content-length": statSync(file).size,
+    });
+    createReadStream(file).pipe(response);
+  });
+  server.listen(PORT + 1);
+  return server;
 }
 
 /** Waits for `fn` to be true in the page, checking every 100 ms; says what it waited for. */
@@ -263,7 +290,7 @@ async function editorWith(context, wav) {
       await mediaLab.close();
       return folder;
     },
-    { url: wav ? `${FS}/test-media/speech/${wav}` : null, name: wav },
+    { url: wav ? `${MEDIA_URL}/speech/${wav}` : null, name: wav },
   );
   await lab.close();
   const page = watch(await context.newPage());
@@ -312,7 +339,7 @@ const M4_LANGUAGES = [
 ];
 const m4Ready = () =>
   M4_LANGUAGES.every((l) => existsSync(join(SPEECH, `${l.code}-fleurs.wav`))) &&
-  existsSync(join(root, "test-media/models/onnx-community/whisper-large-v3-turbo_timestamped")) &&
+  existsSync(join(MEDIA, "models/onnx-community/whisper-large-v3-turbo_timestamped")) &&
   ["NotoSans.ttf", ...M4_LANGUAGES.map((l) => l.font)].every((f) => existsSync(join(FONT_DIR, f)));
 
 /** Picks `option` in the design system's select labelled `label` inside `scope`. */
@@ -357,7 +384,7 @@ async function m4Language(context, L) {
       return folder;
     },
     {
-      url: `${FS}/test-media/speech/${L.code}-fleurs.wav`,
+      url: `${MEDIA_URL}/speech/${L.code}-fleurs.wav`,
       name: `${L.code}.webm`,
       project: `M4 ${L.code}`,
     },
@@ -949,11 +976,11 @@ const scenarios = {
     check(download.result.ok, `download: ${JSON.stringify(download.result)}`);
     await page.evaluate(
       (url) => aiLab.stage(url, "en-short.wav"),
-      `${FS}/test-media/speech/en-short.wav`,
+      `${MEDIA_URL}/speech/en-short.wav`,
     );
     await page.evaluate(
       (url) => aiLab.stage(url, "en-talk.wav"),
-      `${FS}/test-media/speech/en-talk.wav`,
+      `${MEDIA_URL}/speech/en-talk.wav`,
     );
     const webgpu = await page.evaluate(() => aiLab.webgpu());
 
@@ -1092,7 +1119,7 @@ const scenarios = {
     if (Number.isFinite(available)) {
       await lab.evaluate(
         (url) => aiLab.stage(url, "en-short.wav"),
-        `${FS}/test-media/speech/en-short.wav`,
+        `${MEDIA_URL}/speech/en-short.wav`,
       );
       const run = await lab.evaluate(() =>
         aiLab.transcribe({ name: "en-short.wav", model: "whisper-small", cache: false }),
@@ -1202,7 +1229,7 @@ const scenarios = {
     check(download.result.ok, `download: ${JSON.stringify(download.result)}`);
     await lab.evaluate(
       (url) => aiLab.stage(url, "en-short.wav"),
-      `${FS}/test-media/speech/en-short.wav`,
+      `${MEDIA_URL}/speech/en-short.wav`,
     );
     const reference = await lab.evaluate(() =>
       aiLab.transcribe({
@@ -1455,6 +1482,292 @@ const scenarios = {
     return `${device}: ${words} words on 2 clips; cancelled ${cancelledAt.join(", ")} with the project unchanged; first run ${(firstMs / 1000).toFixed(1)} s (clip a from the cache of a cancelled run), from the cache ${cachedMs} ms; timing error median ${(median * 1000).toFixed(0)} ms, p90 ${(p90 * 1000).toFixed(0)} ms, max ${(errors.at(-1) * 1000).toFixed(0)} ms (${unmatched} unmatched)`;
   },
 
+  // S11.5: a recording is transcribed from the Transcript tab, then edited by its words. Its
+  // captions, made from the same transcript, are linked to it: they say independently which word
+  // is spoken when, and must be cut with it.
+  async "transcript: delete, undo, restore, follow, review"({ context }) {
+    const S = 705_600_000;
+    const lab = await openLab(context);
+    await until(lab, () => window.aiLabReady === true, null, { timeout: 120_000 });
+    lab.setDefaultTimeout(600_000);
+    await lab.evaluate((source) => aiLab.reset({ source }), LOCAL_MODELS);
+    await lab.evaluate(() => aiLab.refresh());
+    const download = await lab.evaluate(() => aiLab.download("whisper-base"));
+    check(download.result.ok, `download: ${JSON.stringify(download.result)}`);
+    await lab.close();
+
+    const page = await editorWith(context, "en-short.wav");
+    page.setDefaultTimeout(60_000);
+    await page.evaluate(() => {
+      const { store } = window.renderlyTimeline["options"];
+      const media = store.project.media[0];
+      const fps = store.project.sequences[0].fps;
+      const frame = (705_600_000 * fps[1]) / fps[0];
+      const run = (type, payload) => {
+        const result = store.dispatch({ type, payload });
+        if (!result.ok) throw new Error(`${type}: ${JSON.stringify(result.error)}`);
+      };
+      run("track.add", {
+        sequence: window.renderlyTimeline.sequence.id,
+        id: "tsp0000000000000",
+        kind: "audio",
+      });
+      run("clip.add", {
+        track: "tsp0000000000000",
+        clips: [
+          {
+            id: "ca00000000000000",
+            media: media.id,
+            start: 0,
+            duration: Math.floor(media.duration / frame) * frame,
+            in: 0,
+          },
+        ],
+      });
+    });
+    const panel = page.locator(".transcript");
+    const list = panel.getByRole("listbox", { name: "Words spoken" });
+    await chooseTab(page, "Library contents", "Transcript");
+    await panel.getByText("en-short.wav has no transcript yet.").waitFor();
+    await shots(page, panel, "transcript-missing");
+    await panel.getByRole("button", { name: "Transcribe" }).click();
+    const dialog = page.getByRole("dialog", { name: "Transcribe speech" });
+    await dialog.getByRole("button", { name: "Transcribe", exact: true }).click();
+    await dialog.locator("[data-words]").waitFor({ timeout: 300_000 });
+    const total = Number(await dialog.locator("[data-words]").getAttribute("data-words"));
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await list.waitFor();
+
+    // The test speech is read without hesitating: one kept "that" becomes "uhmm" (as long, so the
+    // kept file stays whole), then the project is opened again.
+    const planted = await page.evaluate(async () => {
+      const found = [];
+      const walk = async (dir, path) => {
+        for await (const entry of dir.values())
+          if (entry.kind === "directory") await walk(entry, `${path}/${entry.name}`);
+          else if (path.includes("/analysis/speech/")) found.push(entry);
+      };
+      await walk(await navigator.storage.getDirectory(), "");
+      let count = 0;
+      for (const handle of found) {
+        const bytes = new Uint8Array(await (await handle.getFile()).arrayBuffer());
+        const text = new TextDecoder("latin1").decode(bytes);
+        const at = text.indexOf('"text":"that"');
+        if (at < 0) continue;
+        bytes.set(new TextEncoder().encode("uhmm"), at + 8);
+        const writable = await handle.createWritable();
+        await writable.write(bytes);
+        await writable.close();
+        count++;
+      }
+      return count;
+    });
+    check(planted === 1, `${planted} kept transcripts changed`);
+    await page.reload();
+    await until(page, () => window.renderlyTimeline?.sequence !== undefined);
+    await until(page, () => !window.renderlyTimeline["options"].readOnly());
+
+    // Captions from the kept transcript, linked to the clip.
+    await chooseTab(page, "Library contents", "Captions");
+    await page
+      .locator(".captions__toolbar")
+      .getByRole("button", { name: "Generate captions" })
+      .click();
+    const generate = page.getByRole("dialog", { name: "Generate captions" });
+    await until(page, () => document.querySelector("[data-sources]")?.dataset.sources === "1");
+    await generate.getByRole("button", { name: "Generate", exact: true }).click();
+    await generate.waitFor({ state: "hidden" });
+    await chooseTab(page, "Library contents", "Transcript");
+    await list.waitFor();
+    await page.setViewportSize({ width: 1600, height: 900 });
+
+    const snapshot = () =>
+      page.evaluate(() => {
+        const { store, view } = window.renderlyTimeline["options"];
+        const sequence = store.project.sequences[0];
+        const clips = (captions) =>
+          sequence.tracks
+            .filter((t) => Boolean(t.captions) === captions)
+            .flatMap((t) => t.clips)
+            .map((c) => ({
+              start: c.start,
+              in: c.in,
+              duration: c.duration,
+              words: c.components.find((k) => k.type === "captions")?.words,
+            }));
+        return {
+          json: JSON.stringify({ ...store.project, revision: 0 }),
+          undo: store.undoLabels.length,
+          label: store.undoLabels[0],
+          clips: clips(false),
+          captions: clips(true),
+          playhead: view.get().playhead,
+          end: Math.max(...clips(false).map((c) => c.start + c.duration)),
+        };
+      });
+    const words = () =>
+      list.evaluate((el) =>
+        [...el.querySelectorAll("[data-word]")].map((w) => ({
+          text: w.textContent,
+          removed: w.classList.contains("transcript__word--removed"),
+          selected: w.getAttribute("aria-selected") === "true",
+        })),
+      );
+    const before = await snapshot();
+    const all = await words();
+    check(all.length === total && !all.some((w) => w.removed), `${all.length} of ${total} words`);
+
+    // A double click selects the sentence and moves the playhead to it; Delete takes it out.
+    await list.getByRole("option", { name: "seldom", exact: true }).dblclick();
+    await until(
+      page,
+      () => document.querySelectorAll('.transcript__word[aria-selected="true"]').length > 3,
+    );
+    const chosen = (await words()).filter((w) => w.selected).map((w) => w.text);
+    check(/^I have seldom .*\.$/.test(chosen.join(" ")), `selected: ${chosen.join(" ")}`);
+    const heard = before.captions.flatMap((c) => c.words);
+    const first = heard.findIndex((w, i) => chosen.every((x, k) => heard[i + k]?.text === x));
+    check(first > 0, "the captions hold the sentence");
+    const [from, to] = [heard[first], heard[first + chosen.length - 1]];
+    const at = (await snapshot()).playhead;
+    check(at >= from.start && at < from.end, `playhead ${at / S} s, the word at ${from.start / S}`);
+    await shots(page, page, "transcript-selected");
+    await list.focus();
+    await page.keyboard.press("Delete");
+    await until(page, () => document.querySelector(".transcript__word--removed") !== null);
+    const deleted = await snapshot();
+    check(deleted.undo === before.undo + 1, `${deleted.undo - before.undo} undo steps`);
+    check(deleted.label === `Delete ${chosen.length} words`, `undo label ${deleted.label}`);
+    const [left, right] = deleted.clips;
+    check(deleted.clips.length === 2, `${deleted.clips.length} clips of the recording`);
+    const gone = [left.in + left.duration, right.in];
+    const next = heard[first + chosen.length];
+    check(
+      gone[0] > heard[first - 1].start && gone[0] <= from.start + 0.08 * S,
+      `the cut starts at ${gone[0] / S} s, the sentence at ${from.start / S} s`,
+    );
+    check(
+      gone[1] >= to.end - 0.08 * S && gone[1] <= next.start + 0.08 * S,
+      `the cut ends at ${gone[1] / S} s, the next word starts at ${next.start / S} s`,
+    );
+    check(right.start === left.start + left.duration, "the space closed");
+    check(deleted.end === before.end - (gone[1] - gone[0]), "the rest moved by what went");
+    check(
+      JSON.stringify(deleted.captions.map((c) => [c.start, c.in, c.duration])) ===
+        JSON.stringify(deleted.clips.map((c) => [c.start, c.in, c.duration])),
+      "the captions are cut with the sound",
+    );
+    // How loud the recording is where it was cut, against its speech.
+    const levels = await page.evaluate(
+      ({ cuts, heard }) => {
+        const { store } = window.renderlyTimeline["options"];
+        const peaks = window.renderlyTimeline.waveforms.get(store.project.media[0], 0);
+        const around = (t) => peaks.peakBetween(t - 0.01, t + 0.01);
+        const spoken = heard.map((w) => peaks.peakBetween(w.start, w.end)).sort((a, b) => a - b);
+        return { cuts: cuts.map(around), speech: spoken[spoken.length >> 1] };
+      },
+      {
+        cuts: gone.map((t) => t / S),
+        heard: heard.map((w) => ({ start: w.start / S, end: w.end / S })),
+      },
+    );
+    check(
+      levels.cuts.every((l) => l >= 0 && l < levels.speech * 0.25),
+      `peaks at the cuts ${levels.cuts.join(", ")} against ${levels.speech} of speech`,
+    );
+    const removed = await words();
+    await shots(page, page, "transcript-deleted");
+
+    // Undo gives the bytes back; deleting again and restoring does too.
+    await page.keyboard.press("Control+z");
+    check((await snapshot()).json === before.json, "undo restored the project");
+    await page.keyboard.press("Control+Shift+z");
+    check((await snapshot()).json === deleted.json, "redo");
+    await until(
+      page,
+      () => document.querySelector('.transcript__word--removed[aria-selected="true"]') !== null,
+    );
+    await panel.getByRole("button", { name: "Restore the selected removed words" }).click();
+    await until(page, () => document.querySelector(".transcript__word--removed") === null);
+    const restored = await snapshot();
+    check(restored.undo === deleted.undo + 1, "restoring is one undo step");
+    check(restored.json === before.json, "restoring gives the project back as it was");
+
+    // Playing: the marked word is the caption word under the playhead.
+    await list.getByRole("option", { name: "seldom", exact: true }).click();
+    await page.keyboard.press("Space");
+    await page.evaluate(() => {
+      const { view } = window.renderlyTimeline["options"];
+      const seen = (window.__followed = []);
+      const look = () => {
+        const word = document.querySelector(".transcript__word--spoken")?.textContent;
+        const { playhead, playing } = view.get();
+        if (playing && word && seen.at(-1)?.word !== word) seen.push({ word, playhead });
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await until(page, () => window.__followed.length >= 12);
+    await page.keyboard.press("Space");
+    await until(page, () => !window.renderlyTimeline["options"].view.get().playing);
+    const followed = await page.evaluate(() => window.__followed);
+    for (const { word, playhead } of followed) {
+      // Read within a display frame or two of the change.
+      const near = heard.filter((w) => w.start <= playhead + 0.02 * S).slice(-2);
+      check(
+        near.some((w) => w.text === word),
+        `"${word}" marked at ${playhead / S} s, the captions say ${near.map((w) => w.text)}`,
+      );
+    }
+
+    // Review: the hesitation and the silences are listed and ticked; one kept stays.
+    await panel.getByRole("button", { name: "Review filler words and silences" }).click();
+    const review = panel.getByRole("region", { name: "Filler words and silences" });
+    const longer = review.getByRole("textbox", { name: "Silences longer than" });
+    await longer.fill("0.4");
+    await longer.press("Enter");
+    await until(
+      page,
+      () =>
+        document.querySelectorAll('[data-kind="silence"]').length > 2 &&
+        document.querySelectorAll('[data-kind="filler"]').length > 0,
+    );
+    const listed = async (kind) => review.locator(`[data-kind="${kind}"]`).count();
+    const [fillers, silences] = [await listed("filler"), await listed("silence")];
+    check(
+      await review.getByRole("checkbox", { name: /^Remove uhmm at/ }).isChecked(),
+      "the hesitation is ticked",
+    );
+    const sure = await review.locator('[data-kind="filler"] input:checked').count();
+    await review.locator('[data-kind="silence"] input').first().uncheck();
+    check((await snapshot()).json === before.json, "reviewing changes nothing");
+    await shots(page, page, "transcript-review");
+    const count = sure + silences - 1;
+    await review.getByRole("button", { name: `Remove ${count}`, exact: true }).click();
+    await until(page, () => document.querySelector(".transcript__word--removed") !== null);
+    const cleaned = await snapshot();
+    check(cleaned.undo === restored.undo + 1, "removing the ticked ones is one undo step");
+    check(
+      (await listed("silence")) === 1 && (await listed("filler")) === fillers - sure,
+      `left: ${await listed("silence")} silences, ${await listed("filler")} filler words`,
+    );
+    check(
+      !(await review.locator('[data-kind="silence"] input').first().isChecked()),
+      "the one that was kept stays unticked",
+    );
+    const gaps = cleaned.clips
+      .slice(1)
+      .map((c, i) => c.in - cleaned.clips[i].in - cleaned.clips[i].duration);
+    check(
+      cleaned.end === before.end - gaps.reduce((a, b) => a + b, 0),
+      "the recording is shorter by what went",
+    );
+    await shots(page, page, "transcript-reviewed");
+    await page.keyboard.press("Control+z");
+    check((await snapshot()).json === before.json, "one undo brings them all back");
+    return `${total} words; a sentence of ${chosen.length} cut ${((gone[1] - gone[0]) / S).toFixed(2)} s (${removed.filter((w) => w.removed).length} struck pieces), peaks at the cuts ${levels.cuts.join(" and ")} of 255 against ${levels.speech} of speech; undo and restore gave the same bytes; ${followed.length} words followed; ${sure} hesitation(s) and ${silences - 1} of ${silences} silences removed in one step, ${((before.end - cleaned.end) / S).toFixed(1)} s shorter`;
+  },
+
   // The M4 exit (S4.8): a video of Arabic speech and one of Hindi (FLEURS, test media), each
   // auto-captioned on device with large-v3 turbo, given an animated caption style from the picker
   // (its hover preview first), exported with a subtitle file next to it, and checked:
@@ -1509,10 +1822,11 @@ const scenarios = {
 
 async function main() {
   mkdirSync(OUT, { recursive: true });
-  const haveModels = existsSync(join(root, "test-media", "models", "onnx-community"));
+  const haveModels = existsSync(join(MEDIA, "models", "onnx-community"));
   const haveSpeech = existsSync(join(SPEECH, "en-short.wav"));
   log(`starting the dev server on ${PORT}; browser: ${channel}`);
   running = await startServer();
+  const files = serveMedia();
   // Headless Chrome offers pages no WebGPU adapter unless asked (Edge does by default); without
   // one, recognition falls back to WebAssembly, where large-v3 turbo takes over 15 minutes for
   // the M4 exit's two minutes of speech.
@@ -1531,10 +1845,7 @@ async function main() {
         );
         continue;
       }
-      if (
-        (name.startsWith("transcribe") || name.startsWith("generate")) &&
-        !(haveModels && haveSpeech)
-      ) {
+      if (/^(transcribe|transcript|generate)/.test(name) && !(haveModels && haveSpeech)) {
         log(
           `SKIP ${name}: run node scripts/fetch-ai-models.mjs and node scripts/make-speech-media.mjs first`,
         );
@@ -1558,6 +1869,7 @@ async function main() {
     }
   } finally {
     await browser.close();
+    files?.close();
     await stop(running);
     running = null;
   }

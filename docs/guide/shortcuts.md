@@ -108,6 +108,7 @@ you use now, and its **Print the shortcuts** button prints them. To change a key
 | Undo typing (while typing a text in the viewer) | <kbd>Ctrl+Z</kbd> |
 | Redo typing (while typing a text in the viewer) | <kbd>Ctrl+Shift+Z</kbd> |
 | Select all the text (while typing a text in the viewer) | <kbd>Ctrl+A</kbd> |
+| Delete the selected words (in the transcript) | <kbd>Delete</kbd> or <kbd>Backspace</kbd> |
 
 ## Media
 

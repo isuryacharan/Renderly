@@ -17,6 +17,7 @@ import { RECORDING_ACTIONS } from "./recording-actions";
 import type { Action } from "./registry";
 import { SCOPE_ACTIONS } from "./scope-actions";
 import { STUDIO_ACTIONS } from "./studio-actions";
+import { TRANSCRIPT_ACTIONS } from "./transcript-actions";
 
 export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   EDITOR_ACTIONS,
@@ -34,4 +35,5 @@ export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   COMPOUND_ACTIONS,
   RECORDING_ACTIONS,
   LINK_ACTIONS,
+  TRANSCRIPT_ACTIONS,
 ];

@@ -301,14 +301,14 @@ describe("words.remove", () => {
       const result = store.dispatch({ type: "track.set", payload: { tracks: [id(tid)], locked } });
       expect(result.ok).toBe(true);
     };
-    const { also: _, ...cuts } = cutsForWords(store.project, SEQ, view(), pick(["w5"]));
+    const { also, ...cuts } = cutsForWords(store.project, SEQ, view(), pick(["w5"]));
+    expect(also).toEqual([]);
     lock("ta1", true);
-    let before = store.project;
     let result = dispatch("words.remove", cuts);
     expect(!result.ok && result.error.message).toMatch(/locked track: unlock it first/);
     lock("ta1", false);
     lock("tv1", true);
-    before = store.project;
+    const before = store.project;
     result = dispatch("words.remove", cuts);
     expect(!result.ok && result.error.message).toMatch(/linked to one on a locked track/);
     expect(store.project).toBe(before);

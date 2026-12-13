@@ -36,6 +36,10 @@ export interface SpeechClip {
   range: { start: number; end: number };
 }
 
+/** A word of a recording, whichever clip plays it (the id of a removed one). */
+export const wordKey = (w: Pick<TranscriptWord, "media" | "stream" | "index">) =>
+  `${speechKey(w.media, w.stream)}:${w.index}`;
+
 export interface TranscriptWord {
   /** `<clip>:<index>`, or `<media>:<stream>:<index>` for a removed word: unique in a transcript. */
   id: string;
@@ -582,6 +586,8 @@ const PHRASES: Record<string, readonly string[]> = {
 export type ReviewItem =
   | {
       id: string;
+      /** The word it is at, whatever clip plays it: what was decided about it outlives cuts. */
+      at: string;
       kind: "filler";
       text: string;
       words: TranscriptWord[];
@@ -592,6 +598,8 @@ export type ReviewItem =
     }
   | {
       id: string;
+      /** The word it follows, whatever clip plays it. */
+      at: string;
       kind: "silence";
       clip: string;
       start: number;
@@ -658,6 +666,7 @@ export function reviewOf(
         const run = words.slice(i, i + n);
         items.push({
           id: word.id,
+          at: wordKey(word),
           kind: "filler",
           text: run.map((w) => w.text).join(" "),
           words: run,
@@ -701,6 +710,7 @@ export function reviewOf(
       if (to - from < frame) continue;
       items.push({
         id: `silence:${a.id}`,
+        at: `silence:${wordKey(a)}`,
         kind: "silence",
         clip: a.clip,
         start,

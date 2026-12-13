@@ -621,6 +621,7 @@ export {
   speechKey,
   spokenAt,
   transcriptOf,
+  wordKey,
   type LevelOf,
   type ReviewItem,
   type SequenceTranscript,

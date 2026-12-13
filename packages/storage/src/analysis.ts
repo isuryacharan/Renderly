@@ -460,6 +460,37 @@ export class AnalysisCache {
     return task;
   }
 
+  /**
+   * Every JSON result of a kind kept for one stream of a media file, whatever made it, with its
+   * key: for a reader that takes what there is. Nothing counts as used until it is asked for by
+   * its key.
+   */
+  async listJson<T>(
+    kind: string,
+    of: AnalysisKey["media"],
+  ): Promise<{ key: KeyMaterial; value: T }[]> {
+    if (this.writable()) await this.load();
+    const media = mediaFolder(of.fingerprint, of.stream);
+    const dir = await folderAt(this.project, ["cache", "analysis", kind, media], false);
+    const out: { key: KeyMaterial; value: T }[] = [];
+    if (!dir) return out;
+    for await (const entry of dir.values()) {
+      if (entry.kind !== "file" || !entry.name.endsWith(".entry")) continue;
+      const bytes = new Uint8Array(await (await entry.getFile()).arrayBuffer());
+      const found = decodeEntry(bytes);
+      if (found?.header.media !== media || found.header.payload !== "json") continue;
+      try {
+        out.push({
+          key: JSON.parse(found.header.key) as KeyMaterial,
+          value: JSON.parse(new TextDecoder().decode(found.payload)) as T,
+        });
+      } catch {
+        // Not a whole entry: the next read by its key removes it.
+      }
+    }
+    return out;
+  }
+
   // --- entries written straight to disk ---
 
   /**

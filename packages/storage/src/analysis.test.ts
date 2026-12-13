@@ -337,6 +337,31 @@ describe("the cache", () => {
     ]).toEqual([5]);
   });
 
+  it("lists what is kept of a kind for a stream, with its keys", async () => {
+    const root = new MemoryDir("p");
+    const cache = new AnalysisCache(root as unknown as Dir);
+    const of = (size: number, stream = 0) => ({
+      fingerprint: { size, modified: 2, head: "ab" },
+      stream,
+    });
+    const key = (language: string, at: AnalysisKey["at"], media = of(1)): AnalysisKey => ({
+      media,
+      ...speechMaterial({ id: "m", hash: "h" }, language, null),
+      ...(at ? { at } : {}),
+    });
+    await cache.putJson(key("en", null), { words: 3 });
+    await cache.putJson(key("auto", { start: 5, end: 9 }), { words: 1 });
+    await cache.putJson(key("en", null, of(1, 1)), { words: 7 });
+    await cache.putJson(key("en", null, of(4)), { words: 8 });
+    const found = await cache.listJson<{ words: number }>("speech", of(1));
+    expect(found.map((f) => f.value.words).sort()).toEqual([1, 3]);
+    expect(found.find((f) => f.value.words === 1)?.key).toMatchObject({
+      params: { language: "auto" },
+      at: { start: 5, end: 9 },
+    });
+    expect(await cache.listJson("speech", of(99))).toEqual([]);
+  });
+
   it("keeps waveform peaks by fingerprint, stream and rate", async () => {
     const cache = new AnalysisCache(asDir(new MemoryDir("project")));
     await savePeaks(cache, fingerprint, 0, 200, new Uint8Array([1, 2, 3]));

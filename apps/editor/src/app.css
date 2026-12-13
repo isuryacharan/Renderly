@@ -1353,6 +1353,139 @@ body {
   color: var(--accent-text);
 }
 
+/* The transcript (S11.5): the words spoken as text, removed ones struck through. */
+.transcript {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: var(--space-8);
+}
+.transcript__toolbar,
+.transcript__missing,
+.transcript__review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+.transcript__missing > span {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.transcript__count {
+  margin-left: auto;
+  color: var(--text-secondary);
+}
+.transcript__note {
+  margin: 0;
+  color: var(--text-tertiary);
+}
+.transcript__list {
+  flex: 1 1 0;
+  min-height: 120px;
+  overflow: auto;
+  padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-md);
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--border);
+  user-select: none;
+}
+.transcript__list:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+/* Only paragraphs in view are laid out, so an hour of talk scrolls smoothly. */
+.transcript__paragraph {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+  padding-bottom: var(--space-12);
+}
+.transcript__time {
+  color: var(--text-tertiary);
+}
+.transcript__text {
+  line-height: 1.7;
+  color: var(--text);
+}
+.transcript__word {
+  padding: var(--space-2);
+  margin: 0 calc(-1 * var(--space-2));
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.transcript__word:hover {
+  background: var(--surface-hover);
+}
+.transcript__word--removed {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+/* The word being spoken: an accent line under it, beside whatever else it is. */
+.transcript__word--spoken {
+  color: var(--accent-text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.transcript__run {
+  padding: var(--space-2) var(--space-6);
+  margin: 0;
+  background: var(--surface-raised);
+  text-decoration: none;
+}
+.transcript__word--selected,
+.transcript__word--selected:hover {
+  background: var(--accent-subtle);
+}
+.transcript__review {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-8);
+  padding-bottom: var(--space-8);
+  border-bottom: 1px solid var(--border);
+}
+.transcript__review-bar .r-field {
+  width: 64px;
+}
+.transcript__review-list {
+  align-self: stretch;
+  max-height: 240px;
+  overflow: auto;
+}
+.transcript__review-group {
+  margin: 0;
+  padding: 0 0 var(--space-8);
+  border: 0;
+}
+.transcript__review-group > legend {
+  padding: 0 0 var(--space-4);
+  color: var(--text-secondary);
+}
+.transcript__review-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding-left: var(--space-16);
+}
+.transcript__review-time {
+  border: 0;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.transcript__review-time:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.transcript__review-time:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
 /* Inspector: a text clip's words (S4.3), a multi-line field over the property rows. */
 .inspector__text-content {
   display: grid;
