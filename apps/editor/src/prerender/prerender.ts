@@ -230,6 +230,11 @@ export class Prerender {
     return this.encoding === null || this.encoding.found !== null;
   }
 
+  /** Whether parts over budget will be rendered without asking. */
+  get willRender(): boolean {
+    return this.auto && !this.full && this.canWrite() && this.supported;
+  }
+
   get working(): boolean {
     return this.job !== null;
   }
@@ -238,19 +243,28 @@ export class Prerender {
     return this.store.usage();
   }
 
-  /** Asks for the ranges of [from, to): how many will be rendered. */
-  async render(from: number, to: number): Promise<number> {
+  /** Rendered ranges kept for the project, those of earlier edits included. */
+  count = 0;
+
+  /**
+   * Asks for the ranges of [from, to): how many will be rendered, or null when there is nothing
+   * on the timeline there.
+   */
+  async render(from: number, to: number): Promise<number | null> {
     this.refresh();
     const snap = this.now?.snap;
-    if (!snap) return 0;
+    if (!snap) return null;
     const length = rangeLength(snap.fps);
     const first = Math.max(0, Math.floor(from / length));
     const last = Math.min(this.keys.count, Math.max(first + 1, Math.ceil(to / length)));
     const found: string[] = [];
+    let drawn = 0;
     for (let i = first; i < last; i++) {
       const key = await this.keys.compute(i);
       const shape = this.keys.shape(i);
-      if (!shape || (key && this.files.has(key))) continue;
+      if (!shape) continue;
+      drawn++;
+      if (key && this.files.has(key)) continue;
       if (key && (await this.find(key))) continue;
       found.push(shape);
     }
@@ -261,7 +275,7 @@ export class Prerender {
     this.full = false;
     if (found.length > 0) this.begin();
     this.mark();
-    return found.length;
+    return drawn === 0 ? null : found.length;
   }
 
   /** Deletes every rendered range of the project. */
@@ -276,6 +290,7 @@ export class Prerender {
       if (shape) this.declined.add(shape);
     }
     await this.store.clear();
+    this.count = 0;
     this.mark();
     this.tell();
     return ranges;
@@ -383,7 +398,8 @@ export class Prerender {
       const view = this.now;
       if (!view) return;
       // Every range's key is needed only to find files there may be.
-      const anything = (await this.store.usage()).ranges > 0;
+      this.count = (await this.store.usage()).ranges;
+      const anything = this.count > 0;
       let since = performance.now();
       let found = false;
       for (const i of this.nearest()) {
@@ -635,11 +651,13 @@ export class Prerender {
             if (kept && (await this.find(key))) {
               ranges++;
               finished++;
+              report({ done: finished, total: finished - 1 + this.left() });
             } else {
               this.full = true;
               problem = t("prerender.full");
             }
             this.forgetEvicted();
+            this.count = (await this.store.usage()).ranges;
             this.tell();
           } catch (error) {
             this.rendering = null;

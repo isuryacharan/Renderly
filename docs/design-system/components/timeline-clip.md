@@ -25,6 +25,7 @@ The preview is a styling reference: in the app the track area is drawn on one ca
 - **Drop mode**: while a clip is dropped or dragged onto a free track, a small `accent` label with `on-accent` text says "Insert" or "Overwrite" (and "new track" below the last track) beside it.
 - The playhead is a 1px `playhead` line with a small handle in the ruler. It is the only thing on the timeline in that colour.
 - **Markers** are flags along the top of the ruler in their colour (`accent` by default, or a `label-*` colour), with a 1px line down the ruler and their name in `caption`, `text-secondary`, on the ruler colour. A selected marker has a `selection` ring with a `selection-edge` line.
+- **Rendered parts** (parts drawn ahead for smooth playback): a 3px line along the top of the ruler, under the marker flags. Solid `rendered` where a part is rendered, 6px dashes of `rendered` while it is being rendered, 2px dots of `text-tertiary` where it is still to render; nothing where the part plays smoothly as it is. The ruler's tooltip says which in words.
 - **In and out marks**: a `selection` band at 35% along the bottom of the ruler between them, with a bracket at each mark.
 - Ruler labels use `timecode` at 11px in `text-tertiary`.
 

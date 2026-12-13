@@ -10,6 +10,7 @@ export const prerender = {
   "prerender.rendering": "Being rendered now",
   "prerender.needed": "Too much to draw at full speed here: will be rendered",
   "prerender.neededOff": "Too much to draw at full speed here: not rendered",
+  "prerender.menu": "Rendered parts",
   // Actions.
   "prerender.started": { one: "Rendering {count} part", other: "Rendering {count} parts" },
   "prerender.nothing": "Everything there is already rendered.",

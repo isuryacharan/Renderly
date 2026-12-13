@@ -313,6 +313,8 @@ export const ICONS = {
   "camera": [["path",{"d":"M15 10l4.553 -2.276a1 1 0 0 1 1.447 .894v6.764a1 1 0 0 1 -1.447 .894l-4.553 -2.276v-4"}],["path",{"d":"M3 8a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -8"}]],
   /** Proxies: small copies of large footage that the preview plays instead. Tabler: bolt. */
   "proxy": [["path",{"d":"M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"}]],
+  /** Parts of the timeline rendered ahead so they play smoothly. Tabler: progress-check. */
+  "render": [["path",{"d":"M10 20.777a8.942 8.942 0 0 1 -2.48 -.969"}],["path",{"d":"M14 3.223a9.003 9.003 0 0 1 0 17.554"}],["path",{"d":"M4.579 17.093a8.961 8.961 0 0 1 -1.227 -2.592"}],["path",{"d":"M3.124 10.5c.16 -.95 .468 -1.85 .9 -2.675l.169 -.305"}],["path",{"d":"M6.907 4.579a8.954 8.954 0 0 1 3.093 -1.356"}],["path",{"d":"M9 12l2 2l4 -4"}]],
   /** A compound clip: clips grouped into one, on the timeline and to make one. Tabler: stack-2. */
   "compound": [["path",{"d":"M12 4l-8 4l8 4l8 -4l-8 -4"}],["path",{"d":"M4 12l8 4l8 -4"}],["path",{"d":"M4 16l8 4l8 -4"}]],
   /** Expand a compound clip: put its clips back on the timeline. Tabler: stack-pop. */

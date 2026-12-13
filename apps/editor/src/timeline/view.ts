@@ -58,6 +58,8 @@ import { t } from "../i18n";
 import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { draggedEffect, draggedMedia } from "./drag";
+import { t as say } from "../i18n";
+import { onPrerender, prerender, type RangeMark } from "../prerender/prerender";
 import { clipEffects, clipKeyTimes, moveKeysPayload, type EffectState } from "./marks";
 import { stepTracks } from "./track-order";
 import { drawLane } from "../graph/draw";
@@ -120,6 +122,9 @@ const DRAG_THRESHOLD = 3;
 const MARKER_HALF = 5;
 const MARKER_HEIGHT = 11;
 const MARKER_GRAB = 6;
+/** The line along the top of the ruler over rendered parts (S9.3): its height, and its dashes. */
+const RENDERED_HEIGHT = 3;
+const RENDERED_DASHES = { cached: null, rendering: [6, 4], needed: [2, 3] } as const;
 /** A transition's badge on its cut (S3.3): its height, least width, and the grab zone at its ends. */
 const BADGE_HEIGHT = 14;
 const BADGE_MIN = 12;
@@ -371,6 +376,17 @@ export class TimelineView {
           options.onChange();
         },
       ),
+    );
+
+    // Parts rendered for playback, for the line on the ruler.
+    let unsubscribeRendered: (() => void) | null = null;
+    this.cleanup.push(
+      onPrerender((value) => {
+        unsubscribeRendered?.();
+        unsubscribeRendered = value?.subscribe(() => this.invalidate()) ?? null;
+        this.invalidate();
+      }),
+      () => unsubscribeRendered?.(),
     );
 
     this.cleanup.push(onThemeChange(() => this.retheme()));
@@ -1090,6 +1106,8 @@ export class TimelineView {
 
   private hover(x: number, y: number): void {
     if (y < RULER_HEIGHT || y >= this.height - SCROLLBAR) {
+      const words = y < RULER_HEIGHT ? this.renderedAt(x) : "";
+      if (this.canvas.title !== words) this.canvas.title = words;
       this.canvas.style.cursor =
         y < RULER_HEIGHT ? (this.markerAt(x) ? "pointer" : "text") : "default";
       if (this.bladeAt !== null) {
@@ -1891,8 +1909,43 @@ export class TimelineView {
       const t = i * major;
       ctx.fillText(rulerLabel(t, sequence, withFrames), Math.round(timeToX(view, t)) + 4, 3);
     }
+    this.drawRendered(view);
     this.drawRange(sequence, view);
     this.drawMarkers(sequence, view);
+  }
+
+  /**
+   * Parts rendered for playback (S9.3), along the top of the ruler: a solid line where rendered,
+   * dashes where being rendered, dots where still to render.
+   */
+  private drawRendered(view: View): void {
+    const { ctx, width } = this;
+    const c = colors[this.theme];
+    for (const { start, end, state } of prerender?.marks() ?? []) {
+      const x0 = Math.max(0, Math.round(timeToX(view, start)));
+      const x1 = Math.min(width, Math.round(timeToX(view, end)) - 1);
+      if (x1 <= x0) continue;
+      ctx.fillStyle = state === "needed" ? c.textTertiary : c.rendered;
+      const dashes = RENDERED_DASHES[state];
+      if (!dashes) {
+        ctx.fillRect(x0, 0, x1 - x0, RENDERED_HEIGHT);
+        continue;
+      }
+      const [on, off] = dashes;
+      for (let x = x0; x < x1; x += on + off)
+        ctx.fillRect(x, 0, Math.min(on, x1 - x), RENDERED_HEIGHT);
+    }
+  }
+
+  /** What the line on the ruler says about the part at ruler x, in words. */
+  private renderedAt(x: number): string {
+    const t = xToTime(this.viewport, x);
+    const mark: RangeMark | undefined = prerender
+      ?.marks()
+      .find(({ start, end }) => start <= t && t < end);
+    if (!mark) return "";
+    if (mark.state === "needed" && !prerender?.willRender) return say("prerender.neededOff");
+    return say(`prerender.${mark.state}`);
   }
 
   /** The in and out marks: a band along the bottom of the ruler with a bracket at each mark. */

@@ -85,12 +85,13 @@ export const JobsButton = forwardRef<JobsPopoverHandle, { jobs: Jobs }>(function
 });
 
 /** What each kind of job counts its progress in. */
-const UNITS: Record<string, "frames" | "seconds"> = {
+const UNITS: Record<string, "frames" | "seconds" | "parts"> = {
   export: "frames",
   "export-gif": "frames",
   "export-audio": "seconds",
   "export-frame": "frames",
   proxy: "frames",
+  prerender: "parts",
 };
 
 function JobRow({ job }: { job: JobInfo }) {
@@ -128,7 +129,7 @@ function JobRow({ job }: { job: JobInfo }) {
         {job.state === "running" &&
           (job.progress
             ? t(`export.job.progress.${UNITS[job.kind] ?? "other"}`, {
-                done: job.progress.done,
+                done: Math.floor(job.progress.done),
                 total: job.progress.total,
                 percent,
               })

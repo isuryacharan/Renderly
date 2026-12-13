@@ -381,6 +381,11 @@
       "usage": "Proxies: small copies of large footage that the preview plays instead"
     },
     {
+      "name": "render",
+      "tabler": "progress-check",
+      "usage": "Parts of the timeline rendered ahead so they play smoothly"
+    },
+    {
       "name": "compound",
       "tabler": "stack-2",
       "usage": "A compound clip: clips grouped into one, on the timeline and to make one"
