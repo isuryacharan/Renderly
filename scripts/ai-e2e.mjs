@@ -1547,6 +1547,22 @@ const scenarios = {
     await dialog.getByRole("button", { name: "Close" }).click();
     await list.waitFor();
 
+    // Captions from the kept transcript, linked to the clip. Before the project is opened again:
+    // a 32-bit browser then measures too little memory for the model and refuses.
+    await chooseTab(page, "Library contents", "Captions");
+    await page
+      .locator(".captions__toolbar")
+      .getByRole("button", { name: "Generate captions" })
+      .click();
+    const generate = page.getByRole("dialog", { name: "Generate captions" });
+    await until(page, () => document.querySelector("[data-sources]")?.dataset.sources === "1");
+    await generate.getByRole("button", { name: "Generate", exact: true }).click();
+    await generate.waitFor({ state: "hidden" });
+    await until(
+      page,
+      () => window.renderlyTimeline["options"].store.project.sequences[0].tracks.length === 2,
+    );
+
     // The test speech is read without hesitating: one kept "that" becomes "uhmm" (as long, so the
     // kept file stays whole), then the project is opened again.
     const planted = await page.evaluate(async () => {
@@ -1576,16 +1592,6 @@ const scenarios = {
     await until(page, () => window.renderlyTimeline?.sequence !== undefined);
     await until(page, () => !window.renderlyTimeline["options"].readOnly());
 
-    // Captions from the kept transcript, linked to the clip.
-    await chooseTab(page, "Library contents", "Captions");
-    await page
-      .locator(".captions__toolbar")
-      .getByRole("button", { name: "Generate captions" })
-      .click();
-    const generate = page.getByRole("dialog", { name: "Generate captions" });
-    await until(page, () => document.querySelector("[data-sources]")?.dataset.sources === "1");
-    await generate.getByRole("button", { name: "Generate", exact: true }).click();
-    await generate.waitFor({ state: "hidden" });
     await chooseTab(page, "Library contents", "Transcript");
     await list.waitFor();
     await page.setViewportSize({ width: 1600, height: 900 });
