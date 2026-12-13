@@ -27,6 +27,7 @@ import { text } from "./text";
 import { store } from "./store";
 import { timeline } from "./timeline";
 import { textEdit } from "./textEdit";
+import { transcript } from "./transcript";
 import { voiceOver } from "./voiceOver";
 
 export const areas = {
@@ -57,6 +58,7 @@ export const areas = {
   beats,
   voiceOver,
   soundKeys,
+  transcript,
 };
 
 export const en = {
@@ -87,4 +89,5 @@ export const en = {
   ...beats,
   ...voiceOver,
   ...soundKeys,
+  ...transcript,
 } as const;

@@ -7,6 +7,7 @@ import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand, type CommandDefinition } from "./commands";
 import { AUDIO_EFFECT_TYPES } from "./audio-effects-schema";
+import { captionsOf } from "./captions";
 import { REPEATABLE_COMPONENTS, type Expression } from "./components";
 import { behaviourOf, cycles, insertKey, placeBehaviour, type Key } from "./keyframes";
 import {
@@ -302,7 +303,7 @@ function comparable(clip: Clip | DClip): string {
 }
 
 /** Why `right` cannot continue `left`, or null when it can. */
-function joinProblem(project: DProject, left: DClip, right: DClip): string | null {
+export function joinProblem(project: DProject, left: DClip, right: DClip): string | null {
   if (right.start !== clipEnd(left)) return "The clips do not meet";
   if (
     left.media !== right.media ||
@@ -322,11 +323,12 @@ function joinProblem(project: DProject, left: DClip, right: DClip): string | nul
     if (at(maps[0], 0) !== at(maps[1], left.duration))
       return "The clips have different time remaps";
   } else if (maps[0] || maps[1]) return "Only one of the clips has a time remap";
-  else if (!isSourceless(left)) {
+  // A caption clip has no source, but its words run in source time like one.
+  else if (!isSourceless(left) || captionsOf(left as Clip)) {
     const expected = left.in + (left.speed === 0 ? 0 : sourceAt(left, left.duration));
     if (right.in !== expected) return "The clips are not continuous footage";
     const span = Math.round((left.duration + right.duration) * left.speed);
-    if (left.in + span > sourceDuration(project as Project, left))
+    if (!isSourceless(left) && left.in + span > sourceDuration(project as Project, left))
       return "The joined clip would read past its source";
   }
   if (comparable(left) !== comparable(right)) return "The clips have different settings";
@@ -373,7 +375,7 @@ function joinKeys(
 }
 
 /** Makes `left` cover `right` too and removes `right`. */
-function join(
+export function join(
   track: Draft<Project>["sequences"][number]["tracks"][number],
   left: DClip,
   right: DClip,

@@ -66,3 +66,4 @@ record.
 | [0054](0054-keyframes-from-a-sound.md) | Keyframes from a sound: its level or its beats, baked once | Accepted (for the owner) |
 | [0056](0056-time-remap.md) | Time remap: keyed source time, evaluated as stretches that run one way | Accepted (for the owner) |
 | [0055](0055-prerender.md) | Prerendered ranges: parts too heavy to play live, rendered ahead for playback only | Accepted (for the owner) |
+| [0060](0060-transcript-editing.md) | Transcript editing: derived from the kept words, deletes time from the whole sequence, cuts where it is quiet | Accepted (for the owner) |

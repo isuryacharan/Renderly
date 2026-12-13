@@ -251,6 +251,8 @@ export const ICONS = {
   "pack": [["path",{"d":"M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5"}],["path",{"d":"M12 12l8 -4.5"}],["path",{"d":"M12 12l0 9"}],["path",{"d":"M12 12l-8 -4.5"}],["path",{"d":"M16 5.25l-8 4.5"}]],
   /** Speech recognition: the speech models and transcribing a media item's speech (S4.7). Tabler: badge-cc. */
   "captions": [["path",{"d":"M3 7a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-10"}],["path",{"d":"M10 10.5a1.5 1.5 0 0 0 -3 0v3a1.5 1.5 0 0 0 3 0"}],["path",{"d":"M17 10.5a1.5 1.5 0 0 0 -3 0v3a1.5 1.5 0 0 0 3 0"}]],
+  /** The transcript: the words spoken in the sequence, and editing by them (S11.5). Tabler: file-text. */
+  "transcript": [["path",{"d":"M14 3v4a1 1 0 0 0 1 1h4"}],["path",{"d":"M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"}],["path",{"d":"M9 9l1 0"}],["path",{"d":"M9 13l6 0"}],["path",{"d":"M9 17l6 0"}]],
   /** The media library: imported video, audio and pictures. Tabler: photo-video. */
   "media": [["path",{"d":"M9 15h-3a3 3 0 0 1 -3 -3v-6a3 3 0 0 1 3 -3h6a3 3 0 0 1 3 3v3"}],["path",{"d":"M9 12a3 3 0 0 1 3 -3h6a3 3 0 0 1 3 3v6a3 3 0 0 1 -3 3h-6a3 3 0 0 1 -3 -3l0 -6"}],["path",{"d":"M3 12l2.296 -2.296a2.41 2.41 0 0 1 3.408 0l.296 .296"}],["path",{"d":"M14 13.5v3l2.5 -1.5l-2.5 -1.5"}],["path",{"d":"M7 6v.01"}]],
   /** Transitions between clips. Tabler: transition-right. */

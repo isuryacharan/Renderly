@@ -261,6 +261,10 @@ type TransitionGhost =
 
 export class TimelineView {
   readonly canvas = document.createElement("canvas");
+  /** The sound peaks the timeline draws, for other readers of how loud a file is (S11.5). */
+  get waveforms(): Waveforms | undefined {
+    return this.options.waveforms;
+  }
   private readonly ctx: CanvasRenderingContext2D;
   private width = 0;
   private height = 0;

@@ -193,6 +193,25 @@ export interface ActionContext {
   links?: LinksUiApi | null;
   /** The window that makes keyframes from a sound (S8.5); attached by the editor frame. */
   soundKeys?: SoundKeysUiApi | null;
+  /** The transcript (S11.5); attached by the library's Transcript tab while it shows. */
+  transcript?: TranscriptApi | null;
+}
+
+/** The transcript panel (S11.5): what is chosen in it, and the edits made of that. */
+export interface TranscriptApi {
+  /** How many of the selected words play, and how many are removed ones. */
+  selected(): { playing: number; removed: number };
+  remove(): void;
+  restore(): void;
+  reviewing: boolean;
+  setReviewing(on: boolean): void;
+  /** There are words to review. */
+  hasWords: boolean;
+  /** How many listed filler words and silences are ticked. */
+  ticked(): number;
+  removeTicked(): void;
+  /** The first recording of the sequence with no transcript, or only a part of one. */
+  missing(): string | null;
 }
 
 /** Keyframes from a sound (S8.5): for one property, shown as its row does, or one to choose. */
