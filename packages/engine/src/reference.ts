@@ -36,6 +36,7 @@ import {
   type BackgroundSettings,
   type BlendMode,
   type EffectUse,
+  type GraphShape,
   type GraphText,
   type KeyValues,
   type Mat3,
@@ -50,6 +51,7 @@ import { LUMA, grainNoise, isNoGrade, planGrade, toEncoded, toLinear, type Grade
 import { applyCdl, bandArray, cdlFromWheels, curvesReference, hslReference } from "./grade-depth";
 import type { LutData } from "./grade-shader";
 import { gaussianWeights, invert, quadAt, RAMP_SIZE, type TextScene } from "./text-scene";
+import { shapeSceneAt } from "./shape-layout";
 import { gradientAt, type ShapeScene } from "./shape-scene";
 import { coverScale } from "./background-image";
 import { HEART_HALF, HEART_MIDDLE } from "./matte-shader";
@@ -293,6 +295,11 @@ export interface ReferenceLayer {
     /** Its scene at each of `motion`'s placements, when a camera's blur moves it (S7.4). */
     samples?: readonly TextScene[];
   };
+  /**
+   * A shape clip (S10.3): both renderers build its scene (shape-layout.ts) and draw it in their
+   * own way.
+   */
+  shape?: { shape: GraphShape; time: number };
   /**
    * A text mask (version 18): the scene of its words placed in the frame (mask-text.ts
    * `textMaskDraw`, built by the caller with the same fonts), whose alpha is the mask.
@@ -1052,12 +1059,14 @@ function coverageOf(
       }
   if (matte) {
     const source = matte.source;
-    const picture = source.text
-      ? source.text.scene
-        ? placedText(source, width, height).data
-        : null
-      : new Float32Array(width * height * 4);
-    if (picture && !source.text)
+    const picture = source.shape
+      ? placedInk(source, width, height).data
+      : source.text
+        ? source.text.scene
+          ? placedInk(source, width, height).data
+          : null
+        : new Float32Array(width * height * 4);
+    if (picture && !source.text && !source.shape)
       drawLayer(
         picture,
         width,
@@ -1122,8 +1131,8 @@ function drawLayer(
   );
   const processed = layer.placed
     ? withEffects(layer, layer.placed, effect)
-    : layer.text?.scene
-      ? withEffects(layer, placedText(layer, width, height), effect)
+    : layer.text?.scene || layer.shape
+      ? withEffects(layer, placedInk(layer, width, height), effect)
       : effect !== undefined && transform.effects.length > 0
         ? withEffects(layer, placedPicture(width, height, layer), effect)
         : null;
@@ -1209,22 +1218,26 @@ const insideAny = (
     : insidePlanes(planes, px + 0.5, py + 0.5));
 
 /**
- * A text clip's picture of the frame: its scene, or the mean of its scenes at a camera's blur
- * samples (S7.4), each clipped by its own compounds' boxes.
+ * A text's or a shape's picture of the frame: its scene, or the mean of its scenes at the motion
+ * blur samples (S5.6, S7.4), each clipped by its own compounds' boxes.
  */
-function placedText(layer: ReferenceLayer, width: number, height: number): Image {
-  const text = layer.text;
-  const scenes = layer.motion && text?.samples?.length ? text.samples : null;
-  if (!scenes) return textPicture(text?.scene as TextScene, width, height);
+function placedInk(layer: ReferenceLayer, width: number, height: number): Image {
+  const { text, shape } = layer;
+  const picture = (at: Transform, scene?: TextScene | null) =>
+    shape
+      ? shapePicture(shapeSceneAt(shape.shape, shape.time, at, { width, height }), width, height)
+      : textPicture(scene as TextScene, width, height);
+  const motion = shape || text?.samples?.length ? layer.motion : undefined;
+  if (!motion) return picture(layer.transform, text?.scene);
   const data = new Float32Array(width * height * 4);
-  scenes.forEach((scene, i) => {
-    const picture = textPicture(scene, width, height).data;
-    const nest = layer.motion?.[i]?.nest ?? layer.transform.nest;
+  motion.forEach((p, i) => {
+    const sample = picture({ ...layer.transform, ...p }, text?.samples?.[i]).data;
+    const nest = p.nest ?? layer.transform.nest;
     const planes = scaledPlanes(nest, width, height).slice(layer.planeSkip ?? 0);
     for (let p = 0; p < width * height; p++) {
       if (!insideAny(planes, false, [], p % width, Math.floor(p / width))) continue;
       for (let c = p * 4; c < p * 4 + 4; c++)
-        data[c] = (data[c] ?? 0) + (picture[c] ?? 0) / scenes.length;
+        data[c] = (data[c] ?? 0) + (sample[c] ?? 0) / motion.length;
     }
   });
   return { width, height, data };

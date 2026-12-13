@@ -280,14 +280,14 @@ export class ShapeRuntime {
   ) {}
 
   /**
-   * Draws a scene into a picture of `size` (premultiplied); null when it draws nothing, or past
-   * the memory ceiling. `bounded`: only `lastRegion()` of the picture is cleared and drawn, for a
+   * Draws a scene into a picture of `size` (premultiplied); null past the memory ceiling, and
+   * `bounded` when it draws nothing. `bounded`: only `lastRegion()` of the picture is cleared and drawn, for a
    * caller that reads nothing outside it (as `TextRuntime.draw`).
    */
   draw(scene: ShapeScene, size: Size, bounded = false): THREE.WebGLRenderTarget | null {
     this.region = null;
     const box = sceneRect(scene);
-    if (!box) return null;
+    if (!box && bounded) return null;
     const targets = this.targets(size);
     if (!targets) return null;
     const { sums, picture } = targets;

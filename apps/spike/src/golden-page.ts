@@ -62,6 +62,7 @@ import { textGolden } from "./golden-text";
 import { linkDeterminism, motionCases, motionDeterminism } from "./golden-motion";
 import { compoundCases } from "./golden-compound";
 import { cameraGolden } from "./golden-camera";
+import { shapeGolden } from "./golden-shapes";
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -1195,11 +1196,12 @@ const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) =>
  * cold equals frame N after rendering frames 0 to N in turn, byte for byte. Also says whether the
  * frames differ from each other (the item animates) and from the clip without effects.
  */
-async function determinism(frames = 12) {
+async function determinism(frames = 12, only?: string) {
   if (!packs) throw new Error("packs are not loaded");
   const results = [];
   // Stickers: the animated picture and the Lottie (S3.10), decoded first.
   for (const [name, at] of Object.entries(stickerDeterminism)) {
+    if (only && !name.includes(only)) continue;
     const canvas = () => document.createElement("canvas");
     const [cold] = await renderGoldenReady(
       canvas(),
@@ -1226,6 +1228,8 @@ async function determinism(frames = 12) {
       changesPicture: !same(cold, plain),
     });
   }
+  // With a text to look for, only the cases made with the page's own pictures.
+  if (only) return results;
   // Motion blur (S5.6): a blurred clip's frame, cold and after playing, and without its samples.
   // Property links (S7.6) the same way: a wiggle holds no state either.
   const movingClips = { ...motionDeterminism(base, overlay), ...linkDeterminism(base, overlay) };
@@ -1355,7 +1359,13 @@ void Promise.all([
       HEIGHT,
     );
     Object.assign(CASES, cameras.cases);
-    stickerDeterminism = { ...stickerDeterminism, ...cameras.determinism };
+    const shapes = shapeGolden({ base, overlay, negative }, loaded);
+    Object.assign(CASES, shapes.cases);
+    stickerDeterminism = {
+      ...stickerDeterminism,
+      ...cameras.determinism,
+      ...shapes.determinism,
+    };
     Object.assign(window, {
       golden: {
         cases: () => Object.keys(CASES),

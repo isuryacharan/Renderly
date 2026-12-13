@@ -111,6 +111,25 @@ export function cutsFromGraph(
         });
         continue;
       }
+      if (clip.shape) {
+        // A shape clip (S10.3): nothing to decode; the compositor draws its shape.
+        cuts.push({
+          source: -1,
+          in: 0,
+          out: clip.duration,
+          start: clip.start,
+          layer: index,
+          transform: clip.transform,
+          muted: true,
+          shape: clip.shape,
+          ...(clip.keys ? { keys: clip.keys } : {}),
+          ...placed(clip),
+          ...refsOf(clip),
+          ...blur(clip),
+          ...nest(clip),
+        });
+        continue;
+      }
       if (clip.sticker) {
         // A sticker (S3.10): nothing to decode; the compositor draws it from its item.
         cuts.push({

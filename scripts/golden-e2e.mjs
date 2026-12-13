@@ -132,7 +132,8 @@ async function main() {
         return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "unknown";
       }),
     );
-    // --only <text>: just the cases whose name contains it, without the other checks.
+    // --only <text>: just the cases whose name contains it (and the determinism check of those
+    // that have one), without the other checks.
     const only = arg("only");
     const cases = (await page.evaluate(() => window.golden.cases())).filter(
       (name) => !only || name.includes(only),
@@ -162,6 +163,13 @@ async function main() {
       }
     }
     if (only) {
+      for (const r of await page.evaluate((o) => window.golden.determinism(12, o), only)) {
+        const pass = r.identical && r.changesPicture;
+        log(
+          `${pass ? "PASS" : "FAIL"} determinism: ${r.name} — frame 12 cold ${r.identical ? "equals" : "differs from"} frame 12 after 0-11; ${r.animates ? "animates" : "still"}`,
+        );
+        if (!pass) failed++;
+      }
       log(failed === 0 ? `${cases.length} matching cases pass` : `${failed} case(s) failed`);
       process.exitCode = failed === 0 && cases.length > 0 ? 0 : 1;
       return;

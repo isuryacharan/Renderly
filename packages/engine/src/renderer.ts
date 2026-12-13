@@ -260,6 +260,7 @@ export function serveRenderer(scope: RendererScope): void {
     adjustments: [],
     stickers: [],
     texts: [],
+    shapes: [],
     transitions: [],
     duration: 0,
   };
@@ -1111,11 +1112,12 @@ export function serveRenderer(scope: RendererScope): void {
 
   function play(from: number, session: number): void {
     // Nothing to play: no pictures, and no sound past `from` (a timeline of sound alone plays on
-    // the audio clock with an empty picture). Texts, stickers and adjustment layers are pictures
+    // the audio clock with an empty picture). Texts, shapes, stickers and adjustment layers are pictures
     // with nothing to decode: they play on the display clock like a gap does.
     const pictures =
       timeline.runs.length > 0 ||
       timeline.texts.length > 0 ||
+      timeline.shapes.length > 0 ||
       timeline.stickers.length > 0 ||
       timeline.adjustments.length > 0;
     if (!pictures && !(session > 0 && soundEnd > from)) return;
@@ -1594,6 +1596,7 @@ export function serveRenderer(scope: RendererScope): void {
       adjustments: [],
       stickers: [],
       texts: [],
+      shapes: [],
       transitions: [],
       duration: 0,
     };
@@ -1661,6 +1664,7 @@ export function serveRenderer(scope: RendererScope): void {
         cut.adjustment ||
         cut.sticker !== undefined ||
         cut.text !== undefined ||
+        cut.shape !== undefined ||
         sources[cut.source]?.info,
     );
     // A quick copy that cannot be opened is done without.

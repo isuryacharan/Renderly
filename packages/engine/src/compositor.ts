@@ -97,8 +97,10 @@ import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 import { StickerRuntime, type StickerData } from "./sticker-runtime";
 import { BackgroundImages, coverScale, type BackgroundImageData } from "./background-image";
 import { textMaskDraw } from "./mask-text";
-import type { GraphText } from "@renderly/core";
+import type { GraphShape, GraphText } from "@renderly/core";
 import type { TextFontData, TextItemData } from "./text-layouts";
+import { shapeSceneAt } from "./shape-layout";
+import { ShapeRuntime } from "./shape-runtime";
 import { TextRuntime, type TextDrawStats } from "./text-runtime";
 import { LruKeys } from "./scrub";
 import type { CutPair, FrameGroup, Transform } from "./timeline";
@@ -441,6 +443,11 @@ export interface LayerDraw {
    * and then through the clip's effects, mask, opacity and blend as a clip with effects is.
    */
   text?: { text: GraphText; time: number };
+  /**
+   * A shape clip (S10.3): its tree at clip time `time`, drawn placed in the frame
+   * (shape-layout.ts, shape-runtime.ts), then as a text is.
+   */
+  shape?: { shape: GraphShape; time: number };
   /** A sticker (S3.10): its picture at its own time is drawn into the layer's target first. */
   sticker?: { key: string; time: number };
   /** A transition between two clips at timeline time `t` (timeline.ts `frameDraws`). */
@@ -665,6 +672,7 @@ export class Compositor {
   private readonly stickers: StickerRuntime;
   /** Text clips (S4.3). */
   private readonly texts: TextRuntime;
+  private readonly shapes: ShapeRuntime;
   /**
    * Scripted transitions (S3.9): loaded with the sandboxes the first time a scripted item is
    * given, so no bundle carries them before then. Null until loaded.
@@ -708,6 +716,7 @@ export class Compositor {
   ) {
     this.effects = new EffectRuntime(renderer, budget, name, onEffectError, onEffectImages);
     this.stickers = new StickerRuntime(renderer, onEffectImages);
+    this.shapes = new ShapeRuntime(renderer, budget, name);
     this.texts = new TextRuntime(renderer, budget, name, onEffectImages, onEffectError);
     this.backgroundImages = new BackgroundImages(budget, name, onEffectImages);
     this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
@@ -854,6 +863,7 @@ export class Compositor {
     this.effects.releaseTargetsAll();
     this.scripted?.releaseTargetsAll();
     this.texts.releaseTargets();
+    this.shapes.releaseTargets();
     if (
       this.budget.reserve(`${this.name}composite`, halfFloatTargetBytes(size.width, size.height))
     ) {
@@ -945,7 +955,7 @@ export class Compositor {
     if (draw.group) this.drawGroup(draw);
     else if (draw.adjustment) this.drawAdjustment(draw);
     else if (draw.transition) this.drawTransition(draw);
-    else if (draw.text) this.drawText(draw);
+    else if (draw.text || draw.shape) this.drawInk(draw);
     else this.drawLayer(draw);
   }
 
@@ -1086,46 +1096,52 @@ export class Compositor {
   }
 
   /**
-   * A text clip: its text drawn placed in the frame, its pack effects over that picture, then the
+   * A text or a shape: drawn placed in the frame, its pack effects over that picture, then the
    * picture over the composite with its mask, opacity and blend mode (the "processed" path a clip
    * with effects takes). Nothing while its fonts load.
    */
-  private drawText(draw: LayerDraw): void {
-    const text = draw.text;
+  private drawInk(draw: LayerDraw): void {
     const t = draw.transform;
-    if (!text || !this.output || t.opacity <= 0) return;
+    if (!this.output || t.opacity <= 0) return;
     this.bindCover(draw, 0);
     // The mask's words first: the text runtime draws the clip's own text into the same picture.
     this.prepareMask(draw);
     const steps = this.packSteps(draw);
     const mode = blendIndex(t.blend);
-    // S7.1: with no effects, mask or blend mode, nothing reads the text's picture beyond its
+    // S7.1: with no effects, mask or blend mode, nothing reads the picture beyond its
     // ink, so only that part is drawn, and only that part of the composite.
     const bounded = steps.length === 0 && mode === 0 && !t.mask;
-    const picture = this.textPicture(draw, bounded);
+    const picture = this.inkPicture(draw, bounded);
     if (!picture) return;
     const processed =
       (steps.length > 0 ? this.effects.run(steps, picture.texture, this.size) : null) ??
       picture.texture;
-    const region = bounded ? this.textRegion : null;
+    const region = bounded ? this.inkRegion : null;
     this.drawPicture(picture, draw, processed, mode, true, region);
   }
 
   /**
-   * A text draw's words placed in the frame; with a camera's blur (S7.4) their mean over its
-   * samples, each clipped by its own compounds' boxes. Null while its fonts load. Without memory
-   * for the mean, the text is drawn once, where the frame has it. `textRegion` is the part of it
-   * that holds ink (null: take it all).
+   * A text's or a shape's picture placed in the frame; with motion blur (S5.6, S7.4) its mean
+   * over the samples, each clipped by its own compounds' boxes. Null while a text's fonts load,
+   * and for a shape out of the frame (`bounded` only). Without memory for the mean, it is drawn
+   * once, where the frame has it. `inkRegion` is the part of it that holds ink (null: take it
+   * all).
    */
-  private textPicture(draw: LayerDraw, bounded = false): THREE.WebGLRenderTarget | null {
-    const text = draw.text;
-    if (!text) return null;
+  private inkPicture(draw: LayerDraw, bounded = false): THREE.WebGLRenderTarget | null {
+    const { text, shape } = draw;
+    const runtime = text ? this.texts : this.shapes;
+    const ink = (at: Transform, part: boolean) =>
+      text
+        ? this.texts.draw(text.text, text.time, at, this.size, part)
+        : shape
+          ? this.shapes.draw(shapeSceneAt(shape.shape, shape.time, at, this.size), this.size, part)
+          : null;
     const t = draw.transform;
     const motion = draw.motion?.slice(0, MAX_MOTION_SAMPLES);
     const sum = motion ? this.textBlurTarget() : null;
     if (!motion || !sum) {
-      const picture = this.texts.draw(text.text, text.time, t, this.size, bounded);
-      this.textRegion = bounded ? this.texts.lastRegion() : null;
+      const picture = ink(t, bounded);
+      this.inkRegion = bounded ? runtime.lastRegion() : null;
       return picture;
     }
     const r = this.renderer;
@@ -1137,23 +1153,25 @@ export class Compositor {
     for (const p of motion) {
       const at = { ...t, ...p };
       // Only each sample's own ink is drawn and added: the mean is clear everywhere else.
-      const picture = this.texts.draw(text.text, text.time, at, this.size, true);
+      const picture = ink(at, true);
+      // A shape outside the frame at this sample adds nothing to the mean.
+      if (!picture && shape) continue;
       if (!picture) return null;
-      const ink = this.texts.lastRegion();
-      region = unionRect(region, ink);
+      const inked = runtime.lastRegion();
+      region = unionRect(region, inked);
       (u["tImage"] as THREE.IUniform).value = picture.texture;
       (u["uWeight"] as THREE.IUniform).value = 1 / motion.length;
       (u["uSize"]?.value as THREE.Vector2).set(this.size.width, this.size.height);
       setPlanes(u, layerPlanes(at, this.size.width, this.size.height, this.planeSkip));
-      withinRect(r, sum, ink, () => this.sum.run(r, sum));
+      withinRect(r, sum, inked, () => this.sum.run(r, sum));
     }
-    this.textRegion = region;
+    this.inkRegion = region;
     return sum;
   }
 
-  private textRegion: PixelRect | null = null;
+  private inkRegion: PixelRect | null = null;
 
-  /** The mean of a blurred text's samples; null past the memory ceiling. */
+  /** The mean of a blurred text's or shape's samples; null past the memory ceiling. */
   private textBlurTarget(): THREE.WebGLRenderTarget | null {
     if (this.textBlur) return this.textBlur;
     const { width, height } = this.size;
@@ -1616,9 +1634,9 @@ export class Compositor {
    */
   private drawSource(source: LayerDraw, into: THREE.WebGLRenderTarget, level: number): boolean {
     if (source.sticker && !this.drawSticker(source)) return false;
-    if (source.text) {
-      // A text source: its words placed in the frame (its own masks and effects are not applied).
-      const picture = this.textPicture(source);
+    if (source.text || source.shape) {
+      // A text or shape source: its ink placed in the frame (its own masks and effects are not applied).
+      const picture = this.inkPicture(source);
       if (!picture) return false;
       (this.copy.uniforms["tImage"] as THREE.IUniform).value = picture.texture;
       this.copy.run(this.renderer, into);
@@ -1823,6 +1841,7 @@ export class Compositor {
     this.effects.dispose();
     this.stickers.dispose();
     this.texts.dispose();
+    this.shapes.dispose();
     this.disposed = true;
     this.scripted?.dispose();
     this.grades.dispose();
