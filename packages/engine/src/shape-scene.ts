@@ -1,0 +1,233 @@
+// Shapes as the rasteriser takes them (S10.1, decision 0057). Pure: no GPU. The GPU
+// (shape-runtime.ts) and the CPU reference (reference.ts) draw the same `ShapeScene`, so they
+// check each other's drawing, not the geometry (that is @renderly/vector, with its own tests).
+//
+// A paint is the outline it fills, as straight edges in frame pixels, with a rule and a colour or
+// a gradient. Each edge adds, to every pixel of its columns, the signed area of the pixel below
+// it; the sum over a closed outline is the winding number times the part of the pixel covered.
+// Nothing depends on the size an outline was first drawn at: zooming in makes new edges.
+
+import { type Affine, apply, type FillRule, invertAffine, type Polyline } from "@renderly/vector";
+import type { PixelRect } from "./gpu";
+import type { Size } from "./layout";
+import { gradientRamp, parseColour, RAMP_SIZE } from "./text-scene";
+
+export interface ShapePaint {
+  /** The whole pixels of the frame it can touch: x0, y0, x1, y1. */
+  rect: PixelRect;
+  /** x0, y0, x1, y1 per edge, in pixels from `rect`'s corner, cut to `rect`. */
+  edges: Float32Array;
+  rule: FillRule;
+  /** Premultiplied, without `opacity`; unused with a gradient. */
+  color: readonly [number, number, number, number];
+  gradient: ShapeGradient | null;
+  opacity: number;
+}
+
+export interface ShapeGradient {
+  /** 1 linear: t is x; 2 radial: t is 0 at (focal, 0) and 1 on the circle of radius 1. */
+  kind: 1 | 2;
+  /** Frame pixels → the gradient's own space. */
+  matrix: Affine;
+  focal: number;
+  /** Its row of `ShapeScene.ramps`. */
+  row: number;
+}
+
+export interface ShapeScene {
+  /** Bottom first. */
+  paints: ShapePaint[];
+  /** `rows` rows of RAMP_SIZE premultiplied RGBA. */
+  ramps: Float32Array;
+  rows: number;
+}
+
+/** What to paint an outline with: a colour, or a gradient between two points of its own space. */
+export type Ink =
+  | { kind: "solid"; color: string }
+  | {
+      kind: "linear" | "radial";
+      stops: readonly { at: number; color: string }[];
+      /** A linear gradient's ends; a radial one's centre and a point on its edge. */
+      start: readonly [number, number];
+      end: readonly [number, number];
+      /** Radial: how far its bright point is from the centre (share of the radius, -1..1)... */
+      highlight?: number;
+      /** ...and which way, in degrees from the line start to end. */
+      highlightAngle?: number;
+    };
+
+/** Adds the part of an edge inside `w` × `h` to `out`: what is above becomes the top edge. */
+function cutEdge(
+  out: number[],
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  w: number,
+  h: number,
+): void {
+  if (x0 === x1 || (y0 >= h && y1 >= h)) return;
+  const slope = (y1 - y0) / (x1 - x0);
+  const cutX = (x: number) => Math.min(w, Math.max(0, x));
+  const [ax, bx] = [cutX(x0), cutX(x1)];
+  if (ax === bx) return;
+  const ay = ax === x0 ? y0 : y0 + (ax - x0) * slope;
+  const by = bx === x1 ? y1 : y0 + (bx - x0) * slope;
+  // Where it crosses the top and the bottom, in the order it meets them.
+  const cuts = [0, 1];
+  for (const y of [0, h]) {
+    const t = (y - ay) / (by - ay);
+    if (t > 0 && t < 1) cuts.push(t);
+  }
+  cuts.sort((a, b) => a - b);
+  let [px, py] = [Math.fround(ax), ay];
+  for (let i = 1; i < cuts.length; i++) {
+    const t = cuts[i] as number;
+    const last = i === cuts.length - 1;
+    const x = Math.fround(last ? bx : ax + (bx - ax) * t);
+    const y = last ? by : ay + (by - ay) * t;
+    const middle = (py + y) / 2;
+    if (middle < h && x !== px)
+      out.push(px, middle <= 0 ? 0 : Math.max(0, py), x, middle <= 0 ? 0 : Math.max(0, y));
+    [px, py] = [x, y];
+  }
+}
+
+/** The premultiplied ramps of a scene's gradients, one row for each list of stops. */
+export class Ramps {
+  private readonly rows: Float32Array[] = [];
+
+  row(stops: readonly { at: number; color: string }[]): number {
+    this.rows.push(gradientRamp(stops));
+    return this.rows.length - 1;
+  }
+
+  /** At least one row, so there is always a texture to bind. */
+  finish(): { ramps: Float32Array; rows: number } {
+    const rows = Math.max(1, this.rows.length);
+    const ramps = new Float32Array(rows * RAMP_SIZE * 4);
+    this.rows.forEach((row, i) => ramps.set(row, i * RAMP_SIZE * 4));
+    return { ramps, rows };
+  }
+}
+
+function gradientOf(ink: Exclude<Ink, { kind: "solid" }>, m: Affine, ramps: Ramps) {
+  const [sx, sy] = ink.start;
+  const [dx, dy] = [ink.end[0] - sx, ink.end[1] - sy];
+  const turn = ink.kind === "radial" ? ((ink.highlightAngle ?? 0) * Math.PI) / 180 : 0;
+  const [c, s] = [Math.cos(turn), Math.sin(turn)];
+  // Its own space → the outline's: (0, 0) is the start, (1, 0) the end (turned by the angle).
+  const own: Affine = [c * dx - s * dy, s * dx + c * dy, -s * dx - c * dy, c * dx - s * dy, sx, sy];
+  const place: Affine = [
+    m[0] * own[0] + m[2] * own[1],
+    m[1] * own[0] + m[3] * own[1],
+    m[0] * own[2] + m[2] * own[3],
+    m[1] * own[2] + m[3] * own[3],
+    ...apply(m, sx, sy),
+  ];
+  const matrix = invertAffine(place);
+  const row = ramps.row(ink.stops);
+  const radial = ink.kind === "radial";
+  // A gradient of no length is its last colour everywhere (as the web platform has it).
+  return {
+    kind: radial ? 2 : 1,
+    matrix: matrix ?? [0, 0, 0, 0, 1, 0],
+    focal: radial && matrix ? Math.min(0.99, Math.max(-0.99, ink.highlight ?? 0)) : 0,
+    row,
+  } satisfies ShapeGradient;
+}
+
+/**
+ * Outlines placed in the frame by `m` and filled with one ink, or null when nothing of them is in
+ * the frame. `inkMatrix` places the ink (the same as the outlines' unless given).
+ */
+export function shapePaint(
+  outlines: readonly Polyline[],
+  m: Affine,
+  rule: FillRule,
+  ink: Ink,
+  opacity: number,
+  size: Size,
+  ramps: Ramps,
+): ShapePaint | null {
+  if (!(opacity > 0)) return null;
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  const placed = outlines.map(({ points }) => {
+    const out = new Float64Array(points.length);
+    for (let i = 0; i < points.length; i += 2) {
+      const x = m[0] * (points[i] as number) + m[2] * (points[i + 1] as number) + m[4];
+      const y = m[1] * (points[i] as number) + m[3] * (points[i + 1] as number) + m[5];
+      out[i] = x;
+      out[i + 1] = y;
+      if (x < x0) x0 = x;
+      if (y < y0) y0 = y;
+      if (x > x1) x1 = x;
+      if (y > y1) y1 = y;
+    }
+    return out;
+  });
+  const rect: PixelRect = [
+    Math.max(0, Math.floor(x0)),
+    Math.max(0, Math.floor(y0)),
+    Math.min(size.width, Math.ceil(x1)),
+    Math.min(size.height, Math.ceil(y1)),
+  ];
+  const [w, h] = [rect[2] - rect[0], rect[3] - rect[1]];
+  // Also false for outlines that are not finite.
+  if (!(w > 0 && h > 0)) return null;
+  const edges: number[] = [];
+  for (const p of placed) {
+    const n = p.length;
+    if (n < 6) continue;
+    let px = (p[n - 2] as number) - rect[0];
+    let py = (p[n - 1] as number) - rect[1];
+    for (let i = 0; i < n; i += 2) {
+      const x = (p[i] as number) - rect[0];
+      const y = (p[i + 1] as number) - rect[1];
+      cutEdge(edges, px, py, x, y, w, h);
+      px = x;
+      py = y;
+    }
+  }
+  if (edges.length === 0) return null;
+  let color: ShapePaint["color"] = [0, 0, 0, 0];
+  if (ink.kind === "solid") {
+    const [r, g, b, a] = parseColour(ink.color);
+    if (a === 0) return null;
+    color = [r * a, g * a, b * a, a];
+  }
+  return {
+    rect,
+    edges: Float32Array.from(edges),
+    rule,
+    color,
+    gradient: ink.kind === "solid" ? null : gradientOf(ink, m, ramps),
+    opacity,
+  };
+}
+
+/** Where a gradient is at a point of the frame: 0 its start, 1 its end (not clamped). */
+export function gradientAt(g: ShapeGradient, x: number, y: number): number {
+  const [u, v] = apply(g.matrix, x, y);
+  if (g.kind === 1) return u;
+  const dx = u - g.focal;
+  const along = dx * g.focal;
+  const room = 1 - g.focal * g.focal;
+  return (along + Math.sqrt(along * along + (dx * dx + v * v) * room)) / room;
+}
+
+/** The part of the frame a scene's paints can touch, or null. */
+export function sceneRect(scene: ShapeScene): PixelRect | null {
+  let box: PixelRect | null = null;
+  for (const { rect: r } of scene.paints)
+    box = box
+      ? [
+          Math.min(box[0], r[0]),
+          Math.min(box[1], r[1]),
+          Math.max(box[2], r[2]),
+          Math.max(box[3], r[3]),
+        ]
+      : r;
+  return box;
+}

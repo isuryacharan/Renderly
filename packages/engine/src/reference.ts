@@ -43,12 +43,14 @@ import {
   type Placement,
   type TransitionUse,
 } from "@renderly/core";
+import { edgeCoverage, ruleCoverage } from "@renderly/vector";
 import { BLACK_BACKGROUND, BLUR_TAPS, blurPlan, fillZoom, hexColor } from "./blend";
 import type { CutPair, Transform } from "./timeline";
 import { LUMA, grainNoise, isNoGrade, planGrade, toEncoded, toLinear, type Grade } from "./grade";
 import { applyCdl, bandArray, cdlFromWheels, curvesReference, hslReference } from "./grade-depth";
 import type { LutData } from "./grade-shader";
-import { gaussianWeights, invert, quadAt, type TextScene } from "./text-scene";
+import { gaussianWeights, invert, quadAt, RAMP_SIZE, type TextScene } from "./text-scene";
+import { gradientAt, type ShapeScene } from "./shape-scene";
 import { coverScale } from "./background-image";
 import { HEART_HALF, HEART_MIDDLE } from "./matte-shader";
 
@@ -1453,6 +1455,54 @@ export function textPicture(scene: TextScene, width: number, height: number): Im
         const a = s[3] ?? 0;
         if (a <= 0 && (s[0] ?? 0) <= 0 && (s[1] ?? 0) <= 0 && (s[2] ?? 0) <= 0) continue;
         for (let k = 0; k < 4; k++) picture[o + k] = (s[k] ?? 0) + (picture[o + k] ?? 0) * (1 - a);
+      }
+  }
+  return { width, height, data: picture };
+}
+
+/**
+ * A shape scene drawn on the CPU (decision 0057), as shape-runtime.ts draws it on the GPU: each
+ * paint's edges summed into signed areas, in double precision, then its rule, its ink at the
+ * pixel's centre, and "over" the picture so far. Premultiplied, rows top first.
+ */
+export function shapePicture(scene: ShapeScene, width: number, height: number): Image {
+  const picture = new Float32Array(width * height * 4);
+  for (const paint of scene.paints) {
+    const [x0, y0, x1, y1] = paint.rect;
+    const [w, h] = [x1 - x0, y1 - y0];
+    const sums = new Float64Array(w * h);
+    for (let i = 0; i < paint.edges.length; i += 4) {
+      const [ax, ay, bx, by] = paint.edges.subarray(i, i + 4) as unknown as [
+        number,
+        number,
+        number,
+        number,
+      ];
+      const right = Math.ceil(Math.max(ax, bx));
+      for (let x = Math.floor(Math.min(ax, bx)); x < right; x++)
+        for (let y = Math.floor(Math.min(ay, by)); y < h; y++)
+          sums[y * w + x] = (sums[y * w + x] ?? 0) + edgeCoverage(ax, ay, bx, by, x, y);
+    }
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const cover = ruleCoverage(sums[y * w + x] ?? 0, paint.rule) * paint.opacity;
+        if (cover <= 0) continue;
+        let color: readonly number[] = paint.color;
+        const g = paint.gradient;
+        if (g) {
+          const t = Math.min(1, Math.max(0, gradientAt(g, x0 + x + 0.5, y0 + y + 0.5)));
+          const f = t * (RAMP_SIZE - 1);
+          const i = Math.min(RAMP_SIZE - 2, Math.floor(f));
+          const o = (g.row * RAMP_SIZE + i) * 4;
+          color = [0, 1, 2, 3].map((k) => {
+            const from = scene.ramps[o + k] ?? 0;
+            return from + ((scene.ramps[o + 4 + k] ?? 0) - from) * (f - i);
+          });
+        }
+        const o = ((y0 + y) * width + x0 + x) * 4;
+        const under = 1 - (color[3] ?? 0) * cover;
+        for (let k = 0; k < 4; k++)
+          picture[o + k] = (color[k] ?? 0) * cover + (picture[o + k] ?? 0) * under;
       }
   }
   return { width, height, data: picture };

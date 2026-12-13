@@ -268,6 +268,9 @@ importers:
       '@renderly/text':
         specifier: workspace:*
         version: link:../text
+      '@renderly/vector':
+        specifier: workspace:*
+        version: link:../vector
       mediabunny:
         specifier: ^1.66.4
         version: 1.66.4
@@ -421,6 +424,18 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       typescript:
         specifier: ^6.0.3
+        version: 6.0.3
+
+  packages/vector:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.6
+      fast-check:
+        specifier: ^4.11.0
+        version: 4.11.0
+      typescript:
+        specifier: ~6.0.3
         version: 6.0.3
 
 packages:
