@@ -239,6 +239,27 @@ function buildProject(
   return { project: store.project, mediaIds };
 }
 
+/** What `buildProject` does not write, so a project built from such a cut would lack it. */
+const NOT_BUILT = [
+  "freeze",
+  "timing",
+  "pair",
+  "parents",
+  "cameras",
+  "matte",
+  "matteSource",
+  "reverse",
+  "retime",
+  "chain",
+  "clock",
+] as const satisfies readonly (keyof Cut)[];
+
+/** Whether `buildProject` can write all of `cut` (links, S7.6, sit on its first keys). */
+const buildable = (cut: Cut) =>
+  NOT_BUILT.every((field) => cut[field] === undefined) &&
+  toTransform(cut.transform).blend === "normal" &&
+  !Object.values(cut.keys ?? {}).some((keys) => (keys as { drive?: unknown }[])[0]?.drive);
+
 /** A sticker clip's item from the key the engine names it by, `pack/item@version`. */
 function stickerRef(key: string) {
   const match = /^(.+)\/(.+)@(.+)$/.exec(key);
@@ -261,6 +282,8 @@ export function routeThroughProject(preview: Preview, report: (check: ProjectChe
     cuts: Cut[] | null,
     size?: Size,
   ): Promise<LoadedTimeline> => {
+    // An edit list with something the project would lack is played as it is, and not counted.
+    if (cuts && !cuts.every(buildable)) return direct(sources, cuts, size);
     // Open the files once (no cuts) to learn their sizes and lengths, as an import would.
     const opened = await direct(sources, []);
     const info = opened.sources.map((result) =>

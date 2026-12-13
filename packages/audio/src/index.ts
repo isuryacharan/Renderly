@@ -40,3 +40,9 @@ export {
 export { LoudnessMeter, measureLoudness, SILENCE, type LoudnessResult } from "./loudness";
 // Where the worklet publishes the live loudness among the meter slots (S8.1).
 export { LOUDNESS_AT, LOUDNESS_SLOTS } from "./playback-core";
+// Beat detection (S8.4, decision 0050).
+export { BEATS_MODEL, type BeatAnalysis, type SourceBeat } from "./beat-analysis";
+export { createBeatFinder, type BeatFinder } from "./beat-client";
+// Recording (S8.4, decision 0050).
+export { openMicrophone, outputDelay, playingSession, takeOffset } from "./capture";
+export type { Microphone } from "./capture";

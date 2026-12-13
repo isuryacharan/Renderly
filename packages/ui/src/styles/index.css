@@ -16,6 +16,7 @@
 @import "./components/colour-wheel.css";
 @import "./components/overlay.css";
 @import "./components/panel.css";
+@import "./components/breadcrumb.css";
 @import "./components/card.css";
 @import "./components/progress.css";
 @import "./components/bin.css";

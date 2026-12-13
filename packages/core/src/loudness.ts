@@ -196,6 +196,7 @@ export function clipSubject(
     in: voice.in,
     start: voice.start,
     end: voice.end,
+    ...(voice.reverse !== undefined ? { reverse: voice.reverse } : {}),
     ...(voice.timing ? { timing: voice.timing, keepPitch: voice.keepPitch ?? true } : {}),
     gain: 0,
     pan: 0,

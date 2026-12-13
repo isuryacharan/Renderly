@@ -479,7 +479,118 @@ async function benchCompound(seconds: number): Promise<Cut[]> {
   return cutsFromGraph(core.evaluateSequence(project, id("sq")), () => 0);
 }
 
-Object.assign(window, { previewResults: results, preview, benchEffects, benchCompound });
+/**
+ * Benchmark (S7.4): a real project, evaluated by core, with ten layers (a full-frame 4K clip, five
+ * stickers and four texts) under a camera that pushes in, travels and turns on keys all the way.
+ * Returns the edit list the evaluator lowers it to, for `preview.load`.
+ */
+async function benchCamera(seconds: number, motionBlur: boolean): Promise<Cut[]> {
+  const core = await import("@renderly/core");
+  const { cutsFromGraph } = await import("@renderly/engine");
+  const id = (p: string) => p.padEnd(16, "0");
+  const S = 705_600_000;
+  const length = Math.round((seconds + 4) * 60) * (S / 60);
+  const span = { start: 0, duration: length, in: 0, speed: 1, enabled: true };
+  const place = (n: number, scale: number) => ({
+    type: "transform",
+    position: [((n % 5) - 2) * 0.18, n < 5 ? -0.25 : 0.25],
+    scale: [scale, scale],
+  });
+  const steps = Math.ceil(length / (2 * S));
+  const keys = (v: (i: number) => unknown) =>
+    Array.from({ length: steps + 1 }, (_, i) => ({ t: i * 2 * S, v: v(i), ease: "auto" }));
+  const text = core.componentDefaults("text") as { style: Record<string, unknown> };
+  const tracks = [
+    {
+      id: id("tv"),
+      kind: "video",
+      clips: [{ ...span, id: id("cv"), media: id("mb"), components: [] }],
+    },
+    ...Array.from({ length: 5 }, (_, n) => ({
+      id: id(`ts${n}`),
+      kind: "video",
+      clips: [
+        {
+          ...span,
+          id: id(`cs${n}`),
+          sticker: { pack: "builtin.stickers", item: "bench-ring", version: "1.0.0" },
+          components: [place(n, 0.2)],
+        },
+      ],
+    })),
+    ...Array.from({ length: 4 }, (_, n) => ({
+      id: id(`tx${n}`),
+      kind: "text",
+      clips: [
+        {
+          ...span,
+          id: id(`cx${n}`),
+          components: [
+            place(5 + n, 1),
+            {
+              ...text,
+              content: `Layer ${n + 1}`,
+              style: {
+                ...text.style,
+                font: { family: "Noto Sans", weight: 400, italic: false },
+                size: 60,
+              },
+            },
+          ],
+        },
+      ],
+    })),
+    {
+      id: id("te"),
+      kind: "effect",
+      clips: [
+        {
+          ...span,
+          id: id("cam"),
+          components: [
+            {
+              type: "camera",
+              motionBlur,
+              keys: {
+                scale: keys((i) => (i % 2 ? [0.4, 0.4] : [0.9, 0.9])),
+                position: keys((i) => [Math.cos(i) * 0.15, Math.sin(i) * 0.1]),
+                rotation: keys((i) => (i % 2 ? 8 : -8)),
+              },
+            },
+          ],
+        },
+      ],
+    },
+  ];
+  const project = core.projectSchema().parse({
+    format: "renderly",
+    version: core.CURRENT_VERSION,
+    id: id("pj"),
+    name: "Bench",
+    revision: 0,
+    media: [
+      {
+        id: id("mb"),
+        name: "a.mp4",
+        link: "handle",
+        path: "a.mp4",
+        fingerprint: { size: 1, modified: 1, head: "x" },
+        duration: 420 * S,
+        video: { width: 3840, height: 2160, fps: [60, 1], codec: "avc" },
+      },
+    ],
+    sequences: [{ id: id("sq"), name: "Main", width: 3840, height: 2160, fps: [60, 1], tracks }],
+  });
+  return cutsFromGraph(core.evaluateSequence(project, id("sq")), () => 0);
+}
+
+Object.assign(window, {
+  previewResults: results,
+  preview,
+  benchEffects,
+  benchCompound,
+  benchCamera,
+});
 
 $("open").addEventListener("click", () => void open());
 $("play").addEventListener("click", () => preview.play(playhead));

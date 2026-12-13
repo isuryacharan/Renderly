@@ -96,6 +96,7 @@
     { "name": "flip-x", "tabler": "flip-vertical", "usage": "Mirror left to right" },
     { "name": "flip-y", "tabler": "flip-horizontal", "usage": "Mirror top to bottom" },
     { "name": "rotate", "tabler": "rotate-clockwise", "usage": "Turn a quarter clockwise" },
+    { "name": "reverse", "tabler": "arrow-back-up-double", "usage": "Play footage backwards" },
     { "name": "freeze", "tabler": "snowflake", "usage": "Freeze frame: hold one frame as a still" },
     { "name": "solo", "tabler": "headphones", "usage": "Solo a track: hear only soloed tracks" },
     {
@@ -321,6 +322,17 @@
       "usage": "Space clips evenly down the picture"
     },
     {
+      "name": "microphone",
+      "tabler": "microphone",
+      "usage": "Record a voice-over; choose a microphone"
+    },
+    { "name": "stop", "tabler": "player-stop", "usage": "Stop a recording" },
+    {
+      "name": "beats",
+      "tabler": "metronome",
+      "usage": "Find the beats of a clip's sound and mark them on the clip"
+    },
+    {
       "name": "clip-marker",
       "tabler": "bookmark-plus",
       "usage": "Add a marker on a clip (it moves with the clip)"
@@ -359,9 +371,44 @@
       "usage": "A null: a handle other clips can follow (add one, its handle in the viewer)"
     },
     {
+      "name": "camera",
+      "tabler": "video",
+      "usage": "A camera that films the tracks below it (add one; a track seen through one)"
+    },
+    {
       "name": "proxy",
       "tabler": "bolt",
       "usage": "Proxies: small copies of large footage that the preview plays instead"
+    },
+    {
+      "name": "compound",
+      "tabler": "stack-2",
+      "usage": "A compound clip: clips grouped into one, on the timeline and to make one"
+    },
+    {
+      "name": "compound-expand",
+      "tabler": "stack-pop",
+      "usage": "Expand a compound clip: put its clips back on the timeline"
+    },
+    {
+      "name": "compound-open",
+      "tabler": "corner-right-down",
+      "usage": "Open a compound clip to edit the clips inside it"
+    },
+    {
+      "name": "compound-leave",
+      "tabler": "corner-left-up",
+      "usage": "Go back from an open compound clip to the sequence it is in"
+    },
+    {
+      "name": "expression",
+      "tabler": "math-function",
+      "usage": "A property that follows an expression or a link"
+    },
+    {
+      "name": "stagger",
+      "tabler": "stairs-down",
+      "usage": "Start the selected clips one after another"
     }
   ]
 }

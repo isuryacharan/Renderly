@@ -30,7 +30,13 @@ export { fitUvScale, pictureBox, viewRect } from "./layout";
 export type { Fit, PreviewScale, Rect, Size, ViewerView } from "./layout";
 export { createExporter } from "./export";
 export type { ExportJob, Exporter, ExportProgress } from "./export";
-export type { ExportContainer, ExportQuality, ExportResult, ExportSettings } from "./exporter";
+export type {
+  ExportStages,
+  ExportContainer,
+  ExportQuality,
+  ExportResult,
+  ExportSettings,
+} from "./exporter";
 export { GifWriter, gifDelays, lzwEncode, quantise } from "./gif";
 export { cutsFromGraph } from "./project";
 export {
@@ -184,3 +190,4 @@ export {
   type ScopeComparison,
   type ScopePicture,
 } from "./scopes-golden";
+export { betweenCost, betweenTest, smearTest, type BetweenScene } from "./retime-scenes";

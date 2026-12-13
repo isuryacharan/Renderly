@@ -88,6 +88,43 @@ describe("motion blur in the engine", () => {
     expect(runDraw(0, runOf(true), 1.5 * S).motion).toBeUndefined();
   });
 
+  it("blurs a still clip that a camera with blur on moves past (decision 0043)", () => {
+    const still: GraphClip = { ...clip(false), keys: {} };
+    const filmed = (motionBlur: boolean): SequenceGraph => ({
+      ...graph(false),
+      layers: [
+        {
+          track: "v",
+          kind: "video",
+          muted: false,
+          clips: [
+            {
+              ...still,
+              cameras: [
+                {
+                  clip: "camera",
+                  transform: IDENTITY_TRANSFORM,
+                  keys,
+                  clock: { from: 0, at: 0, rate: 1 },
+                  start: 0,
+                  end: S,
+                  frame: [320, 180],
+                  ...(motionBlur ? { motionBlur: true as const } : {}),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const draw = (motionBlur: boolean, t: number) =>
+      runDraw(0, toRuns(cutsFromGraph(filmed(motionBlur), () => 0))[0] as Run, t);
+    expect(draw(true, 10 * FRAME).motion).toHaveLength(12);
+    expect(draw(false, 10 * FRAME).motion).toBeUndefined();
+    // Past the camera's end nothing moves it.
+    expect(draw(true, 1.5 * S).motion).toBeUndefined();
+  });
+
   it("averages the samples in the reference: one placement repeated is the plain picture", () => {
     const image = testPattern(32, 18);
     const transform = { ...IDENTITY_TRANSFORM, x: 0.1, scaleX: 0.6, scaleY: 0.6, rotation: 10 };

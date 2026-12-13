@@ -6,6 +6,7 @@
 //
 //   pnpm test:golden                    installed Edge
 //   pnpm test:golden --browser chrome   installed Chrome (CI)
+//   pnpm test:golden --only camera      the cases whose name contains the text, nothing else
 
 import { execSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -131,7 +132,11 @@ async function main() {
         return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "unknown";
       }),
     );
-    const cases = await page.evaluate(() => window.golden.cases());
+    // --only <text>: just the cases whose name contains it, without the other checks.
+    const only = arg("only");
+    const cases = (await page.evaluate(() => window.golden.cases())).filter(
+      (name) => !only || name.includes(only),
+    );
     for (const [index, name] of cases.entries()) {
       if (index > 0 && index % 100 === 0) {
         await closePage(page);
@@ -155,6 +160,11 @@ async function main() {
           saveImage(join(dir, `${file}.${kind}.png`), images[kind]);
         log(`  wrote the pictures to test-results/golden/${file}.*.png`);
       }
+    }
+    if (only) {
+      log(failed === 0 ? `${cases.length} matching cases pass` : `${failed} case(s) failed`);
+      process.exitCode = failed === 0 && cases.length > 0 ? 0 : 1;
+      return;
     }
     // The pack runtime (S3.2): determinism of every built-in item and both test packs, and a
     // shader that does not compile reported once against the author's file and line.
@@ -211,6 +221,28 @@ async function main() {
         result.exact;
       log(
         `${pass ? "PASS" : "FAIL"} scopes: ${result.name} — ${result.samples} samples; moved: histogram ${result.moved.histogram}, waveform ${result.moved.waveform}, vectorscope ${result.moved.vectorscope}; totals ${result.totals ? "equal" : "differ"}; ${result.exact ? "exact counts" : "no 32-bit float blending"}; pictures ${result.pictures ? "read back" : "missing"}, off by ${result.pictureError} at most`,
+      );
+      if (!pass) failed++;
+    }
+    // Retiming (S9.5): the frames made halfway between two frames of scenes whose movement is
+    // known, against the scene drawn at that time, and the footage blur against the scene
+    // averaged over the open shutter. `least` is the lowest PSNR in dB flow may reach.
+    await closePage(page);
+    page = await openPage();
+    const least = { pan: 50, crossing: 34, turn: 45, zoom: 45, fast: 45, still: 60 };
+    for (const r of await page.evaluate(() => window.golden.retime())) {
+      // Across a cut nothing is made up: every way gives the frame before the cut.
+      const made =
+        r.scene === "cut"
+          ? r.flow.every((db, i) => db === r.nearest[i])
+          : r.flow.every((db) => db >= least[r.scene]) &&
+            (r.scene === "still" || r.flow.every((db, i) => db > r.blend[i] + 3));
+      const blended = r.scene === "cut" || r.blendError <= 1;
+      const smeared =
+        r.scene === "cut" || r.scene === "still" ? r.blurred >= r.sharp - 0.1 : r.blurred > r.sharp;
+      const pass = made && blended && smeared;
+      log(
+        `${pass ? "PASS" : "FAIL"} retime: ${r.scene} — dB at 1/4, 1/2, 3/4: nearest ${r.nearest}, blend ${r.blend} (within ${r.blendError.toFixed(2)} steps of the mix), flow ${r.flow}; blur at 180° ${r.blurred} dB (sharp ${r.sharp})`,
       );
       if (!pass) failed++;
     }

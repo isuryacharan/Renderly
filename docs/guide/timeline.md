@@ -89,6 +89,38 @@ one to go back or forward to it. <kbd>Esc</kbd> during a drag cancels it.
   the same moment of the clip's picture when you move, trim, split or speed up the clip, shows on
   the clip as a small flag, and is a snap point while dragging.
 
+## Compound clips
+
+A compound clip is several clips grouped into one. You can move, trim, scale, fade or add effects
+to the group as if it were a single clip, and open it at any time to edit what is inside.
+
+- **Make one:** select the clips, at least one of them on a video track, and choose **Make a
+  compound clip of the selected clips** (<kbd>Alt+G</kbd>) in the toolbar. The picture and sound stay
+  as they were. The compound goes on the lowest video track you took clips from; the button says
+  so when other clips are in the way there.
+- **Recognise one:** it has a stack icon before its name. Its thumbnails show the footage on top
+  inside. The inspector's **Compound clip** section says how many clips it holds.
+- **Open it:** double-click it, or select it and press <kbd>Alt+Enter</kbd>. The timeline and the
+  viewer now show what is inside, at the same moment. Everything works as usual there: playback,
+  markers, undo, the inspector.
+- **Go back:** the bar above the timeline shows the way, such as **Main › Compound 1**. Click a name
+  or press <kbd>Alt+Shift+Enter</kbd> to go up one level. Your edits show in the picture outside.
+- **Expand it:** **Expand the compound clip back into its clips** (<kbd>Alt+Shift+G</kbd>) puts the
+  clips back on the tracks. It needs a compound at normal speed with no settings or effects of its
+  own, and not trimmed through a clip inside; the button says what is in the way.
+
+Good to know:
+
+- Compounds can hold compounds, up to eight levels deep.
+- Copies of a compound clip share what is inside: an edit in one shows in all of them. The inspector
+  says when there are others.
+- What you set on the open sequence itself counts only when it plays by itself, not in the
+  compound: its background, in and out marks, track and master audio effects, and loudness.
+- Undo is for the whole project. If you undo the making of the compound you are in, the timeline
+  goes back to the sequence around it.
+- A compound clip can play at another constant speed, but takes no speed curve, transition or audio
+  effects of its own. Add those inside.
+
 ## The inspector's Video tab
 
 Select clips to change them in the inspector. The **Video** tab has:
@@ -131,12 +163,52 @@ one to move every keyframe at that time.
 The **Animation presets** in the library's **Presets** tab (and the inspector's Animation tab for
 text) add ready-made keyframes, which you can then edit.
 
+## Expressions and links
+
+A number in the inspector can follow another clip's number, or a small formula.
+
+1. Right-click the number's keyframe diamond and choose **Expression or link…**.
+2. Press **Add a link**, choose the clip and the property, and set a delay in frames if it should
+   follow later. The link's name is now a word you can use in the expression.
+3. Change the expression if you like: `title * 0.5`, `value + wiggle(2, 0.1)`, `time * 100`. The
+   window shows what it gives at the playhead, or what is wrong with it.
+4. Press **Apply**.
+
+`value` is the number's own setting or keyframes. `wiggle(2, 0.1)` moves it at random about twice a
+second by up to 0.1. Numbers are as the project stores them: 1 is 100%, and a position is a share
+of the frame (0.1 is a tenth of its width).
+
+The row then shows the expression in place of the slider. Press it to change it, or the cross at
+the row's end to remove it. Two numbers cannot follow each other in a circle. If you delete a clip
+that others follow, they keep the movement it gave them.
+
+## Staggering clips
+
+Select two or more clips on tracks whose magnet is off, and press **Stagger the selected clips** in
+the timeline's toolbar. Each clip then starts a step after the one before it.
+
 ## Speed
 
 The **Speed** tab sets a clip's speed: **Constant** (a speed or a duration) or a **Curve** that
 changes speed through the clip, drawn in the curve editor or chosen from the presets. **Pitch**
 chooses whether the sound keeps its pitch or follows the speed. Changing a clip's speed changes
 its length; on the main track the clips after it move up.
+
+**Direction** plays the clip **Forwards** or **Backwards**, picture and sound; **Play the selected
+clips backwards** in the command palette does the same. Large footage is hard to play backwards
+straight from its file, so a smaller copy is made in the background (see the jobs list). Until it
+is ready the clip may stutter while playing. A paused picture and every export always use your
+original file.
+
+**Footage motion**, in the same tab, is for footage that moves:
+
+- **In between** chooses what to show when a clip plays slower than it was filmed. **Nearest**
+  repeats frames, **Blend** fades from one to the next, and **Smooth** works out how things move
+  and draws them on their way. Smooth gives the best slow motion for most footage. Where the
+  light flashes or things change shape quickly, Blend can look better.
+- **Blur** adds the motion blur of a camera with a slower shutter, following what moves in the
+  picture; 180° is a film camera's usual shutter. To blur a clip that you move with keyframes, use
+  **Motion blur** in the Video tab instead.
 
 ## Transitions
 

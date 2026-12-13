@@ -13,6 +13,7 @@ import {
   valueAt,
   type BlendMode,
   isAdjustment,
+  isCamera,
   isNull,
   captionsOf,
   isCaptionTrack,
@@ -45,6 +46,7 @@ import { AudioSection } from "./AudioSection";
 import { AudioEffectsSection } from "./AudioEffectsSection";
 import { CanvasSection } from "./CanvasSection";
 import { SpeedSection } from "./SpeedSection";
+import { RetimeSection } from "./RetimeSection";
 import { AnimationSection } from "./AnimationSection";
 import { itemLibrary } from "../items/library";
 import { ColourSection } from "./ColourSection";
@@ -53,10 +55,15 @@ import { ChromaKeySection, MaskSection } from "./MaskSection";
 import { TransitionSection } from "./TransitionSection";
 import { CaptionLookSection, TextSection } from "./TextSection";
 import { TextAnimationSection } from "./TextAnimationSection";
+import { CameraSection } from "./CameraSection";
 import { ParentRow } from "./ParentRow";
+import { useExpressions } from "../links/expressions";
+import { shownClip } from "../links/properties";
 import { MatteSection } from "./MatteSection";
 import type { ProjectLuts } from "../colour/luts";
 import type { ProjectPictures } from "../colour/pictures";
+import { CompoundContentsCache } from "../compound/contents";
+import { CompoundSection } from "./CompoundSection";
 import { inspectorTabs, rememberTab, shownTab, storedTab, type InspectorTab } from "./tabs";
 
 export type Fields = Record<string, unknown> & { keys?: Record<string, Key[]> };
@@ -136,7 +143,8 @@ export function Inspector({
   const sequence =
     project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
   const clips = pictureClips(sequence, selection);
-  const sounding = soundClips(project, sequence, selection);
+  const [contents] = useState(() => new CompoundContentsCache());
+  const sounding = soundClips(project, sequence, selection, contents);
   const captions = captionClipsOf(sequence, selection);
   if (!sequence || (clips.length === 0 && sounding.length === 0 && captions.length === 0))
     return (
@@ -150,14 +158,19 @@ export function Inspector({
     );
   const all = new Set([...clips, ...sounding, ...captions]);
   const first = [...all][0];
-  // Speed applies to clips that play media (not compound clips or text).
-  const timed = [...all].filter((clip) => clip.media !== undefined);
+  // Speed applies to clips that play media or a compound's sequence (not text).
+  const timed = [...all].filter((clip) => clip.media !== undefined || clip.sequence !== undefined);
+  const compounds = clips.filter((clip) => clip.sequence !== undefined);
+  // Footage that moves (S9.5): clips with a picture from a file that plays.
+  const filmed = clips.filter((clip) => clip.media !== undefined && clip.speed > 0);
   // Adjustment layers have no picture of their own: only their opacity and colour apply.
-  const pictures = clips.filter((clip) => !isAdjustment(clip));
+  // Cameras (S7.4) film what is below them: their viewfinder and camera moves, nothing that draws.
+  const cameras = clips.filter(isCamera);
+  const pictures = clips.filter((clip) => !isAdjustment(clip) && !isCamera(clip));
   const adjustments = clips.filter(isAdjustment);
   // Nulls (S7.3) only place their children: a transform and nothing that draws.
   const nulls = pictures.filter(isNull);
-  const drawn = clips.filter((clip) => !isNull(clip));
+  const drawn = clips.filter((clip) => !isNull(clip) && !isCamera(clip));
   const drawnPictures = pictures.filter((clip) => !isNull(clip));
   // Text clips (S4.3): their Text tab, and transform, blending, mask, animation and effects; the
   // crop, key, colour and transitions are for pictures with a source.
@@ -172,6 +185,8 @@ export function Inspector({
     texts: texts.length,
     captions: captions.length,
     nulls: nulls.length,
+    compounds: compounds.length,
+    cameras: cameras.length,
   });
   // The last tab chosen stays chosen while the selection has it; otherwise the first one shows.
   const tab = shownTab(tabs, wanted);
@@ -215,6 +230,9 @@ export function Inspector({
         )}
         {tab === "video" && (
           <>
+            {compounds.length === 1 && all.size === 1 && (
+              <CompoundSection project={project} clip={compounds[0] as Clip} />
+            )}
             {pictures.length > 0 && (
               <>
                 <TransformSection
@@ -250,6 +268,15 @@ export function Inspector({
                 )}
               </>
             )}
+            {cameras.length > 0 && (
+              <CameraSection
+                store={store}
+                project={project}
+                sequence={sequence}
+                clips={cameras}
+                readOnly={readOnly}
+              />
+            )}
             {adjustments.length > 0 && pictures.length === 0 && (
               <AdjustmentLayerSection store={store} clips={adjustments} readOnly={readOnly} />
             )}
@@ -260,7 +287,7 @@ export function Inspector({
             {texts.length > 0 && (
               <TextAnimationSection store={store} clips={texts} readOnly={readOnly} />
             )}
-            <AnimationSection clips={pictures} readOnly={readOnly} />
+            <AnimationSection clips={[...pictures, ...cameras]} readOnly={readOnly} />
           </>
         )}
         {tab === "colour" && (
@@ -278,7 +305,7 @@ export function Inspector({
           <TransitionSection
             store={store}
             sequence={sequence}
-            clips={sourced}
+            clips={sourced.filter((clip) => clip.sequence === undefined)}
             readOnly={readOnly}
           />
         )}
@@ -293,7 +320,14 @@ export function Inspector({
             />
           </>
         )}
-        {tab === "speed" && <SpeedSection store={store} clips={timed} readOnly={readOnly} />}
+        {tab === "speed" && (
+          <>
+            <SpeedSection store={store} clips={timed} readOnly={readOnly} />
+            {filmed.length > 0 && (
+              <RetimeSection store={store} clips={filmed} readOnly={readOnly} />
+            )}
+          </>
+        )}
       </div>
     </div>
   );
@@ -313,11 +347,15 @@ const TAB_LABELS: Record<InspectorTab, string> = {
   speed: t("inspector.tab.speed"),
 };
 
-/** Selected clips with sound: audio clips, and video clips over media with audio. */
+/**
+ * Selected clips with sound: audio clips, video clips over media with audio, and compound clips
+ * something sounds in.
+ */
 function soundClips(
   project: Project,
   sequence: Sequence | undefined,
   selection: readonly string[],
+  contents: CompoundContentsCache,
 ): Clip[] {
   const wanted = new Set(selection);
   const withSound = new Set(project.media.filter((m) => m.audio).map((m) => m.id));
@@ -326,7 +364,11 @@ function soundClips(
       .filter((track) => track.kind === "audio" || track.kind === "video")
       .flatMap((track) => track.clips)
       .filter(
-        (clip) => wanted.has(clip.id) && clip.media !== undefined && withSound.has(clip.media),
+        (clip) =>
+          wanted.has(clip.id) &&
+          (clip.sequence !== undefined
+            ? (contents.get(project, clip.sequence)?.sounds.length ?? 0) > 0
+            : clip.media !== undefined && withSound.has(clip.media)),
       ) ?? []
   );
 }
@@ -395,6 +437,7 @@ export function clipName(project: Project, clip: Clip | undefined): string {
   const captions = captionsOf(clip);
   if (captions) return captions.words.map((w) => w.text).join(" ") || t("inspector.tab.captions");
   if (isNull(clip)) return t("inspector.null");
+  if (isCamera(clip)) return t("inspector.camera");
   if (isAdjustment(clip)) return t("inspector.adjustmentLayer");
   if (isText(clip)) return textLabel(clip) || t("inspector.tab.text");
   if (clip.media !== undefined)
@@ -436,16 +479,27 @@ export function useComponentEditor<T extends Fields>(
     () => view.get().playhead,
   );
   const ids = clips.map((c) => c.id);
-  const stored = clips.map((clip) =>
+  const componentIn = (clip: Clip) =>
     named
       ? ((clip.components.find(
           (c) =>
             (c as { type?: string; id?: string }).type === "mask" &&
             (c as { id?: string }).id === mask,
         ) as T | undefined) ?? componentOf<T>(clip, component))
-      : componentOf<T>(clip, component),
+      : componentOf<T>(clip, component);
+  const stored = clips.map(componentIn);
+  // A number that follows an expression shows what it gives (S7.6).
+  const sequence = store.project.sequences.find((s) =>
+    s.tracks.some((track) => track.clips.some((c) => c.id === ids[0])),
   );
-  const all = stored.map((c, i) => atTime(c, animatable, playhead - (clips[i]?.start ?? 0)));
+  const all = clips.map((clip) =>
+    atTime(componentIn(shownClip(sequence, clip)), animatable, playhead - clip.start),
+  );
+  const expression = useExpressions(clips, stored, {
+    component,
+    // A mask is named by its id when it has one.
+    effect: component === "mask" ? (mask ?? (stored[0]?.["id"] as string | undefined)) : undefined,
+  });
   const pick = <V,>(get: (t: T) => V) => shared(all.map(get));
 
   /** Field changes as one command for every selected clip. */
@@ -467,7 +521,11 @@ export function useComponentEditor<T extends Fields>(
   /** Handlers for one numeric field (or one element of a pair). */
   const handlers = (field: string, index?: number, both = false) => {
     const value = (v: number) => (both ? [v, v] : v);
+    const axes = [0, 1].map((i) => `${field}.${i === 0 ? "x" : "y"}`);
     return {
+      expression: expression(
+        both ? axes : index === undefined ? [field] : [axes[index] ?? `${field}.${index}`],
+      ),
       onBegin: () => {
         if (view.get().playing) actions.run("playback.pause");
         try {

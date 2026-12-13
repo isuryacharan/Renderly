@@ -6,7 +6,7 @@ import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { componentDefaults, MASK_MODES, MASK_SHAPES } from "./components";
 import { newMaskId } from "./mask-target";
-import { MAX_PARENT_DEPTH } from "./evaluate";
+import { MAX_PARENT_DEPTH, parentOf } from "./evaluate";
 import {
   canParent,
   keepPlaceUnder,
@@ -14,6 +14,7 @@ import {
   MAX_MATTE_DEPTH,
   canMatte,
   parentChain,
+  placementOf,
   referenceRole,
 } from "./references";
 import { Flicks, Id, type Clip, type Project, type Sequence } from "./schema";
@@ -51,10 +52,7 @@ function depthBelow(sequence: DSequence, id: string, seen = new Set<string>()): 
   let deepest = 0;
   for (const track of sequence.tracks)
     for (const clip of track.clips) {
-      const transform = (clip.components as Record<string, unknown>[]).find(
-        (c) => c["type"] === "transform",
-      );
-      if (transform?.["parent"] === id)
+      if (parentOf(clip) === id)
         deepest = Math.max(deepest, 1 + depthBelow(sequence, clip.id, seen));
     }
   return deepest;
@@ -120,7 +118,7 @@ export const SetParent = defineCommand({
           );
       }
       const components = clip.components as Record<string, unknown>[];
-      let transform = components.find((c) => c["type"] === "transform");
+      let transform = placementOf(clip);
       if (!transform) {
         transform = componentDefaults("transform");
         components.push(transform);
@@ -141,53 +139,68 @@ export const SetParent = defineCommand({
   },
 });
 
+const EffectLayer = {
+  sequence: Id,
+  /** The new clip's id (made by the caller, so the command is deterministic). */
+  id: Id,
+  /** The id of the effect track made when none is free. */
+  track: Id,
+  start: Flicks,
+  duration: z.int().positive(),
+};
+
 /**
- * Adds a null (S7.3): a sourceless clip with a `null` component on the top unlocked effect track
- * that is free over its span, else on a new effect track (`track`) above every track.
+ * Adds a sourceless clip on the top unlocked effect track, when it is free over the clip's span,
+ * else on a new effect track (`track`) above every track.
  */
+function addEffectLayer(
+  project: DProject,
+  payload: { sequence: string; id: string; track: string; start: number; duration: number },
+  components: Record<string, unknown>[],
+) {
+  const { sequence: sequenceId, id, track, start, duration } = payload;
+  const sequence = project.sequences.find((s) => s.id === sequenceId);
+  if (!sequence) throw new CommandError("not-found", `No sequence ${sequenceId}`, "sequence");
+  const frame = flicksPerFrame(sequence.fps);
+  const from = Math.round(start / frame) * frame;
+  const length = Math.max(frame, Math.round(duration / frame) * frame);
+  const top = [...sequence.tracks].reverse().find((t) => t.kind === "effect" && !t.locked);
+  const free =
+    top && top.clips.every((c) => c.start + c.duration <= from || c.start >= from + length)
+      ? top
+      : undefined;
+  if (!free)
+    AddTrack.apply(
+      project,
+      AddTrack.payload.parse({ sequence: sequenceId, id: track, kind: "effect" }),
+    );
+  AddClips.apply(
+    project,
+    AddClips.payload.parse({
+      track: free?.id ?? track,
+      clips: [{ id, start: from, duration: length, components }],
+    }),
+  );
+}
+
+/** Adds a null (S7.3): a sourceless clip with a `null` component (see `addEffectLayer`). */
 export const AddNull = defineCommand({
   type: "null.add",
-  payload: z.strictObject({
-    sequence: Id,
-    /** The new clip's id (made by the caller, so the command is deterministic). */
-    id: Id,
-    /** The id of the effect track made when none is free. */
-    track: Id,
-    start: Flicks,
-    duration: z.int().positive(),
-  }),
+  payload: z.strictObject(EffectLayer),
   label: () => "Add null",
-  apply: (project, { sequence: sequenceId, id, track, start, duration }) => {
-    const sequence = project.sequences.find((s) => s.id === sequenceId);
-    if (!sequence) throw new CommandError("not-found", `No sequence ${sequenceId}`, "sequence");
-    const frame = flicksPerFrame(sequence.fps);
-    const from = Math.round(start / frame) * frame;
-    const length = Math.max(frame, Math.round(duration / frame) * frame);
-    const top = [...sequence.tracks].reverse().find((t) => t.kind === "effect" && !t.locked);
-    const free =
-      top && top.clips.every((c) => c.start + c.duration <= from || c.start >= from + length)
-        ? top
-        : undefined;
-    if (!free)
-      AddTrack.apply(
-        project,
-        AddTrack.payload.parse({ sequence: sequenceId, id: track, kind: "effect" }),
-      );
-    AddClips.apply(
-      project,
-      AddClips.payload.parse({
-        track: free?.id ?? track,
-        clips: [
-          {
-            id,
-            start: from,
-            duration: length,
-            components: [componentDefaults("transform"), { type: "null" }],
-          },
-        ],
-      }),
-    );
-  },
+  apply: (project, payload) =>
+    addEffectLayer(project, payload, [componentDefaults("transform"), { type: "null" }]),
+});
+
+/**
+ * Adds a camera (S7.4, decision 0043) that shows the frame as it is, filming every track below
+ * (see `addEffectLayer`).
+ */
+export const AddCamera = defineCommand({
+  type: "camera.add",
+  payload: z.strictObject(EffectLayer),
+  label: () => "Add camera",
+  apply: (project, payload) => addEffectLayer(project, payload, [componentDefaults("camera")]),
 });
 
 /** Picture and text clips take mattes and masks, and are matte sources (decision 0042). */

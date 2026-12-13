@@ -394,8 +394,10 @@ export async function createPreview(
   function setTimeline(list: Cut[], end: number): void {
     cuts = list;
     duration = end;
+    // A cut of no source is silence the caller asked for: a lane of it keeps the audio clock
+    // running with nothing else to hear (recording past the end of the timeline, S8.4).
     hasAudio = currentMix().lanes.some((lane) =>
-      lane.some((cut) => sound[cut.source]?.ok === true),
+      lane.some((cut) => cut.source < 0 || sound[cut.source]?.ok === true),
     );
   }
 

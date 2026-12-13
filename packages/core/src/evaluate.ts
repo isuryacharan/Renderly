@@ -21,7 +21,15 @@ import {
   type MaskShape,
   MASK_TEXT_FONT,
 } from "./components";
-import { behaviourOf, isHexColour, keyToColour, progressAt, valueAt, type Key } from "./keyframes";
+import {
+  behaviourOf,
+  isDriven,
+  isHexColour,
+  keyToColour,
+  progressAt,
+  valueAt,
+  type Key,
+} from "./keyframes";
 import {
   clampBand,
   clampWheel,
@@ -32,8 +40,10 @@ import {
   type HslBand,
   type Wheel,
 } from "./colour-depth";
+import { drivenSequence } from "./links";
 import { pathDirection } from "./motion-path";
 import { clipEnd, clipTiming, sequenceDuration, sourceSpan } from "./timeline";
+import { retimeOf, reversedFrom, type Retime } from "./reverse";
 import { sourceOffset, type ClipTiming } from "./timemap";
 import { FLICKS_PER_SECOND, flicksPerFrame } from "./time";
 import {
@@ -51,7 +61,14 @@ import {
   type CaptionStyleResolver,
   type GraphCaption,
 } from "./caption-frame";
-import { baseStyleAt, resolveSpans, type TextComponent, type TextSpan } from "./text";
+import {
+  baseStyleAt,
+  counterText,
+  resolveSpans,
+  type CounterFormat,
+  type TextComponent,
+  type TextSpan,
+} from "./text";
 import {
   activeTextAnimations,
   type ActiveTextAnimation,
@@ -61,6 +78,14 @@ import {
 import type { TEXT_ALIGNS } from "./text-schema";
 import type { Rate } from "./time";
 import { clockAt, MAX_NESTING, nestAt, type ChainLink, type Clock, type Nest } from "./compound";
+import {
+  cameraMoves,
+  cameraOf,
+  camerasOver,
+  filmsAt,
+  viewfinderOf,
+  type CameraLink,
+} from "./camera";
 
 /** How a picture of another shape fills the frame at scale 1 (the transform's `fit`). */
 export type Fit = "fit" | "fill" | "stretch";
@@ -151,9 +176,10 @@ function orientation(transform: LayerTransform, keys: TransformKeys, t: number):
           ? behaviourOf(whole).after
           : "hold"
       : "hold";
-  if (whole && whole.length > 1 && outside !== "hold") {
-    // Past the keys a looping, ping-ponging or continuing position (S5.2) keeps moving: its
-    // direction is the motion's own, measured over a thousandth of a second like the axes below.
+  if (whole && (isDriven(whole) || (whole.length > 1 && outside !== "hold"))) {
+    // A driven position (S7.6) moves as its expression says; past the keys a looping, ping-ponging
+    // or continuing one (S5.2) keeps moving. Its direction is the motion's own, measured over a
+    // thousandth of a second like the axes below.
     const a = valueAt(whole, t - h) as number[];
     const b = valueAt(whole, t + h) as number[];
     d = [(b[0] ?? 0) - (a[0] ?? 0), (b[1] ?? 0) - (a[1] ?? 0)];
@@ -162,7 +188,7 @@ function orientation(transform: LayerTransform, keys: TransformKeys, t: number):
     d = pathDirection(whole, i, p);
   } else if (keys.positionX || keys.positionY) {
     const axis = (list: Key[] | undefined) =>
-      list && list.length > 1
+      list && (list.length > 1 || isDriven(list))
         ? (valueAt(list, t + h) as number) - (valueAt(list, t - h) as number)
         : 0;
     d = [axis(keys.positionX), axis(keys.positionY)];
@@ -363,6 +389,13 @@ export interface GraphClip {
   duration: number;
   /** How time runs when the speed is not 1 (and the clip is not a freeze frame). */
   timing?: ClipTiming;
+  /**
+   * The clip plays its media backwards (S9.5): `in`, `out` and every source time of this clip are
+   * reversed source time, `reverse - real source time` (reverse.ts).
+   */
+  reverse?: number;
+  /** How pictures between source frames are made, and the footage blur (S9.5), when not plain. */
+  retime?: Retime;
   /** A freeze frame (speed 0): shows source time `in` throughout. */
   freeze?: true;
   /**
@@ -380,6 +413,11 @@ export interface GraphClip {
   keys?: TransformKeys;
   /** The clip's parent chain (S7.3), nearest first: `withParents` places it at each time. */
   parents?: ParentLink[];
+  /**
+   * The cameras on the tracks above it in its own sequence (S7.4, camera.ts), lowest first; those
+   * above an enclosing compound are on its chain link. Shared by every clip of a track.
+   */
+  cameras?: readonly CameraLink[];
   /** The clip's track matte (S7.5): its source clip and that clip's span on the timeline. */
   matte?: GraphMatte;
   /** Another clip's matte source (S7.5): decoded and drawn into that matte, never composited. */
@@ -526,7 +564,11 @@ export function transformAt(
 export type Placement = Pick<
   LayerTransform,
   "x" | "y" | "scaleX" | "scaleY" | "rotation" | "anchorX" | "anchorY" | "flipX" | "flipY"
-> & { parents?: readonly Placement[] };
+> & {
+  parents?: readonly Placement[];
+  /** A motion blur sample's own outer placement, when a camera moves within it (S7.4). */
+  nest?: Nest;
+};
 
 /**
  * One parent of a clip (S7.3, decision 0042) as the graph keeps it: its own placement and keys,
@@ -670,6 +712,8 @@ export interface GraphText {
    * the base text style; `frameTextAt` shows the page on screen at each time.
    */
   caption?: GraphCaption;
+  /** A counter (version 30, S7.6): the number shown instead of `content`, and its keys. */
+  counter?: CounterFormat & { value: number; keys?: Key[] };
 }
 
 /**
@@ -726,9 +770,17 @@ export function frameTextAt(
     };
   }
   const base = baseStyleAt(text, t);
+  const { counter } = text;
+  let content = text.content;
+  if (counter) {
+    const keyed = counter.keys?.length ? valueAt(counter.keys, t) : counter.value;
+    const value = typeof keyed === "number" ? keyed : counter.value;
+    content = counterText(Math.min(1e15, Math.max(-1e15, value)), counter);
+  }
   return {
-    content: text.content,
-    spans: resolveSpans(text, t),
+    content,
+    // A counter is one run of the text's own style: runs are ranges of the content it replaces.
+    spans: resolveSpans(counter ? { ...text, content, runs: [] } : text, t),
     align: base.align,
     lineSpacing: base.lineSpacing,
     boxMode: text.boxMode,
@@ -901,9 +953,12 @@ function piece(
     start: from,
     duration: length,
     ...(fits ? {} : { freeze: true as const }),
+    ...(own.reverse !== undefined ? { reverse: own.reverse } : {}),
+    ...(fits && own.retime ? { retime: own.retime } : {}),
     transform: own.transform,
     ...(own.keys ? { keys: own.keys } : {}),
     ...(own.parents ? { parents: own.parents } : {}),
+    ...(own.cameras ? { cameras: own.cameras } : {}),
     ...(own.motionBlur ? { motionBlur: true as const } : {}),
     origin: clip.start,
   };
@@ -968,6 +1023,10 @@ function textOf(clip: Clip, project: Project): GraphText | undefined {
     };
   const text = componentOf<TextComponent>(clip, "text");
   if (!text) return undefined;
+  const counter = componentOf<
+    CounterFormat & { value: number; keys?: Record<string, Key[]> } & Record<string, unknown>
+  >(clip, "counter");
+  const counting = counter?.keys?.["value"];
   const animation = componentOf<TextAnimationSlots>(clip, "textAnimation");
   const slots: TextAnimationSlots = {};
   for (const slot of ["in", "out", "loop"] as const) {
@@ -993,6 +1052,18 @@ function textOf(clip: Clip, project: Project): GraphText | undefined {
     ...(Object.keys(slots).length > 0 ? { animation: slots } : {}),
     duration: clip.duration,
     ...(pinned.length > 0 ? { packs: pinned.map((p) => ({ ...p })) } : {}),
+    ...(counter
+      ? {
+          counter: {
+            value: counter.value,
+            decimals: counter.decimals,
+            prefix: counter.prefix,
+            suffix: counter.suffix,
+            grouping: counter.grouping,
+            ...(counting?.length ? { keys: counting } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -1250,20 +1321,29 @@ const moves = (keys: TransformKeys | undefined) =>
   PLACEMENT_KEYS.some((field) => (keys?.[field]?.length ?? 0) > 0);
 
 /**
- * True when a clip's motion blur is on and keys move it, its own or a parent's (text clips are
- * not blurred: 0039).
+ * True when a clip's motion blur is on and something moves it: its own keys, a parent's or a
+ * camera's (text clips have no switch: 0039).
  */
-function blurs(clip: Clip, keys: TransformKeys | undefined, parents?: ParentLink[]): boolean {
+function blurs(
+  clip: Clip,
+  keys: TransformKeys | undefined,
+  parents: ParentLink[] | undefined,
+  cameras: readonly CameraLink[],
+): boolean {
   return (
     componentOf<TransformComponent>(clip, "transform")?.motionBlur === true &&
-    (moves(keys) || (parents ?? []).some((link) => moves(link.keys)))
+    (moves(keys) || (parents ?? []).some((link) => moves(link.keys)) || cameras.some(cameraMoves))
   );
 }
 
-/** The parent a clip's transform names (S7.3), if any. */
+/** The component that places a clip: its transform, or a camera's viewfinder (S7.4). */
+export const placesClip = (type: unknown) => type === "transform" || type === "camera";
+
+/** The parent a clip's transform (or camera) names (S7.3), if any. */
 export const parentOf = (clip: { components: readonly unknown[] }): string | undefined =>
-  (clip.components as { type: string; parent?: string }[]).find((c) => c.type === "transform")
-    ?.parent;
+  (clip.components as { type: string; parent?: string }[]).find(
+    (c) => placesClip(c.type) && c.parent !== undefined,
+  )?.parent;
 
 /** Every clip of a sequence by id. */
 export function clipsById(sequence: Pick<Sequence, "tracks">): Map<string, Clip> {
@@ -1299,7 +1379,7 @@ export const MAX_PARENT_DEPTH = 16;
 export function parentLinks(
   sequence: Pick<Sequence, "tracks" | "width" | "height" | "fps">,
   clip: Clip,
-  byId: ReadonlyMap<string, Clip> = clipsById(sequence),
+  byId: ReadonlyMap<string, Clip> = clipsById(drivenSequence(sequence)),
 ): ParentLink[] | undefined {
   if (parentOf(clip) === undefined) return undefined;
   const frame = flicksPerFrame(sequence.fps);
@@ -1309,7 +1389,10 @@ export function parentLinks(
     const parent = byId.get(id);
     if (!parent || seen.has(id) || links.length >= MAX_PARENT_DEPTH) break;
     seen.add(id);
-    const all = keysOf(parent);
+    // A camera as a parent places its children by its viewfinder (S7.4).
+    const camera = cameraOf(parent);
+    const viewfinder = camera && viewfinderOf(camera);
+    const all = viewfinder ? viewfinder.keys : keysOf(parent);
     const keys = all
       ? (Object.fromEntries(
           PLACEMENT_KEYS.filter((f) => all[f]).map((f) => [f, all[f]]),
@@ -1317,7 +1400,7 @@ export function parentLinks(
       : undefined;
     links.push({
       clip: parent.id,
-      transform: transformOf(parent, [], sequence.width / sequence.height),
+      transform: viewfinder?.transform ?? transformOf(parent, [], sequence.width / sequence.height),
       ...(keys && Object.keys(keys).length > 0 ? { keys } : {}),
       start: parent.start,
       last: Math.max(parent.start, parent.start + parent.duration - frame),
@@ -1327,17 +1410,62 @@ export function parentLinks(
   return links.length > 0 ? links : undefined;
 }
 
+/** `links` with their times counted from `start` (a clip running on its own clock reads them so). */
+const linksFrom = (links: ParentLink[], start: number): ParentLink[] =>
+  links.map((l) => ({ ...l, start: l.start - start, last: l.last - start }));
+
 /**
- * The nulls (S7.3) covering timeline time `t`, placed: their own keys there and their parents'.
- * They draw nothing; the viewer shows a handle at each.
+ * The cameras filming each track of a sequence (S7.4), by the track's place: those on the tracks
+ * above it, lowest first; undefined where none is. A hidden track's and a disabled clip's film
+ * nothing.
+ */
+export function camerasByTrack(
+  sequence: Pick<Sequence, "tracks" | "width" | "height" | "fps">,
+  ctx: Pick<LowerContext, "clock" | "window"> = PLAYED,
+  byId: ReadonlyMap<string, Clip> = clipsById(sequence),
+): (readonly CameraLink[] | undefined)[] {
+  const out: (readonly CameraLink[] | undefined)[] = [];
+  let above: CameraLink[] = [];
+  for (let i = sequence.tracks.length - 1; i >= 0; i--) {
+    const track = sequence.tracks[i] as Sequence["tracks"][number];
+    // Captions are placed in the frame by their style: they stay on screen (decision 0043).
+    out[i] = above.length > 0 && track.captions !== true ? above : undefined;
+    if (track.kind !== "effect" || track.hidden) continue;
+    const own: CameraLink[] = [];
+    for (const clip of track.clips as Clip[]) {
+      const camera = clip.enabled ? cameraOf(clip) : undefined;
+      const span = camera && windowOf(ctx, clip.start, clipEnd(clip));
+      if (!camera || !span) continue;
+      const parents = parentLinks(sequence, clip, byId);
+      own.push({
+        clip: clip.id,
+        ...viewfinderOf(camera),
+        ...(parents ? { parents: linksFrom(parents, clip.start) } : {}),
+        clock: clockFrom(ctx, clip.start),
+        start: span[0],
+        end: span[1],
+        frame: [sequence.width, sequence.height],
+        ...(camera.motionBlur ? { motionBlur: true as const } : {}),
+      });
+    }
+    if (own.length > 0) above = [...own, ...above];
+  }
+  return out;
+}
+
+/**
+ * The nulls (S7.3) covering timeline time `t`, placed: their own keys there, their parents' and
+ * the cameras above them. They draw nothing; the viewer shows a handle at each.
  */
 export function nullsAt(
-  sequence: Pick<Sequence, "tracks" | "width" | "height" | "fps">,
+  stored: Pick<Sequence, "tracks" | "width" | "height" | "fps">,
   t: number,
 ): { clip: string; track: string; transform: LayerTransform }[] {
+  const sequence = drivenSequence(stored);
   const byId = clipsById(sequence);
   const out: { clip: string; track: string; transform: LayerTransform }[] = [];
-  for (const track of sequence.tracks) {
+  const cameras = camerasByTrack(sequence, PLAYED, byId);
+  for (const [i, track] of sequence.tracks.entries()) {
     if (track.kind !== "effect") continue;
     for (const clip of track.clips as Clip[]) {
       if (!componentOf(clip, "null") || t < clip.start || t >= clip.start + clip.duration) continue;
@@ -1349,7 +1477,12 @@ export function nullsAt(
       out.push({
         clip: clip.id,
         track: track.id,
-        transform: withParents(own, parentLinks(sequence, clip, byId), t),
+        transform: withNest(
+          withParents(own, parentLinks(sequence, clip, byId), t),
+          undefined,
+          t,
+          cameras[i],
+        ),
       });
     }
   }
@@ -1383,7 +1516,11 @@ const PLAYED: Omit<LowerContext, "rate"> = {
  * The span of the played timeline where a clip of a nested sequence, over [start, end) of that
  * sequence's own timeline, shows, cut to the context's window; null when it does not show.
  */
-function windowOf(ctx: LowerContext, start: number, end: number): [number, number] | null {
+function windowOf(
+  ctx: Pick<LowerContext, "clock" | "window">,
+  start: number,
+  end: number,
+): [number, number] | null {
   const { from, at, rate } = ctx.clock;
   const [lo, hi] = ctx.window;
   if (rate === 0) return start <= at && at < end && lo < hi ? [lo, hi] : null;
@@ -1393,7 +1530,7 @@ function windowOf(ctx: LowerContext, start: number, end: number): [number, numbe
 }
 
 /** A clock giving a nested clip's own time (it starts at `start` of its sequence's timeline). */
-const clockFrom = (ctx: LowerContext, start: number): Clock => ({
+const clockFrom = (ctx: Pick<LowerContext, "clock">, start: number): Clock => ({
   from: ctx.clock.from,
   at: ctx.clock.at - start,
   rate: ctx.clock.rate,
@@ -1447,6 +1584,7 @@ function nested(own: GraphClip, ctx: LowerContext, clip: Clip): GraphClip | null
     const s = own.freeze ? own.in : sourceAt(a);
     const still: GraphClip = { ...out, in: s, out: s + (b - a), freeze: true };
     delete still.timing;
+    delete still.retime;
     return still;
   }
   const first = sourceAt(a);
@@ -1457,11 +1595,13 @@ function nested(own: GraphClip, ctx: LowerContext, clip: Clip): GraphClip | null
 /** A sequence's drawing layers, bottom first (see `evaluateSequence`). */
 function lowerSequence(
   project: Project,
-  sequence: Sequence,
+  stored: Sequence,
   options: EvaluateOptions,
   skipped: SequenceGraph["skipped"],
   ctx: LowerContext,
 ): GraphLayer[] {
+  // Expressions and links (S7.6) become data on the key lists: nothing below knows of them.
+  const sequence = drivenSequence(stored);
   const available = options.available ?? (() => true);
   const layers: GraphLayer[] = [];
   const aspect = sequence.width / sequence.height;
@@ -1480,10 +1620,7 @@ function lowerSequence(
     const parents = parentLinks(sequence, clip, byId);
     const matte = matteOf(clip, byId);
     // An inlined clip's links count from its own start: it runs on its own clock (`parentTimeOf`).
-    const links =
-      parents && inside
-        ? parents.map((l) => ({ ...l, start: l.start - clip.start, last: l.last - clip.start }))
-        : parents;
+    const links = parents && inside ? linksFrom(parents, clip.start) : parents;
     let graphMatte = matte;
     if (matte && inside) {
       // The source's span, on the played timeline (empty where the compound does not show it).
@@ -1497,9 +1634,13 @@ function lowerSequence(
       ...(sources.has(clip.id) && inside ? { ref: qualified(clip.id) } : {}),
     };
   };
-  for (const track of sequence.tracks) {
+  const filmed = camerasByTrack(sequence, ctx, byId);
+  for (const [index, track] of sequence.tracks.entries()) {
     if (track.kind === "audio" || track.hidden) continue;
     const clips: GraphClip[] = [];
+    // The cameras above this track (S7.4), and those above every enclosing compound.
+    const cameras = filmed[index];
+    const seen = camerasOver({ cameras, chain: ctx.chain });
     // Layers of the compound clips on this track, by compound (S7.2).
     const inlined: GraphLayer[][] = [];
     const push = (own: GraphClip, clip: Clip) => {
@@ -1524,13 +1665,15 @@ function lowerSequence(
             transform: transformOf(clip, effectsOf(clip, project, ctx.rate), aspect),
             ...(keys ? { keys } : {}),
             ...refsOf(clip),
+            ...(cameras ? { cameras } : {}),
           },
           clip,
         );
         continue;
       }
-      // A null draws nothing (S7.3): it only places the clips parented to it.
-      if (track.kind === "effect" && componentOf(clip, "null")) continue;
+      // A null draws nothing (S7.3): it only places the clips parented to it. A camera (S7.4) is
+      // in the matrices of what it films.
+      if (track.kind === "effect" && (componentOf(clip, "null") || cameraOf(clip))) continue;
       if (track.kind === "effect") {
         const keys = keysOf(clip);
         push(
@@ -1551,7 +1694,8 @@ function lowerSequence(
       }
       const sticker = clip.sticker ? effectItemKey(clip.sticker) : undefined;
       if (clip.media === undefined && sticker === undefined) {
-        const layers = compoundLayers(project, sequence, clip, options, skipped, ctx, refsOf(clip));
+        const refs = { ...refsOf(clip), ...(cameras ? { cameras } : {}) };
+        const layers = compoundLayers(project, sequence, clip, options, skipped, ctx, refs);
         if (layers) inlined.push(layers);
         continue;
       }
@@ -1563,6 +1707,8 @@ function lowerSequence(
       const timing = clipTiming(clip);
       const timed = clip.speed > 0 && (timing.curve || timing.span !== clip.duration);
       const refs = refsOf(clip);
+      const reverse = reversedFrom(project, clip);
+      const retime = clip.media !== undefined && clip.speed > 0 ? retimeOf(clip) : undefined;
       push(
         {
           clip: clip.id,
@@ -1573,11 +1719,14 @@ function lowerSequence(
           start: clip.start,
           duration: clip.duration,
           ...(timed ? { timing } : {}),
+          ...(reverse !== undefined ? { reverse } : {}),
+          ...(retime ? { retime } : {}),
           transform: transformOf(clip, effectsOf(clip, project, ctx.rate), aspect),
           ...(clip.speed === 0 ? { freeze: true as const } : {}),
           ...(keys ? { keys } : {}),
           ...refs,
-          ...(blurs(clip, keys, refs.parents) ? { motionBlur: true as const } : {}),
+          ...(cameras ? { cameras } : {}),
+          ...(blurs(clip, keys, refs.parents, seen) ? { motionBlur: true as const } : {}),
         },
         clip,
       );
@@ -1655,8 +1804,8 @@ function compoundLayers(
   options: EvaluateOptions,
   skipped: SequenceGraph["skipped"],
   ctx: LowerContext,
-  /** The compound clip's own parents and matte (S7.3, S7.5), as `lowerSequence` resolves them. */
-  refs: Pick<GraphClip, "parents" | "matte">,
+  /** The compound clip's own parents, matte and cameras, as `lowerSequence` resolves them. */
+  refs: Pick<GraphClip, "parents" | "matte" | "cameras">,
 ): GraphLayer[] | null {
   const inner = project.sequences.find((s) => s.id === clip.sequence);
   if (!inner || ctx.seen.has(inner.id) || ctx.chain.length >= MAX_NESTING) {
@@ -1685,17 +1834,11 @@ function compoundLayers(
     // Its parents count from its own start (its clock), as an inlined clip's do.
     ...(refs.parents
       ? {
-          parents:
-            ctx.chain.length > 0
-              ? refs.parents
-              : refs.parents.map((l) => ({
-                  ...l,
-                  start: l.start - clip.start,
-                  last: l.last - clip.start,
-                })),
+          parents: ctx.chain.length > 0 ? refs.parents : linksFrom(refs.parents, clip.start),
         }
       : {}),
     ...(refs.matte ? { matte: refs.matte } : {}),
+    ...(refs.cameras ? { cameras: refs.cameras } : {}),
     clock: own,
     frame: [sequence.width, sequence.height],
     nested: [inner.width, inner.height],
@@ -1724,7 +1867,11 @@ export interface FrameLayer {
   sticker?: string;
   /** A text clip's text at this time (`media` is ""). */
   text?: FrameText;
+  /** Source time shown; reversed source time when `reverse` is set (`GraphClip.reverse`). */
   sourceTime: number;
+  reverse?: number;
+  /** Frame interpolation and footage blur (`GraphClip.retime`). */
+  retime?: Retime;
   transform: LayerTransform;
   /** Time since the clip started, in flicks: what its effects animate with. */
   clipTime: number;
@@ -1800,9 +1947,15 @@ export function clipTransformAt(clip: GraphClip, t: number): LayerTransform {
     clip.parents,
     parentTimeOf(clip, t),
   );
-  const nest = nestAt(clip.chain, t);
-  return nest ? { ...own, nest } : own;
+  return withNest(own, clip.chain, t, clip.cameras);
 }
+
+/**
+ * True when a camera with motion blur on moves the layer at timeline time `t` (S7.4): it is
+ * drawn averaged over the camera's movement, whatever its own switch.
+ */
+export const cameraBlursAt = (layer: Pick<GraphClip, "cameras" | "chain">, t: number): boolean =>
+  camerasOver(layer).some((c) => c.motionBlur === true && cameraMoves(c) && filmsAt(c, t));
 
 /** The clip on a layer at time `t`: start <= t < end. */
 function clipAtTime(clips: readonly GraphClip[], t: number): GraphClip | undefined {
@@ -1851,6 +2004,7 @@ export function frameAt(
             ),
             other.chain,
             t,
+            other.cameras,
           ),
         },
       };
@@ -1860,7 +2014,12 @@ export function frameAt(
       track: layer.track,
       clip: clip.clip,
       media: clip.media,
-      ...(clip.motionBlur || other?.motionBlur ? { motionBlur: true as const } : {}),
+      ...(clip.motionBlur ||
+      other?.motionBlur ||
+      cameraBlursAt(clip, t) ||
+      (other && cameraBlursAt(other, t))
+        ? { motionBlur: true as const }
+        : {}),
       ...(clip.sticker ? { sticker: clip.sticker } : {}),
       ...(clip.text
         ? {
@@ -1875,6 +2034,8 @@ export function frameAt(
         : {}),
       // A text has no source: its look at a time is in `text` (and the transform, effects).
       sourceTime: clip.text ? 0 : sourceTimeOf(clip, t),
+      ...(clip.reverse !== undefined ? { reverse: clip.reverse } : {}),
+      ...(clip.retime ? { retime: clip.retime } : {}),
       transform: clipTransformAt(clip, t),
       clipTime: clipTimeOf(clip, t),
       ...(transition ? { transition } : {}),
@@ -1908,6 +2069,8 @@ export function frameAt(
       l.sticker ?? null,
       l.text ?? null,
       l.sourceTime,
+      l.reverse ?? null,
+      l.retime ?? null,
       l.transform,
       l.transform.effects.length > 0 ? l.clipTime : null,
       // A matte reads its source's layer (S7.5); a source is not drawn itself.
@@ -1938,10 +2101,16 @@ export function frameAt(
   return { t, width: graph.width, height: graph.height, layers, sources, hash };
 }
 
-const withNest = (t: LayerTransform, chain: ChainLink[] | undefined, at: number) => {
-  const nest = nestAt(chain, at);
+/** `t` with its outer placement at timeline time `at`: compounds and cameras. */
+function withNest(
+  t: LayerTransform,
+  chain: ChainLink[] | undefined,
+  at: number,
+  cameras: readonly CameraLink[] | undefined,
+): LayerTransform {
+  const nest = nestAt(chain, at, cameras);
   return nest ? { ...t, nest } : t;
-};
+}
 
 /** A content hash of the whole graph: changes exactly when what the sequence plays changes. */
 export function graphHash(graph: SequenceGraph): string {
@@ -1963,6 +2132,8 @@ export function graphHash(graph: SequenceGraph): string {
         c.out,
         c.start,
         c.freeze ?? false,
+        c.reverse ?? null,
+        c.retime ?? null,
         c.adjustment ?? false,
         c.timing ?? null,
         c.transform,
@@ -1976,6 +2147,8 @@ export function graphHash(graph: SequenceGraph): string {
         c.chain ?? null,
         c.clock ?? null,
         c.base ?? null,
+        // The cameras filming it (S7.4).
+        c.cameras ?? null,
       ]),
       (l.transitions ?? []).map((w) => [
         w.start,
@@ -1988,10 +2161,13 @@ export function graphHash(graph: SequenceGraph): string {
           p.out,
           p.start,
           p.freeze ?? false,
+          p.reverse ?? null,
+          p.retime ?? null,
           p.origin ?? null,
           p.motionBlur ?? false,
           p.chain ?? null,
           p.parents ?? null,
+          p.cameras ?? null,
         ]),
       ]),
     ]),
@@ -2031,6 +2207,12 @@ export function cutPoints(graph: SequenceGraph): number[] {
     for (const clip of layer.clips) {
       times.add(clip.start);
       times.add(clip.start + clip.duration);
+      // A cut between cameras is a cut in the picture (those of this sequence, not a compound's).
+      if (!clip.chain)
+        for (const camera of clip.cameras ?? []) {
+          times.add(camera.start);
+          times.add(camera.end);
+        }
     }
   return [...times].sort((a, b) => a - b);
 }

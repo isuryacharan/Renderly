@@ -16,7 +16,9 @@ import { AUDIO_EFFECT_TYPES, type AudioEffect, type AudioEffectType } from "./au
 import type { ChannelMap, FadeCurve } from "./components";
 import { stableHash } from "./evaluate";
 import type { Key } from "./keyframes";
+import { drivenSequence } from "./links";
 import type { Clip, Project, Sequence, Track } from "./schema";
+import { reversedFrom } from "./reverse";
 import { clipEnd, clipTiming, sequenceDuration } from "./timeline";
 import { trackTransitions } from "./transitions";
 import { MAX_NESTING } from "./compound";
@@ -74,6 +76,11 @@ export interface AudioVoice {
   in: number;
   start: number;
   end: number;
+  /**
+   * The voice plays its media backwards (S9.5): `in`, `out` and every source time of this voice are
+   * reversed source time, `reverse - real source time` (reverse.ts).
+   */
+  reverse?: number;
   /** How time runs when the speed is not 1, and whether the sound keeps its pitch then. */
   timing?: ClipTiming;
   keepPitch?: boolean;
@@ -185,10 +192,12 @@ export function evaluateAudio(
 /** A sequence's tracks that sound and its voices, in its own time (unsorted). */
 function sequenceVoices(
   project: Project,
-  sequence: Sequence,
+  stored: Sequence,
   options: EvaluateAudioOptions,
   seen: ReadonlySet<string>,
 ): { tracks: AudioTrackInfo[]; voices: AudioVoice[] } {
+  // Expressions and links (S7.6) become data on the key lists, which the mix reads as any keys.
+  const sequence = drivenSequence(stored);
   const available = options.available ?? (() => true);
   const every = options.everyTrack === true;
   const normalise = options.loudness ?? "all";
@@ -222,6 +231,7 @@ function sequenceVoices(
       const panKeys = sound?.keys?.["pan"];
       const timing = clipTiming(clip);
       const timed = timing.curve !== undefined || timing.span !== clip.duration;
+      const reverse = reversedFrom(project, clip);
       const speed = find<{ keepPitch?: boolean }>(clip, "speed");
       const trim =
         normalise === "none" ? 0 : (find<{ gain?: number }>(clip, "loudness")?.gain ?? 0);
@@ -233,6 +243,7 @@ function sequenceVoices(
         in: clip.in,
         start: clip.start,
         end: clipEnd(clip),
+        ...(reverse !== undefined ? { reverse } : {}),
         ...(timed ? { timing, keepPitch: speed?.keepPitch ?? true } : {}),
         gain: sound?.gain ?? 0,
         ...(gainKeys?.length ? { gainKeys } : {}),
@@ -376,7 +387,7 @@ function mapVoice(voice: AudioVoice, clip: Clip): AudioVoice | null {
 const values = (node: Record<string, unknown>) => {
   const out: Record<string, number | boolean> = {};
   for (const [key, value] of Object.entries(node))
-    if (key !== "type" && key !== "id" && key !== "enabled" && key !== "keys")
+    if (key !== "type" && key !== "id" && key !== "enabled" && key !== "keys" && key !== "exprs")
       if (typeof value === "number" || typeof value === "boolean") out[key] = value;
   return out;
 };
@@ -463,6 +474,7 @@ export function audioSourcesHash(graph: AudioGraph): string {
       v.in,
       v.start,
       v.end,
+      v.reverse ?? null,
       v.timing ?? null,
       v.keepPitch ?? null,
       limiters(v.effects),

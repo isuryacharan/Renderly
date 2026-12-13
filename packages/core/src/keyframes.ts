@@ -23,6 +23,7 @@
 // whole flicks, so a looped property is exact at every boundary; each is a closed form of `t`.
 // Keeping the behaviour on the end keys means every reader of a key list gets it with the list.
 
+import { drivenAt, type Drive } from "./drive";
 import { isCurvedSpan, pathPoint, splitPath } from "./motion-path";
 
 export type KeyValue = number | number[];
@@ -44,7 +45,16 @@ export interface Key {
   /** Spatial tangents of a pair's key (S5.4, motion-path.ts): offsets in value units. */
   pathIn?: [number, number];
   pathOut?: [number, number];
+  /**
+   * Only on the first key, and only in the graph (never stored): the expressions driving the
+   * property, one per element (S7.6, drive.ts). `valueAt` runs them over the keys' own value.
+   */
+  drive?: (Drive | null)[];
 }
+
+/** True when a list's property follows an expression (it may then move with one key). */
+export const isDriven = (keys: readonly Key[] | undefined): boolean =>
+  keys?.[0]?.drive !== undefined;
 
 // --- values ---
 
@@ -297,11 +307,16 @@ function endSlope(keys: readonly Key[], side: "before" | "after"): number[] {
   return change.map((d) => (d * progressRate) / T);
 }
 
+/** The value at clip time `t`: what the keys say, then the property's expression, if it has one. */
+export function valueAt(keys: readonly Key[], t: number): KeyValue {
+  return keys[0]?.drive ? drivenAt(keys, t) : undrivenAt(keys, t);
+}
+
 /**
- * The value at clip time `t`. Inside the keys it follows their curve; before the first key and
+ * What the keys alone say at clip time `t`. Inside the keys it follows their curve; before the first key and
  * after the last, the list's behaviour (hold when none). With one key the value is constant.
  */
-export function valueAt(keys: readonly Key[], t: number): KeyValue {
+export function undrivenAt(keys: readonly Key[], t: number): KeyValue {
   const first = keys[0];
   if (!first) throw new RangeError("No keyframes");
   const last = keys[keys.length - 1] as Key;

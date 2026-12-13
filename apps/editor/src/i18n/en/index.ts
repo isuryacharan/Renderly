@@ -3,9 +3,11 @@
 
 import { ai } from "./ai";
 import { app } from "./app";
+import { beats } from "./beats";
 import { bin } from "./bin";
 import { browser } from "./browser";
 import { captions } from "./captions";
+import { compound } from "./compound";
 import { dialogs } from "./dialogs";
 import { editor } from "./editor";
 import { exports } from "./export";
@@ -14,13 +16,16 @@ import { graph } from "./graph";
 import { home } from "./home";
 import { inspector } from "./inspector";
 import { library } from "./library";
+import { links } from "./links";
 import { loudness } from "./loudness";
+import { reverse } from "./reverse";
 import { scopes } from "./scopes";
 import { studio } from "./studio";
 import { text } from "./text";
 import { store } from "./store";
 import { timeline } from "./timeline";
 import { textEdit } from "./textEdit";
+import { voiceOver } from "./voiceOver";
 
 export const areas = {
   app,
@@ -34,6 +39,7 @@ export const areas = {
   timeline,
   library,
   studio,
+  reverse,
   scopes,
   store,
   captions,
@@ -42,7 +48,11 @@ export const areas = {
   text,
   textEdit,
   graph,
+  links,
   loudness,
+  compound,
+  beats,
+  voiceOver,
 };
 
 export const en = {
@@ -57,7 +67,9 @@ export const en = {
   ...timeline,
   ...library,
   ...studio,
+  ...reverse,
   ...scopes,
+  ...links,
   ...loudness,
   ...store,
   ...captions,
@@ -66,4 +78,7 @@ export const en = {
   ...text,
   ...textEdit,
   ...graph,
+  ...compound,
+  ...beats,
+  ...voiceOver,
 } as const;

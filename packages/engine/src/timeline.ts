@@ -15,10 +15,14 @@
 
 import {
   IDENTITY_TRANSFORM,
+  cameraMoves,
+  camerasOver,
   clockAt,
+  filmsAt,
   groupDraws,
   isGroup,
   nestAt,
+  type CameraLink,
   type ChainLink,
   type Clock,
   type DrawGroup,
@@ -38,6 +42,7 @@ import {
   type GraphText,
   type LayerTransform,
   type ParentLink,
+  type Retime,
   type TextAnimationSlot,
   type TextAnimationUseValue,
   type TransformKeys,
@@ -110,12 +115,20 @@ export interface Cut {
   motionBlur?: MotionBlurUse;
   /** The clip's parent chain (S7.3, decision 0042), nearest first: placed through it at each time. */
   parents?: ParentLink[];
+  /** The cameras filming its track (S7.4, decision 0043), lowest first: placed through them too. */
+  cameras?: readonly CameraLink[];
   /** The clip's id (S7.5): how a track matte finds its source's draw. */
   clip?: string;
   /** The clip's track matte (S7.5, decision 0042): its source clip and that clip's span. */
   matte?: GraphMatte;
   /** Another clip's matte source: drawn into that matte (`frameDraws`), never composited. */
   matteSource?: true;
+  /** Played backwards (S9.5): `in`, `out` and every source time are `reverse` - file time. */
+  reverse?: Flicks;
+  /** Preview only: a quick copy of the footage to read while the picture moves (`quickRun`). */
+  quick?: QuickSource;
+  /** Pictures made between source frames, and the footage blur (S9.5, retime-layer.ts). */
+  retime?: RetimeUse;
   /**
    * Inlined from compound clips (S7.2, core compound.ts): the chain of outer placements, innermost
    * first. With `clock` the clip's own time is the clock's, its source time `base` plus its own
@@ -136,6 +149,25 @@ export interface MotionBlurUse {
   frame: Flicks;
   shutter: number;
   samples: number;
+  /**
+   * The clip's own switch is off (or it is a text): only the cameras with motion blur on blur it,
+   * by their own movement (S7.4, decision 0043).
+   */
+  cameraOnly?: true;
+}
+
+/**
+ * A copy of reversed footage with every frame a key frame (S9.5, decision 0052): its index in the
+ * source list, and what its times are counted back from.
+ */
+export interface QuickSource {
+  source: number;
+  reverse: Flicks;
+}
+
+/** A clip's frame interpolation and footage blur, with the sequence's frame length in flicks. */
+export interface RetimeUse extends Retime {
+  frame: Flicks;
 }
 
 /** A transition, as the pieces it reads carry it. */
@@ -182,11 +214,19 @@ export interface Run {
   /** See `Cut`. */
   parents?: ParentLink[];
   /** See `Cut`. */
+  cameras?: readonly CameraLink[];
+  /** See `Cut`. */
   clip?: string;
   /** See `Cut`. */
   matte?: GraphMatte;
   /** See `Cut`. */
   matteSource?: true;
+  /** See `Cut`. */
+  reverse?: Flicks;
+  /** See `Cut`. */
+  quick?: QuickSource;
+  /** See `Cut`. */
+  retime?: RetimeUse;
   /** See `Cut`. */
   chain?: ChainLink[];
   clock?: Clock;
@@ -205,9 +245,23 @@ const clipTimeOf = (run: Run, t: Flicks) =>
 const parentsMove = (run: Run) => run.parents?.some((link) => link.keys !== undefined) ?? false;
 
 /**
+ * True when a camera over a run (S7.4) moves, or cuts in or out, between `a` and `b`: the same
+ * source frame is then seen from elsewhere.
+ */
+const viewMoves = (run: Run, a: Flicks, b: Flicks) =>
+  camerasOver(run).some((c) => {
+    const at = filmsAt(c, a);
+    return at !== filmsAt(c, b) || (at && cameraMoves(c));
+  });
+
+/** Clips on one track share their cameras' list; a copy is compared by what it holds. */
+const sameCameras = (a: Run["cameras"], b: Run["cameras"]) =>
+  a === b || JSON.stringify(a) === JSON.stringify(b);
+
+/**
  * A run's transform at timeline time `t`: animated fields evaluated, the rest as set, placed
- * through its parents (S7.3) and, inlined from a compound, its chain of outer placements
- * multiplied in (`runMatrixAt`): parents are inside the chain (decisions 0041, 0042).
+ * through its parents (S7.3), with the cameras over it (S7.4) and, inlined from a compound, its
+ * chain of outer placements multiplied in (`runMatrixAt`): parents are inside the chain (decisions 0041, 0042).
  */
 export function runTransformAt(run: Run, t: Flicks): Transform {
   const own =
@@ -215,27 +269,28 @@ export function runTransformAt(run: Run, t: Flicks): Transform {
       ? transformAt(run.transform, run.keys, clipTimeOf(run, t))
       : run.transform;
   const placed = withParents(own, run.parents, parentTimeOf(run, t));
-  const nest = nestAt(run.chain, t);
+  const nest = nestAt(run.chain, t, run.cameras);
   return nest ? { ...placed, nest } : placed;
 }
 
 /**
- * The outer placement of a run inlined from compounds at timeline time `t` (decision 0041): the
- * chain's matrix, nested frame pixels to played frame pixels; the identity for any other run.
+ * The outer placement of a run at timeline time `t` (decisions 0041, 0043): its compounds' and
+ * cameras' matrix, nested frame pixels to played frame pixels; the identity for any other run.
  */
 export function runMatrixAt(run: Run, t: Flicks) {
-  return nestAt(run.chain, t)?.outer ?? ([1, 0, 0, 0, 1, 0, 0, 0, 1] as const);
+  return nestAt(run.chain, t, run.cameras)?.outer ?? ([1, 0, 0, 0, 1, 0, 0, 0, 1] as const);
 }
 
 /**
- * True when a run's picture changes with time on the same source frame: keys, grain, effects, or
- * a transition it takes part in.
+ * True when a run's picture changes with time on the same source frame: keys, grain, effects, a
+ * camera over it, or a transition it takes part in.
  */
 export const runAnimates = (run: Run) =>
   run.keys !== undefined ||
   parentsMove(run) ||
   masksMove(run.transform) ||
   run.chain !== undefined ||
+  run.cameras !== undefined ||
   run.transform.grade.grain > 0 ||
   run.transform.effects.length > 0 ||
   run.pair !== undefined;
@@ -274,6 +329,8 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       // A parented clip is placed by its own chain at its own times.
       !last.parents &&
       !cut.parents &&
+      // Seen through the same cameras (S7.4), whose times are the timeline's.
+      sameCameras(last.cameras, cut.cameras) &&
       // Mattes find their source by clip, and several masks keep keys of their own (S7.5).
       !last.matte &&
       !cut.matte &&
@@ -297,6 +354,12 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       !last.timing &&
       !cut.timing &&
       last.source === cut.source &&
+      last.reverse === cut.reverse &&
+      !last.quick &&
+      !cut.quick &&
+      // Each retimed clip is a run of its own: its pictures depend on the time.
+      !last.retime &&
+      !cut.retime &&
       last.sticker === cut.sticker &&
       last.out === cut.in &&
       last.end === cut.start &&
@@ -325,9 +388,13 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(hold ? { hold } : {}),
         ...(cut.motionBlur ? { motionBlur: cut.motionBlur } : {}),
         ...(cut.parents ? { parents: cut.parents } : {}),
+        ...(cut.cameras ? { cameras: cut.cameras } : {}),
         ...(cut.clip ? { clip: cut.clip } : {}),
         ...(cut.matte ? { matte: cut.matte } : {}),
         ...(cut.matteSource ? { matteSource: true as const } : {}),
+        ...(cut.reverse !== undefined ? { reverse: cut.reverse } : {}),
+        ...(cut.quick ? { quick: cut.quick } : {}),
+        ...(cut.retime ? { retime: cut.retime } : {}),
         ...(cut.chain ? { chain: cut.chain } : {}),
         ...(cut.clock ? { clock: cut.clock } : {}),
         ...(cut.base !== undefined ? { base: cut.base } : {}),
@@ -336,6 +403,12 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
   }
   return runs;
 }
+
+/**
+ * `run` as it is read while the picture moves (playing, dragging the playhead): from its quick
+ * copy when it has one. A picture at rest, and every export, reads the run itself.
+ */
+export const quickRun = (run: Run): Run => (run.quick ? { ...run, ...run.quick } : run);
 
 /** Index of the run that covers timeline time `t`, or -1 in a gap or past the end. */
 export function runAt(runs: readonly Run[], t: Flicks): number {
@@ -487,12 +560,12 @@ export function stickersAt(timeline: Timeline, a: Flicks, b: Flicks): boolean {
 }
 
 /** The text layers' runs at `t`, as draws: each carries its text and its clip time. */
-export function textDraws(timeline: Timeline, t: Flicks): FrameDraw[] {
+export function textDraws(timeline: Timeline, t: Flicks, scale = 1): FrameDraw[] {
   const draws: FrameDraw[] = [];
   for (const { layer, runs } of timeline.texts) {
     const run = runs[runAt(runs, t)];
     if (run?.text) {
-      const draw = runDraw(layer, run, t);
+      const draw = runDraw(layer, run, t, scale);
       draws.push({ ...draw, text: { text: run.text, time: draw.clipTime } });
     }
   }
@@ -513,9 +586,11 @@ export function textsChange(timeline: Timeline, a: Flicks, b: Flicks): boolean {
       run !== undefined &&
       (run.keys !== undefined ||
         parentsMove(run) ||
+        viewMoves(run, a, b) ||
         masksMove(run.transform) ||
         run.transform.effects.length > 0 ||
         run.text?.keys !== undefined ||
+        run.text?.counter?.keys !== undefined ||
         run.text?.animation !== undefined ||
         // A caption clip shows another page, or another spoken word, as time passes (S4.8).
         run.text?.caption !== undefined)
@@ -530,7 +605,14 @@ export function textsChange(timeline: Timeline, a: Flicks, b: Flicks): boolean {
  */
 export function runMotion(run: Run, t: Flicks, scale = 1): Placement[] | undefined {
   const blur = run.motionBlur;
-  if (!blur || (!run.keys && !parentsMove(run))) return undefined;
+  if (!blur) return undefined;
+  const own = blur.cameraOnly !== true;
+  // The cameras whose movement blurs it (S7.4): all of them when its own switch is on, else those
+  // with motion blur on. Compounds around it stay where the frame has them (decision 0041).
+  const sampled = (c: CameraLink) =>
+    (own || c.motionBlur === true) && cameraMoves(c) && filmsAt(c, t);
+  const filmed = camerasOver(run).some(sampled);
+  if (!filmed && !(own && (run.keys || parentsMove(run)))) return undefined;
   const offsets = motionOffsets(blur.frame, blur.shutter, previewSamples(blur.samples, scale));
   return (
     motionPlacements(
@@ -539,6 +621,12 @@ export function runMotion(run: Run, t: Flicks, scale = 1): Placement[] | undefin
       clipTimeOf(run, t),
       offsets,
       run.parents ? { links: run.parents, time: parentTimeOf(run, t) } : undefined,
+      filmed
+        ? {
+            at: (offset) => nestAt(run.chain, t, run.cameras, (c) => (sampled(c) ? t + offset : t)),
+            fixed: !own,
+          }
+        : undefined,
     ) ?? undefined
   );
 }
@@ -555,6 +643,15 @@ export function runDraw(layer: number, run: Run, t: Flicks, scale = 1) {
     seed: grainSeed(t),
     clipTime: clipTimeOf(run, t),
     ...(motion ? { motion } : {}),
+    ...(motion && run.motionBlur && run.chain
+      ? {
+          blurOffsets: motionOffsets(
+            run.motionBlur.frame,
+            run.motionBlur.shutter,
+            previewSamples(run.motionBlur.samples, scale),
+          ),
+        }
+      : {}),
     ...(run.clip ? { clip: run.clip } : {}),
     ...(run.matte ? { matteRef: run.matte } : {}),
     ...(run.matteSource ? { matteSource: true as const } : {}),
@@ -654,6 +751,8 @@ export interface FrameDraw {
   transition?: { from: FrameDraw; to: FrameDraw; pair: CutPair; t: Flicks };
   /** Motion blur (S5.6): the clip's placements at the frame's samples, averaged when drawn. */
   motion?: readonly Placement[];
+  /** The frame's sample times, with `motion` inside a compound (its group blurs alike, S7.4). */
+  blurOffsets?: readonly Flicks[];
   /** The clip's id (S7.5): a track matte finds its source's draw by it. */
   clip?: string;
   /** The clip's track matte as the run keeps it (`withMattes` resolves it into `matte`). */
@@ -682,10 +781,46 @@ export interface FrameGroup {
   members: FrameDraw[];
 }
 
+/**
+ * Where an isolated compound sits at each sample when a camera with motion blur moves it (S7.4):
+ * its members are blurred already, so only its box and bounds follow. Undefined when none does.
+ */
+function groupMotion(group: DrawGroup<FrameDraw>, t: Flicks): Placement[] | undefined {
+  const find = (list: DrawGroup<FrameDraw>["members"]): FrameDraw | undefined => {
+    for (const m of list) {
+      const found = isGroup(m) ? find(m.members) : m.blurOffsets ? m : undefined;
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const member = find(group.members);
+  if (!member?.blurOffsets || !member.chain) return undefined;
+  const outer = member.chain.slice(member.chain.findIndex((l) => l.id === group.link.id) + 1);
+  const sampled = (c: CameraLink) => c.motionBlur === true && cameraMoves(c) && filmsAt(c, t);
+  if (!camerasOver({ cameras: group.link.cameras, chain: outer }).some(sampled)) return undefined;
+  return (
+    motionPlacements(group.transform, undefined, 0, member.blurOffsets, undefined, {
+      at: (offset) => {
+        const at = (c: CameraLink) => (sampled(c) ? t + offset : t);
+        const placed = nestAt(outer, t, group.link.cameras, at);
+        // Its own box clips it too (core `groupDraws`).
+        const planes = nestAt([group.link, ...outer], t, undefined, at)?.planes ?? [];
+        return placed && { ...placed, planes };
+      },
+      fixed: true,
+    })?.map((p) => ({
+      ...p,
+      ...(group.transform.parents ? { parents: group.transform.parents } : {}),
+    })) ?? undefined
+  );
+}
+
 /** Core's grouping as draws: a group becomes a draw holding its members. */
 function groupAsDraw(group: DrawGroup<FrameDraw>, t: Flicks): FrameDraw {
   const members = group.members.map((m) => (isGroup(m) ? groupAsDraw(m, t) : m));
+  const motion = groupMotion(group, t);
   return {
+    ...(motion ? { motion } : {}),
     layer: members[0]?.layer ?? 0,
     transform: group.transform,
     seed: grainSeed(t),
@@ -729,7 +864,7 @@ export function frameDraws(
   const flat = [
     ...draws,
     ...stickerDraws(timeline, t, scale),
-    ...textDraws(timeline, t),
+    ...textDraws(timeline, t, scale),
     ...adjustmentDraws(timeline, t),
   ].sort((a, b) => a.layer - b.layer);
   const all = withMattes(flat, t);

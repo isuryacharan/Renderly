@@ -1,0 +1,107 @@
+// What beat detection gives back (S8.4, decision 0050), and reading a file's sound for it. The
+// result is plain JSON on the source's own time, so it can be kept in the analysis cache and read
+// by anything that needs the beats: clip markers now, audio to keyframes later.
+
+import { FLICKS_PER_SECOND } from "@renderly/core";
+import { ALL_FORMATS, AudioSampleSink, BlobSource, Input } from "mediabunny";
+import { BEATS_REVISION, BeatDetector } from "./beats";
+
+export interface SourceBeat {
+  /** Flicks of source time (0 is the first video frame, or the sound's start without video). */
+  t: number;
+  /** 0 to 1: how strong the attack at the beat is. */
+  strength: number;
+}
+
+export interface BeatAnalysis {
+  beats: SourceBeat[];
+  /** Beats a minute (the median spacing), 0 when no steady beat was found. */
+  tempo: number;
+  /** 0 to 1: how clear the pulse is. */
+  clarity: number;
+}
+
+/** What made a result, for the analysis cache's key. */
+export const BEATS_MODEL = { id: "renderly-beats", revision: BEATS_REVISION };
+
+export class BeatsCancelled extends Error {}
+
+/**
+ * Finds the beats of `file`'s audio stream `stream` (the first when there is no such stream),
+ * decoding it as a stream. `report` gets seconds done of seconds in all.
+ */
+export async function analyseBeats(
+  file: Blob,
+  options: {
+    stream?: number;
+    cancelled?: () => boolean;
+    report?: (done: number, total: number) => void;
+  } = {},
+): Promise<BeatAnalysis> {
+  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  try {
+    const tracks = await input.getAudioTracks();
+    const track = tracks[options.stream ?? 0] ?? tracks[0];
+    if (!track || !(await track.canDecode())) throw new Error("This sound cannot be read here.");
+    const video = await input.getPrimaryVideoTrack();
+    const origin = video
+      ? await video.getFirstTimestamp()
+      : Math.max(0, await track.getFirstTimestamp());
+    const total = Math.max(0, (await input.computeDuration()) - origin);
+    let detector: BeatDetector | null = null;
+    let rate = 0;
+    /** Samples given to the detector; its time 0 is source time 0. */
+    let given = 0;
+    let plane = new Float32Array(0);
+    let mono = new Float32Array(0);
+    for await (const sample of new AudioSampleSink(track).samples()) {
+      try {
+        if (options.cancelled?.()) throw new BeatsCancelled();
+        if (!detector) {
+          rate = sample.sampleRate;
+          detector = new BeatDetector(rate);
+        }
+        // A file that changes rate part-way is not read past the change.
+        if (sample.sampleRate !== rate) break;
+        const frames = sample.numberOfFrames;
+        if (plane.length < frames) {
+          plane = new Float32Array(frames);
+          mono = new Float32Array(frames);
+        }
+        mono.fill(0, 0, frames);
+        for (let c = 0; c < sample.numberOfChannels; c++) {
+          sample.copyTo(plane, { planeIndex: c, format: "f32-planar", frameCount: frames });
+          for (let i = 0; i < frames; i++)
+            mono[i] = (mono[i] as number) + (plane[i] as number) / sample.numberOfChannels;
+        }
+        let first = Math.round((sample.timestamp - origin) * rate);
+        // Timestamps rounded to milliseconds wobble by a few samples: that is not a gap.
+        if (Math.abs(first - given) < rate / 200) first = given;
+        // A real gap is silence, a second at a time.
+        const silence = new Float32Array(Math.min(rate, Math.max(0, first - given)));
+        while (given < first) {
+          const count = Math.min(silence.length, first - given);
+          detector.push(silence, count);
+          given += count;
+        }
+        const skip = Math.min(frames, given - first);
+        detector.push(mono.subarray(skip, frames));
+        given += frames - skip;
+        options.report?.(Math.min(total, given / rate), total);
+      } finally {
+        sample.close();
+      }
+    }
+    const found = detector?.finish() ?? { beats: [], tempo: 0, clarity: 0 };
+    return {
+      beats: found.beats.map((b) => ({
+        t: Math.round(b.time * FLICKS_PER_SECOND),
+        strength: Math.round(b.strength * 1000) / 1000,
+      })),
+      tempo: Math.round(found.tempo * 100) / 100,
+      clarity: Math.round(found.clarity * 1000) / 1000,
+    };
+  } finally {
+    input.dispose();
+  }
+}

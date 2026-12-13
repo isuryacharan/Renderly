@@ -16,6 +16,9 @@
 // grid. Each converted sample is a pure function of its index, so any chunking and any start
 // point give the same samples.
 //
+// A cut played backwards (S9.5) reads its source in blocks, each decoded forwards and turned
+// round in memory, before the speed rendering, so a slowed or sped-up reversed clip works too.
+//
 // A cut whose sound fails to decode is silent from the failure on, and the failure is reported
 // once per source (`source-error`), so the editor can say so on the clip.
 
@@ -261,7 +264,14 @@ function makeReader(
   channels: number,
   lo: number,
   hi: number,
+  reverse?: Flicks,
 ): Reader {
+  if (reverse !== undefined) {
+    const last = toFrames(reverse, RATE);
+    const from = Math.max(0, last - hi - WARM_UP);
+    const forward = makeReader(stream, origin, channels, from, last - lo);
+    return new ReversedReader(forward, last, channels, lo, hi);
+  }
   if (stream.rate === RATE) return new StreamReader(stream.sink, origin, channels, lo, hi);
   const resampler = resamplerFor(stream.rate, channels);
   // The native samples the filter reads around the span.
@@ -269,6 +279,62 @@ function makeReader(
   const nativeHi = resampler.span(Math.max(lo, hi - 1), 1).hi;
   const native = new StreamReader(stream.sink, origin, channels, nativeLo, nativeHi, stream.rate);
   return new ResampledReader(native, resampler, lo, hi);
+}
+
+/** Samples of one block read backwards: one second. */
+const REVERSE_BLOCK = RATE;
+/** Decoded before each block and thrown away: codecs whose frames overlap need a run-up. */
+const WARM_UP = 4096;
+
+/**
+ * Another reader's samples in reverse: sample n here is its sample `last - 1 - n`. Blocks sit on
+ * a fixed grid of the source, so a sample is the same wherever reading began.
+ */
+class ReversedReader implements Reader {
+  private readonly blocks = new Map<number, Float32Array[]>();
+
+  constructor(
+    private readonly forward: Reader,
+    private readonly last: number,
+    private readonly channels: number,
+    private readonly lo: number,
+    private readonly hi: number,
+  ) {}
+
+  async ensure(from: number, to: number): Promise<void> {
+    const start = Math.max(this.lo, from);
+    const end = Math.min(this.hi, to);
+    if (end <= start) return;
+    const highest = Math.floor((this.last - 1 - start) / REVERSE_BLOCK);
+    const lowest = Math.floor((this.last - end) / REVERSE_BLOCK);
+    for (const k of [...this.blocks.keys()]) if (k > highest || k < lowest) this.blocks.delete(k);
+    for (let k = highest; k >= lowest; k--) {
+      if (this.blocks.has(k)) continue;
+      const at = k * REVERSE_BLOCK;
+      await this.forward.ensure(at - WARM_UP, at + REVERSE_BLOCK);
+      const planes = Array.from({ length: this.channels }, () => new Float32Array(REVERSE_BLOCK));
+      this.forward.read(at, planes, REVERSE_BLOCK);
+      this.blocks.set(k, planes);
+    }
+  }
+
+  read(start: number, out: Float32Array[], length: number): void {
+    for (let i = 0; i < length; i++) {
+      const n = start + i;
+      const s = this.last - 1 - n;
+      const planes =
+        n >= this.lo && n < this.hi ? this.blocks.get(Math.floor(s / REVERSE_BLOCK)) : undefined;
+      const at = s - Math.floor(s / REVERSE_BLOCK) * REVERSE_BLOCK;
+      for (let c = 0; c < out.length; c++)
+        (out[c] as Float32Array)[i] = planes
+          ? ((planes[Math.min(c, this.channels - 1)] as Float32Array)[at] as number)
+          : 0;
+    }
+  }
+
+  close(): void {
+    this.forward.close();
+  }
 }
 
 const errorText = (error: unknown) =>
@@ -385,7 +451,7 @@ export function serveAudioDecoder(endpoint: Endpoint): void {
     try {
       return cut.timing
         ? await writeTimed(ring, audio, cut, range.timelineStart, range.count, session)
-        : await writeRange(ring, audio, cut.stream ?? 0, range.sourceStart, range.count, session);
+        : await writeRange(ring, audio, cut, range.sourceStart, range.count, session);
     } catch (error) {
       if (current !== session) return false;
       if (!failed.has(cut.source)) {
@@ -420,14 +486,15 @@ export function serveAudioDecoder(endpoint: Endpoint): void {
   async function writeRange(
     ring: AudioRing,
     audio: OpenAudio,
-    streamIndex: number,
+    cut: LaneFill["cuts"][number],
     start: number,
     count: number,
     session: number,
   ) {
-    const stream = sinkOf(audio, streamIndex);
+    const stream = sinkOf(audio, cut.stream ?? 0);
     if (!stream) return writeSilence(ring, count, session);
-    if (stream.rate !== RATE) return writeResampled(ring, audio, stream, start, count, session);
+    if (stream.rate !== RATE || cut.reverse !== undefined)
+      return writeRead(ring, audio, stream, cut.reverse, start, count, session);
     const sink = stream.sink;
     let next = start;
     const end = start + count;
@@ -470,18 +537,20 @@ export function serveAudioDecoder(endpoint: Endpoint): void {
   }
 
   /**
-   * Writes `count` samples of a stream at another rate from source sample `start` (on the 48 kHz
-   * grid), resampled. False if cancelled.
+   * Writes `count` samples of a stream at another rate, or read backwards, from source sample
+   * `start` (on the 48 kHz grid) through a reader. False if cancelled.
    */
-  async function writeResampled(
+  async function writeRead(
     ring: AudioRing,
     audio: OpenAudio,
     stream: StreamSink,
+    reverse: Flicks | undefined,
     start: number,
     count: number,
     session: number,
   ) {
-    const reader = makeReader(stream, audio.origin, ring.channels, start, start + count);
+    const end = start + count;
+    const reader = makeReader(stream, audio.origin, ring.channels, start, end, reverse);
     const planes = Array.from({ length: ring.channels }, () => new Float32Array(TIMED_CHUNK));
     try {
       for (let k = start; k < start + count; k += TIMED_CHUNK) {
@@ -524,6 +593,7 @@ export function serveAudioDecoder(endpoint: Endpoint): void {
       ring.channels,
       toFrames(cut.in, RATE),
       toFrames(cut.out, RATE),
+      cut.reverse,
     );
     const planes = Array.from({ length: ring.channels }, () => new Float32Array(TIMED_CHUNK));
     try {

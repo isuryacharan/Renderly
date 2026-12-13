@@ -24,6 +24,9 @@ import {
   upgrade16to17,
   upgrade17to18,
   upgrade27to28,
+  upgrade28to29,
+  upgrade29to30,
+  upgrade30to31,
   upgradedMaskId,
   upgrade18to19,
   upgrade19to20,
@@ -166,6 +169,18 @@ describe("upgrades", () => {
     "utf8",
   );
 
+  const v30 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v30.project.json"),
+    "utf8",
+  );
+  const v29 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v29.project.json"),
+    "utf8",
+  );
+  const v28 = readFileSync(
+    join(import.meta.dirname, "..", "fixtures", "holiday-edit.v28.project.json"),
+    "utf8",
+  );
   const v27 = readFileSync(
     join(import.meta.dirname, "..", "fixtures", "holiday-edit.v27.project.json"),
     "utf8",
@@ -207,7 +222,7 @@ describe("upgrades", () => {
     "utf8",
   );
 
-  it("upgrade version 1 to 27 projects to exactly the current fixture", () => {
+  it("upgrade version 1 to 30 projects to exactly the current fixture", () => {
     for (const old of [
       v1,
       v2,
@@ -236,6 +251,9 @@ describe("upgrades", () => {
       v25,
       v26,
       v27,
+      v28,
+      v29,
+      v30,
     ]) {
       const result = parseProject(old);
       if (!result.ok) throw new Error(JSON.stringify(result));
@@ -279,6 +297,27 @@ describe("upgrades", () => {
       id: "0000000000000009",
       mode: "subtract",
     });
+    expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("28 → 29 changes nothing stored, without touching the input", () => {
+    const document = JSON.parse(v28) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade28to29(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("30 → 31 changes nothing stored, without touching the input", () => {
+    const document = JSON.parse(v30) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade30to31(document)).toEqual(document);
+    expect(JSON.stringify(document)).toBe(before);
+  });
+
+  it("29 → 30 changes nothing stored, without touching the input", () => {
+    const document = JSON.parse(v29) as Record<string, unknown>;
+    const before = JSON.stringify(document);
+    expect(upgrade29to30(document)).toEqual(document);
     expect(JSON.stringify(document)).toBe(before);
   });
 

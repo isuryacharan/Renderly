@@ -55,13 +55,33 @@ export interface DecodeStats {
   seekFramesDecoded: number;
 }
 
+/**
+ * How a play or seek reads the file (S9.5, decision 0052). With `reverse`, every time of the
+ * request and of its frames is *reversed time*, `reverse - file time`: a play sends frames last
+ * first, and a frame's `time` is where it starts when the file runs backwards.
+ */
+export interface ReadOptions {
+  reverse?: Flicks;
+  /** A play: one frame more after the range, when the file has one (frame interpolation). */
+  extra?: boolean;
+  /** A play backwards: bytes of decoded frames it may hold (reverse-decode.ts). */
+  holdBytes?: number;
+}
+
 export type ToWorker =
   | { type: "open"; id: number; input: MediaInput; maxFramesInFlight: number }
   /** `paceMs`: minimum gap between decode submissions (see range-decode.ts); 0 or absent: none. */
-  | { type: "play"; id: number; from: Flicks; to: Flicks; paceMs?: number }
+  | {
+      type: "play";
+      id: number;
+      from: Flicks;
+      to: Flicks;
+      paceMs?: number;
+      read?: ReadOptions;
+    }
   /** Changes the pace of play `id` (when the stream it prepared starts playing). */
   | { type: "pace"; id: number; paceMs: number }
-  | { type: "seek"; id: number; time: Flicks; mode: SeekMode }
+  | { type: "seek"; id: number; time: Flicks; mode: SeekMode; read?: ReadOptions }
   /** Ends the current play or seek. */
   | { type: "stop"; id: number }
   /** The client closed this many frames; the worker may send as many more. */
@@ -83,6 +103,11 @@ export type FromWorker =
       frame: VideoFrame;
       time: Flicks;
       duration: Flicks;
+      /**
+       * Read backwards: where the frame truly starts, when `time` was moved earlier (a file's last
+       * frame holds until the file's end, and frame times may be rounded).
+       */
+      start?: Flicks;
       /** Playback frames: ms from submission to the decoder to its output (S2.11's HUD). */
       decodeMs?: number;
     }

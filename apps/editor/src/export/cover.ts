@@ -5,6 +5,7 @@
 // of a save, so saving never waits for it.
 
 import { flicksPerFrame, type ProjectStore, type ViewStore } from "@renderly/core";
+import { mainSequenceId, playheadAt } from "../compound/navigation";
 import { createExporter, type Cut } from "@renderly/engine";
 import { readMeta, writeCover, type Dir } from "@renderly/storage";
 import { COVER_EVENT } from "./cover-event";
@@ -104,8 +105,7 @@ export class CoverKeeper {
     for (const stop of this.stop.splice(0)) stop();
     // Taken now: the editor's panels and font feed are going away.
     if (this.drawn === this.store.revision || !this.writer()) return this.queue;
-    const snap = this.exports.snapshot();
-    const playhead = this.view.get().playhead;
+    const { snap, playhead } = this.main();
     return this.enqueue(snap, playhead, this.store.revision);
   }
 
@@ -122,8 +122,19 @@ export class CoverKeeper {
       if (this.drawn === this.store.revision || !this.writer()) return;
       // Playback has the decoders and the GPU; try again once it stops.
       if (this.view.get().playing) return this.schedule();
-      void this.enqueue(this.exports.snapshot(), this.view.get().playhead, this.store.revision);
+      const { snap, playhead } = this.main();
+      void this.enqueue(snap, playhead, this.store.revision);
     }, this.delay);
+  }
+
+  /** The main sequence at its playhead, also while a compound clip is open (S7.2). */
+  private main(): { snap: ExportSnapshot | null; playhead: number } {
+    const view = this.view.get();
+    const id = mainSequenceId(this.store.project, view);
+    return {
+      snap: this.exports.snapshot({}, id ?? undefined),
+      playhead: playheadAt(this.store.project, view, 0),
+    };
   }
 
   private clear(): void {

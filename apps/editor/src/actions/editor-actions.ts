@@ -15,7 +15,7 @@ import {
   type Clip,
   type Key,
   type Track,
-  markedRange,
+  isReversed,
 } from "@renderly/core";
 import { EDITING_ACTIONS } from "./editing-actions";
 import { KEYFRAME_ACTIONS } from "./keyframe-actions";
@@ -50,6 +50,16 @@ function pictureSelection(ctx: ActionContext): Clip[] {
       ?.tracks.filter((track) => track.kind === "video" && !track.locked)
       .flatMap((track) => track.clips)
       .filter((clip) => selected.has(clip.id)) ?? []
+  );
+}
+/** The selected clips that can play backwards (S9.5): video or sound that plays. */
+function reversible(ctx: ActionContext): Clip[] {
+  const selected = new Set(ctx.view.get().selection);
+  return (
+    sequenceOf(ctx)
+      ?.tracks.filter((track) => !track.locked)
+      .flatMap((track) => track.clips)
+      .filter((clip) => selected.has(clip.id) && clip.media !== undefined && clip.speed > 0) ?? []
   );
 }
 const canTransform = (ctx: ActionContext) => writable(ctx) && pictureSelection(ctx).length > 0;
@@ -160,13 +170,11 @@ export const EDITOR_ACTIONS: Action[] = [
     group: "Project",
     icon: "export",
     keys: ["Mod+E"],
-    enabled: (ctx) => (ctx.exports ?? null) !== null && hasClips(ctx),
-    run: (ctx) => {
-      // The timeline's in and out marks (S2.9), when set, are the range offered first.
-      const sequence = sequenceOf(ctx);
-      const marked = sequence?.range?.in !== undefined || sequence?.range?.out !== undefined;
-      ctx.exports?.open(sequence && marked ? { range: markedRange(sequence) } : undefined);
-    },
+    // With a compound clip open the whole project is offered first (S7.2): it is not empty.
+    enabled: (ctx) =>
+      (ctx.exports ?? null) !== null && (hasClips(ctx) || ctx.view.get().nest.length > 0),
+    // The dialog offers the timeline's in and out marks (S2.9) first when they are set.
+    run: (ctx) => ctx.exports?.open(),
   },
   {
     id: "export.frame",
@@ -523,6 +531,22 @@ export const EDITOR_ACTIONS: Action[] = [
         });
         if (result.ok) ctx.view.set({ selection: [id] });
       });
+    },
+  },
+  {
+    id: "clip.reverse",
+    label: "Play the selected clips backwards",
+    group: "Timeline",
+    icon: "reverse",
+    enabled: (ctx) => writable(ctx) && reversible(ctx).length > 0,
+    pressed: (ctx) => reversible(ctx).length > 0 && reversible(ctx).every(isReversed),
+    run: (ctx) => {
+      const clips = reversible(ctx);
+      const result = ctx.store.dispatch({
+        type: "clip.reverse",
+        payload: { clips: clips.map((c) => c.id), reversed: !clips.every(isReversed) },
+      });
+      if (!result.ok) ctx.notify?.(result.error.message);
     },
   },
   {
@@ -909,6 +933,40 @@ export const EDITOR_ACTIONS: Action[] = [
       const id = createId();
       const result = ctx.store.dispatch({
         type: "null.add",
+        payload: {
+          sequence: sequence.id,
+          id,
+          track: createId(),
+          start,
+          duration: Math.max(frame, end - start),
+        },
+      });
+      if (result.ok) ctx.view.set({ selection: [id] });
+      else ctx.notify?.(result.error.message);
+    },
+  },
+  {
+    id: "timeline.addCamera",
+    label: "Add a camera that films the tracks below it",
+    group: "Timeline",
+    icon: "camera",
+    enabled: (ctx) => {
+      const sequence = sequenceOf(ctx);
+      return writable(ctx) && sequence !== undefined && sequenceDuration(sequence) > 0;
+    },
+    run: (ctx) => {
+      const sequence = sequenceOf(ctx);
+      if (!sequence) return;
+      const frame = flicksPerFrame(sequence.fps);
+      // Over the selected clips, else the whole sequence.
+      const picked = selectedClips(ctx).map(({ clip }) => clip);
+      const start = picked.length ? Math.min(...picked.map((c) => c.start)) : 0;
+      const end = picked.length
+        ? Math.max(...picked.map((c) => c.start + c.duration))
+        : sequenceDuration(sequence);
+      const id = createId();
+      const result = ctx.store.dispatch({
+        type: "camera.add",
         payload: {
           sequence: sequence.id,
           id,

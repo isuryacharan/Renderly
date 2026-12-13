@@ -166,6 +166,68 @@ const mediaLab = {
   },
 
   /**
+   * S9.5: a clip whose motion is known. A bright disc crosses a patterned ground at 8 px a frame,
+   * the ground goes the other way at 2, and from `cutAt` (a frame) on the picture is of another
+   * scene. Its sound is a tone rising from 400 Hz by 400 Hz a second, so backwards is not forwards.
+   */
+  async makeMotionClip(path: string, seconds = 2, cutAt = Infinity): Promise<void> {
+    const [width, height, fps] = [640, 360, 30];
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("No 2D context");
+    const ground = (hue: number) => {
+      const tile = new OffscreenCanvas(width * 2, height);
+      const c = tile.getContext("2d") as OffscreenCanvasRenderingContext2D;
+      c.fillStyle = `hsl(${hue} 40% 24%)`;
+      c.fillRect(0, 0, width * 2, height);
+      // Blobs at places that look random and are the same every time.
+      for (let i = 0; i < 500; i++) {
+        const at = (k: number) => ((Math.imul(i + 1, k) >>> 0) % 10_007) / 10_007;
+        c.fillStyle = `hsl(${hue + 60 * at(7919)} 45% ${12 + 34 * at(104_729)}%)`;
+        c.beginPath();
+        c.arc(at(2_654_435_761) * width * 2, at(40_503_001) * height, 4 + 22 * at(611_953), 0, 7);
+        c.fill();
+      }
+      return tile;
+    };
+    const scenes = [ground(210), ground(20)];
+    const target = new BufferTarget();
+    const output = new Output({ format: new WebMOutputFormat(), target });
+    const video = new CanvasSource(canvas, { codec: "vp9", bitrate: 6e6, keyFrameInterval: 1 });
+    const audio = new AudioBufferSource({ codec: "opus", bitrate: QUALITY_LOW });
+    output.addVideoTrack(video, { frameRate: fps });
+    output.addAudioTrack(audio);
+    await output.start();
+    for (let i = 0; i < seconds * fps; i++) {
+      const second = i >= cutAt;
+      ctx.drawImage(scenes[second ? 1 : 0] as OffscreenCanvas, -2 * i, 0);
+      ctx.fillStyle = "white";
+      ctx.beginPath();
+      ctx.arc(60 + 8 * (second ? i - cutAt : i), second ? 100 : 180, 30, 0, 7);
+      ctx.fill();
+      await video.add(i / fps, 1 / fps);
+    }
+    const rate = 48_000;
+    const buffer = new AudioBuffer({
+      length: rate * seconds,
+      numberOfChannels: 1,
+      sampleRate: rate,
+    });
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / rate;
+      samples[i] = 0.4 * Math.sin(2 * Math.PI * (400 * t + 200 * t * t));
+    }
+    await audio.add(buffer);
+    await output.finalize();
+    if (!target.buffer) throw new Error("Encoding produced nothing");
+    const handle = await (await outside("")).getFileHandle(path, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(target.buffer);
+    await writable.close();
+  },
+
+  /**
    * S4.8: a video of speech, the M4 exit's: a 320×180 VP9 picture (a slow colour sweep, numbered
    * frames) as long as the sound at `wavUrl` (test media, resampled to 48 kHz), with that sound as
    * Opus, into outside/<path>. Returns its length in seconds.
@@ -606,11 +668,16 @@ const mediaLab = {
    * frame counts, each frame's time since the first against the source's, key packets, size,
    * rotation, and the frame number read from every proxy frame against the source frame's.
    */
-  async compareProxy(source: string, proxyPath: string) {
+  async compareProxy(source: string, proxyPath: string, from = 0) {
     let dir = await navigator.storage.getDirectory();
     const parts = proxyPath.split("/");
     for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
-    const proxyFile = await (await dir.getFileHandle(parts.at(-1) ?? "")).getFile();
+    let proxyFile: Blob = await (await dir.getFileHandle(parts.at(-1) ?? "")).getFile();
+    // A reverse copy (S9.5) is an analysis cache entry: the video follows the entry's header.
+    if (proxyPath.endsWith(".entry")) {
+      const head = new DataView(await proxyFile.slice(0, 8).arrayBuffer());
+      proxyFile = proxyFile.slice(8 + head.getUint32(4, true));
+    }
     const sourceFile = await (await outsideFile(source)).getFile();
     const open = async (file: Blob) => {
       const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
@@ -630,6 +697,9 @@ const mediaLab = {
     };
     const a = await open(sourceFile);
     const b = await open(proxyFile);
+    // A copy of the stretch from `from` seconds on: its frames against the source's from there.
+    const skipped = a.times.findIndex((t) => t >= from - 1e-6);
+    a.times = a.times.slice(skipped).map((t) => t - from);
     let maxTimeDiff = 0;
     for (let i = 0; i < Math.min(a.times.length, b.times.length); i++)
       maxTimeDiff = Math.max(maxTimeDiff, Math.abs((a.times[i] ?? 0) - (b.times[i] ?? 0)));
@@ -646,7 +716,7 @@ const mediaLab = {
       ctx.drawImage(frame, 0, 0, width, height);
       frame.close();
       sample.close();
-      if (readCode(ctx, width, height) !== index % (1 << CODE_BITS)) codesWrong++;
+      if (readCode(ctx, width, height) !== (index + skipped) % (1 << CODE_BITS)) codesWrong++;
       index++;
     }
     const result = {

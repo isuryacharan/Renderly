@@ -12,9 +12,10 @@ import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { LoudnessNormalisation } from "./loudness-schema";
 import { AUDIO_EFFECT_TYPES, AudioChain } from "./audio-effects-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
+import { linkProblems } from "./links";
 import { referenceProblems } from "./references";
 
-export const CURRENT_VERSION = 28;
+export const CURRENT_VERSION = 31;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -398,6 +399,13 @@ function buildProjectSchema() {
         claim(sequence.id, ["sequences", s]);
         // Parents, nulls and mattes (S7.3, S7.5, decision 0042).
         for (const problem of referenceProblems(sequence))
+          ctx.addIssue({
+            code: "custom",
+            path: ["sequences", s, ...problem.path],
+            message: problem.message,
+          });
+        // Expressions and links (S7.6, decision 0044).
+        for (const problem of linkProblems(sequence))
           ctx.addIssue({
             code: "custom",
             path: ["sequences", s, ...problem.path],

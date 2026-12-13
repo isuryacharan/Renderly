@@ -2,6 +2,7 @@
 
 export const textEdit = {
   "textEdit.field": "Text being edited",
+  "textEdit.counter": "This text shows a number: set it in the inspector",
   "textEdit.notText": "Select one text clip to edit its text",
   "textEdit.notAtPlayhead": "Move the playhead onto the text clip to edit it on the viewer",
   "textEdit.locked": "The text's track is locked",

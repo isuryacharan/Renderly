@@ -59,4 +59,7 @@ record.
 | [0046](0046-loudness.md) | Loudness: measurement, normalisation as stored gain, the live readout | Accepted |
 | [0047](0047-audio-effect-chains.md) | Audio effect chains: equaliser, compressor and limiter on clips, tracks and the master | Accepted |
 | [0048](0048-proxies.md) | Proxies: all-intra H.264 copies the preview plays, never export | Accepted |
-| [0049](0049-analysis-cache.md) | Analysis cache: one keyed store for model outputs and detections | Proposed |
+| [0049](0049-analysis-cache.md) | Analysis cache: one keyed store for model outputs and detections | Accepted |
+| [0050](0050-voice-over-and-beats.md) | Voice-over recording and beat detection | Accepted |
+| [0051](0051-parallel-export.md) | Parallel export: chunks on several workers when the encoder is slow, one pass otherwise | Accepted (for the owner) |
+| [0052](0052-reverse-and-optical-flow.md) | Reverse, smooth slow motion and footage motion blur | Accepted (for the owner) |

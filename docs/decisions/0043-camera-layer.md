@@ -142,3 +142,33 @@ Costs: what "below the camera" means depends on track order, so moving a track a
 camera's track moves it in or out of the shot; the track header shows a camera mark on tracks a
 camera moves. Pack effects that do not read `u_layerScale` keep their pixel sizes on screen under
 a zoom.
+
+## As built (S7.4)
+
+Built as decided (schema version 29), with these additions and differences:
+
+- **Motion blur under a camera.** A picture, sticker or compound layer is sampled in one draw, its
+  clipping boxes placed per sample too. A text is drawn once per sample and averaged in one more
+  frame-size picture, reserved in the memory budget; only each sample's own ink is drawn and
+  added. Past the memory ceiling the text is drawn once, unblurred. Which cameras film is decided
+  at the frame's own time, so a blur never runs across a cut between two cameras.
+- **Not blurred per sample:** text masks, several masks and mattes are placed once, at the frame's
+  time. A clip with pack effects is blurred before its effects, as in decision 0039. The
+  compound's own movement still has no blur (decision 0041).
+- **Presets describe what the picture does.** On a clip they key the transform; on a camera the
+  same keys are turned into the viewfinder movement that moves the picture that way. A camera has
+  no opacity: a fade is refused on it, and the Animation tab lists only camera moves for a camera.
+- **When the moves run.** The format asks an `in` preset to end, and an `out` preset to start, with
+  the clip as it was set, so applying one twice does not add up. Pull out and Whip are therefore
+  `in` (the first 2 s and 0.4 s), Push in is `out` (the last 2 s), and the pans and Ken Burns are
+  `combo` (the whole clip). "Runs for: The whole clip" stretches the first three. A `combo` that
+  does not start at the clip's own framing adds up when it is applied twice, as combos always have.
+- **Viewer.** The selected camera shows corner brackets, a cross at its anchor and a round handle.
+  They move the picture: dragging inside pulls it along, a corner pulled outwards brings it
+  closer, the round handle turns it, and the viewfinder takes the opposite change. While a camera
+  is selected, a press inside the brackets aims it and does not select the clip under the pointer.
+  Scaling a clip by its handles snaps only when nothing around it turns or mirrors it.
+- `u_layerScale` is first available in Renderly 1.0, so an item reading it asks for `>=1.0`.
+- As in S7.2, the golden harness draws pictures at the frame's size: the 800% push-in is a test
+  pattern and a text in a compound, sampled once at their final size and compared with the same
+  layers un-nested. The density of a 4K still is not measured there.

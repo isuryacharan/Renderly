@@ -7,7 +7,7 @@ import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand, type CommandDefinition } from "./commands";
 import { AUDIO_EFFECT_TYPES } from "./audio-effects-schema";
-import { REPEATABLE_COMPONENTS } from "./components";
+import { REPEATABLE_COMPONENTS, type Expression } from "./components";
 import { behaviourOf, cycles, insertKey, placeBehaviour, type Key } from "./keyframes";
 import {
   Flicks,
@@ -27,6 +27,7 @@ import {
   speedCurveOf,
 } from "./timeline";
 import { flicksPerFrame } from "./time";
+import { sameExpressions } from "./links";
 import { repointReferences } from "./references";
 import {
   AddClips,
@@ -170,6 +171,10 @@ export const PasteAttributes = defineCommand({
       .refine(
         (c) => c.every((x) => x.type !== "loudness"),
         "cannot paste loudness: it is measured per clip",
+      )
+      .refine(
+        (c) => c.every((x) => x.type !== "reverse"),
+        "cannot paste reverse: clips are reversed by the reverse command",
       ),
     /** The source's speed (average), used when a `speed` component is pasted. */
     speed: z.number().min(0).optional(),
@@ -278,6 +283,7 @@ function comparable(clip: Clip | DClip): string {
     .map((c) => {
       const rest: Record<string, unknown> = { ...c };
       delete rest["keys"];
+      delete rest["exprs"]; // compared by `sameExpressions`
       if (c["type"] === "audioFade") {
         delete rest["in"];
         delete rest["out"];
@@ -308,6 +314,16 @@ function joinProblem(project: DProject, left: DClip, right: DClip): string | nul
       return "The joined clip would read past its source";
   }
   if (comparable(left) !== comparable(right)) return "The clips have different settings";
+  const rights = right.components as Record<string, unknown>[];
+  for (const component of left.components as Record<string, unknown>[]) {
+    const other = rights.find(
+      (c) => c["type"] === component["type"] && c["id"] === component["id"],
+    );
+    const exprs = (c: Record<string, unknown> | undefined) =>
+      c?.["exprs"] as Record<string, Expression> | undefined;
+    if (!sameExpressions(left, exprs(component), right, exprs(other), left.duration))
+      return "The clips follow different expressions (rejoin the clip they follow first)";
+  }
   return null;
 }
 

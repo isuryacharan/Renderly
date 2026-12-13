@@ -6,6 +6,10 @@ manifest gives a small expression that turns one into the other, for example
 `evaluateExpression`). The language is deliberately tiny: numbers in, one number out, no loops,
 no assignment, no strings, no property access, no I/O.
 
+The language itself is `packages/expr`, which `@renderly/packs` re-exports. A project's property
+expressions use it too, with other names and three more functions: see
+[Expressions on a clip's properties](#expressions-on-a-clips-properties).
+
 ## Grammar
 
 From lowest to highest precedence:
@@ -117,3 +121,21 @@ arithmetic and `Math` functions, with no state, clock or randomness. Arithmetic,
 `cos`, `exp`, `log`, `pow` and the other transcendental functions are only approximated by the
 JavaScript standard, and may differ in the last bit between browsers or versions. Packs must not
 depend on that last bit, for example by comparing a `sin` result with `==`.
+
+## Expressions on a clip's properties
+
+In a project, a number of a clip can have an expression (`docs/decisions/0044-property-links.md`).
+It is the same language with these differences; none of this is available to packs.
+
+| Name | Meaning |
+|---|---|
+| `value` | The property's own setting, or its keyframes' value now |
+| `time` | Seconds into the clip |
+| `frame` | Frames into the clip, at the sequence's rate |
+| a link's name | The property the link reads, now or some frames earlier |
+| `wiggle(freq, amp)` | Smooth random movement between `-amp` and `amp`, about `freq` times a second |
+| `seconds(frames)` | How long that many frames last |
+| `frames(seconds)` | How many frames fit in that many seconds |
+
+The result is limited to the property's own range. `wiggle` has no state: the same clip gives the
+same movement on every play, and in the export.

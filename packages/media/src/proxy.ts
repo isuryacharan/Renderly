@@ -5,6 +5,12 @@
 /** The box a proxy fits within, on the source's coded frame (portrait frames turn the box). */
 export const PROXY_BOX = { long: 960, short: 540 } as const;
 
+/**
+ * The box of a reverse copy (S9.5, decision 0052): larger than a proxy's, since it stands in for
+ * the original only while the picture moves, without anyone having asked for smaller pictures.
+ */
+export const REVERSE_BOX = { long: 1920, short: 1080 } as const;
+
 /** Bits per pixel per frame of a proxy (0.3 is 9.3 Mbit/s at 960×540, 60 fps). */
 export const PROXY_BITS_PER_PIXEL = 0.3;
 
@@ -30,10 +36,14 @@ export function needsProxy(width: number, height: number): boolean {
  * The proxy's size for a coded frame of this size: within the box, the same aspect ratio, each
  * side even (H.264 4:2:0) and at least 2. A frame within the box keeps its size (made even).
  */
-export function proxySize(width: number, height: number): Size {
+export function proxySize(
+  width: number,
+  height: number,
+  box: { readonly long: number; readonly short: number } = PROXY_BOX,
+): Size {
   const landscape = width >= height;
-  const boxW = landscape ? PROXY_BOX.long : PROXY_BOX.short;
-  const boxH = landscape ? PROXY_BOX.short : PROXY_BOX.long;
+  const boxW = landscape ? box.long : box.short;
+  const boxH = landscape ? box.short : box.long;
   const fit = Math.min(1, boxW / width, boxH / height);
   const even = (n: number) => Math.max(2, 2 * Math.round((n * fit) / 2));
   return { width: even(width), height: even(height) };
@@ -47,10 +57,13 @@ export function proxyBitrate(size: Size, fps: number): number {
 
 /** H.264 profiles to try, best first: High, Main, Constrained Baseline (all level 4.0). */
 export const PROXY_CODECS = ["avc1.640028", "avc1.4D4028", "avc1.42E028"] as const;
+/** The same at level 5.1, for pictures larger than a proxy's. */
+const LARGE_CODECS = ["avc1.640033", "avc1.4D4033", "avc1.42E033"] as const;
 
 /** The encoder configurations to try for a proxy, in order. */
 export function proxyEncoderConfigs(size: Size, fps: number): VideoEncoderConfig[] {
-  return PROXY_CODECS.map((codec) => ({
+  const large = Math.max(size.width, size.height) > PROXY_BOX.long;
+  return (large ? LARGE_CODECS : PROXY_CODECS).map((codec) => ({
     codec,
     width: size.width,
     height: size.height,

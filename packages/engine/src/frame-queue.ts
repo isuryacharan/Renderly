@@ -31,6 +31,11 @@ export class FrameQueue<T extends Timed> {
     this.frames.push(frame);
   }
 
+  /** The next frame to come, left in the queue. */
+  peek(): T | null {
+    return this.frames[0] ?? null;
+  }
+
   /**
    * Removes and returns the latest frame that starts at or before `time`, with the frames before
    * it as dropped. Frames still in the future stay queued.
@@ -45,6 +50,13 @@ export class FrameQueue<T extends Timed> {
     const taken = this.frames.splice(0, index + 1);
     const frame = taken.pop() ?? null;
     return { frame, dropped: taken };
+  }
+
+  /** Removes and returns the frames a later queued frame has replaced by `time`. */
+  passed(time: number): T[] {
+    let keep = 0;
+    while (keep + 1 < this.frames.length && (this.frames[keep + 1] as T).time <= time) keep++;
+    return this.frames.splice(0, keep);
   }
 
   /** Removes everything, e.g. on seek or stop. */

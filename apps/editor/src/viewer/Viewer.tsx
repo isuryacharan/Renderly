@@ -25,6 +25,7 @@ import type { MeterState } from "./meters";
 import { EngineLink } from "./link";
 import { ViewerOverlay } from "./overlay";
 import { AlignMenu, useLayoutTools } from "./LayoutTools";
+import { VoiceOverNotice } from "../audio/VoiceOverBar";
 import { ProxySuggestionBanner, ProxyToggle } from "../proxies/ProxyControls";
 import { LagWatch, projectProxies } from "../proxies/proxies";
 import type { TextEditor } from "./text-edit/editor";
@@ -533,6 +534,8 @@ export function Viewer({
   // Timecode: written straight into the DOM on every playhead change.
   const sequence =
     project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
+  // Inside an open compound clip (S7.2) the picture is the compound's alone: the header says so.
+  const insideName = view.get().nest.length > 0 ? (sequence?.name ?? "") : null;
   const fps = sequence?.fps;
   useEffect(() => {
     if (!fps) return;
@@ -569,6 +572,12 @@ export function Viewer({
           </span>
         )}
         {sourceItem && <ActionTextButton id="viewer.showSequence" />}
+        {!sourceItem && insideName !== null && (
+          <span className="viewer__source text-caption" role="status">
+            <Icon name="compound" />
+            {t("compound.viewing", { name: insideName })}
+          </span>
+        )}
         <span className="r-toolbar__spacer" />
         <ActionButton id="keyframes.record" />
         <ActionButton id="viewer.magnifier" />
@@ -670,6 +679,7 @@ export function Viewer({
             <p>{t("scopes.magnifier.pixel", { x: magnified.texel[0], y: magnified.texel[1] })}</p>
           </div>
         )}
+        <VoiceOverNotice />
         <ViewerGpuNotice state={gpu} recent={health.recent} />
         {failed && (
           <p className="viewer__message" role="alert">

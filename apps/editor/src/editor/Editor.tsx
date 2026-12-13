@@ -2,6 +2,7 @@
 // status, and lays out the four panels. The panels are empty frames until M2 fills them.
 
 import { ProjectProxies, setProjectProxies } from "../proxies/proxies";
+import { ReverseCopies, setReverseCopies } from "../reverse/copies";
 import { ViewStore, type Project } from "@renderly/core";
 import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/storage";
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
@@ -22,6 +23,7 @@ import { CommandPalette } from "../actions/Palette";
 import { Actions } from "../actions/registry";
 import { openRoot, reconnectFolder, saveLastProject, type Place } from "../places";
 import { navigate } from "../route";
+import { settleNest } from "../compound/navigation";
 import { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
 import { ProjectPacks } from "../effects/project-packs";
@@ -34,7 +36,9 @@ import { CoverKeeper } from "../export/cover";
 import { Exports } from "../export/exports";
 import { analysisCacheFor } from "./analysis";
 import { EditingDialogs } from "./EditingDialogs";
+import { LinkWindows } from "../links/LinkWindows";
 import { LoudnessCentre } from "../audio/LoudnessDialog";
+import { RecordingCentre } from "../audio/VoiceOverBar";
 import { Layout } from "./Layout";
 import { LayoutMenu, SaveLayoutDialog } from "./LayoutMenu";
 import { LAYOUT_PRESETS, LayoutStore, type LayoutPresetId } from "./layouts";
@@ -288,18 +292,42 @@ function Frame({
       proxies.dispose();
     };
   }, [proxies]);
+  // Copies of reversed footage for playback (S9.5, decision 0052), in the same jobs list.
+  const copies = useMemo(
+    () =>
+      new ReverseCopies(
+        analysisCacheFor(session),
+        session.store,
+        status,
+        exports.jobs,
+        () => session.role === "writer",
+        (media) => proxies.pictureFile(media) !== null,
+      ),
+    [session, status, exports, proxies],
+  );
+  useEffect(() => {
+    setReverseCopies(copies);
+    const unsubscribe = proxies.subscribe(() => copies.later());
+    return () => {
+      unsubscribe();
+      setReverseCopies(null);
+      copies.dispose();
+    };
+  }, [copies, proxies]);
   useEffect(() => {
     // Low-spec devices: proxy jobs wait while the preview plays (decision 0048).
     const lowTier = budgets().tier === "low";
     if (!lowTier) return;
     let playing = view.get().playing;
     proxies.playing(playing, lowTier);
+    copies.playing(playing, lowTier);
     return view.subscribe(() => {
       if (view.get().playing === playing) return;
       playing = view.get().playing;
       proxies.playing(playing, lowTier);
+      copies.playing(playing, lowTier);
     });
-  }, [proxies, view]);
+  }, [proxies, copies, view]);
   useEffect(() => {
     // Dev builds only: how outside changes are noticed (decision 0026), for the checks.
     if (!import.meta.env.DEV) return;
@@ -534,6 +562,27 @@ function Frame({
     };
   }, [actions, layouts]);
 
+  // A compound clip is open (S7.2): every panel reads the sequence on screen, so all draw again
+  // when it changes; when an edit, an undo or a version from disk takes it away, the view goes
+  // back to the nearest sequence still there.
+  useSyncExternalStore(
+    (listener) => view.subscribe(listener),
+    () => view.get().sequence,
+  );
+  useEffect(() => {
+    const settle = () => {
+      const { nest } = view.get();
+      const back = settleNest(session.store.project, view.get());
+      if (!back) return;
+      void actions.ctx.link?.pause();
+      view.set(back);
+      const name = session.store.project.sequences.find((s) => s.id === back.sequence)?.name;
+      if (nest.length > 0 && name) toast(t("compound.gone", { name }));
+    };
+    settle();
+    return session.store.subscribe(settle);
+  }, [actions, session, view, toast]);
+
   // Buttons re-read enabled states after edits and selection, tool or transport changes.
   useEffect(() => {
     const refresh = () => actions.changed();
@@ -543,6 +592,7 @@ function Frame({
       view.select((s) => s.playing, refresh),
       view.select((s) => s.loop, refresh),
       view.select((s) => s.source, refresh),
+      view.select((s) => s.sequence, refresh),
       // Freeze frame, delete either side, rejoin and the marks depend on the playhead: refresh only
       // when one of them changes.
       view.select(
@@ -687,7 +737,15 @@ function Frame({
           onChoice={setFontChoice}
         />
         <EditingDialogs store={session.store} project={project} view={view} />
+        <LinkWindows store={session.store} project={project} view={view} />
         <LoudnessCentre exports={exports} store={session.store} view={view} />
+        <RecordingCentre
+          session={session}
+          view={view}
+          status={status}
+          jobs={exports.jobs}
+          writer={role === "writer"}
+        />
         <SpeechWindows
           store={session.store}
           view={view}

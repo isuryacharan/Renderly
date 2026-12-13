@@ -221,5 +221,8 @@ Built as decided, with these differences:
 - `compound.make` puts the compound on the lowest video track holding a moved clip and refuses to
   cover a clip left there; it needs at least one clip on a video track. `compound.expand` takes a
   compound at speed 1 with no components whose clips all lie inside its window.
-- The editor's actions (make, expand, open a nested sequence) are not built: an interface change
-  for a later step. `ViewState.sequence` already names the open sequence.
+- The editor's actions were built after S7.2 (`apps/editor/src/compound`, 2026-12-12).
+  `ViewState.sequence` names the open sequence and `ViewState.nest` the way back to the main one
+  (per level: the parent, the compound clip, its playhead, zoom and scroll); neither is project
+  data. The sequence at the bottom of that path, not the open one, is what export and the project's
+  cover take unless the person chooses otherwise in the export dialog.

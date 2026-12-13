@@ -8,12 +8,14 @@
 import {
   parentPlacements,
   placementAt,
+  placesClip,
   type LayerTransform,
   type ParentLink,
   type Placement,
   type TransformKeys,
 } from "./evaluate";
 import { layerMatrix, type Mat3 } from "./matrix";
+import type { Nest } from "./compound";
 import type { Sequence } from "./schema";
 import type { Flicks } from "./time";
 
@@ -45,9 +47,13 @@ export function previewSamples(samples: number, scale: number): number {
   return Math.max(2, Math.min(samples, Math.ceil(samples * scale)));
 }
 
+const sameNest = (a: Placement["nest"], b: Placement["nest"]): boolean =>
+  a === b || (a?.outer ?? []).every((v, i) => v === b?.outer[i]);
+
 const samePlacement = (a: Placement, b: Placement): boolean =>
   (a.parents?.length ?? 0) === (b.parents?.length ?? 0) &&
   (a.parents ?? []).every((p, i) => samePlacement(p, (b.parents as Placement[])[i] as Placement)) &&
+  sameNest(a.nest, b.nest) &&
   a.x === b.x &&
   a.y === b.y &&
   a.scaleX === b.scaleX &&
@@ -59,7 +65,8 @@ const samePlacement = (a: Placement, b: Placement): boolean =>
 /**
  * Where a clip sits at each sample of the frame at clip time `clipTime`: its keys evaluated at
  * `clipTime + offset` for each offset, and its parents (S7.3) at timeline time `parents.time +
- * offset`. Null when it sits in the same place at every sample (it does not move in this frame):
+ * offset`. With `view` (S7.4: cameras move it) each sample also has its own outer placement; `fixed`
+ * then keeps the clip itself where the frame has it, for a blur that is the camera's alone. Null when it sits in the same place at every sample (it does not move in this frame):
  * it is then drawn once, unblurred.
  */
 export function motionPlacements(
@@ -68,14 +75,19 @@ export function motionPlacements(
   clipTime: Flicks,
   offsets: readonly Flicks[],
   parents?: { links: readonly ParentLink[]; time: Flicks },
+  view?: { at: (offset: Flicks) => Nest | undefined; fixed?: boolean },
 ): Placement[] | null {
   const linked = parents !== undefined && parents.links.length > 0;
-  if ((!keys && !linked) || offsets.length < 2) return null;
+  if ((!keys && !linked && !view) || offsets.length < 2) return null;
   const placements = offsets.map((offset): Placement => {
-    const own = placementAt(transform, keys, clipTime + offset);
-    return linked
-      ? { ...own, parents: parentPlacements(parents.links, parents.time + offset) }
-      : own;
+    const by = view?.fixed ? 0 : offset;
+    const own = placementAt(transform, keys, clipTime + by);
+    const nest = view?.at(offset);
+    return {
+      ...own,
+      ...(linked ? { parents: parentPlacements(parents.links, parents.time + by) } : {}),
+      ...(nest ? { nest } : {}),
+    };
   });
   const first = placements[0] as Placement;
   return placements.every((p) => samePlacement(p, first)) ? null : placements;
@@ -88,12 +100,15 @@ export const motionMatrices = (
   height: number,
 ): Mat3[] => placements.map((p) => layerMatrix(p, width, height));
 
-/** Whether any clip of the sequence has motion blur switched on (the viewer says when it is cut). */
+/**
+ * Whether any clip or camera of the sequence has motion blur switched on (the viewer says when it
+ * is cut).
+ */
 export function motionBlurOn(sequence: Sequence): boolean {
   return sequence.tracks.some((track) =>
     track.clips.some((clip) =>
       (clip.components as { type: string; motionBlur?: unknown }[]).some(
-        (c) => c.type === "transform" && c.motionBlur === true,
+        (c) => placesClip(c.type) && c.motionBlur === true,
       ),
     ),
   );

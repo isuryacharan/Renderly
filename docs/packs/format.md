@@ -676,7 +676,8 @@ Any other key is a **custom key** and must carry a `label` (and may carry `label
 vocabulary key when one fits is better: the label is translated for free.
 
 Some keys are **reserved** and cannot name a parameter: the host inputs (`source`, `from`, `to`,
-`time`, `progress`, `resolution`, `frame`, `seed`, `random`, `targetSize`), the AI inputs, `width`,
+`time`, `progress`, `resolution`, `frame`, `seed`, `random`, `targetSize`,
+`layerScale`), the AI inputs, `width`,
 `height`, `out`, `pi`, `e`, `true`, `false`, and function names of the expression language and
 GLSL that read like keys (`pow`, `mix`, `clamp`, `smoothstep`, `step`, `logistic`, `min`, `max`,
 `abs`, `sin`, `cos`, …).
@@ -764,6 +765,16 @@ must match.
 | `seed` | `u_seed` | `uint` | yes | yes | Fixed for this use of the item (derived from the clip's id): the same on every frame. |
 | `random` | `u_random` | `float` | yes | yes | A value in [0, 1) for this frame: `rl_random01(u_seed, uint(u_frame))`. |
 | `targetSize` | `u_targetSize` | `vec2` | yes | yes | Size in pixels of the target this pass writes. |
+| `layerScale` | `u_layerScale` | `float` | yes | yes | How much the finished clip is magnified above its own transform: by cameras, compound clips and parents. 1 without them. |
+
+**Following a zoom.** Effects run over the clip as it already sits in the frame, so a size in
+pixels stays that size on screen when a camera zooms in, and the effect seems to shrink against
+its clip. Multiply sizes in pixels by `u_layerScale` to keep them in step:
+`float radius = p_radius * u_layerScale;`. The clip's own scale is not part of it: a person sets
+that while looking at the effect. On an adjustment layer it is always 1, because the layer grades the
+finished picture. A transition gets its outgoing clip's value before the cut and its incoming clip's
+after. Renderly 1.0 is the first release with this input: an item that reads it needs
+`"renderly": ">=1.0"` or later in `requires`.
 
 **AI inputs** are declared, not called: an item lists them in `inputs` (and the pack in
 `requires.inputs`), and the engine decides when to run the model, at what size, and caches the

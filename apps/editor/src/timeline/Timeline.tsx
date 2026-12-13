@@ -3,6 +3,8 @@
 
 import {
   LABEL_COLORS,
+  camerasByTrack,
+  isCaptionTrack,
   TEXT_STYLE_PRESETS,
   secondsToFlicks,
   type Project,
@@ -38,6 +40,7 @@ import { transitionFields } from "../actions/transition-actions";
 import { addStyledId } from "../actions/text-actions";
 import { Waveforms } from "./waveforms";
 import { analysisCacheFor } from "../editor/analysis";
+import { VoiceOverBar } from "../audio/VoiceOverBar";
 import { LevelMeter } from "../viewer/LevelMeter";
 
 declare global {
@@ -46,6 +49,10 @@ declare global {
     renderlyTimeline?: TimelineView;
   }
 }
+
+/** A camera moves what these tracks draw; captions and sound stay where they are. */
+const drawsUnderCamera = (track: Track) =>
+  track.kind !== "audio" && track.kind !== "effect" && !isCaptionTrack(track);
 
 const KIND_ICON: Record<Track["kind"], IconName> = {
   video: "video",
@@ -99,6 +106,7 @@ export function Timeline({
         actions.changed();
       },
       onEditMarker: (id) => actions.ctx.dialogs?.editMarker(id),
+      onOpenCompound: () => actions.run("compound.open"),
       // A library effect dropped on a clip, or on an effect track's empty stretch (S3.4).
       onEffectDrop: (key, target) => {
         const report = (message: string) => latest.current.toast(message, { kind: "danger" });
@@ -156,6 +164,13 @@ export function Timeline({
     project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
   const rows = timeline?.rows ?? (sequence ? layoutRows(sequence) : []);
   const counts = new Map<string, number>();
+  // Tracks a camera moves somewhere say so (S7.4): what it films depends on their order.
+  const films = sequence ? camerasByTrack(sequence) : [];
+  const filmed = new Set(
+    (sequence?.tracks ?? [])
+      .filter((tr, i) => (films[i]?.length ?? 0) > 0 && drawsUnderCamera(tr))
+      .map((tr) => tr.id),
+  );
   const labels = new Map<string, string>();
   for (const track of sequence?.tracks ?? []) {
     const n = (counts.get(track.kind) ?? 0) + 1;
@@ -264,7 +279,11 @@ export function Timeline({
         <ActionButton id="clip.rotate" />
         <ActionButton id="clip.detachAudio" />
         <ActionButton id="clip.link" />
+        <ActionButton id="clip.stagger" />
         <ActionButton id="audio.crossfade" />
+        <ActionButton id="compound.make" />
+        <ActionButton id="compound.open" />
+        <ActionButton id="compound.expand" />
         <ActionButton id="timeline.delete" />
         <MenuButton
           label={<Icon name="label" />}
@@ -283,6 +302,8 @@ export function Timeline({
         <ActionButton id="timeline.clearRange" />
         <ActionButton id="timeline.snapping" />
         <ActionButton id="timeline.insertMode" />
+        <ActionButton id="beats.mark" />
+        <ActionButton id="voiceOver.open" />
         <ActionButton id="graph.lane" />
         <span className="r-toolbar__spacer" />
         <ActionButton id="graph.toggle" />
@@ -290,6 +311,7 @@ export function Timeline({
         <ActionButton id="timeline.zoomIn" />
         <ActionButton id="timeline.fit" />
       </div>
+      <VoiceOverBar />
       <div className="timeline__body">
         {dragging && (
           <div
@@ -305,6 +327,7 @@ export function Timeline({
             <ActionButton id="timeline.addAudioTrack" />
             <ActionButton id="timeline.addAdjustmentLayer" />
             <ActionButton id="timeline.addNull" />
+            <ActionButton id="timeline.addCamera" />
             {/* Text (S4.3): at the playhead, plain or in a style preset. */}
             <ActionButton id="text.add" />
             <MenuButton
@@ -354,6 +377,16 @@ export function Timeline({
                     <span className="timeline__head-name text-caption" title={name}>
                       <Icon name={KIND_ICON[track.kind]} />
                       {name}
+                      {filmed.has(track.id) && (
+                        <span
+                          className="timeline__head-filmed"
+                          role="img"
+                          aria-label={t("timeline.track.filmed")}
+                          title={t("timeline.track.filmed")}
+                        >
+                          <Icon name="camera" />
+                        </span>
+                      )}
                     </span>
                     {(track.kind === "audio" || track.kind === "video") && (
                       <LevelMeter

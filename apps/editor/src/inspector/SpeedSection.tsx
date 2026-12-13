@@ -16,6 +16,7 @@ import {
   speedAt,
   speedCurveOf,
   sourceOffset,
+  isReversed,
   clipTiming,
   FLICKS_PER_SECOND,
   type Clip,
@@ -122,6 +123,7 @@ export function SpeedSection({
   );
   useEffect(() => void itemLibrary.loadKinds(["curve"]), []);
   const packCurves = itemLibrary.curves("speed");
+  const toast = useToast();
   const [selected, setSelected] = useState(0);
   const view = useActions().ctx.view;
   const playhead = useSyncExternalStore(
@@ -135,6 +137,9 @@ export function SpeedSection({
       </PropertySection>
     );
 
+  // A compound clip (S7.2) plays at one speed: no curve, and its sounds keep their own pitch
+  // settings.
+  const compound = timed.some((clip) => clip.sequence !== undefined);
   const curves = timed.map((clip) => speedCurveOf(clip));
   const curved = curves.some(Boolean);
   const curve = curves.every((c) => sameCurve(c, curves[0])) ? curves[0] : undefined;
@@ -143,7 +148,17 @@ export function SpeedSection({
   const duration = shared(timed.map((clip) => clip.duration));
   const keepPitch = shared(timed.map(keepPitchOf));
   const preset = curve ? SPEED_PRESETS.find((p) => sameCurve(p.points, curve))?.id : undefined;
-  const isDefault = !curved && speed === 1 && keepPitch === true;
+  const reversed = shared(timed.map(isReversed));
+  const isDefault = !curved && speed === 1 && keepPitch === true && reversed === false;
+  /** Turns the clips to play forwards or backwards; their linked sound turns with them. */
+  const turn = (backwards: boolean) => {
+    const result = store.dispatch({
+      type: "clip.reverse",
+      payload: { clips: ids, reversed: backwards },
+    });
+    if (!result.ok) toast(result.error.message, { kind: "danger" });
+    return result.ok;
+  };
   const point = curve?.[Math.min(selected, curve.length - 1)];
   const index = curve ? Math.min(selected, curve.length - 1) : 0;
 
@@ -173,42 +188,71 @@ export function SpeedSection({
     <PropertySection
       title={t("inspector.speed")}
       resetDisabled={readOnly || isDefault}
-      onReset={() => command.commit({ speed: 1, keepPitch: true })}
+      onReset={() =>
+        store.transaction(t("inspector.speed.resetStep"), () => {
+          if (reversed !== false && !turn(false)) return false;
+          command.commit({ speed: 1, keepPitch: true });
+          return true;
+        })
+      }
     >
-      <PropertyChoice label={t("inspector.speed.mode")}>
-        <div
-          className="r-segmented r-segmented--sm"
-          role="group"
-          aria-label={t("inspector.speed.modeLabel")}
-        >
-          <button
-            type="button"
-            aria-pressed={!curved}
-            disabled={readOnly}
-            onClick={() => curved && command.commit({ curve: null })}
+      {!compound && (
+        <PropertyChoice label={t("inspector.speed.direction")}>
+          <div
+            className="r-segmented r-segmented--sm"
+            role="group"
+            aria-label={t("inspector.speed.direction")}
           >
-            {t("inspector.speed.constant")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={curved}
-            disabled={readOnly}
-            onClick={() => {
-              if (curved) return;
-              // Start from the clip's speed, flat: the length stays as it is.
-              const v = Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed ?? 1));
-              command.commit({
-                curve: [
-                  { x: 0, v },
-                  { x: 1, v },
-                ],
-              });
-            }}
+            {[false, true].map((backwards) => (
+              <button
+                key={String(backwards)}
+                type="button"
+                aria-pressed={reversed === backwards}
+                disabled={readOnly}
+                onClick={() => reversed !== backwards && turn(backwards)}
+              >
+                {backwards ? t("inspector.speed.backwards") : t("inspector.speed.forwards")}
+              </button>
+            ))}
+          </div>
+        </PropertyChoice>
+      )}
+      {!compound && (
+        <PropertyChoice label={t("inspector.speed.mode")}>
+          <div
+            className="r-segmented r-segmented--sm"
+            role="group"
+            aria-label={t("inspector.speed.modeLabel")}
           >
-            {t("inspector.speed.curve")}
-          </button>
-        </div>
-      </PropertyChoice>
+            <button
+              type="button"
+              aria-pressed={!curved}
+              disabled={readOnly}
+              onClick={() => curved && command.commit({ curve: null })}
+            >
+              {t("inspector.speed.constant")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={curved}
+              disabled={readOnly}
+              onClick={() => {
+                if (curved) return;
+                // Start from the clip's speed, flat: the length stays as it is.
+                const v = Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed ?? 1));
+                command.commit({
+                  curve: [
+                    { x: 0, v },
+                    { x: 1, v },
+                  ],
+                });
+              }}
+            >
+              {t("inspector.speed.curve")}
+            </button>
+          </div>
+        </PropertyChoice>
+      )}
       {!curved && (
         <PropertyRow
           label={t("inspector.speed")}
@@ -326,30 +370,32 @@ export function SpeedSection({
           <SaveAsPackItem kind="curve" disabled={readOnly || clips.length !== 1} />
         </div>
       )}
-      <PropertyChoice label={t("inspector.speed.pitch")}>
-        <div
-          className="r-segmented r-segmented--sm"
-          role="group"
-          aria-label={t("inspector.speed.pitch")}
-        >
-          <button
-            type="button"
-            aria-pressed={keepPitch === true}
-            disabled={readOnly}
-            onClick={() => command.commit({ keepPitch: true })}
+      {!compound && (
+        <PropertyChoice label={t("inspector.speed.pitch")}>
+          <div
+            className="r-segmented r-segmented--sm"
+            role="group"
+            aria-label={t("inspector.speed.pitch")}
           >
-            {t("inspector.speed.keepPitch")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={keepPitch === false}
-            disabled={readOnly}
-            onClick={() => command.commit({ keepPitch: false })}
-          >
-            {t("inspector.speed.followSpeed")}
-          </button>
-        </div>
-      </PropertyChoice>
+            <button
+              type="button"
+              aria-pressed={keepPitch === true}
+              disabled={readOnly}
+              onClick={() => command.commit({ keepPitch: true })}
+            >
+              {t("inspector.speed.keepPitch")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={keepPitch === false}
+              disabled={readOnly}
+              onClick={() => command.commit({ keepPitch: false })}
+            >
+              {t("inspector.speed.followSpeed")}
+            </button>
+          </div>
+        </PropertyChoice>
+      )}
     </PropertySection>
   );
 }

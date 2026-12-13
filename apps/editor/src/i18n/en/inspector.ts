@@ -22,6 +22,10 @@ export const inspector = {
   "inspector.tab.colour": "Colour",
   // Animation presets and "Save as pack item" (S3.10).
   "inspector.animation.section": "Animation presets",
+  "inspector.animation.camera": "Camera moves",
+  "inspector.animation.length": "Runs for",
+  "inspector.animation.length.own": "Its own time",
+  "inspector.animation.length.clip": "The whole clip",
   "inspector.animation.in": "In",
   "inspector.animation.out": "Out",
   "inspector.animation.combo": "Over the whole clip",
@@ -54,6 +58,12 @@ export const inspector = {
   "inspector.parent.none": "None",
   "inspector.parent.option": "{name} at {start}",
   "inspector.null": "Null",
+  // A camera (S7.4).
+  "inspector.camera": "Camera",
+  "inspector.camera.note": "Films every track below it. Drag the picture in the viewer to aim it.",
+  "inspector.camera.zoom": "Zoom",
+  "inspector.camera.motionBlur.note":
+    "Blurs everything the camera films when it moves, at the canvas's shutter and samples.",
   "inspector.scale": "Scale",
   "inspector.scaleX": "Scale X",
   "inspector.scaleY": "Scale Y",
@@ -372,6 +382,23 @@ export const inspector = {
   "inspector.speed": "Speed",
   "inspector.speed.freeze": "A freeze frame holds one frame: it has no speed.",
   "inspector.speed.mode": "Mode",
+  // S9.5: which way the footage plays; a clip that plays backwards.
+  "inspector.speed.direction": "Direction",
+  "inspector.speed.resetStep": "Reset the speed",
+  "inspector.speed.forwards": "Forwards",
+  "inspector.speed.backwards": "Backwards",
+  // S9.5: the pictures between two source frames of slowed footage, and a blur along its movement.
+  "inspector.retime": "Footage motion",
+  "inspector.retime.between": "In between",
+  "inspector.retime.nearest": "Nearest",
+  "inspector.retime.nearest.note": "Each source frame is held until the next one.",
+  "inspector.retime.blend": "Blend",
+  "inspector.retime.blend.note": "Fades from each source frame to the next.",
+  "inspector.retime.flow": "Smooth",
+  "inspector.retime.flow.note": "Follows the movement in the footage to make the frames between.",
+  "inspector.retime.blur": "Blur",
+  "inspector.retime.note":
+    "In between shows when a clip plays slower than it was filmed. Blur follows what moves in the picture; 180° is a film camera's shutter.",
   "inspector.speed.modeLabel": "Speed mode",
   "inspector.speed.constant": "Constant",
   "inspector.speed.curve": "Curve",

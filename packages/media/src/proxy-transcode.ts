@@ -22,6 +22,7 @@ import {
 } from "mediabunny";
 import type { MediaInput } from "./protocol";
 import { proxyEncoderConfigs, proxySize, type Size } from "./proxy";
+import { flicksToSeconds, lookupSeconds, type Flicks } from "./time";
 
 export interface ProxyProgress {
   /** Source frames encoded. */
@@ -52,6 +53,25 @@ export interface ProxyOptions {
   held?: () => boolean;
   /** Stop after this many seconds of the source (benchmarks); the whole file when left out. */
   seconds?: number;
+  /**
+   * Only the frames showing in this span of source time, in flicks (a reverse copy). The copy's
+   * time 0 is `from`: the frame already showing there starts at 0.
+   */
+  range?: { from: Flicks; to: Flicks };
+  /** The box the copy fits within; a proxy's when left out. */
+  box?: { long: number; short: number };
+  /** Bytes written before the video (an analysis cache entry's header). */
+  prefix?: Uint8Array;
+}
+
+/** A stream whose positions begin `offset` bytes into `writable`. */
+function after(writable: FileSystemWritableFileStream, offset: number): WritableStream {
+  return new WritableStream<{ data: Uint8Array<ArrayBuffer>; position: number }>({
+    write: ({ data, position }) =>
+      writable.write({ type: "write", data, position: position + offset }),
+    close: () => writable.close(),
+    abort: (reason) => writable.abort(reason),
+  });
 }
 
 /** Encoder queue depth before the transcode waits: keeps a few frames in flight, no more. */
@@ -80,17 +100,22 @@ export async function transcodeProxy(
     if (!video) throw new Error("The file has no video track.");
     if (!(await video.canDecode())) throw new Error("This browser cannot decode the file's video.");
     const coded = { width: await video.getCodedWidth(), height: await video.getCodedHeight() };
-    const size = proxySize(coded.width, coded.height);
+    const size = proxySize(coded.width, coded.height, options.box);
     const first = await video.getFirstTimestamp();
     const resolution = await video.getTimeResolution();
     const rotation = await video.getRotation();
     const stats = await video.computePacketStats();
     const fps = stats.averagePacketRate;
-    const until = options.seconds === undefined ? Infinity : first + options.seconds;
+    const { range } = options;
+    const span = range ? flicksToSeconds(range.to - range.from) : options.seconds;
+    const until = span === undefined ? Infinity : first + flicksToSeconds(range?.from ?? 0) + span;
     const total =
-      options.seconds === undefined
+      span === undefined
         ? stats.packetCount
-        : Math.min(stats.packetCount, Math.ceil(options.seconds * fps));
+        : Math.min(
+            stats.packetCount,
+            Math.round((stats.packetCount * span) / ((await video.computeDuration()) - first)),
+          );
 
     let config: VideoEncoderConfig | null = null;
     for (const candidate of proxyEncoderConfigs(size, fps)) {
@@ -101,9 +126,16 @@ export async function transcodeProxy(
     }
     if (!config) throw new Error("This browser cannot encode H.264 for proxies.");
 
+    const prefix = options.prefix;
+    if (prefix) await writable.write(prefix as Uint8Array<ArrayBuffer>);
     output = new Output({
       format: new Mp4OutputFormat(),
-      target: new StreamTarget(writable as unknown as WritableStream, { chunked: true }),
+      target: new StreamTarget(
+        prefix ? after(writable, prefix.length) : (writable as unknown as WritableStream),
+        {
+          chunked: true,
+        },
+      ),
     });
     const source = new EncodedVideoPacketSource("avc");
     // The track's frame-rate metadata sets its timescale (mediabunny takes the denominator of
@@ -152,7 +184,11 @@ export async function transcodeProxy(
 
     const sink = new VideoSampleSink(video);
     let given = 0;
-    for await (const sample of sink.samples()) {
+    /** Container time of the copy's time 0. */
+    const zero = first + flicksToSeconds(Math.max(0, range?.from ?? 0));
+    for await (const sample of range
+      ? sink.samples(lookupSeconds(Math.max(0, range.from), first), until)
+      : sink.samples()) {
       try {
         if (failure) throw failure;
         if (cancelled()) throw new ProxyCancelled();
@@ -166,11 +202,12 @@ export async function transcodeProxy(
         } finally {
           frame.close();
         }
-        const timestamp = sample.timestamp - first;
-        times.push({ timestamp, duration: sample.duration });
+        const timestamp = Math.max(0, sample.timestamp - zero);
+        const duration = sample.timestamp + sample.duration - zero - timestamp;
+        times.push({ timestamp, duration });
         const scaled = new VideoFrame(canvas, {
           timestamp: Math.round(timestamp * 1e6),
-          duration: Math.round(sample.duration * 1e6),
+          duration: Math.round(duration * 1e6),
         });
         try {
           encoder.encode(scaled, { keyFrame: true });
@@ -186,6 +223,8 @@ export async function transcodeProxy(
     }
     if (cancelled()) throw new ProxyCancelled();
     await encoder.flush();
+    // The count was an estimate from the file's rate: the last word is what there was.
+    options.report?.({ done, total: done });
     await writing;
     if (failure) throw failure;
     if (given === 0) throw new Error("The file's video has no frames.");

@@ -395,6 +395,31 @@ export function upgrade27to28(document: Record<string, unknown>): Record<string,
   });
 }
 
+/**
+ * 28 → 29 (camera layer, S7.4, decision 0043): nothing stored changes. An effect-track clip may
+ * now be a camera; older projects have none, so every frame is as before.
+ */
+export function upgrade28to29(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
+/**
+ * 29 → 30 (property links, S7.6, decision 0044): nothing stored changes. A component may now hold
+ * `exprs` beside its `keys`, and a text clip a `counter`; older projects have neither, so every
+ * frame and every mix is as before.
+ */
+export function upgrade29to30(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
+/**
+ * 30 → 31 (reverse and retime, S9.5, decision 0052): nothing stored changes. Clips may now hold a
+ * `reverse` and a `retime` component; older clips have neither, so every frame is as before.
+ */
+export function upgrade30to31(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -423,6 +448,9 @@ const UPGRADES: Record<number, Upgrade> = {
   25: upgrade25to26,
   26: upgrade26to27,
   27: upgrade27to28,
+  28: upgrade28to29,
+  29: upgrade29to30,
+  30: upgrade30to31,
 };
 
 export function migrate(raw: unknown): MigrateResult {

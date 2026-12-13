@@ -8,11 +8,13 @@ import { itemLibrary } from "../items/library";
 import {
   clipEnd,
   clipMarkerTimes,
+  isBeatMarker,
   createId,
   clipTiming,
   flicksPerFrame,
   FLICKS_PER_SECOND,
   isAdjustment,
+  isCamera,
   isNull,
   isText,
   captionsOf,
@@ -24,6 +26,8 @@ import {
   sequenceDuration,
   snapTargets,
   sourceOffset,
+  isReversed,
+  reversedFrom,
   speedCurveOf,
   trackTransitions,
   transitionOf,
@@ -43,6 +47,12 @@ import { budgets } from "@renderly/media";
 import { ICONS } from "@renderly/ui";
 import { cssZoom, localPoint, windowPoint } from "@renderly/ui/react";
 import { colors, fonts, radius, spacing, textStyles, type ThemeId } from "@renderly/ui/tokens";
+import {
+  CompoundContentsCache,
+  pictureAt,
+  soundsBetween,
+  type CompoundContents,
+} from "../compound/contents";
 import type { MediaStatus } from "../editor/media-status";
 import { t } from "../i18n";
 import { onScaleChange } from "../scale";
@@ -96,6 +106,9 @@ export type Tool = "select" | "blade";
 const SCROLLBAR = 10;
 /** The flag at the foot of a clip marker, in pixels (S5.5). */
 const MARK_FLAG = 7;
+/** A beat marker (S8.4): its tick's height, and the least room between two that are drawn, px. */
+const BEAT_TICK = 8;
+const BEAT_GAP = 4;
 /** Keyframe diamonds on clips, in pixels. */
 const KEY_SIZE = 8;
 /** Clips narrower than this are drawn as plain rectangles, batched per track. */
@@ -203,6 +216,8 @@ export interface TimelineOptions {
   waveforms?: Waveforms;
   /** A marker was double-clicked: open its editor. */
   onEditMarker?: (id: string) => void;
+  /** A compound clip (now the selection) was double-clicked: open it. */
+  onOpenCompound?: () => void;
   /**
    * A library effect was dropped (S3.4): on a clip, or at a time on an effect track's empty
    * stretch. Returns false when it cannot go there (the drag then shows no drop).
@@ -216,6 +231,16 @@ export interface TimelineOptions {
   /** A library transition was dropped on the cut at the end of clip `clip`. */
   onTransitionDrop?: (key: string, clip: string) => void;
 }
+
+/** What a waveform is drawn from: the loudest peak (0-255) between two times of the clip. */
+interface Loudness {
+  /** Names the sound as it is now; another key when any of it changes or more peaks arrive. */
+  key: string;
+  /** -1 where no peak is computed yet. */
+  between(t0: number, t1: number): number;
+}
+
+const FLICKS = 705_600_000;
 
 /** Where a dragged library effect lands: a clip, or a time on an effect track. */
 export type EffectDropTarget = { clip: string } | { track: string; time: number };
@@ -271,6 +296,8 @@ export class TimelineView {
   private waveBars = new Float32Array(0);
   /** Clips' waveforms drawn once (renderWaveform), least recently used first. */
   private readonly waveCache = new Map<string, OffscreenCanvas>();
+  /** What the compound clips on screen hold (S7.2), for their thumbnails and waveforms. */
+  private readonly contents = new CompoundContentsCache();
   private readonly textWidths = new Map<string, number>();
   /** The project's media by id, rebuilt each draw. */
   private mediaById = new Map<string, MediaItem>();
@@ -334,6 +361,18 @@ export class TimelineView {
       ),
     );
 
+    // A compound clip opened or left: another sequence's rows, at their own scroll.
+    this.cleanup.push(
+      options.view.select(
+        (s) => s.sequence,
+        () => {
+          if (this.drag) this.cancelDrag();
+          this.scrollY = options.view.get().scroll.y;
+          options.onChange();
+        },
+      ),
+    );
+
     this.cleanup.push(onThemeChange(() => this.retheme()));
     // A graphics reset blanks the canvas (black: it is opaque) and may blank the waveform images
     // and filmstrip bitmaps kept from before it: make them again and draw everything.
@@ -357,6 +396,7 @@ export class TimelineView {
     on("pointermove", (e) => this.onMove(e));
     on("pointerup", (e) => this.onUp(e));
     on("pointercancel", () => this.cancelDrag());
+    on("dblclick", (e) => this.onDoubleClick(e));
     on("lostpointercapture", () => {
       if (this.drag) this.onUp(null);
     });
@@ -968,6 +1008,16 @@ export class TimelineView {
         return;
       }
     }
+  }
+
+  private onDoubleClick(e: MouseEvent): void {
+    if (this.tool !== "select" || e.shiftKey || e.ctrlKey || e.metaKey) return;
+    const { x, y } = this.local(e);
+    if (y < RULER_HEIGHT || y >= this.height - SCROLLBAR) return;
+    const hit = hitClip(this.rows, this.viewport, x, this.contentY(y));
+    if (!hit?.clip.sequence) return;
+    this.select([hit.clip.id]);
+    this.options.onOpenCompound?.();
   }
 
   private onUp(e: PointerEvent | null): void {
@@ -2067,25 +2117,19 @@ export class TimelineView {
    */
   private drawWaveform(
     clip: Clip,
-    media: MediaItem | undefined,
+    loudness: Loudness | null,
     x0: number,
     x1: number,
     top: number,
     bottom: number,
     view: View,
-    offline: boolean,
   ): void {
     const { ctx } = this;
     const mid = Math.round((top + bottom) / 2);
     const half = Math.max(1, (bottom - top) / 2 - 2);
-    const sound = (clip.components as { type: string; stream?: number }[]).find(
-      (c) => c.type === "audio",
-    );
-    const peaks =
-      media && !offline ? (this.options.waveforms?.get(media, sound?.stream ?? 0) ?? null) : null;
     const from = Math.max(0, Math.floor(x0));
     const to = Math.ceil(x1);
-    if (!peaks) {
+    if (!loudness) {
       ctx.fillRect(from, mid, Math.max(1, to - from), 1);
       return;
     }
@@ -2093,25 +2137,13 @@ export class TimelineView {
     // (scrolling, playback, selection): filling hundreds of bars every frame costs more.
     const clipWidth = clip.duration / view.zoom;
     const height = bottom - top;
-    if (media && clipWidth <= WAVE_CACHE_MAX_WIDTH && height > 0) {
-      const key = [
-        media.id,
-        sound?.stream ?? 0,
-        clip.in,
-        clip.speed,
-        JSON.stringify(speedCurveOf(clip) ?? null),
-        clip.duration,
-        view.zoom,
-        height,
-        this.dpr,
-        peaks.filled,
-        this.theme,
-      ].join(":");
+    if (clipWidth <= WAVE_CACHE_MAX_WIDTH && height > 0) {
+      const key = [loudness.key, clip.duration, view.zoom, height, this.dpr, this.theme].join(":");
       let image = this.waveCache.get(key);
       if (image) {
         this.waveCache.delete(key);
       } else {
-        image = this.renderWaveform(peaks, clip, clipWidth, height, view.zoom);
+        image = this.renderWaveform(loudness, clipWidth, height, view.zoom);
         if (this.waveCache.size >= waveCacheEntries()) {
           const oldest = this.waveCache.keys().next().value;
           if (oldest !== undefined) this.waveCache.delete(oldest);
@@ -2121,8 +2153,6 @@ export class TimelineView {
       ctx.drawImage(image, timeToX(view, clip.start), top, clipWidth, height);
       return;
     }
-    const perSecond = 705_600_000;
-    const timing = clipTiming(clip);
     // One outline for the whole clip, along the top of the bars and back along the bottom: one
     // shape fills much faster than a rectangle per pixel.
     const bars =
@@ -2131,10 +2161,7 @@ export class TimelineView {
         : (this.waveBars = new Float32Array(to - from));
     for (let x = from; x < to; x++) {
       const t0 = xToTime(view, x) - clip.start;
-      const t1 = t0 + view.zoom;
-      const s0 = (clip.in + sourceOffset(timing, t0)) / perSecond;
-      const s1 = (clip.in + sourceOffset(timing, t1)) / perSecond;
-      const peak = peaks.peakBetween(s0, Math.max(s1, s0 + 1 / perSecond));
+      const peak = loudness.between(t0, t0 + view.zoom);
       bars[x - from] = peak < 0 ? 0.5 : Math.max(0.5, (peak / 255) * half);
     }
     ctx.beginPath();
@@ -2153,10 +2180,75 @@ export class TimelineView {
     ctx.fill();
   }
 
+  /** The sound of a clip that plays a file; null while no peak is known (or it is offline). */
+  private clipLoudness(
+    clip: Clip,
+    media: MediaItem | undefined,
+    offline: boolean,
+  ): Loudness | null {
+    const sound = (clip.components as { type: string; stream?: number }[]).find(
+      (c) => c.type === "audio",
+    );
+    const stream = sound?.stream ?? 0;
+    const peaks = media && !offline ? (this.options.waveforms?.get(media, stream) ?? null) : null;
+    if (!media || !peaks) return null;
+    const timing = clipTiming(clip);
+    const reversed = reversedFrom(this.project, clip);
+    return {
+      key: [
+        media.id,
+        stream,
+        clip.in,
+        reversed === undefined ? "" : "reversed",
+        clip.speed,
+        JSON.stringify(speedCurveOf(clip) ?? null),
+        peaks.filled,
+      ].join(":"),
+      between: (t0, t1) =>
+        peakOver(
+          peaks,
+          clip.in + sourceOffset(timing, t0),
+          clip.in + sourceOffset(timing, t1),
+          reversed,
+        ),
+    };
+  }
+
+  /** The sound of a compound clip (S7.2): the loudest of the sounds inside it. */
+  private compoundLoudness(clip: Clip, inside: CompoundContents): Loudness | null {
+    const peaks = inside.sounds.map(
+      (piece) => this.options.waveforms?.get(piece.media, piece.stream) ?? null,
+    );
+    if (peaks.every((p) => p === null)) return null;
+    const of = new Map(inside.sounds.map((piece, i) => [piece, peaks[i] ?? null]));
+    return {
+      key: [
+        "compound",
+        inside.version,
+        clip.in,
+        clip.speed,
+        peaks.reduce((n, p) => n + (p?.filled ?? 0), 0),
+      ].join(":"),
+      between: (t0, t1) => {
+        let loudest = 0;
+        for (const { piece, from, to } of soundsBetween(
+          inside,
+          clip.in + t0 * clip.speed,
+          clip.in + t1 * clip.speed,
+        )) {
+          // Footage played backwards (S9.5) runs from later to earlier in its file.
+          const s0 = Math.min(from, to);
+          const s1 = Math.max(from, to, s0 + 1);
+          loudest = Math.max(loudest, of.get(piece)?.peakBetween(s0 / FLICKS, s1 / FLICKS) ?? 0);
+        }
+        return loudest;
+      },
+    };
+  }
+
   /** A clip's whole waveform as a picture `width` × `height` (CSS pixels) at the display's density. */
   private renderWaveform(
-    peaks: Peaks,
-    clip: Clip,
+    loudness: Loudness,
     width: number,
     height: number,
     zoom: number,
@@ -2172,12 +2264,8 @@ export class TimelineView {
     const mid = height / 2;
     const half = Math.max(1, height / 2 - 2);
     const columns = Math.ceil(width);
-    const perSecond = 705_600_000;
-    const timing = clipTiming(clip);
     const bar = (c: number) => {
-      const s0 = (clip.in + sourceOffset(timing, c * zoom)) / perSecond;
-      const s1 = (clip.in + sourceOffset(timing, (c + 1) * zoom)) / perSecond;
-      const peak = peaks.peakBetween(s0, Math.max(s1, s0 + 1 / perSecond));
+      const peak = loudness.between(c * zoom, (c + 1) * zoom);
       return peak < 0 ? 0.5 : Math.max(0.5, (peak / 255) * half);
     };
     const bars = Float32Array.from({ length: columns }, (_, c) => bar(c));
@@ -2261,7 +2349,11 @@ export class TimelineView {
     const kind = row.track.kind;
     const media = clip.media !== undefined ? this.mediaById.get(clip.media) : undefined;
     const state = media ? this.options.status.get(media.id) : undefined;
-    const offline = state?.status === "offline";
+    const inside =
+      clip.sequence === undefined ? null : this.contents.get(this.project, clip.sequence);
+    const offline =
+      state?.status === "offline" ||
+      (inside?.media.some((m) => this.options.status.get(m.id)?.status === "offline") ?? false);
     const dim = !clip.enabled || row.track.hidden;
     // The effect mark sits at the right end of the name row, where the clip is wide enough.
     const visible = Math.min(x1, width) - Math.max(x0, 0);
@@ -2279,7 +2371,8 @@ export class TimelineView {
     }
     ctx.clip();
 
-    const hasAudioStrip = kind === "video" && media?.audio !== undefined;
+    const hasAudioStrip =
+      kind === "video" && (media?.audio !== undefined || (inside?.sounds.length ?? 0) > 0);
     const stripTop = y + NAME_ROW;
     const stripBottom = y + h - (hasAudioStrip ? AUDIO_STRIP : 0);
 
@@ -2287,6 +2380,8 @@ export class TimelineView {
     if (kind === "video" && media?.video && !offline && stripBottom - stripTop > 8) {
       this.drawFilmstrip(clip, media, x0, Math.min(x1, width), stripTop, stripBottom, view, wants);
     }
+    if (inside && stripBottom - stripTop > 8)
+      this.drawCompoundStrip(clip, inside, x0, Math.min(x1, width), stripTop, stripBottom, wants);
 
     // Sound: the waveform, or a flat centre line where its peaks are not computed yet.
     ctx.fillStyle = c.onClip;
@@ -2297,7 +2392,10 @@ export class TimelineView {
         ctx.fillRect(x0, stripBottom, w, 1);
       }
       ctx.globalAlpha = (dim ? 0.5 : 1) * 0.7;
-      this.drawWaveform(clip, media, x0, Math.min(x1, width), top, y + h, view, offline);
+      const sound = inside
+        ? this.compoundLoudness(clip, inside)
+        : this.clipLoudness(clip, media, offline);
+      this.drawWaveform(clip, sound, x0, Math.min(x1, width), top, y + h, view);
     }
     ctx.globalAlpha = dim ? 0.5 : 1;
 
@@ -2326,6 +2424,11 @@ export class TimelineView {
         drawIcon(ctx, "text", textX, y + 3, 12, c.onClip);
         textX += 15;
       }
+      if (inside && room > 24) {
+        // A compound clip (S7.2): its icon, then its sequence's name.
+        drawIcon(ctx, "compound", textX, y + 3, 12, c.onClip);
+        textX += 15;
+      }
       if (clip.sticker && room > 24) {
         // A sticker (S3.10): its kind's icon, then its item's name.
         drawIcon(ctx, "image", textX, y + 3, 12, c.onClip);
@@ -2338,11 +2441,13 @@ export class TimelineView {
           ? textWords(clip) || "Text"
           : isNull(clip)
             ? "Null"
-            : isAdjustment(clip)
-              ? "Adjustment layer"
-              : clip.sticker
-                ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
-                : (media?.name ?? this.sequenceName(clip) ?? "");
+            : isCamera(clip)
+              ? "Camera"
+              : isAdjustment(clip)
+                ? "Adjustment layer"
+                : clip.sticker
+                  ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
+                  : (media?.name ?? this.sequenceName(clip) ?? "");
       // Clips at another speed say so after their name.
       const pace =
         clip.speed === 0
@@ -2352,7 +2457,9 @@ export class TimelineView {
             : clip.speed !== 1
               ? `${Number(clip.speed.toFixed(2))}×`
               : "";
-      const name = pace ? `${base} · ${pace}` : base;
+      const name = [base, isReversed(clip) ? t("timeline.reversed") : "", pace]
+        .filter(Boolean)
+        .join(" · ");
       const left = Math.min(x1, width) - textX - spacing.space6 - (effects ? FX_SIZE + 4 : 0);
       if (left > 8) {
         ctx.font = this.font("small");
@@ -2452,10 +2559,21 @@ export class TimelineView {
       ctx.beginPath();
       ctx.rect(x0, y, w, h);
       ctx.clip();
+      // Beats (S8.4) come by the hundred: short ticks at the clip's foot, the closest left out.
+      let lastBeat = -Infinity;
       for (const { marker, time } of marks) {
         const mx = Math.round(timeToX(view, time)) + 0.5;
         if (mx < -MARK_FLAG || mx > width + MARK_FLAG) continue;
         const colour = labelColor(c, marker.color);
+        if (isBeatMarker(marker)) {
+          if (mx - lastBeat < BEAT_GAP) continue;
+          lastBeat = mx;
+          ctx.fillStyle = c.selectionEdge;
+          ctx.fillRect(mx - 1.5, y + h - BEAT_TICK - 1, 3, BEAT_TICK + 1);
+          ctx.fillStyle = colour;
+          ctx.fillRect(mx - 0.5, y + h - BEAT_TICK, 1, BEAT_TICK);
+          continue;
+        }
         ctx.beginPath();
         ctx.moveTo(mx, y);
         ctx.lineTo(mx, y + h);
@@ -2575,24 +2693,10 @@ export class TimelineView {
     const centre = this.width / 2;
     const width = Math.max(2, Math.round(tileW * dpr));
     const height = Math.max(2, Math.round(stripH * dpr));
-    const last = Math.max(0, media.duration - 1);
+    const backwards = isReversed(clip);
     const tile = (tx: number, k: number) => {
-      const key = thumbKey(media.id, level, k);
-      let bitmap = this.thumbs.get(key);
-      if (!bitmap) {
-        wants.push({
-          key,
-          media: media.id,
-          time: Math.min(Math.max(0, k * slot + slot / 2), last),
-          priority: Math.abs(tx + tileW / 2 - centre),
-          width,
-          height,
-          rotation: video.rotation,
-        });
-        // A coarser picture already cached stands in while this one loads.
-        for (let up = 1; !bitmap && up <= 6; up++)
-          bitmap = this.thumbs.get(thumbKey(media.id, level + up, Math.floor(k / 2 ** up)));
-      }
+      const priority = Math.abs(tx + tileW / 2 - centre);
+      const bitmap = this.thumbnail(media, level, k, priority, width, height, wants, backwards);
       // The clip's own shape cuts the first and last tiles; tiles are never squeezed, and a 1px
       // gap in the clip colour separates them.
       if (bitmap) ctx.drawImage(bitmap, tx, top, tileW - 1, stripH);
@@ -2608,6 +2712,92 @@ export class TimelineView {
     } else
       for (let m = Math.floor(sourceAt(left) / span); xAt(m * span) < right; m++)
         tile(xAt(m * span), Math.floor((m * span + span / 2) / slot));
+  }
+
+  /**
+   * The cached picture of a file's slot `k` (2^level source flicks wide), asking for it when it
+   * is not there yet; a coarser one already cached stands in while it loads.
+   */
+  private thumbnail(
+    media: MediaItem,
+    level: number,
+    k: number,
+    priority: number,
+    width: number,
+    height: number,
+    wants: ThumbRequest[],
+    backwards = false,
+  ) {
+    // A clip played backwards counts its source from the end (S9.5): its slots are its own.
+    const strip = backwards ? `${media.id}<` : media.id;
+    const key = thumbKey(strip, level, k);
+    let bitmap = this.thumbs.get(key);
+    if (bitmap) return bitmap;
+    const slot = 2 ** level;
+    wants.push({
+      key,
+      media: media.id,
+      time: Math.min(
+        Math.max(0, backwards ? media.duration - k * slot - slot / 2 : k * slot + slot / 2),
+        Math.max(0, media.duration - 1),
+      ),
+      priority,
+      width,
+      height,
+      rotation: media.video?.rotation ?? 0,
+    });
+    for (let up = 1; !bitmap && up <= 6; up++)
+      bitmap = this.thumbs.get(thumbKey(strip, level + up, Math.floor(k / 2 ** up)));
+    return bitmap;
+  }
+
+  /**
+   * A compound clip's filmstrip (S7.2): tiles the shape of its nested frame on a grid of its
+   * nested time, each showing the topmost footage under its middle, fitted inside the tile. A
+   * stretch with no footage (texts, stickers, gaps) keeps the clip colour.
+   */
+  private drawCompoundStrip(
+    clip: Clip,
+    inside: CompoundContents,
+    x0: number,
+    x1: number,
+    top: number,
+    bottom: number,
+    wants: ThumbRequest[],
+  ): void {
+    const nested = this.project.sequences.find((s) => s.id === clip.sequence);
+    const left = Math.max(x0, 0);
+    const right = Math.min(x1, this.width);
+    if (!nested || right <= left) return;
+    const { ctx, dpr } = this;
+    const { zoom } = this.viewport;
+    const stripH = bottom - top;
+    const tileW = (stripH * nested.width) / nested.height;
+    // Nested time moves along the clip at its speed; a still (speed 0) repeats its one picture.
+    const span = tileW * zoom * (clip.speed || 1);
+    const level = Math.floor(Math.log2(Math.max(1, span)));
+    const origin = clip.speed === 0 ? 0 : clip.in;
+    const xAt = (m: number) => x0 - 1 + (m * tileW - (origin / span) * tileW);
+    for (let m = Math.floor((left - xAt(0)) / tileW); xAt(m) < right; m++) {
+      const piece = pictureAt(inside, clip.speed === 0 ? clip.in : (m + 0.5) * span);
+      const video = piece?.media.video;
+      if (!piece || !video) continue;
+      const sideways = video.rotation === 90 || video.rotation === 270;
+      const aspect = sideways ? video.height / video.width : video.width / video.height;
+      const w = Math.min(tileW, stripH * aspect);
+      const h = w / aspect;
+      const source = piece.source(clip.speed === 0 ? clip.in : (m + 0.5) * span);
+      const bitmap = this.thumbnail(
+        piece.media,
+        level,
+        Math.floor(source / 2 ** level),
+        Math.abs(xAt(m) + tileW / 2 - this.width / 2),
+        Math.max(2, Math.round(w * dpr)),
+        Math.max(2, Math.round(h * dpr)),
+        wants,
+      );
+      if (bitmap) ctx.drawImage(bitmap, xAt(m) + (tileW - w) / 2, top + (stripH - h) / 2, w - 1, h);
+    }
   }
 
   private measure(text: string, font: string): number {
@@ -2694,4 +2884,14 @@ function drawIcon(
   ctx.lineJoin = "round";
   for (const path of paths) ctx.stroke(path);
   ctx.restore();
+}
+
+/**
+ * The loudest peak over source times [s0, s1), in flicks. For a clip played backwards they count
+ * back from `reversed` (S9.5), and the peaks are the file's own.
+ */
+function peakOver(peaks: Peaks, s0: number, s1: number, reversed: number | undefined): number {
+  const end = Math.max(s1, s0 + 1);
+  const [from, to] = reversed === undefined ? [s0, end] : [reversed - end, reversed - s0];
+  return peaks.peakBetween(from / FLICKS, to / FLICKS);
 }

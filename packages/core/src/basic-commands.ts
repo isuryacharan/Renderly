@@ -2,6 +2,7 @@
 // ripple, trim, ...) arrive in S1.3 on the same registry.
 
 import type { Draft } from "immer";
+import { placesClip } from "./evaluate";
 import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
 import { maskOn } from "./mask-target";
@@ -9,7 +10,7 @@ import { getPath, hasPath, pathParts, setPath } from "./paths";
 import {
   componentDefaults,
   componentTypes,
-  MEASURED_COMPONENTS,
+  OWN_COMMAND_COMPONENTS,
   REPEATABLE_COMPONENTS,
 } from "./components";
 import { keyAt } from "./keyframe-commands";
@@ -155,7 +156,10 @@ export const SetComponentFieldMany = defineCommand({
       field: z
         .string()
         .min(1)
-        .refine((f) => f !== "type" && f !== "keys", "cannot set `type` or `keys`"),
+        .refine(
+          (f) => !["type", "keys", "exprs"].includes(f),
+          "cannot set `type`, `keys` or `exprs`",
+        ),
       index: z.int().min(0).max(3).optional(),
       value: FieldValue.optional(),
       values: z.array(FieldValue).optional(),
@@ -191,12 +195,8 @@ export const SetComponentFieldMany = defineCommand({
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
     refuseMatte(component, mask);
-    if (MEASURED_COMPONENTS.includes(component))
-      throw new CommandError(
-        "rejected",
-        "Loudness changes through the loudness commands",
-        "component",
-      );
+    if (OWN_COMMAND_COMPONENTS[component] !== undefined)
+      throw new CommandError("rejected", OWN_COMMAND_COMPONENTS[component], "component");
     // A field may be a path into the component ("style.size" of a text, paths.ts).
     if (!((pathParts(field)[0] as string) in componentDefaults(component)))
       throw new CommandError(
@@ -288,12 +288,8 @@ export const ResetComponent = defineCommand({
       throw new CommandError("not-found", `No component type ${component}`, "component");
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
-    if (MEASURED_COMPONENTS.includes(component))
-      throw new CommandError(
-        "rejected",
-        "Loudness changes through the loudness commands",
-        "component",
-      );
+    if (OWN_COMMAND_COMPONENTS[component] !== undefined)
+      throw new CommandError("rejected", OWN_COMMAND_COMPONENTS[component], "component");
     refuseMatte(component, mask);
     for (const id of clips) {
       const clip = findClip(project, id);
@@ -313,7 +309,7 @@ export const ResetComponent = defineCommand({
       const at = components.findIndex((c) => c["type"] === component);
       if (at < 0) continue;
       // A reset changes the component's values, not what the clip refers to (decision 0042).
-      const parent = component === "transform" ? components[at]?.["parent"] : undefined;
+      const parent = placesClip(component) ? components[at]?.["parent"] : undefined;
       components[at] = {
         ...componentDefaults(component),
         ...(parent !== undefined ? { parent } : {}),
@@ -334,7 +330,10 @@ export const SetComponentField = defineCommand({
     field: z
       .string()
       .min(1)
-      .refine((f) => f !== "type" && f !== "keys", "cannot set `type` or `keys`"),
+      .refine(
+        (f) => !["type", "keys", "exprs"].includes(f),
+        "cannot set `type`, `keys` or `exprs`",
+      ),
     value: z.union([z.number(), z.boolean(), z.string(), z.array(z.number()).min(1).max(4)]),
     /** A mask by its id (version 28); left out, the first. */
     mask: Id.optional(),
@@ -344,12 +343,8 @@ export const SetComponentField = defineCommand({
     refuseMatte(component, mask);
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
-    if (MEASURED_COMPONENTS.includes(component))
-      throw new CommandError(
-        "rejected",
-        "Loudness changes through the loudness commands",
-        "component",
-      );
+    if (OWN_COMMAND_COMPONENTS[component] !== undefined)
+      throw new CommandError("rejected", OWN_COMMAND_COMPONENTS[component], "component");
     const owner = findClip(project, clip);
     const components = owner.components as Record<string, unknown>[];
     const target =

@@ -121,7 +121,7 @@ export {
   PasteClips,
   SetClipLabel,
 } from "./editing-commands";
-export { INITIAL_VIEW, ViewStore, type ViewState } from "./view-state";
+export { INITIAL_VIEW, ViewStore, type NestLevel, type ViewState } from "./view-state";
 export {
   checkTimeline,
   clipAt,
@@ -132,6 +132,7 @@ export {
   snapTo,
   clipTiming,
   isAdjustment,
+  isCamera,
   isNull,
   isSourceless,
   isSticker,
@@ -173,11 +174,57 @@ export {
   SetSpeed,
   SetTrackFlags,
   SplitClips,
+  StaggerClips,
   deleteClips,
   TrimClips,
   withLinked,
 } from "./timeline-commands";
-export { AddMask, AddNull, MoveMask, RemoveMask, SetMatte, SetParent } from "./reference-commands";
+export { ReverseClips } from "./reverse-command";
+export {
+  INTERPOLATIONS,
+  isReversed,
+  retimeOf,
+  reversedFrom,
+  reversedSource,
+  type Interpolation,
+  type Retime,
+} from "./reverse";
+export { RemoveExpression, SetCounter, SetExpression } from "./link-commands";
+export {
+  bakeBinding,
+  bindingsOf,
+  drivablePaths,
+  drivenClip,
+  drivenSequence,
+  hasExpressions,
+  isLive,
+  linkNameProblem,
+  linkProblems,
+  MAX_LINK_CHAIN,
+  MAX_LINK_READS,
+  namedComponent,
+  parseProperty,
+  propertyOf,
+  tryExpression,
+  type ExpressionTarget,
+  type ExpressionTrial,
+} from "./links";
+export {
+  EXPRESSION_VARIABLES,
+  PROPERTY_FUNCTIONS,
+  readSource,
+  type Drive,
+  type DriveSource,
+} from "./drive";
+export {
+  AddCamera,
+  AddMask,
+  AddNull,
+  MoveMask,
+  RemoveMask,
+  SetMatte,
+  SetParent,
+} from "./reference-commands";
 export { maskOn, newMaskId } from "./mask-target";
 export {
   canMatte,
@@ -189,6 +236,7 @@ export {
   parentChain,
   referenceProblems,
   referenceRole,
+  placementOf,
   referencesOf,
   remapReferences,
   storedPlacement,
@@ -341,6 +389,8 @@ export {
   type SequenceGraph,
   type TransformKeys,
 } from "./evaluate";
+export { cameraBlursAt, camerasByTrack, placesClip } from "./evaluate";
+export * from "./camera";
 export * from "./matrix";
 export * from "./motion";
 export * from "./compound";
@@ -538,6 +588,8 @@ export {
   DistributeClips,
   MoveGuide,
   RemoveClipMarkers,
+  SetClipBeats,
+  isBeatMarker,
   RemoveGuides,
   SetClipMarker,
   clipBox,
@@ -546,3 +598,4 @@ export {
   type AlignEdge,
   type Box,
 } from "./layout";
+export type { Expression, LinkBinding } from "./components";

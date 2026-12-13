@@ -4,6 +4,8 @@
 // Each node shows its name, reorder, on and off and remove, then its values as property rows.
 // Adding goes through the `audioEffects.add*` actions, with the track or master as argument.
 
+import { useExpressions } from "../links/expressions";
+import { shownClip } from "../links/properties";
 import {
   valueAt,
   type AudioEffectType,
@@ -180,8 +182,10 @@ export function AudioEffectsSection({
   return (
     <>
       <PropertySection title={t("inspector.audioFx.clip")}>
-        <AddRow args={undefined} readOnly={readOnly} />
-        {clip ? (
+        {!clip?.sequence && <AddRow args={undefined} readOnly={readOnly} />}
+        {clip?.sequence ? (
+          <p className="inspector__note text-small">{t("compound.audioFx")}</p>
+        ) : clip ? (
           <ChainBlocks
             store={store}
             chain={{ kind: "clip", clip, target: { clips: [clip.id] } }}
@@ -314,14 +318,32 @@ function NodeBlock({
     ...(clip ? { time: playhead } : {}),
   });
 
+  // A number that follows an expression shows what it gives (S7.6); chains of tracks and the
+  // master have none.
+  const driven =
+    clip &&
+    (
+      shownClip(
+        store.project.sequences.find((s) =>
+          s.tracks.some((track) => track.clips.some((c) => c.id === clip.id)),
+        ),
+        clip,
+      ).components as unknown as (typeof node)[]
+    ).find((c) => c.id === node.id);
+  const expression = useExpressions(clip ? [clip] : [], [node as never], {
+    component: node.type,
+    effect: node.id,
+  });
+
   /** The value a number shows at the playhead (its keys there, when it has keys). */
   const shown = (row: Row & { kind: "number" }) => {
-    const keys = node.keys?.[row.field];
+    const keys = (driven ?? node).keys?.[row.field];
     const stored = keys?.length ? valueAt(keys, local) : node[row.field];
     return typeof stored === "number" ? stored : row.default;
   };
 
   const handlers = (field: string) => ({
+    expression: expression([field]),
     onBegin: () => {
       if (view.get().playing) actions.run("playback.pause");
       try {

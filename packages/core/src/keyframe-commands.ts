@@ -9,7 +9,7 @@ import { maskOn } from "./mask-target";
 import {
   componentDefaults,
   componentTypes,
-  MEASURED_COMPONENTS,
+  OWN_COMMAND_COMPONENTS,
   REPEATABLE_COMPONENTS,
 } from "./components";
 import {
@@ -59,8 +59,8 @@ export function componentOn(clip: DClip, type: string): Component {
     throw new CommandError("not-found", `No component type ${type}`, "component");
   if (REPEATABLE_COMPONENTS.includes(type))
     throw new CommandError("rejected", `Name the ${type} by its id`, "effect");
-  if (MEASURED_COMPONENTS.includes(type))
-    throw new CommandError("rejected", "Loudness is never keyed", "component");
+  if (OWN_COMMAND_COMPONENTS[type] !== undefined)
+    throw new CommandError("rejected", `The ${type} component is never keyed`, "component");
   if (type === "mask") return maskOn(clip, undefined, true) as Component;
   const components = clip.components as Component[];
   let found = components.find((c) => c["type"] === type);

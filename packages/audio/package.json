@@ -7,6 +7,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./ring": "./src/ring.ts",
     "./resample": "./src/resample.ts",
     "./stretch": "./src/stretch.ts"
   },

@@ -39,6 +39,8 @@ export {
   proxyBitrate,
   proxyEncoderConfigs,
   proxySize,
+  PROXY_BITS_PER_PIXEL,
+  REVERSE_BOX,
 } from "./proxy";
 export { ProxyCancelled, transcodeProxy } from "./proxy-transcode";
 export type { ProxyOptions, ProxyProgress, ProxyResult } from "./proxy-transcode";

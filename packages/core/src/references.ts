@@ -10,8 +10,10 @@ import {
   parentOf,
   parentPlacements,
   PLACEMENT_KEYS,
+  placesClip,
   type Placement,
 } from "./evaluate";
+import { bindingsOf, readerCut, remapLinks, repointLinks } from "./links";
 import {
   decomposePlacement,
   IDENTITY_MATRIX,
@@ -31,7 +33,10 @@ type Component = Record<string, unknown>;
 /** The deepest a matte chain may go (decision 0042). */
 export const MAX_MATTE_DEPTH = 4;
 
-/** Components a null may not hold beside its transform: a null draws, grades and runs nothing. */
+/**
+ * Components a null may not hold beside its transform, nor a camera beside its viewfinder: both
+ * draw, grade and run nothing.
+ */
 const NOT_ON_NULLS = [
   "adjust",
   "lut",
@@ -47,14 +52,22 @@ const NOT_ON_NULLS = [
   "transitionOut",
   "speed",
 ];
+/** What a camera (S7.4) may not hold: its own component is all of its placement. */
+const NOT_ON_CAMERAS = [...NOT_ON_NULLS, "transform", "null", "text", "textAnimation"];
 
 const componentsOf = (clip: { components: readonly unknown[] }) =>
   clip.components as readonly Component[];
 const find = (clip: { components: readonly unknown[] }, type: string) =>
   componentsOf(clip).find((c) => c["type"] === type);
 
+/** The component that places a clip: a camera's viewfinder, else its transform. */
+export const placementOf = (clip: {
+  components: readonly unknown[];
+}): Record<string, unknown> | undefined => find(clip, "camera") ?? find(clip, "transform");
+
 /** What a clip is, for the reference rules. */
-export type ReferenceRole = "picture" | "text" | "null" | "adjustment" | "caption" | "audio";
+export type ReferenceRole =
+  "picture" | "text" | "null" | "camera" | "adjustment" | "caption" | "audio";
 
 export function referenceRole(
   track: Pick<AnyTrack, "kind" | "captions">,
@@ -62,13 +75,14 @@ export function referenceRole(
 ): ReferenceRole {
   if (track.kind === "audio") return "audio";
   if (track.kind === "text") return track.captions ? "caption" : "text";
-  if (track.kind === "effect") return find(clip, "null") ? "null" : "adjustment";
+  if (track.kind === "effect")
+    return find(clip, "camera") ? "camera" : find(clip, "null") ? "null" : "adjustment";
   return "picture";
 }
 
 /** Whether a clip of this role may have a parent or be one (adjustment layers and captions not). */
 export const canParent = (role: ReferenceRole) =>
-  role === "picture" || role === "text" || role === "null";
+  role === "picture" || role === "text" || role === "null" || role === "camera";
 
 /** Whether a clip of this role may take a track matte or be one (S7.5): pictures and texts. */
 export const canMatte = (role: ReferenceRole) => role === "picture" || role === "text";
@@ -92,7 +106,7 @@ export function referencesOf(clip: { components: readonly unknown[] }): ClipRefe
 /** Points `clip`'s references to `from` at `to` instead (on a draft or a fresh copy). */
 function repoint(clip: { components: unknown[] | readonly unknown[] }, from: string, to: string) {
   for (const c of clip.components as Component[]) {
-    if (c["type"] === "transform" && c["parent"] === from) c["parent"] = to;
+    if (placesClip(c["type"]) && c["parent"] === from) c["parent"] = to;
     if (c["type"] === "matte" && c["source"] === from) c["source"] = to;
   }
 }
@@ -164,6 +178,21 @@ export function referenceProblems(sequence: AnySequence): ReferenceProblem[] {
       const role = referenceRole(track, clip);
       componentsOf(clip).forEach((component, k) => {
         const at = [...path, "components", k];
+        if (component["type"] === "camera") {
+          if (track.kind !== "effect")
+            problems.push({
+              path: [...at, "type"],
+              message: "is a camera: it goes on an effect track",
+            });
+          const extra = componentsOf(clip).find((other) =>
+            NOT_ON_CAMERAS.includes(String(other["type"])),
+          );
+          if (extra)
+            problems.push({
+              path: [...at, "type"],
+              message: `is a camera: it cannot also hold a ${String(extra["type"])} component`,
+            });
+        }
         if (component["type"] === "null") {
           if (track.kind !== "effect")
             problems.push({
@@ -179,7 +208,7 @@ export function referenceProblems(sequence: AnySequence): ReferenceProblem[] {
               message: `is a null: it cannot also hold a ${String(extra["type"])} component`,
             });
         }
-        if (component["type"] === "transform" && typeof component["parent"] === "string") {
+        if (placesClip(component["type"]) && typeof component["parent"] === "string") {
           const parent = component["parent"];
           const where = [...at, "parent"];
           const target = byId.get(parent);
@@ -257,22 +286,47 @@ export function splitReferences<C extends AnyClip, T extends AnyTrack>(
   right: C,
   t: number,
   split: (track: T, clip: C, t: number) => C,
+  frame: number,
 ): void {
-  const referrers: { clip: C; track: T }[] = [];
+  // Where a reader is cut: at `t`, or for a delayed link (S7.6, decision 0044) that much later.
+  const cut = (delay: number) => readerCut(t, delay, frame);
+  const referrers: { clip: C; track: T; cuts: number[] }[] = [];
   for (const track of sequence.tracks)
-    for (const clip of track.clips)
-      if (clip !== left && clip !== right && referencesOf(clip).some((r) => r.target === left.id))
-        referrers.push({ clip: clip as C, track });
+    for (const clip of track.clips) {
+      if (clip === left || clip === right) continue;
+      const cuts = [
+        ...(referencesOf(clip).some((r) => r.target === left.id) ? [t] : []),
+        ...bindingsOf(clip)
+          .filter((b) => b.clip === left.id)
+          .map((b) => cut(b.delay)),
+      ];
+      if (cuts.length > 0)
+        referrers.push({
+          clip: clip as C,
+          track,
+          cuts: [...new Set(cuts)].sort((a, b) => a - b),
+        });
+    }
   const wasSource = referrers.some(({ clip }) => find(clip, "matte")?.["source"] === left.id);
-  for (const { clip, track } of referrers) {
-    if (clip.start + clip.duration <= t) continue;
-    if (clip.start >= t) repoint(clip, left.id, right.id);
-    else repoint(split(track, clip, t), left.id, right.id);
+  for (const { clip, track, cuts } of referrers) {
+    let rest = clip;
+    for (const at of cuts) {
+      // A cascade may have cut it here already: go on in the part that covers the next cut.
+      rest =
+        (track.clips as readonly C[]).find(
+          (c) => c.start < at && at < c.start + c.duration && (c === rest || c.start > clip.start),
+        ) ?? rest;
+      if (rest.start < at && at < rest.start + rest.duration) rest = split(track, rest, at);
+    }
   }
-  // Right halves a cascade made (a referrer cut because its own parent was) start at `t` too.
+  // Every half that starts at or after its cut reads the right half, those a cascade made (a
+  // referrer cut because its own parent was) included, and so does a link to the clip itself.
   for (const track of sequence.tracks)
-    for (const clip of track.clips)
-      if (clip !== left && clip !== right && clip.start >= t) repoint(clip, left.id, right.id);
+    for (const clip of track.clips) {
+      if (clip === left) continue;
+      if (clip !== right && clip.start >= t) repoint(clip, left.id, right.id);
+      repointLinks(clip, left.id, right.id, cut);
+    }
   // A matte source is hidden over its whole span. A half no clip reads as its matte any more
   // would be drawn, so it is disabled in the same step and no frame changes (owner, 2026-12-11).
   if (!wasSource) return;
@@ -288,14 +342,18 @@ export function splitReferences<C extends AnyClip, T extends AnyTrack>(
 
 /** Points every reference to `from` in the sequence at `to` (a rejoin keeps the left clip). */
 export function repointReferences(sequence: AnySequence, from: string, to: string): void {
-  for (const track of sequence.tracks) for (const clip of track.clips) repoint(clip, from, to);
+  for (const track of sequence.tracks)
+    for (const clip of track.clips) {
+      repoint(clip, from, to);
+      repointLinks(clip, from, to);
+    }
 }
 
 // --- placement ---
 
-/** A clip's own placement from its stored transform (keys left out). */
+/** A clip's own placement from its stored transform or viewfinder (keys left out). */
 export function storedPlacement(clip: { components: readonly unknown[] }): Placement {
-  const t = (find(clip, "transform") ?? {}) as {
+  const t = (placementOf(clip) ?? {}) as {
     position?: number[];
     scale?: number[];
     rotation?: number;
@@ -316,11 +374,19 @@ export function storedPlacement(clip: { components: readonly unknown[] }): Place
   };
 }
 
-/** Whether a clip's placement has keys (it moves over time). */
+/** Whether a clip's placement has keys or an expression (it moves over time). */
 export function hasPlacementKeys(clip: { components: readonly unknown[] }): boolean {
-  const keys = find(clip, "transform")?.["keys"] as Record<string, unknown[]> | undefined;
-  return PLACEMENT_KEYS.some((field) => (keys?.[field]?.length ?? 0) > 0);
+  const keys = placementOf(clip)?.["keys"] as Record<string, unknown[]> | undefined;
+  return (
+    PLACEMENT_KEYS.some((field) => (keys?.[field]?.length ?? 0) > 0) || hasPlacementLinks(clip)
+  );
 }
+
+/** Whether an expression drives a clip's placement (S7.6). */
+const hasPlacementLinks = (clip: { components: readonly unknown[] }) =>
+  Object.keys((placementOf(clip)?.["exprs"] as object | undefined) ?? {}).some((path) =>
+    (PLACEMENT_KEYS as readonly string[]).includes(path.split(".")[0] as string),
+  );
 
 /**
  * Writes a solved own matrix into a clip's transform (anchor kept). False, changing nothing, when
@@ -332,7 +398,7 @@ function writePlacement(
   width: number,
   height: number,
 ): boolean {
-  const transform = find(clip, "transform") as Component | undefined;
+  const transform = placementOf(clip);
   if (!transform) return false;
   const placement = storedPlacement(clip);
   const solved = decomposePlacement(
@@ -346,10 +412,14 @@ function writePlacement(
   if (!solved) return false;
   const values = [solved.x, solved.y, solved.scaleX, solved.scaleY, solved.rotation];
   if (!values.every(Number.isFinite) || !(solved.scaleX > 0) || !(solved.scaleY > 0)) return false;
+  const camera = transform["type"] === "camera";
+  // A viewfinder has no flips to hold a mirrored parent's.
+  if (camera && (solved.flipX || solved.flipY)) return false;
   transform["position"] = [solved.x, solved.y];
   transform["scale"] = [solved.scaleX, solved.scaleY];
-  if (solved.scaleX !== solved.scaleY) transform["uniform"] = false;
   transform["rotation"] = solved.rotation;
+  if (camera) return true;
+  if (solved.scaleX !== solved.scaleY) transform["uniform"] = false;
   transform["flipX"] = solved.flipX;
   transform["flipY"] = solved.flipY;
   return true;
@@ -433,7 +503,7 @@ function releaseParent(
   ids: ReadonlySet<string>,
   before: Project | undefined,
 ): void {
-  const transform = find(clip, "transform") as Component;
+  const transform = placementOf(clip) as Component;
   const old = before?.sequences.find((s) => s.id === sequence.id);
   const oldById = old
     ? placesOf<Clip, Track>(old)
@@ -475,20 +545,23 @@ function releaseParent(
  * References of copied clips (decision 0042): references to clips inside the copied set take the
  * copies' ids (`ids`: old id → new id); references to clips outside it are kept when `sequence`
  * (where they are pasted) still holds that clip, otherwise dropped (a parent keeps its own values,
- * a matte is removed). Pure: returns new clips, the input untouched.
+ * a matte is removed, a link is baked from `origin`, the sequence the clips were copied from, or
+ * its expression dropped without it: decision 0044). Pure: returns new clips, the input untouched.
  */
 export function remapReferences<C extends { components: readonly unknown[] }>(
   clips: readonly C[],
   ids: ReadonlyMap<string, string>,
   sequence: AnySequence | null,
+  origin: AnySequence | null = null,
 ): C[] {
   const there = new Set(sequence?.tracks.flatMap((t) => t.clips.map((c) => c.id)) ?? []);
-  return clips.map((clip) => {
+  return clips.map((copied) => {
+    const clip = remapLinks(copied, ids, there, origin);
     const refs = referencesOf(clip);
     if (refs.length === 0) return clip;
     const components: Component[] = [];
     for (const c of componentsOf(clip)) {
-      if (c["type"] === "transform" && typeof c["parent"] === "string") {
+      if (placesClip(c["type"]) && typeof c["parent"] === "string") {
         const next = ids.get(c["parent"]) ?? (there.has(c["parent"]) ? c["parent"] : undefined);
         const copy = { ...c };
         if (next === undefined) delete copy["parent"];

@@ -10,6 +10,7 @@
 import {
   clipEnd,
   createId,
+  remapReferences,
   type Clip,
   type Command,
   type Project,
@@ -29,6 +30,8 @@ export interface ClipboardData {
   /** The project the clips came from: paste refuses another one (media ids would not match). */
   project: string;
   items: ClipboardItem[];
+  /** The sequence as it was when they were copied: links to clips gone since are baked from it. */
+  origin: Sequence;
   /** From the earliest start to the latest end. */
   span: number;
 }
@@ -70,7 +73,7 @@ export function copyClips(
   const from = Math.min(...items.map((i) => i.clip.start));
   const to = Math.max(...items.map((i) => clipEnd(i.clip)));
   for (const item of items) item.clip.start -= from;
-  return { project: project.id, items, span: to - from };
+  return { project: project.id, items, origin: sequence, span: to - from };
 }
 
 export interface PastePlan {
@@ -121,11 +124,18 @@ export function planPaste(
   }
   // New link groups, the same for clips that shared one.
   const groups = new Map<string, string>();
-  const ids: string[] = [];
   const byTrack = new Map<string, Record<string, unknown>[]>();
-  for (const item of data.items) {
-    const clip = JSON.parse(JSON.stringify(item.clip)) as Clip;
-    clip.id = id();
+  const ids = data.items.map(() => id());
+  // Parents, mattes and links between copied clips follow the copies (decisions 0042 and 0044).
+  const copies = remapReferences(
+    data.items.map((item) => item.clip),
+    new Map(data.items.map((item, i) => [item.clip.id, ids[i] as string])),
+    sequence,
+    data.origin,
+  );
+  for (const [i, item] of data.items.entries()) {
+    const clip = JSON.parse(JSON.stringify(copies[i])) as Clip;
+    clip.id = ids[i] as string;
     clip.start += at;
     for (const component of clip.components as Record<string, unknown>[])
       if (typeOf(component) === "link") {
@@ -137,7 +147,6 @@ export function planPaste(
         }
         component["group"] = group;
       }
-    ids.push(clip.id);
     const target = targets.get(item.track) as string;
     byTrack.set(target, [
       ...(byTrack.get(target) ?? []),
@@ -175,7 +184,9 @@ export function pastableAttributes(data: ClipboardData | null): string[] {
   if (!clip) return [];
   const types = clip.components
     .map(typeOf)
-    .filter((type) => type !== "link" && type !== "speed" && type !== "loudness");
+    .filter(
+      (type) => type !== "link" && type !== "speed" && type !== "loudness" && type !== "reverse",
+    );
   // Speed is the clip's own speed (and its speed component's curve and pitch setting).
   const timed =
     clip.speed > 0 && (clip.speed !== 1 || clip.components.some((c) => typeOf(c) === "speed"));

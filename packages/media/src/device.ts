@@ -40,6 +40,8 @@ export interface Budgets {
   decoderPool: number;
   /** Frames one decoder may have out at once (S0.2's credit). */
   framesInFlight: number;
+  /** Decoded frames a clip played backwards may hold in memory, in MB (decision 0052). */
+  reverseHoldMB: number;
   /** The render worker's GPU memory ceiling, in MB (accounted, S0.6). */
   gpuMemoryMB: number;
   /** Exact composites kept for scrubbing (S0.7). */
@@ -52,14 +54,17 @@ export interface Budgets {
   probeWorkers: number;
   /** The preview size Auto quality starts at (S2.11): 1, 1/2 or 1/4. */
   previewScaleStart: 1 | 0.5 | 0.25;
+  /** Workers one export may render and encode on at once (S9.4, decision 0051); 1 is one pass. */
+  exportWorkers: number;
   /** Animated previews in the effects library play on hover (else the still only). */
   hoverPreviews: boolean;
 }
 
 /** The budgets measured on the M0 machine: what a "high" device gets, unchanged since S0. */
-export const HIGH_BUDGETS: Omit<Budgets, "tier" | "reasons" | "probeWorkers"> = {
+export const HIGH_BUDGETS: Omit<Budgets, "tier" | "reasons" | "probeWorkers" | "exportWorkers"> = {
   decoderPool: 6,
   framesInFlight: 6,
+  reverseHoldMB: 384,
   gpuMemoryMB: 1536,
   frameCacheEntries: 12,
   filmstripBitmaps: 600,
@@ -71,6 +76,7 @@ export const HIGH_BUDGETS: Omit<Budgets, "tier" | "reasons" | "probeWorkers"> = 
 const MEDIUM: typeof HIGH_BUDGETS = {
   decoderPool: 4,
   framesInFlight: 5,
+  reverseHoldMB: 192,
   gpuMemoryMB: 768,
   frameCacheEntries: 8,
   filmstripBitmaps: 300,
@@ -82,6 +88,7 @@ const MEDIUM: typeof HIGH_BUDGETS = {
 const LOW: typeof HIGH_BUDGETS = {
   decoderPool: 3,
   framesInFlight: 4,
+  reverseHoldMB: 96,
   gpuMemoryMB: 384,
   frameCacheEntries: 4,
   filmstripBitmaps: 150,
@@ -107,6 +114,14 @@ export const UNKNOWN_DEVICE: DeviceInfo = {
 const probeWorkersFor = (cores: number | null, tier: DeviceTier) =>
   tier === "low" ? 1 : Math.min(4, Math.max(2, (cores ?? 8) >> 2));
 
+/**
+ * Export workers by logical processors (measured, decision 0051): four from twelve up, two from
+ * six. One pass on smaller machines, and on a software GPU, where every worker's drawing lands on
+ * the same processors.
+ */
+const exportWorkersFor = (device: DeviceInfo, tier: DeviceTier) =>
+  tier !== "high" || device.softwareGpu ? 1 : (device.cores ?? 8) >= 12 ? 4 : 2;
+
 /** The budgets for `device`. Pure. */
 export function budgetsFor(device: DeviceInfo): Budgets {
   const reasons: string[] = [];
@@ -130,6 +145,7 @@ export function budgetsFor(device: DeviceInfo): Budgets {
     tier,
     reasons,
     probeWorkers: probeWorkersFor(cores, tier),
+    exportWorkers: exportWorkersFor(device, tier),
   };
   if (device.softwareGpu) {
     reasons.push("a software GPU");
@@ -156,6 +172,13 @@ export function isSoftwareRenderer(renderer: string): boolean {
 }
 
 /**
+ * The browser's address width from its client hints. `bitness` is the processor's: a 32-bit
+ * browser on 64-bit Windows says 64 there, and only `wow64` gives it away.
+ */
+export const addressWidth = (hints: { bitness?: string; wow64?: boolean }): 32 | 64 | null =>
+  hints.wow64 || hints.bitness === "32" ? 32 : hints.bitness === "64" ? 64 : null;
+
+/**
  * The browser's address width, where it says (Chromium's client hints). Probing WebAssembly
  * memory instead would reserve a gigabyte of address space at start, which a 32-bit browser
  * can least afford; speech recognition probes it in a worker of its own when it needs to.
@@ -163,13 +186,14 @@ export function isSoftwareRenderer(renderer: string): boolean {
 async function bitness(): Promise<32 | 64 | null> {
   const data = (
     globalThis.navigator as Navigator & {
-      userAgentData?: { getHighEntropyValues(hints: string[]): Promise<{ bitness?: string }> };
+      userAgentData?: {
+        getHighEntropyValues(hints: string[]): Promise<{ bitness?: string; wow64?: boolean }>;
+      };
     }
   )?.userAgentData;
   if (!data) return null;
   try {
-    const { bitness } = await data.getHighEntropyValues(["bitness"]);
-    return bitness === "32" ? 32 : bitness === "64" ? 64 : null;
+    return addressWidth(await data.getHighEntropyValues(["bitness", "wow64"]));
   } catch {
     return null;
   }

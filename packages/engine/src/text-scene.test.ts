@@ -240,6 +240,8 @@ describe.skipIf(!haveFonts)("text scenes (Noto fonts)", () => {
     expect(typeof first).toBe("object");
     // Another time, and the same placement as a new object: the same scene.
     expect(at(SECOND / 3, { ...IDENTITY })).toBe(first);
+    // Only the clip's opacity changed (a keyed or linked one, S7.6): it is applied at the draw.
+    expect(at(0, { ...IDENTITY, opacity: 0.4 })).toBe(first);
     // Moved, another frame size: built anew, and equal to a scene built from scratch.
     const moved = { ...IDENTITY, x: 0.1 };
     const fresh = at(0, moved);

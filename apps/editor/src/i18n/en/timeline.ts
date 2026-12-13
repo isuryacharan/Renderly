@@ -15,6 +15,7 @@ export const timeline = {
   "timeline.trackName.effect": "E{n}",
 
   // Track header controls. {name} is the track's name.
+  "timeline.track.filmed": "Seen through a camera on a track above",
   "timeline.track.resize": "Resize {name}",
   "timeline.track.level": "{name} level",
   "timeline.track.moreFor": "More actions for {name}",
@@ -29,6 +30,9 @@ export const timeline = {
   "timeline.track.magnetOn": "Make {name} magnetic (clips close up, edits ripple)",
   "timeline.track.solo": "Solo {name}",
   "timeline.track.unsolo": "Stop soloing {name}",
+
+  // After the name of a clip that plays backwards (S9.5).
+  "timeline.reversed": "Reversed",
 
   "timeline.empty.readOnly": "The timeline is empty.",
   "timeline.empty": "Drag media here from the library.",

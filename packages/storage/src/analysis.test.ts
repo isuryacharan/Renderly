@@ -421,3 +421,57 @@ describe("moving the old caches in", () => {
     expect(new AnalysisCache(asDir(root)).stats.migrated).toBe(0);
   });
 });
+
+describe("file entries (S9.5)", () => {
+  const key = (start: number): AnalysisKey => ({
+    media: { fingerprint },
+    kind: "reverse",
+    params: { settings: "x" },
+    at: { start, end: start + 10 },
+  });
+  const write = async (cache: AnalysisCache, k: AnalysisKey, payload: Uint8Array) => {
+    const place = await cache.newFile(k);
+    if (!place) return false;
+    const file = place.target as unknown as { data: Uint8Array };
+    file.data = new Uint8Array([...place.prefix, ...payload]);
+    return cache.keepFile(k);
+  };
+
+  it("gives back the payload alone, counts its bytes and keeps it after reopening", async () => {
+    const root = new MemoryDir("p");
+    const cache = new AnalysisCache(root as unknown as Dir);
+    expect(await cache.getFile(key(0))).toBe(null);
+    expect(await write(cache, key(0), new Uint8Array([1, 2, 3]))).toBe(true);
+    const file = await cache.getFile(key(0));
+    expect([...new Uint8Array(await (file as File).arrayBuffer())]).toEqual([1, 2, 3]);
+    expect((await cache.usage()).entries).toBe(1);
+    await cache.close();
+    const again = new AnalysisCache(root as unknown as Dir);
+    expect((await again.getFile(key(0)))?.size).toBe(3);
+    expect(await again.getFile(key(10))).toBe(null);
+  });
+
+  it("is evicted like any entry, and a given-up one leaves nothing", async () => {
+    const root = new MemoryDir("p");
+    let now = 0;
+    const cache = new AnalysisCache(root as unknown as Dir, {
+      limitBytes: 2000,
+      now: () => ++now,
+    });
+    await write(cache, key(0), new Uint8Array(1000));
+    await write(cache, key(10), new Uint8Array(1000));
+    expect(await cache.getFile(key(0))).toBe(null);
+    expect((await cache.getFile(key(10)))?.size).toBe(1000);
+    await cache.newFile(key(20));
+    expect(await cache.keepFile(key(20))).toBe(false);
+    await cache.dropFile(key(20));
+    expect(root.files().filter((f) => f.endsWith(".entry"))).toHaveLength(1);
+  });
+
+  it("a tab that may not write is given nowhere to write", async () => {
+    const cache = new AnalysisCache(new MemoryDir("p") as unknown as Dir, {
+      writable: () => false,
+    });
+    expect(await cache.newFile(key(0))).toBe(null);
+  });
+});

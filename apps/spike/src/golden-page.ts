@@ -25,6 +25,7 @@ import {
   type ParentLink,
 } from "@renderly/core";
 import {
+  betweenTest,
   compare,
   compareScopes,
   referenceComposite,
@@ -33,6 +34,7 @@ import {
   renderGoldenReady,
   runTransformAt,
   scopeTestPictures,
+  smearTest,
   testPattern,
   toTransform,
   type BackgroundImageData,
@@ -57,8 +59,9 @@ import { loadTransitions, transitionCases, transitionChecks } from "./golden-tra
 import { builtinCases, builtinDeterminism, builtinReference, loadBuiltin } from "./golden-builtin";
 import { stickerGolden } from "./golden-stickers";
 import { textGolden } from "./golden-text";
-import { motionCases, motionDeterminism } from "./golden-motion";
+import { linkDeterminism, motionCases, motionDeterminism } from "./golden-motion";
 import { compoundCases } from "./golden-compound";
+import { cameraGolden } from "./golden-camera";
 
 const WIDTH = 320;
 const HEIGHT = 180;
@@ -1224,7 +1227,9 @@ async function determinism(frames = 12) {
     });
   }
   // Motion blur (S5.6): a blurred clip's frame, cold and after playing, and without its samples.
-  for (const [name, blur] of Object.entries(motionDeterminism(base, overlay))) {
+  // Property links (S7.6) the same way: a wiggle holds no state either.
+  const movingClips = { ...motionDeterminism(base, overlay), ...linkDeterminism(base, overlay) };
+  for (const [name, blur] of Object.entries(movingClips)) {
     const canvas = () => document.createElement("canvas");
     const cold = renderGolden(canvas(), WIDTH, HEIGHT, blur.frame(frames));
     const played = renderGoldenFrames(
@@ -1318,8 +1323,8 @@ void Promise.all([
   stickerGolden(base, WIDTH, HEIGHT),
   textGolden(base, WIDTH, HEIGHT),
   backgroundCases(),
-]).then(
-  ([loaded, builtinTransitions, own, stickerSet, textSet, backgrounds]) => {
+])
+  .then(async ([loaded, builtinTransitions, own, stickerSet, textSet, backgrounds]) => {
     Object.assign(CASES, backgrounds);
     stickers = stickerSet.stickers;
     // Text cases need the Noto fonts in .cache/fonts; without them they are left out (and said).
@@ -1335,12 +1340,22 @@ void Promise.all([
     builtin = own;
     Object.assign(CASES, transitionCases(base, negative, letterboxed(0.6)));
     const packEffect = referenceEffect(loaded);
-    effect = (use, picture, clipTime) =>
-      builtinReference(own, use, picture) ?? packEffect(use, picture, clipTime);
+    effect = (use, picture, clipTime, layerScale) =>
+      builtinReference(own, use, picture) ?? packEffect(use, picture, clipTime, layerScale);
     Object.assign(CASES, effectCases(loaded, base, overlay, negative));
     Object.assign(CASES, builtinCases(own, base, overlay));
     Object.assign(CASES, motionCases(base, overlay, negative));
     Object.assign(CASES, compoundCases(base, overlay, negative, WIDTH, HEIGHT));
+    const cameras = await cameraGolden(
+      { base, overlay, negative },
+      loaded,
+      textFonts,
+      textItems,
+      WIDTH,
+      HEIGHT,
+    );
+    Object.assign(CASES, cameras.cases);
+    stickerDeterminism = { ...stickerDeterminism, ...cameras.determinism };
     Object.assign(window, {
       golden: {
         cases: () => Object.keys(CASES),
@@ -1361,15 +1376,25 @@ void Promise.all([
         effectErrors: () => ({ ...effectErrors }),
         // Scopes (S6.4): GPU counts of known pictures against the CPU reference.
         scopes: () => compareScopes(document.createElement("canvas"), scopeTestPictures()),
+        // Frames made between two others and the footage blur (S9.5), against the scenes they are
+        // of: PSNR in dB (decision 0052).
+        retime: () => {
+          const canvas = () => new OffscreenCanvas(16, 16);
+          const scenes = ["pan", "crossing", "turn", "zoom", "fast", "cut", "still"] as const;
+          return scenes.map((scene) => {
+            const { result, blendError } = betweenTest(canvas(), scene, 640, 360);
+            const { blurred, sharp } = smearTest(canvas(), scene, 180, 640, 360);
+            return { scene, ...result, blendError, blurred, sharp };
+          });
+        },
         textCases: () => textSet !== null,
         keys: () => ({ broken: `${loaded.broken.pack}/${loaded.broken.item.id}@1.0.0` }),
         compoundBudget,
       },
       pageReadyAt: performance.now(),
     });
-  },
-  (error: unknown) => {
+  })
+  .catch((error: unknown) => {
     document.getElementById("results")?.append(String(error));
     Object.assign(window, { goldenError: String(error), pageReadyAt: performance.now() });
-  },
-);
+  });

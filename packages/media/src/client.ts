@@ -5,6 +5,7 @@ import { superviseWorker } from "./supervise";
 import type { Endpoint } from "./decoder";
 import type {
   DecodeStats,
+  ReadOptions,
   FromWorker,
   MediaInput,
   OpenResult,
@@ -19,6 +20,8 @@ export interface DecodedFrame {
   /** Source time of the frame, in flicks from the first frame of the file. */
   readonly time: Flicks;
   readonly duration: Flicks;
+  /** Its true start, when `time` is earlier (read backwards; see the protocol). */
+  readonly start?: Flicks;
   /** Playback frames: ms the decoder took from submission to output. */
   readonly decodeMs?: number;
   /** Closes the frame and lets the decoder send another. Safe to call twice. */
@@ -82,10 +85,16 @@ export class DecodeClient {
    * Streams frames from `from` (the frame showing at that time) up to `to` (exclusive).
    * `paceMs` spaces decode submissions, for streams prepared while something else is on screen.
    */
-  play(from: Flicks, to: Flicks, onFrame: (frame: DecodedFrame) => void, paceMs = 0): Playback {
+  play(
+    from: Flicks,
+    to: Flicks,
+    onFrame: (frame: DecodedFrame) => void,
+    paceMs = 0,
+    read?: ReadOptions,
+  ): Playback {
     const id = this.nextId++;
     const done = this.stream(id, onFrame);
-    this.send({ type: "play", id, from, to, paceMs });
+    this.send({ type: "play", id, from, to, paceMs, ...(read ? { read } : {}) });
     return {
       done,
       stop: () => this.send({ type: "stop", id }),
@@ -97,14 +106,18 @@ export class DecodeClient {
    * The frame showing at `time` ("exact"), or the keyframe at or before it ("keyframe"), which
    * is much cheaper on long-GOP footage. Resolves null if a newer play or seek replaced it.
    */
-  async seek(time: Flicks, mode: SeekMode = "exact"): Promise<DecodedFrame | null> {
+  async seek(
+    time: Flicks,
+    mode: SeekMode = "exact",
+    read?: ReadOptions,
+  ): Promise<DecodedFrame | null> {
     const id = this.nextId++;
     let result: DecodedFrame | null = null;
     const done = this.stream(id, (frame) => {
       result?.release();
       result = frame;
     });
-    this.send({ type: "seek", id, time, mode });
+    this.send({ type: "seek", id, time, mode, ...(read ? { read } : {}) });
     await done;
     return result;
   }
@@ -160,13 +173,20 @@ export class DecodeClient {
     });
   }
 
-  private loan(frame: VideoFrame, time: Flicks, duration: Flicks, decodeMs?: number): DecodedFrame {
+  private loan({
+    frame,
+    time,
+    duration,
+    start,
+    decodeMs,
+  }: Extract<FromWorker, { type: "frame" }>): DecodedFrame {
     this.outstandingFrames++;
     let released = false;
     return {
       frame,
       time,
       duration,
+      ...(start === undefined ? {} : { start }),
       ...(decodeMs === undefined ? {} : { decodeMs }),
       release: () => {
         if (released) return;
@@ -181,7 +201,7 @@ export class DecodeClient {
   private receive(message: FromWorker): void {
     switch (message.type) {
       case "frame": {
-        const frame = this.loan(message.frame, message.time, message.duration, message.decodeMs);
+        const frame = this.loan(message);
         const stream = this.streams.get(message.id);
         // A frame can arrive after its stream ended (stop raced with delivery): return it.
         if (stream) stream.onFrame(frame);

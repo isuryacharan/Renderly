@@ -14,6 +14,7 @@ import {
 } from "@renderly/core";
 import {
   createExporter,
+  type ExportResult,
   OUTPUT_SAMPLE_RATE,
   planMix,
   type Exporter,
@@ -66,6 +67,10 @@ export class Exports {
   >();
   /** The running exports' exporter jobs (the GPU checks lose their context). */
   private readonly runningJobs = new Map<number, { loseContext(atFrame?: number): void }>();
+  /** Tests: workers to export on instead of the app's choice, and hashing of every frame (S9.4). */
+  testOptions: { workers?: number; hashFrames?: boolean } = {};
+  /** What each export returned (tests read it). */
+  readonly results = new Map<number, ExportResult>();
   /** The exporters running now, by job (tests end their workers). */
   private readonly running = new Map<number, Exporter>();
 
@@ -76,9 +81,9 @@ export class Exports {
     private readonly luts: ProjectLuts,
   ) {}
 
-  private sequenceId(): string | null {
+  private sequenceId(wanted?: string): string | null {
     const project = this.store.project;
-    const id = this.view.get().sequence;
+    const id = wanted ?? this.view.get().sequence;
     return (project.sequences.find((s) => s.id === id) ?? project.sequences[0])?.id ?? null;
   }
 
@@ -164,8 +169,8 @@ export class Exports {
   }
 
   /** The project as it is now, evaluated for export (captions in the picture unless told not). */
-  snapshot(options: SnapshotOptions = {}): ExportSnapshot | null {
-    const id = this.sequenceId();
+  snapshot(options: SnapshotOptions = {}, sequence?: string): ExportSnapshot | null {
+    const id = this.sequenceId(sequence);
     if (!id) return null;
     const fileOf = (media: string) => {
       const state = this.status.get(media);
@@ -206,10 +211,12 @@ export class Exports {
     file: FileSystemFileHandle,
     /** Running an export again: the project and snapshot it was first taken from. */
     taken?: { project: Project; snap: ExportSnapshot | null },
+    /** The sequence to export; the one on screen without it. */
+    sequence?: string,
   ): { id: number; done: Promise<JobResult<ExportOutcome>> } {
     // Evaluated here, once: later edits make new projects and never reach this snapshot.
     const project = taken?.project ?? this.store.project;
-    const snap = taken ? taken.snap : this.snapshot({ captions: burnsCaptions(choice) });
+    const snap = taken ? taken.snap : this.snapshot({ captions: burnsCaptions(choice) }, sequence);
     const ready = snap ? this.withFonts(snap, project) : null;
     const kind =
       choice.kind === "gif" ? "export-gif" : choice.kind === "audio" ? "export-audio" : "export";
@@ -238,7 +245,8 @@ export class Exports {
           sources: withFonts.files,
           cuts: withFonts.cuts,
           mix: withFonts.mix,
-          settings,
+          settings: this.testOptions.hashFrames ? { ...settings, hashFrames: true } : settings,
+          ...(this.testOptions.workers ? { workers: this.testOptions.workers } : {}),
           onProgress: (p) =>
             report({ done: p.frames, total: p.total, ...(p.held ? { held: true } : {}) }),
         });
@@ -246,6 +254,7 @@ export class Exports {
         this.runningJobs.set(job.id, running);
         return running.done
           .then((result): JobResult<ExportOutcome> => {
+            this.results.set(job.id, result);
             if (result.ok) {
               rememberEncoders(encoders, "worked");
               return {
@@ -332,8 +341,8 @@ export class Exports {
     return job !== undefined;
   }
 
-  /** Tests only: ends the worker (or a decoder) of the export running as job `id`. */
-  testKill(id: number, which: "export" | "decode" = "export"): boolean {
+  /** Tests only: ends the worker (or a decoder or helper) of the export running as job `id`. */
+  testKill(id: number, which: "export" | "decode" | "helper" = "export"): boolean {
     const exporter = this.running.get(id);
     exporter?.testKill(which);
     return exporter !== undefined;
@@ -356,14 +365,20 @@ export class Exports {
     }
   }
 
-  /** Writes the frame at the playhead, composited by the export path, as a PNG into `file`. */
-  startFrame(file: FileSystemFileHandle): { id: number; done: Promise<JobResult<ExportOutcome>> } {
+  /**
+   * Writes the frame at the playhead, composited by the export path, as a PNG into `file`: of the
+   * sequence on screen, or of another at its own playhead (`of`).
+   */
+  startFrame(
+    file: FileSystemFileHandle,
+    of?: { sequence: string; playhead: number },
+  ): { id: number; done: Promise<JobResult<ExportOutcome>> } {
     const project = this.store.project;
-    const taken = this.snapshot();
+    const taken = this.snapshot({}, of?.sequence);
     const ready = taken ? this.withFonts(taken, project) : null;
-    const id = this.sequenceId();
+    const id = this.sequenceId(of?.sequence);
     const sequence = this.store.project.sequences.find((s) => s.id === id);
-    const playhead = this.view.get().playhead;
+    const playhead = of?.playhead ?? this.view.get().playhead;
     return this.jobs.start<ExportOutcome>("export-frame", file.name, (report) => {
       if (!taken || !ready || !sequence) throw new Error("There is no sequence to export");
       // The frame on screen: the playhead on the sequence's grid, inside the sequence.

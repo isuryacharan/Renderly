@@ -12,13 +12,16 @@
 import {
   applyMatrix,
   invertMatrix,
-  layerMatrix,
   evaluateSequence,
   frameAt,
   isCaptionTrack,
   MASK_BOX_SHAPES,
   nullsAt,
+  multiplyMatrices,
+  outerAt,
+  placedMatrix,
   withOuter,
+  type Mat3,
   type FrameLayer,
   type Gesture,
   type LayerTransform,
@@ -34,6 +37,9 @@ import type { FontProvider } from "@renderly/text";
 import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { TextEditor } from "./text-edit/editor";
+import { CameraHandles } from "./camera-handles";
+import { t } from "../i18n";
+import { followsExpression } from "../links/properties";
 import { LayoutLayer, rulersSetting } from "./layout-tools";
 import {
   drawMotionPath,
@@ -59,13 +65,20 @@ const ROTATE_OFFSET = 28;
 const circleRadius = (mask: MaskValues, size: [number, number]) =>
   (mask.width * Math.min(size[0], size[1])) / 2;
 
-/** The matrix that places a parented clip's frame (S7.3): its parents, nearest first. */
-const outerOf = (t: LayerTransform) =>
-  t.parents && t.parents.length > 0
-    ? withOuter([1, 0, 0, 0, 1, 0, 0, 0, 1], t.parents, 1, 1)
-    : null;
+/**
+ * How a clip's own frame is turned and scaled on screen: by its parents (S7.3), nearest first, then
+ * the compounds and cameras around it (S7.4). Only the turn and scale count here, not the place.
+ */
+function outerOf(t: LayerTransform): Mat3 | null {
+  const parents =
+    t.parents && t.parents.length > 0
+      ? withOuter([1, 0, 0, 0, 1, 0, 0, 0, 1], t.parents, 1, 1)
+      : null;
+  if (!t.nest) return parents;
+  return parents ? multiplyMatrices(t.nest.outer, parents) : t.nest.outer;
+}
 
-/** A move of (dx, dy) screen-frame pixels as a move in a parented clip's own frame. */
+/** A move of (dx, dy) screen-frame pixels as a move in the clip's own frame. */
 function parentDelta(t: LayerTransform, dx: number, dy: number): [number, number] {
   const m = outerOf(t);
   if (!m) return [dx, dy];
@@ -74,7 +87,7 @@ function parentDelta(t: LayerTransform, dx: number, dy: number): [number, number
   return [(m[4] * dx - m[1] * dy) / det, (-m[3] * dx + m[0] * dy) / det];
 }
 
-/** -1 when a clip's parents mirror its frame (S7.3), else 1. */
+/** -1 when what is around a clip mirrors its frame (a parent, a compound), else 1. */
 function parentTurn(t: LayerTransform): number {
   const m = outerOf(t);
   return m && m[0] * m[4] - m[1] * m[3] < 0 ? -1 : 1;
@@ -156,6 +169,8 @@ export class ViewerOverlay {
   private drag: Drag | null = null;
   private maskDrag: MaskDrag | null = null;
   private pathDrag: PathDrag | null = null;
+  /** Where a drag began that cannot move anything: the number it sets follows an expression. */
+  private refused: Point | null = null;
   /** The eyedropper is on: the next click on the picture picks a point. */
   picking = false;
   private guides: { x: number[]; y: number[] } = { x: [], y: [] };
@@ -166,6 +181,9 @@ export class ViewerOverlay {
   readonly text: TextEditor;
   /** Rulers, guides and snapping (S5.5). */
   readonly layout: LayoutLayer;
+
+  /** The selected camera's handles (S7.4). */
+  readonly camera: CameraHandles;
 
   constructor(
     private readonly host: HTMLElement,
@@ -223,6 +241,16 @@ export class ViewerOverlay {
       pause: options.pause,
       invalidate: () => this.invalidate(),
     });
+    this.camera = new CameraHandles({
+      canvas: this.canvas,
+      store: options.store,
+      view: options.view,
+      sequence: () => this.sequence,
+      picture: () => this.picture(),
+      onError: options.onError,
+      pause: options.pause,
+      invalidate: () => this.invalidate(),
+    });
     this.cleanup.push(rulersSetting.subscribe(() => this.invalidate()));
     on("pointerdown", (e) => this.onDown(e));
     on("pointermove", (e) => this.onMove(e));
@@ -241,12 +269,26 @@ export class ViewerOverlay {
     const escape = (e: KeyboardEvent) => {
       if (
         e.key !== "Escape" ||
-        !(this.drag || this.maskDrag || this.pathDrag || this.picking || this.layout.dragging)
+        !(
+          this.drag ||
+          this.maskDrag ||
+          this.pathDrag ||
+          this.picking ||
+          this.layout.dragging ||
+          this.camera.dragging
+        )
       )
         return;
       e.preventDefault();
       e.stopPropagation();
-      if (this.picking && !this.drag && !this.maskDrag && !this.pathDrag && !this.layout.dragging) {
+      if (
+        this.picking &&
+        !this.camera.dragging &&
+        !this.drag &&
+        !this.maskDrag &&
+        !this.pathDrag &&
+        !this.layout.dragging
+      ) {
         this.picking = false;
         this.options.onPickCancel?.();
         this.invalidate();
@@ -293,6 +335,29 @@ export class ViewerOverlay {
     this.invalidate();
   }
 
+  /**
+   * Refuses a drag of numbers that follow expressions (S7.6): it would set a value of their own
+   * that is not the one on screen. Said once the pointer moves, so a click only selects.
+   */
+  private refuse(e: PointerEvent, point: Point, clips: string[], type: string, fields: string[]) {
+    const all = this.sequence?.tracks.flatMap((track) => track.clips) ?? [];
+    if (
+      !clips.some((id) =>
+        followsExpression(
+          all.find((c) => c.id === id),
+          type,
+          fields,
+        ),
+      )
+    )
+      return false;
+    e.stopPropagation();
+    e.preventDefault();
+    this.refused = point;
+    this.invalidate();
+    return true;
+  }
+
   private get sequence(): Sequence | undefined {
     const id = this.options.view.get().sequence;
     const project = this.options.store.project;
@@ -336,10 +401,10 @@ export class ViewerOverlay {
   private toScreen(t: LayerTransform, lx: number, ly: number): Point | null {
     const p = this.picture();
     if (!p) return null;
-    // The layer's matrix (core `layerMatrix`, as the compositor places it) mirrors first: give it
+    // The layer's matrix (core `placedMatrix`, as the compositor places it) mirrors first: give it
     // the mirrored point so the point itself comes out.
     const [x, y] = applyMatrix(
-      layerMatrix(t, p.width, p.height),
+      placedMatrix(t, p.width, p.height),
       lx * p.width * (t.flipX ? -1 : 1),
       ly * p.height * (t.flipY ? -1 : 1),
     );
@@ -350,7 +415,7 @@ export class ViewerOverlay {
   private fromScreen(t: LayerTransform, point: Point): Point | null {
     const p = this.picture();
     if (!p) return null;
-    const inverse = invertMatrix(layerMatrix(t, p.width, p.height));
+    const inverse = invertMatrix(placedMatrix(t, p.width, p.height));
     if (!inverse) return null;
     const [x, y] = applyMatrix(inverse, point.x - p.x, point.y - p.y);
     return {
@@ -437,7 +502,11 @@ export class ViewerOverlay {
   private motionPath(selected: FrameLayer[]): MotionPath | null {
     const sequence = this.sequence;
     const only = selected.length === 1 ? selected[0] : undefined;
-    return sequence && only ? motionPathOf(sequence, only.clip) : null;
+    return sequence && only
+      ? motionPathOf(sequence, only.clip, (clip) =>
+          outerAt(sequence, clip, this.options.view.get().playhead),
+        )
+      : null;
   }
 
   private local(e: { clientX: number; clientY: number }): Point {
@@ -474,6 +543,7 @@ export class ViewerOverlay {
     // While a text is being edited, a press on it places the caret; elsewhere it ends the edit.
     if (this.text.active && this.text.pointerDown(e, point)) return;
     if (this.startNullDrag(e, point)) return;
+    if (this.camera.pointerDown(e, point)) return;
     const layers = this.layers();
     let selected = this.selectedLayers(layers);
     if (this.startPathDrag(e, point, selected)) return;
@@ -501,6 +571,17 @@ export class ViewerOverlay {
     e.preventDefault();
     const primary = selected[selected.length - 1];
     if (!primary) return;
+    const field = handle === "move" ? "position" : handle === "rotate" ? "rotation" : "scale";
+    if (
+      this.refuse(
+        e,
+        point,
+        selected.map((l) => l.clip),
+        "transform",
+        [field],
+      )
+    )
+      return;
     let gesture: Gesture;
     try {
       gesture = this.options.store.beginGesture(`viewer:${handle}`, "component.setMany");
@@ -542,6 +623,10 @@ export class ViewerOverlay {
       .reverse()
       .find((n) => Math.hypot(n.at.x - point.x, n.at.y - point.y) <= NULL_RADIUS + 3);
     if (!hit) return false;
+    if (this.refuse(e, point, [hit.clip], "transform", ["position"])) {
+      this.options.view.set({ selection: [hit.clip] });
+      return true;
+    }
     let gesture: Gesture;
     try {
       gesture = this.options.store.beginGesture("viewer:null", "component.setMany");
@@ -602,6 +687,12 @@ export class ViewerOverlay {
     return hit ? windowPoint(this.canvas, hit.at.x, hit.at.y) : null;
   }
 
+  /** Test hook: where a handle of the selected camera is, in page pixels, or null. */
+  cameraHandlePoint(handle: "pan" | "zoom" | "turn"): Point | null {
+    const at = this.camera.handlePoint(handle);
+    return at ? windowPoint(this.canvas, at.x, at.y) : null;
+  }
+
   /** Starts dragging a motion path's tangent handle under `point`, if there is one (S5.4). */
   private startPathDrag(e: PointerEvent, point: Point, selected: FrameLayer[]): boolean {
     const path = this.motionPath(selected);
@@ -625,7 +716,14 @@ export class ViewerOverlay {
 
   private onMove(e: PointerEvent): void {
     const point = this.local(e);
+    if (this.refused) {
+      if (Math.hypot(point.x - this.refused.x, point.y - this.refused.y) < 4) return;
+      this.refused = null;
+      this.options.onError(t("links.error.drag"));
+      return;
+    }
     if (this.layout.pointerMove(e, point)) return;
+    if (this.camera.pointerMove(e, point)) return;
     if (this.text.active && this.text.pointerMove(point)) return;
     if (this.maskDrag) {
       this.moveMask(e, point, this.maskDrag);
@@ -695,13 +793,16 @@ export class ViewerOverlay {
       // Scale in the clip's own axes: corners scale both (keeping the ratio), edges one.
       const a = (primary.rotation * Math.PI) / 180;
       const local = (q: Point) => {
-        const x = q.x - drag.anchor.x;
-        const y = q.y - drag.anchor.y;
+        // Back through the parents and cameras around it first.
+        const [x, y] = parentDelta(primary, q.x - drag.anchor.x, q.y - drag.anchor.y);
         return { x: Math.cos(a) * x + Math.sin(a) * y, y: -Math.sin(a) * x + Math.cos(a) * y };
       };
       const s = local(drag.start);
       const n = local(point);
-      const ratio = (from: number, to: number) => (Math.abs(from) < 1 ? 1 : to / from);
+      const outer = outerOf(primary);
+      // A handle less than a pixel from the anchor cannot scale.
+      const least = outer ? 1 / Math.max(1e-6, Math.hypot(outer[0], outer[3])) : 1;
+      const ratio = (from: number, to: number) => (Math.abs(from) < least ? 1 : to / from);
       const side = drag.handle.slice(6);
       let fx = side.includes("e") || side.includes("w") ? ratio(s.x, n.x) : 1;
       let fy = side.includes("n") || side.includes("s") ? ratio(s.y, n.y) : 1;
@@ -715,7 +816,10 @@ export class ViewerOverlay {
       // anchor along the frame's axes). Corners keep the ratio: the nearer side wins.
       let snapped = false;
       const turn = ((primary.rotation % 360) + 360) % 360;
-      if (!e.altKey && (turn === 0 || turn === 180)) {
+      // A frame that a parent or a camera turns or mirrors does not snap either.
+      const upright =
+        !outer || (Math.abs(outer[1]) + Math.abs(outer[3]) < 1e-9 && outer[0] > 0 && outer[4] > 0);
+      if (!e.altKey && upright && (turn === 0 || turn === 180)) {
         const flip = turn === 180;
         const sides = {
           x: side.includes("e")
@@ -786,7 +890,9 @@ export class ViewerOverlay {
   }
 
   private onUp(): void {
+    this.refused = null;
     if (this.layout.pointerUp()) return;
+    if (this.camera.pointerUp()) return;
     if (this.text.active && this.text.pointerUp()) return;
     const turning = this.pathDrag;
     this.pathDrag = null;
@@ -826,6 +932,7 @@ export class ViewerOverlay {
   /** Puts the clips back as they were before the drag. */
   cancel(): void {
     this.layout.cancel();
+    this.camera.cancel();
     this.pathDrag?.gesture.cancel();
     this.pathDrag = null;
     this.maskDrag?.gesture.cancel();
@@ -845,6 +952,11 @@ export class ViewerOverlay {
     const layoutCursor = this.layout.cursor(point);
     if (layoutCursor) {
       this.canvas.style.cursor = layoutCursor;
+      return;
+    }
+    const cameraCursor = this.camera.cursor(point);
+    if (cameraCursor) {
+      this.canvas.style.cursor = cameraCursor;
       return;
     }
     const selected = this.selectedLayers();
@@ -909,7 +1021,10 @@ export class ViewerOverlay {
     this.layout.drawGuides(ctx, c, p, area);
 
     // Nulls (S7.3): a handle each, under the clips' handles.
-    if (!this.text.active) this.drawNulls(ctx, c);
+    if (!this.text.active) {
+      this.drawNulls(ctx, c);
+      this.camera.draw(ctx, c);
+    }
     // While a text is being edited, its caret and selection replace the clips' handles.
     const selected = this.text.active ? [] : this.selectedLayers();
     this.text.draw(ctx, c);
@@ -1095,6 +1210,9 @@ export class ViewerOverlay {
     const handle = frame && this.maskHandleNear(frame, point);
     const start = handle && frame?.fromScreen(point);
     if (!frame || !handle || !start) return false;
+    const field =
+      handle === "mask-move" ? "position" : handle === "mask-rotate" ? "rotation" : "size";
+    if (this.refuse(e, point, [layer.clip], "mask", [field])) return true;
     e.stopPropagation();
     e.preventDefault();
     let gesture: Gesture;

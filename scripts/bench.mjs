@@ -13,6 +13,7 @@
 
 import { execSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { cpus } from "node:os";
 import { dirname, join } from "node:path";
 import { chromium } from "playwright-core";
 import { speechBenchmark } from "./bench-speech.mjs";
@@ -119,6 +120,187 @@ async function openPage(context, path) {
   await page.goto(`${BASE}${path}`);
   await page.waitForFunction(() => window.pageReadyAt !== undefined, null, { timeout: 60_000 });
   return page;
+}
+
+/** 300 layers over 1080p60: the scenarios `manyLayers` and, with every opacity linked, `linkedLayers`. */
+async function manyLayers(context, linked) {
+  const page = await openPage(context, PREVIEW);
+  const seconds = quick ? 8 : 20;
+  const result = await page.evaluate(
+    async ({ seconds, F, linked }) => {
+      const R = window.previewResults;
+      const SECOND = 705_600_000;
+      const fonts = new Uint8Array(await (await fetch("/__text-fonts/NotoSans.ttf")).arrayBuffer());
+      window.preview.setTextFonts([
+        {
+          key: { family: "Noto Sans", weight: 400, italic: false },
+          files: [{ subset: "", bytes: fonts }],
+        },
+      ]);
+      // A 256 × 256 picture with transparency, made here: a ring in three colours.
+      const canvas = new OffscreenCanvas(256, 256);
+      const g = canvas.getContext("2d");
+      ["#ffb000", "#20c0ff", "#ff4080"].forEach((colour, i) => {
+        g.fillStyle = colour;
+        g.beginPath();
+        g.arc(128, 128, 120 - i * 36, 0, Math.PI * 2);
+        g.arc(128, 128, 96 - i * 36, 0, Math.PI * 2, true);
+        g.fill();
+      });
+      const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+      const key = "builtin.stickers/bench-ring@1.0.0";
+      window.preview.setSticker(key, {
+        key,
+        kind: "image",
+        bytes,
+        mime: "image/png",
+        loop: true,
+      });
+      const duration = (seconds + 4) * F;
+      const style = {
+        font: { family: "Noto Sans", weight: 400, italic: false },
+        size: 34,
+        letterSpacing: 0,
+        lineSpacing: 1.2,
+        align: "center",
+        case: "none",
+        fill: {
+          kind: "solid",
+          color: "#ffffff",
+          stops: [
+            { at: 0, color: "#ffffff" },
+            { at: 1, color: "#9a9a9a" },
+          ],
+          angle: 90,
+        },
+        strokes: [],
+        shadow: { enabled: false, color: "#000000b3", offset: [6, 6], blur: 16 },
+        glow: { enabled: false, color: "#ffd060", radius: 24, strength: 0.6 },
+        box: {
+          enabled: false,
+          color: "#000000b3",
+          padding: [24, 12],
+          radius: 8,
+          extent: "block",
+        },
+      };
+      // A 15 × 10 grid of cells over the frame; each holds a sticker and a text.
+      const cell = (i) => [((i % 15) + 0.5) / 15 - 0.5, (Math.floor(i / 15) + 0.5) / 10 - 0.5];
+      const cuts = [
+        { source: 0, in: 600 * (F / 60), out: 600 * (F / 60) + duration, start: 0, layer: 0 },
+      ];
+      for (let i = 0; i < 150; i++) {
+        const [x, y] = cell(i);
+        // Each sticker circles its cell once every two seconds, on keys a quarter turn apart.
+        const position = Array.from({ length: 2 * (seconds + 4) + 1 }, (_, k) => {
+          const a = (k + i) * (Math.PI / 2);
+          return {
+            t: (k * SECOND) / 2,
+            v: [x + Math.cos(a) * 0.012, y + Math.sin(a) * 0.02],
+            ease: "linear",
+          };
+        });
+        cuts.push({
+          source: 0,
+          in: 0,
+          out: duration,
+          start: 0,
+          layer: 1 + 2 * i,
+          sticker: key,
+          transform: { x, y, scaleX: 0.07, scaleY: 0.07, rotation: (i * 37) % 360 },
+          keys: { position },
+        });
+        cuts.push({
+          source: -1,
+          in: 0,
+          out: duration,
+          start: 0,
+          layer: 2 + 2 * i,
+          muted: true,
+          transform: { x, y: y + 0.035 },
+          text: {
+            content: `Layer ${i + 1}`,
+            style,
+            runs: [],
+            boxMode: "auto",
+            width: 1600,
+            duration,
+          },
+        });
+      }
+      if (linked) {
+        // One clip's opacity, keyed every half second, read by each layer with its own delay: the
+        // copies core's evaluator makes for links (drive.ts), an expression that is the link.
+        const source = Array.from({ length: 2 * (seconds + 4) + 1 }, (_, k) => ({
+          t: (k * SECOND) / 2,
+          v: k % 2 ? 0.4 : 1,
+          ease: "auto",
+        }));
+        for (const [i, cut] of cuts.entries()) {
+          if (i === 0) continue;
+          const link = {
+            keys: source,
+            value: 1,
+            shift: -(i % 60) * (F / 2),
+            from: 0,
+            to: duration,
+          };
+          const drive = {
+            tree: { k: "var", name: "link" },
+            links: { link },
+            frame: F,
+            offset: 0,
+            seed: 0,
+            min: 0,
+            max: 1,
+          };
+          cut.keys = { ...cut.keys, opacity: [{ t: 0, v: 1, ease: "linear", drive: [drive] }] };
+        }
+      }
+      await window.preview.load([{ url: "/__test-media/file/b_1080p60_h264_1min.mp4" }], cuts);
+      window.preview.setPreviewScale(1);
+      // Fonts and the sticker load on first use: wait for the text to report frames.
+      const started = performance.now();
+      while (performance.now() - started < 30_000 && !(R.history.at(-1)?.text?.layers > 0)) {
+        window.preview.seek(F);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+      R.history.length = 0;
+      window.preview.play(0);
+      await new Promise((r) => setTimeout(r, seconds * 1000));
+      const h = R.history;
+      const l = h.at(-1);
+      await R.pause();
+      const playing = h.slice(2).filter((x) => x.playing);
+      const ticks = playing.map((x) => x.tickMeanMs).sort((a, b) => a - b);
+      return {
+        layers: cuts.length,
+        presented: l.presented,
+        dropped: l.dropped,
+        late: l.late,
+        fpsMin: Math.min(...playing.map((x) => x.fps)),
+        outOfSync: l.sync.outOfSync,
+        tickMedianMs: ticks[Math.floor(ticks.length / 2)] ?? null,
+        tickMaxMs: Math.max(...playing.map((x) => x.tickMaxMs ?? 0)),
+        textLayers: Math.max(...playing.map((x) => x.text?.layers ?? 0)),
+        textMeanMs:
+          Math.round(
+            (playing.reduce((n, x) => n + (x.text?.meanMs ?? 0), 0) / Math.max(1, playing.length)) *
+              1000,
+          ) / 1000,
+        gpuPeakMB: l.memory.peakMB,
+        refused: l.memory.refused ?? null,
+      };
+    },
+    { seconds, F, linked },
+  );
+  await page.close();
+  return {
+    seconds,
+    ...result,
+    droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+  };
 }
 
 const scenarios = {
@@ -425,6 +607,83 @@ const scenarios = {
     }
     await page.close();
     return { seconds, ...out };
+  },
+
+  /**
+   * Retiming (S9.5, decision 0052). The retimer's cost per frame at 1080p and 4K (a blended
+   * picture, one made from the flow, the same blurred, and the first picture of a new pair, whose
+   * flow is measured); footage at a quarter of its speed played with flow and the blur; and 4K60
+   * read backwards: from the file itself and from a reverse copy, and how fast a copy is made.
+   */
+  async retime(context) {
+    const lab = await openPage(context, "/retime.html");
+    const cost = [];
+    for (const [w, h] of [
+      [1920, 1080],
+      [3840, 2160],
+    ])
+      cost.push(await lab.evaluate(([w, h]) => window.retimeLab.flowCost(w, h), [w, h]));
+    const backwards = await lab.evaluate(async () => {
+      const url = `${location.origin}/__test-media/file/a_4k60_h264_120mbps_7min.mp4`;
+      const span = { from: 5, to: 15 };
+      const original = await window.retimeLab.reverseSpeed({ url, ...span, holdMB: 384 });
+      const { file, ms, frames } = await window.retimeLab.reverseCopy({ url, ...span });
+      const copy = await window.retimeLab.reverseSpeed({ url: file, from: 0, to: 10 });
+      const check = await window.retimeLab.checkReverse({ url: file, from: 1, to: 8 });
+      return { original, copy, check, copyMB: file.size / 1e6, copyFps: (frames * 1000) / ms };
+    });
+    await lab.close();
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 8 : 20;
+    const plays = {};
+    for (const [name, file, retime] of [
+      ["1080p60 nearest", "b_1080p60_h264_1min.mp4", null],
+      ["1080p60 flow", "b_1080p60_h264_1min.mp4", { interpolation: "flow", shutter: 0 }],
+      ["1080p60 flow and blur", "b_1080p60_h264_1min.mp4", { interpolation: "flow", shutter: 180 }],
+      [
+        "4K60 flow and blur",
+        "a_4k60_h264_120mbps_7min.mp4",
+        { interpolation: "flow", shutter: 180 },
+      ],
+    ]) {
+      plays[name] = await page.evaluate(
+        async ({ seconds, file, retime, F }) => {
+          const R = window.previewResults;
+          const duration = (seconds + 4) * F;
+          const span = duration / 4;
+          const cut = {
+            ...R.layerList([{ source: 0, inFrame: 600, frames: 60 }])[0],
+            timing: { duration, span },
+            ...(retime ? { retime: { ...retime, frame: F / 60 } } : {}),
+          };
+          await window.preview.load(
+            [{ url: `/__test-media/file/${file}` }],
+            [{ ...cut, out: cut.in + span }],
+          );
+          window.preview.setPreviewScale(1);
+          await new Promise((r) => setTimeout(r, 1000));
+          R.history.length = 0;
+          window.preview.play(0);
+          await new Promise((r) => setTimeout(r, seconds * 1000));
+          const h = R.history;
+          const l = h.at(-1);
+          await R.pause();
+          const playing = h.slice(2).filter((x) => x.playing);
+          const ticks = playing.map((x) => x.tickMeanMs).sort((a, b) => a - b);
+          return {
+            fpsMin: Math.min(...playing.map((x) => x.fps)),
+            presented: l.presented,
+            dropped: l.dropped,
+            late: l.late,
+            tickMedianMs: ticks[Math.floor(ticks.length / 2)] ?? null,
+          };
+        },
+        { seconds, file, retime, F },
+      );
+      log(`retime ${name}: ${JSON.stringify(plays[name])}`);
+    }
+    await page.close();
+    return { cost, backwards, plays };
   },
 
   /**
@@ -897,164 +1156,91 @@ const scenarios = {
   },
 
   /**
+   * A camera (S7.4): a 4K60 clip, five stickers and four texts under a camera keyed all the way
+   * (zoom, travel and turn), without and with its motion blur. 60 fps is the target without.
+   */
+  async camera(context) {
+    const seconds = quick ? 10 : 30;
+    const play = async (motionBlur) => {
+      const page = await openPage(context, PREVIEW);
+      const result = await page.evaluate(
+        async ({ seconds, motionBlur }) => {
+          const R = window.previewResults;
+          const fonts = new Uint8Array(
+            await (await fetch("/__text-fonts/NotoSans.ttf")).arrayBuffer(),
+          );
+          window.preview.setTextFonts([
+            {
+              key: { family: "Noto Sans", weight: 400, italic: false },
+              files: [{ subset: "", bytes: fonts }],
+            },
+          ]);
+          const canvas = new OffscreenCanvas(256, 256);
+          const g = canvas.getContext("2d");
+          g.lineWidth = 24;
+          ["#ffb000", "#20c0ff", "#ff4080"].forEach((colour, i) => {
+            g.strokeStyle = colour;
+            g.beginPath();
+            g.arc(128, 128, 108 - i * 36, 0, Math.PI * 2);
+            g.stroke();
+          });
+          const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+          const key = "builtin.stickers/bench-ring@1.0.0";
+          window.preview.setSticker(key, {
+            key,
+            kind: "image",
+            bytes,
+            mime: "image/png",
+            loop: true,
+          });
+          const cuts = await window.benchCamera(seconds, motionBlur);
+          await window.preview.load(
+            [{ url: "/__test-media/file/a_4k60_h264_120mbps_7min.mp4" }],
+            cuts,
+          );
+          window.preview.setPreviewScale(1);
+          await new Promise((r) => setTimeout(r, 1500));
+          R.history.length = 0;
+          window.preview.play(0);
+          await new Promise((r) => setTimeout(r, seconds * 1000));
+          const h = R.history;
+          const l = h.at(-1);
+          await R.pause();
+          const playing = h.slice(2).filter((x) => x.playing);
+          const ticks = playing.map((x) => x.tickMeanMs).sort((a, b) => a - b);
+          return {
+            layers: cuts.length,
+            presented: l.presented,
+            dropped: l.dropped,
+            fpsMin: Math.min(...playing.map((x) => x.fps)),
+            outOfSync: l.sync.outOfSync,
+            tickMedianMs: ticks[Math.floor(ticks.length / 2)] ?? null,
+            gpuPeakMB: l.memory.peakMB,
+            refused: l.memory.refused ?? null,
+            texts: l.text?.layers ?? null,
+          };
+        },
+        { seconds, motionBlur },
+      );
+      await page.close();
+      return {
+        ...result,
+        droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+      };
+    };
+    return { seconds, plain: await play(false), blurred: await play(true) };
+  },
+
+  /**
    * Many layers (S7.1): 150 stickers and 150 texts over a 1080p60 clip, each small, the stickers
    * moving on keys. The frame rate should be as with one layer; GPU memory stays under the
    * ceiling because only the pixels each layer covers are drawn and stickers' pictures are kept
    * at the size they are shown.
    */
-  async manyLayers(context) {
-    const page = await openPage(context, PREVIEW);
-    const seconds = quick ? 8 : 20;
-    const result = await page.evaluate(
-      async ({ seconds, F }) => {
-        const R = window.previewResults;
-        const SECOND = 705_600_000;
-        const fonts = new Uint8Array(
-          await (await fetch("/__text-fonts/NotoSans.ttf")).arrayBuffer(),
-        );
-        window.preview.setTextFonts([
-          {
-            key: { family: "Noto Sans", weight: 400, italic: false },
-            files: [{ subset: "", bytes: fonts }],
-          },
-        ]);
-        // A 256 × 256 picture with transparency, made here: a ring in three colours.
-        const canvas = new OffscreenCanvas(256, 256);
-        const g = canvas.getContext("2d");
-        ["#ffb000", "#20c0ff", "#ff4080"].forEach((colour, i) => {
-          g.fillStyle = colour;
-          g.beginPath();
-          g.arc(128, 128, 120 - i * 36, 0, Math.PI * 2);
-          g.arc(128, 128, 96 - i * 36, 0, Math.PI * 2, true);
-          g.fill();
-        });
-        const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
-        const key = "builtin.stickers/bench-ring@1.0.0";
-        window.preview.setSticker(key, {
-          key,
-          kind: "image",
-          bytes,
-          mime: "image/png",
-          loop: true,
-        });
-        const duration = (seconds + 4) * F;
-        const style = {
-          font: { family: "Noto Sans", weight: 400, italic: false },
-          size: 34,
-          letterSpacing: 0,
-          lineSpacing: 1.2,
-          align: "center",
-          case: "none",
-          fill: {
-            kind: "solid",
-            color: "#ffffff",
-            stops: [
-              { at: 0, color: "#ffffff" },
-              { at: 1, color: "#9a9a9a" },
-            ],
-            angle: 90,
-          },
-          strokes: [],
-          shadow: { enabled: false, color: "#000000b3", offset: [6, 6], blur: 16 },
-          glow: { enabled: false, color: "#ffd060", radius: 24, strength: 0.6 },
-          box: {
-            enabled: false,
-            color: "#000000b3",
-            padding: [24, 12],
-            radius: 8,
-            extent: "block",
-          },
-        };
-        // A 15 × 10 grid of cells over the frame; each holds a sticker and a text.
-        const cell = (i) => [((i % 15) + 0.5) / 15 - 0.5, (Math.floor(i / 15) + 0.5) / 10 - 0.5];
-        const cuts = [
-          { source: 0, in: 600 * (F / 60), out: 600 * (F / 60) + duration, start: 0, layer: 0 },
-        ];
-        for (let i = 0; i < 150; i++) {
-          const [x, y] = cell(i);
-          // Each sticker circles its cell once every two seconds, on keys a quarter turn apart.
-          const position = Array.from({ length: 2 * (seconds + 4) + 1 }, (_, k) => {
-            const a = (k + i) * (Math.PI / 2);
-            return {
-              t: (k * SECOND) / 2,
-              v: [x + Math.cos(a) * 0.012, y + Math.sin(a) * 0.02],
-              ease: "linear",
-            };
-          });
-          cuts.push({
-            source: 0,
-            in: 0,
-            out: duration,
-            start: 0,
-            layer: 1 + 2 * i,
-            sticker: key,
-            transform: { x, y, scaleX: 0.07, scaleY: 0.07, rotation: (i * 37) % 360 },
-            keys: { position },
-          });
-          cuts.push({
-            source: -1,
-            in: 0,
-            out: duration,
-            start: 0,
-            layer: 2 + 2 * i,
-            muted: true,
-            transform: { x, y: y + 0.035 },
-            text: {
-              content: `Layer ${i + 1}`,
-              style,
-              runs: [],
-              boxMode: "auto",
-              width: 1600,
-              duration,
-            },
-          });
-        }
-        await window.preview.load([{ url: "/__test-media/file/b_1080p60_h264_1min.mp4" }], cuts);
-        window.preview.setPreviewScale(1);
-        // Fonts and the sticker load on first use: wait for the text to report frames.
-        const started = performance.now();
-        while (performance.now() - started < 30_000 && !(R.history.at(-1)?.text?.layers > 0)) {
-          window.preview.seek(F);
-          await new Promise((r) => setTimeout(r, 300));
-        }
-        await new Promise((r) => setTimeout(r, 1000));
-        R.history.length = 0;
-        window.preview.play(0);
-        await new Promise((r) => setTimeout(r, seconds * 1000));
-        const h = R.history;
-        const l = h.at(-1);
-        await R.pause();
-        const playing = h.slice(2).filter((x) => x.playing);
-        const ticks = playing.map((x) => x.tickMeanMs).sort((a, b) => a - b);
-        return {
-          layers: cuts.length,
-          presented: l.presented,
-          dropped: l.dropped,
-          late: l.late,
-          fpsMin: Math.min(...playing.map((x) => x.fps)),
-          outOfSync: l.sync.outOfSync,
-          tickMedianMs: ticks[Math.floor(ticks.length / 2)] ?? null,
-          tickMaxMs: Math.max(...playing.map((x) => x.tickMaxMs ?? 0)),
-          textLayers: Math.max(...playing.map((x) => x.text?.layers ?? 0)),
-          textMeanMs:
-            Math.round(
-              (playing.reduce((n, x) => n + (x.text?.meanMs ?? 0), 0) /
-                Math.max(1, playing.length)) *
-                1000,
-            ) / 1000,
-          gpuPeakMB: l.memory.peakMB,
-          refused: l.memory.refused ?? null,
-        };
-      },
-      { seconds, F },
-    );
-    await page.close();
-    return {
-      seconds,
-      ...result,
-      droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
-    };
-  },
+  manyLayers: (context) => manyLayers(context, false),
+
+  /** The same 300 layers, the opacity of each linked to another clip's keys (S7.6, decision 0044). */
+  linkedLayers: (context) => manyLayers(context, true),
 
   /** A 4-second drag with a seek request on every display frame, after a warm-up drag. */
   async scrub(context) {
@@ -1313,7 +1499,111 @@ const scenarios = {
   async mixChains(context) {
     return mixScenario(context, true);
   },
+
+  /**
+   * Parallel export (S9.4, decision 0051): the same timelines as a single pass and split over
+   * workers, taking turns three times, with how busy the machine was with other work before each.
+   * Then, once, every frame given to the encoder compared, the file read back, and how close the
+   * decoded frames around the joins are to the picture drawn, against the single pass's.
+   */
+  async parallelExport(context) {
+    const page = await openPage(context, "/export.html");
+    const seconds = quick ? 24 : 60;
+    const rounds = quick ? 1 : 3;
+    const cases = {
+      vp9: { label: "1080p30 VP9 (software encoder)", workers: 4 },
+      vp9uhd: { label: "2160p30 VP9 (software encoder)", workers: 4 },
+      texts: { label: "sixty moving texts, hardware H.264", workers: 2 },
+      plain: { label: "1080p30 hardware H.264 (the app keeps one pass)", workers: 2 },
+    };
+    const result = { seconds, cores: cpus().length };
+    const run = (file, name, options) =>
+      page.evaluate(
+        async ([file, name, seconds, options]) => {
+          const { ms, result } = await window.exportBench.exportTo(file, name, seconds, options);
+          if (!result.ok) throw new Error(`${name}: ${result.message ?? result.reason}`);
+          return { ms: Math.round(ms), ...result };
+        },
+        [file, name, seconds, options],
+      );
+    for (const [name, { label, workers }] of Object.entries(cases)) {
+      const single = [];
+      const parallel = [];
+      const otherLoad = [];
+      for (let i = 0; i < rounds; i++) {
+        otherLoad.push(await cpuLoad());
+        single.push((await run("one", name, { workers: 1 })).ms);
+        otherLoad.push(await cpuLoad());
+        parallel.push((await run("many", name, { workers })).ms);
+      }
+      const ratios = single.map((ms, i) => Math.round((ms / parallel[i]) * 100) / 100);
+      result[name] = { label, workers, single, parallel, otherLoad, speedup: median(ratios) };
+    }
+    const one = await run("one", "vp9", { workers: 1, hash: true });
+    const many = await run("many", "vp9", { workers: 4, hash: true });
+    const around = many.joins.slice(0, 8).flatMap((k) => [k - 1, k, k + 1, k + 2, k + 8]);
+    const elsewhere = many.joins.slice(0, 8).map((k) => k + 25);
+    const check = await page.evaluate(
+      async ([seconds, around, elsewhere]) => {
+        const X = window.exportBench;
+        const read = async (file) => {
+          const { times, packets, keyframes, size, duration, audio } = await X.inspect(file);
+          const late = times.map((t, k) => Math.abs(t - k / 30));
+          return {
+            frames: times.length,
+            packets,
+            keyframes: keyframes.length,
+            size,
+            duration,
+            audio,
+            worstTimeMs: Math.round(Math.max(...late) * 1e5) / 100,
+          };
+        };
+        const mean = (v) => Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 100) / 100;
+        const psnr = async (file, at) => {
+          const v = await X.quality(file, "vp9", seconds, at);
+          return { mean: mean(v), lowest: Math.round(Math.min(...v) * 100) / 100 };
+        };
+        return {
+          single: await read("one"),
+          parallel: await read("many"),
+          atJoins: { single: await psnr("one", around), parallel: await psnr("many", around) },
+          elsewhere: {
+            single: await psnr("one", elsewhere),
+            parallel: await psnr("many", elsewhere),
+          },
+        };
+      },
+      [seconds, around, elsewhere],
+    );
+    result.check = {
+      ...check,
+      joins: many.joins.length,
+      retired: many.retired ?? [],
+      differentFrames: one.frameHashes.filter((hash, k) => hash !== many.frameHashes[k]).length,
+    };
+    await page.close();
+    return result;
+  },
 };
+
+const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+/** The share of the machine's processors in use over one second, in percent. */
+async function cpuLoad() {
+  const read = () =>
+    cpus().reduce(
+      (sum, { times }) => ({
+        idle: sum.idle + times.idle,
+        all: sum.all + Object.values(times).reduce((a, b) => a + b, 0),
+      }),
+      { idle: 0, all: 0 },
+    );
+  const before = read();
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const after = read();
+  return Math.round(100 * (1 - (after.idle - before.idle) / Math.max(1, after.all - before.all)));
+}
 
 async function mixScenario(context, chains) {
   {
@@ -1516,6 +1806,38 @@ function compare(r) {
           ),
         ]
       : []),
+    ...(r.retime
+      ? [
+          row(
+            "Pictures made between frames, per frame (S9.5)",
+            "flow with the footage blur < 4 ms at 4K, a new pair included",
+            r.retime.cost
+              .map(
+                (c) =>
+                  `${c.size}: blend ${c.blendMs} ms, flow ${c.flowMs}, with blur ${c.flowBlurMs}, new pair ${c.flowNewPairMs}, ${c.memoryMB} MB`,
+              )
+              .join("; "),
+            r.retime.cost.every((c) => c.flowNewPairMs + c.flowBlurMs < 4),
+          ),
+          row(
+            "Footage at 0.25× with flow and blur (S9.5)",
+            "60 fps at 1080p and 4K, < 0.5% dropped",
+            Object.entries(r.retime.plays)
+              .map(([n, p]) => `${n}: ${p.fpsMin} fps min, ${p.dropped} of ${p.presented} dropped`)
+              .join("; "),
+            Object.entries(r.retime.plays).every(
+              ([n, p]) =>
+                n.includes("nearest") || (p.fpsMin >= 59 && p.dropped < p.presented / 200),
+            ),
+          ),
+          row(
+            "4K60 backwards (S9.5)",
+            "a reverse copy reads at ≥ 60 fps, every frame right",
+            `the original ${Math.round(r.retime.backwards.original.fps)} fps (first frame ${Math.round(r.retime.backwards.original.firstMs)} ms), its copy ${Math.round(r.retime.backwards.copy.fps)} fps (${Math.round(r.retime.backwards.copy.firstMs)} ms); 10 s copied at ${Math.round(r.retime.backwards.copyFps)} fps into ${Math.round(r.retime.backwards.copyMB)} MB`,
+            r.retime.backwards.copy.fps >= 60 && r.retime.backwards.check.wrong === 0,
+          ),
+        ]
+      : []),
     ...(r.compound
       ? [
           row(
@@ -1525,6 +1847,32 @@ function compare(r) {
               `render ${r.compound.tickMedianMs} ms median, GPU ${r.compound.gpuPeakMB} MB peak, ` +
               `${r.compound.refused} refused`,
             r.compound.fpsMin >= 59 && r.compound.droppedPercent < 0.5 && r.compound.refused === 0,
+          ),
+        ]
+      : []),
+    ...(r.camera
+      ? [
+          row(
+            "Ten layers over 4K60 under a keyed camera (S7.4)",
+            "60 fps, < 0.5% dropped, nothing refused",
+            `${r.camera.plain.fpsMin} fps min, ${r.camera.plain.droppedPercent}% dropped, ` +
+              `render ${r.camera.plain.tickMedianMs} ms median, GPU ${r.camera.plain.gpuPeakMB} MB peak, ` +
+              `${r.camera.plain.refused} refused; with motion blur ${r.camera.blurred.fpsMin} fps min, ` +
+              `${r.camera.blurred.droppedPercent}% dropped`,
+            r.camera.plain.fpsMin >= 59 &&
+              r.camera.plain.droppedPercent < 0.5 &&
+              r.camera.plain.refused === 0,
+          ),
+        ]
+      : []),
+    ...(r.linkedLayers
+      ? [
+          row(
+            "300 layers at 1080p60, each opacity linked to another clip (S7.6)",
+            "60 fps, < 0.5% dropped",
+            `${r.linkedLayers.fpsMin} fps min, ${r.linkedLayers.droppedPercent}% dropped, ` +
+              `render ${r.linkedLayers.tickMedianMs} ms median`,
+            r.linkedLayers.fpsMin >= 59 && r.linkedLayers.droppedPercent < 0.5,
           ),
         ]
       : []),
@@ -1602,6 +1950,7 @@ function compare(r) {
         r.mixChains.memoryEndMB !== null &&
         r.mixChains.memoryEndMB <= r.mixChains.memoryEarlyMB + (40 * r.mixChains.mixSeconds) / 3600,
     ),
+    ...parallelRows(r.parallelExport),
     row(
       "Clips at 0.25×, 2× and 4× stay in sync after a cut (S2.5)",
       "1080p60 at all three and 4K60 at 0.25×: 0 refreshes out of sync; no audio drop-outs anywhere; 4K60 (120 Mbps) at 2× and 4× reported (decode-bound; proxies, M6)",
@@ -1634,6 +1983,35 @@ function compare(r) {
       `${r.coldStart.readyMs} ms (spike page)`,
       r.coldStart.readyMs < 2000,
     ),
+  ];
+}
+
+/** S9.4: exports split over workers against a single pass. */
+function parallelRows(p) {
+  const ready = p && !p.error;
+  const times = (c) =>
+    `${c.label}: ${c.speedup}× with ${c.workers} (${(median(c.single) / 1000).toFixed(1)} → ${(median(c.parallel) / 1000).toFixed(1)} s; other work took ${median(c.otherLoad)}% of the processors)`;
+  const { check } = p ?? {};
+  return [
+    {
+      measure: "CPU-bound exports split over workers (S9.4)",
+      target: "at least 2× faster than a single pass on an 8-core machine",
+      value: ready ? [p.vp9, p.vp9uhd, p.texts].map(times).join("; ") : (p?.error ?? "not run"),
+      pass: ready ? [p.vp9, p.vp9uhd, p.texts].every((c) => c.speedup >= 2) : false,
+    },
+    {
+      measure: "A split export against a single pass (S9.4)",
+      target: "the same frames given to the encoder; every frame in the file at its time",
+      value: ready
+        ? `${check.differentFrames} frames differ over ${check.joins} joins; ${check.parallel.frames} frames, times within ${check.parallel.worstTimeMs} ms, sound ${check.parallel.audio} s; decoded around the joins ${check.atJoins.parallel.mean} dB (lowest ${check.atJoins.parallel.lowest}) against ${check.atJoins.single.mean} (${check.atJoins.single.lowest}); size ${check.parallel.size} against ${check.single.size} bytes`
+        : "not run",
+      pass: ready
+        ? check.differentFrames === 0 &&
+          check.parallel.frames === check.single.frames &&
+          check.parallel.packets === check.parallel.frames &&
+          check.parallel.worstTimeMs < 2
+        : false,
+    },
   ];
 }
 

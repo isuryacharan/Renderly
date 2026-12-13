@@ -5,7 +5,7 @@ import "./keyframe-commands";
 import "./media-commands";
 import "./timeline-commands";
 import { createId } from "./ids";
-import { clipBox, clipMarkerTimes, contentShare, type Box } from "./layout";
+import { clipBox, clipMarkerTimes, contentShare, isBeatMarker, type Box } from "./layout";
 import { migrate } from "./migrate";
 import { newProject } from "./new-project";
 import { CURRENT_VERSION, type Clip, type Project } from "./schema";
@@ -515,5 +515,69 @@ describe("schema version 20", () => {
     if (!result.ok) throw new Error(JSON.stringify(result));
     expect(result.project.sequences[0]?.guides).toEqual([]);
     expect(JSON.stringify(old)).toBe(before);
+  });
+});
+
+describe("beat markers", () => {
+  it("are set on several clips in one step, replaced, and removed, keeping the person's own", () => {
+    const { store, run, clip, clips, seq } = setup();
+    const [a, b] = clips as [string, string];
+    const own = createId();
+    run({ type: "clipMarker.add", payload: { clip: a, id: own, time: SEC } }); // source 3 s
+    const before = JSON.stringify(store.project.sequences);
+    const steps = store.undoLabels.length;
+    run({
+      type: "clipMarker.setBeats",
+      payload: {
+        clips: [
+          { clip: a, beats: [4 * SEC + 1, 2.5 * SEC, 2.5 * SEC] },
+          { clip: b, beats: [3 * SEC] },
+        ],
+      },
+    });
+    expect(store.undoLabels).toHaveLength(steps + 1);
+    expect(store.undoLabels[0]).toBe("Mark beats");
+    expect(clip(a).markers?.map((m) => [m.t, isBeatMarker(m)])).toEqual([
+      [2.5 * SEC, true],
+      [3 * SEC, false],
+      [4 * SEC + 1, true],
+    ]);
+    // Snap targets, and they follow the clip's speed like any clip marker.
+    expect(snapTargets(seq())).toContain(0.5 * SEC);
+    run({ type: "clip.speed", payload: { clips: [b], speed: 2 } });
+    expect(clipMarkerTimes(clip(b))[0]?.time).toBe(0.5 * SEC);
+    store.undo();
+    // A beat the person moves is theirs: new beats neither remove it nor put it back.
+    const moved = clip(a).markers?.[0]?.id as string;
+    run({ type: "clipMarker.set", payload: { clip: a, id: moved, time: 0 } });
+    run({
+      type: "clipMarker.setBeats",
+      payload: { clips: [{ clip: a, beats: [2.5 * SEC, 5 * SEC] }] },
+    });
+    expect(clip(a).markers?.map((m) => m.t)).toEqual([2 * SEC, 3 * SEC, 5 * SEC]);
+    expect(migrate(JSON.parse(JSON.stringify(store.project))).ok).toBe(true);
+    store.undo();
+    store.undo();
+    run({
+      type: "clipMarker.setBeats",
+      payload: {
+        clips: [
+          { clip: a, beats: [] },
+          { clip: b, beats: [] },
+        ],
+      },
+    });
+    expect(JSON.stringify(store.project.sequences)).toBe(before);
+  });
+
+  it("are refused on a locked track", () => {
+    const { store, run, clips, seq } = setup();
+    const track = seq().tracks[0]?.id as string;
+    run({ type: "track.set", payload: { tracks: [track], locked: true } });
+    const result = store.dispatch({
+      type: "clipMarker.setBeats",
+      payload: { clips: [{ clip: clips[0], beats: [3 * SEC] }] },
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: "rejected" } });
   });
 });
