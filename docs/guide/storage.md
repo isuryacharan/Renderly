@@ -28,8 +28,36 @@ A project is a folder:
 | `packs/` | Copies of the packs the project uses, so it opens offline and the same elsewhere. |
 | `cache/` | Thumbnails, waveforms, transcriptions and the cover picture. Safe to delete: they are made again. |
 
-To take a project to another computer, copy its folder (with its media copied in, or the media
-files next to it to relink).
+## Taking a project to another computer
+
+**Save as one file…** in a project card's menu makes one `.renderly.zip` file with the project and
+everything it uses: media, fonts, packs, LUTs and pictures. Linked media is copied into it, so the
+file is about as large as your media. Before you save, the window says how large it will be and
+names anything that cannot be read now and would be left out. Backups are not in the file.
+
+On the other computer, choose **Open a project file…** on the home screen. Every file is checked as
+it is opened; a damaged or incomplete one is refused and nothing is added. If you open the same
+project twice, the second one is added as a copy.
+
+The file is an ordinary zip, so you can also look inside it. Do not pack it again with another
+program: Renderly does not open compressed copies.
+
+## Keeping projects in a synced folder
+
+A **Disk folder** can be a folder that a sync program keeps the same on several computers. A few
+habits keep that safe:
+
+- **Copy into project** the media you use. Linked media stays where it is and does not travel with
+  the folder.
+- **Edit on one computer at a time.** Wait until the sync program has finished before you open the
+  project on the other one. Renderly cannot see that the project is open on another computer.
+- If the project changes on disk while it is open, Renderly asks: **Keep mine** or **Load the
+  version on disk**.
+- If the sync program leaves a second copy of `project.json` with another name, Renderly does not
+  read it. **Restore from a backup…** brings back an earlier version of the project.
+- Keep the folder on this computer, not "online only": media that has to be downloaded first plays
+  badly or shows as offline.
+- Do not use a synced folder for automation: anyone who can write to it could send requests.
 
 ## Saving
 

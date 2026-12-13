@@ -4,6 +4,7 @@
 
 import { newProject } from "@renderly/core";
 import {
+  clearBrokenImports,
   createProject,
   duplicateProject,
   listBackups,
@@ -53,6 +54,7 @@ import {
 } from "../places";
 import { navigate } from "../route";
 import { applyScale, SCALES, scaleLabel, scaleSupported, useUiScale, type UiScale } from "../scale";
+import { OpenArchiveDialog, SaveArchiveDialog } from "./ArchiveDialogs";
 import { matchProjects } from "./search";
 import { applyTheme, savedTheme, type Theme } from "../theme";
 
@@ -60,6 +62,9 @@ type Ask =
   | { kind: "create" }
   | { kind: "rename"; entry: ProjectEntry }
   | { kind: "bin" }
+  /** Saving a project as one file, and opening such a file (S15.2). */
+  | { kind: "archive"; entry: ProjectEntry }
+  | { kind: "open-archive"; file: File }
   | { kind: "purge"; entry: ProjectEntry }
   /** Its backups, newest first, once read (null while reading). */
   | { kind: "backups"; entry: ProjectEntry; backups: Backup[] | null }
@@ -86,6 +91,7 @@ export function Home() {
   const [usage, setUsage] = useState<string>("");
   const [ask, setAsk] = useState<Ask>(null);
   const [query, setQuery] = useState("");
+  const archiveInput = useRef<HTMLInputElement>(null);
   const last = lastProject();
   const shown = matchProjects(projects, query, (entry) => entry.meta.name);
 
@@ -97,6 +103,9 @@ export function Home() {
       setRecycled([]);
       return;
     }
+    // What a closed tab left of a project file it was opening. Only here: a disk folder may be
+    // shared with another computer that is opening one right now.
+    if (place === "browser") await clearBrokenImports(state.root).catch(() => undefined);
     setProjects(await listProjects(state.root));
     setRecycled(await listRecycled(state.root));
     if (place === "browser") {
@@ -269,6 +278,24 @@ export function Home() {
               </Button>
             )}
             <Button
+              disabled={root?.status !== "ready"}
+              onClick={() => archiveInput.current?.click()}
+            >
+              <Icon name="import" />
+              {t("home.archive.openButton")}
+            </Button>
+            <input
+              ref={archiveInput}
+              type="file"
+              accept=".zip"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) setAsk({ kind: "open-archive", file });
+              }}
+            />
+            <Button
               variant="primary"
               disabled={root?.status !== "ready"}
               onClick={() => setAsk({ kind: "create" })}
@@ -359,6 +386,10 @@ export function Home() {
                         label: t("home.card.backups"),
                         onSelect: () => showBackups(entry),
                       },
+                      {
+                        label: t("home.card.archive"),
+                        onSelect: () => setAsk({ kind: "archive", entry }),
+                      },
                       "separator",
                       {
                         label: t("home.card.delete"),
@@ -428,6 +459,29 @@ export function Home() {
           })
         }
       />
+      {ask?.kind === "archive" && root?.status === "ready" && (
+        <SaveArchiveDialog
+          root={root.root}
+          entry={ask.entry}
+          onClose={() => setAsk(null)}
+          onSaved={(name, size) => {
+            setAsk(null);
+            toast(t("home.archive.saved", { name, size: formatBytes(size) }));
+          }}
+        />
+      )}
+      {ask?.kind === "open-archive" && root?.status === "ready" && (
+        <OpenArchiveDialog
+          root={root.root}
+          place={place}
+          file={ask.file}
+          onClose={() => {
+            setAsk(null);
+            void refresh().catch(() => undefined);
+          }}
+          onOpen={open}
+        />
+      )}
       <Dialog
         open={ask?.kind === "bin"}
         onClose={() => setAsk(null)}

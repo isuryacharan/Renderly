@@ -3780,6 +3780,255 @@ const scenarios = {
     }
   },
 
+  async "project file: a project saved as one file opens in a fresh profile with its media, fonts and packs, the same frame"({
+    context,
+  }) {
+    const T = 0.5 * SECOND;
+    const NAME = "Trip to the coast";
+    // --- 1. Linked media (one file then lost), a pack no app file has, a LUT and a local font. ---
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async (name) => {
+      await mediaLab.makeClip("shot.webm", 3, "shot");
+      await mediaLab.makeClip("lost.webm", 1, "lost");
+      const folder = await mediaLab.createProject(name);
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["shot.webm", "lost.webm"], false);
+      await mediaLab.close();
+      const opfs = await navigator.storage.getDirectory();
+      await (await opfs.getDirectoryHandle("outside")).removeEntry("lost.webm");
+      return folder;
+    }, NAME);
+    await lab.close();
+    let page = await openWithFonts(context, folder, "mirror");
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(
+        t["project"].media.find((m) => m.name === "shot.webm"),
+        0,
+        null,
+      );
+    });
+    const problems = await page.evaluate((files) => window.renderlyEffects.add(files), {
+      "pack.json": JSON.stringify({
+        format: "renderly-pack",
+        formatVersion: 1,
+        id: "test.carried",
+        version: "1.0.0",
+        name: "Carried",
+        author: { name: "Tests" },
+        license: "MIT",
+        items: [{ type: "effect", path: "fx/effect.json" }],
+      }),
+      "fx/effect.json": JSON.stringify({
+        id: "swap",
+        name: "Carried swap",
+        shader: "glsl300es",
+        params: [],
+        passes: [{ frag: "swap.frag", inputs: ["source"], target: "out" }],
+      }),
+      "fx/swap.frag": "void main() {\n  o_color = texture(u_source, v_uv).brga;\n}\n",
+    });
+    check(problems.length === 0, `the test pack is valid: ${problems}`);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t["options"].view.set({ selection: [t.sequence.tracks[0].clips[0].id], playhead: 0 });
+    });
+    await inspectorTab(page, "Effects");
+    await choose(page, page.locator("#inspector-effect-add"), "Carried swap");
+    await until(page, () => window.renderlyFonts["store"].project.packs.length === 1);
+    await inspectorTab(page, "Colour");
+    const cube = ['TITLE "Dim red"', "LUT_3D_SIZE 2"];
+    for (const b of [0, 1])
+      for (const g of [0, 1]) for (const r of [0, 1]) cube.push(`${r * 0.4} ${g} ${b}`);
+    await page.setInputFiles('input[aria-label="Import a .cube LUT"]', {
+      name: "dim.cube",
+      mimeType: "text/plain",
+      buffer: Buffer.from(cube.join("\n")),
+    });
+    await until(page, () => window.renderlyFonts["store"].project.luts.length === 1);
+    const chooser = page.waitForEvent("filechooser");
+    await page.evaluate(() => window.renderlyActions.run("fonts.addLocal"));
+    await (await chooser).setFiles(fileURLToPath(GEIST_MONO_FILE));
+    await until(page, () => window.renderlyFonts["store"].project.fonts.length === 1);
+    await page.evaluate((SECOND) => {
+      const store = window.renderlyFonts["store"];
+      const sequence = window.renderlyTimeline.sequence.id;
+      const family = store.project.fonts[0].family;
+      for (const command of [
+        { type: "track.add", payload: { sequence, id: "t100000000000000", kind: "text" } },
+        {
+          type: "text.add",
+          payload: {
+            track: "t100000000000000",
+            id: "t200000000000000",
+            start: 0,
+            duration: 2 * SECOND,
+            content: "Carried along",
+            style: { size: 160, font: { family } },
+          },
+        },
+      ]) {
+        const result = store.dispatch(command);
+        if (!result.ok) throw new Error(result.error.message);
+      }
+    }, SECOND);
+    const settled = async (page) => {
+      await page.evaluate(() => window.renderlyProjectPacks.settled());
+      return settledTextFrame(page, T);
+    };
+    const original = await settled(page);
+    await until(page, () => document.querySelector(".r-status")?.textContent === "Saved");
+    // The pack is copied into the project's folder a moment after it is first used.
+    const inFolder = async () =>
+      page.evaluate(async (folder) => {
+        const opfs = await navigator.storage.getDirectory();
+        try {
+          const dir = await (await opfs.getDirectoryHandle("projects")).getDirectoryHandle(folder);
+          const pack = await (
+            await dir.getDirectoryHandle("packs")
+          ).getDirectoryHandle("test.carried@1.0.0");
+          await (await pack.getDirectoryHandle("fx")).getFileHandle("swap.frag");
+          return true;
+        } catch {
+          return false;
+        }
+      }, folder);
+    const deadline = Date.now() + 15_000;
+    while (!(await inFolder())) {
+      check(Date.now() < deadline, "the pack never reached the project's folder");
+      await page.waitForTimeout(100);
+    }
+    await page.close();
+
+    // --- 2. Home: save it as one file. Without a save picker the browser downloads it. ---
+    const shots = async (page, name) => {
+      for (const theme of ["dark", "light"]) {
+        await page.evaluate((v) => document.documentElement.setAttribute("data-theme", v), theme);
+        await page.waitForTimeout(300); // the theme's colour transitions, for the picture only
+        await page.screenshot({ path: fileURLToPath(new URL(`${name}-${theme}.png`, OUT)) });
+      }
+      await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    };
+    page = watch(await context.newPage());
+    await page.addInitScript(() => delete window.showSaveFilePicker);
+    await page.goto(`${BASE}/#/`);
+    await page.getByRole("button", { name: `More actions for ${NAME}` }).click();
+    await page.getByRole("menuitem", { name: "Save as one file…" }).click();
+    const saving = page.getByRole("dialog", { name: `Save ${NAME} as one file` });
+    await saving.getByText("lost.webm").waitFor();
+    await shots(page, "archive-save");
+    const downloading = page.waitForEvent("download", { timeout: 60_000 });
+    await saving.getByRole("button", { name: "Save…" }).click();
+    const download = await downloading;
+    check(
+      download.suggestedFilename() === `${NAME}.renderly.zip`,
+      `the file is called ${download.suggestedFilename()}`,
+    );
+    const path = fileURLToPath(new URL("moved.renderly.zip", OUT));
+    await download.saveAs(path);
+    await page.getByText(`Saved ${NAME}.renderly.zip`).waitFor();
+    await page.close();
+    const bytes = readFileSync(path);
+
+    // --- 3. A fresh profile with no network: damaged files refused, a cancel, then the file. ---
+    const blocked = [];
+    const fresh = await cleanProfile(context, blocked);
+    try {
+      page = watch(await fresh.newPage());
+      await page.addInitScript(() => {
+        // Lets the check hold the import between two writes.
+        const write = FileSystemWritableFileStream.prototype.write;
+        FileSystemWritableFileStream.prototype.write = async function (...args) {
+          await window.holdWrites;
+          return write.apply(this, args);
+        };
+      });
+      await page.goto(`${BASE}/#/`);
+      const choose = async (name, buffer) =>
+        page.setInputFiles('input[type="file"][accept=".zip"]', {
+          name,
+          mimeType: "application/zip",
+          buffer,
+        });
+      const folders = () =>
+        page.evaluate(async () => {
+          const opfs = await navigator.storage.getDirectory();
+          const names = [];
+          for await (const name of (await opfs.getDirectoryHandle("projects")).keys())
+            if (!name.startsWith(".")) names.push(name);
+          return names;
+        });
+      const changed = Buffer.from(bytes);
+      changed[Math.floor(bytes.length / 3)] ^= 1;
+      const refused = [];
+      for (const [name, buffer, why] of [
+        ["cut.renderly.zip", bytes.subarray(0, bytes.length >> 1), "cut short"],
+        ["changed.renderly.zip", changed, "does not match its checksum"],
+        ["notes.zip", Buffer.from("just some words"), "not a project file"],
+      ]) {
+        await choose(name, buffer);
+        const alert = page.getByRole("dialog").getByRole("alert");
+        await alert.waitFor();
+        const said = await alert.textContent();
+        check(said.includes(why), `${name}: ${said}`);
+        refused.push(said);
+        if (name.startsWith("changed")) await shots(page, "archive-refused");
+        await page.getByRole("button", { name: "Close", exact: true }).click();
+        check((await folders()).length === 0, `${name} left something behind`);
+      }
+      await page.evaluate(() => {
+        window.holdWrites = new Promise((resolve) => (window.letGo = resolve));
+      });
+      await choose("moved.renderly.zip", bytes);
+      await page.getByRole("dialog").getByRole("progressbar").waitFor();
+      await shots(page, "archive-progress");
+      await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+      await page.evaluate(() => {
+        window.holdWrites = undefined;
+        window.letGo();
+      });
+      await until(page, () => document.querySelector("dialog[open]") === null);
+      check((await folders()).length === 0, "the cancelled import left something behind");
+
+      await choose("moved.renderly.zip", bytes);
+      const opened = page.getByRole("dialog", { name: `${NAME} is here` });
+      await opened.waitFor({ timeout: 30_000 });
+      await opened.getByText("lost.webm").waitFor();
+      await shots(page, "archive-opened");
+      await opened.getByRole("button", { name: "Open the project" }).click();
+      await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 30_000 });
+      await until(page, () => window.renderlyProjectPacks !== undefined);
+      const here = await settled(page);
+      check(here.lit === original.lit && here.hash === original.hash, "another frame than before");
+      const state = await page.evaluate(() => ({
+        pack: window.renderlyProjectPacks.stateOf("test.carried", "1.0.0"),
+        media: window.renderlyFonts["store"].project.media.map((m) => [m.name, m.link, m.path]),
+        offline: document.querySelectorAll(".r-bin__item").length,
+      }));
+      check(
+        state.pack?.state === "ok" && state.pack.from === "project",
+        `the pack: ${JSON.stringify(state.pack)}`,
+      );
+      check(
+        JSON.stringify(state.media[0]) === '["shot.webm","copy","media/shot.webm"]',
+        `the media: ${JSON.stringify(state.media)}`,
+      );
+      const same = await page.evaluate(async (T) => {
+        const exported = await window.renderlyExports.exportPixels(T);
+        let max = 0;
+        for (let i = 0; i < exported.length; i++)
+          max = Math.max(max, Math.abs(window.textFrame[i] - exported[i]));
+        return max;
+      }, T);
+      check(same === 0, `export differs from the preview by up to ${same} steps`);
+      check(blocked.length === 0, `requests outside the app: ${blocked.join(", ")}`);
+      return `${NAME} (a linked clip with a pack's effect and a LUT, a text in a local font) saved as one file of ${bytes.length} bytes; in a fresh profile with the network blocked a cut, a changed and a foreign file were refused and a cancel left nothing; the file opened and drew the same frame (SHA-256 ${here.hash.slice(0, 12)}…, ${here.lit} lit pixels), export equal (max 0), the lost file named on both sides`;
+    } finally {
+      await fresh.close();
+    }
+  },
+
   async "suggestion: a script's change is previewed, discarded, used or inserted; no trace until then"({
     context,
   }) {

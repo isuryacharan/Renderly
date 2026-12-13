@@ -65,3 +65,4 @@ record.
 | [0052](0052-reverse-and-optical-flow.md) | Reverse, smooth slow motion and footage motion blur | Accepted (for the owner) |
 | [0054](0054-keyframes-from-a-sound.md) | Keyframes from a sound: its level or its beats, baked once | Accepted (for the owner) |
 | [0062](0062-automation-and-shadow-sequences.md) | Automation interface through a folder, its threat model, and shadow sequences | Accepted (for the owner) |
+| [0063](0063-project-archive.md) | A project as one file: a streamed zip with a checked list | Accepted (for the owner) |

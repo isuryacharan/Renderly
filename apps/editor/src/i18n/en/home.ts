@@ -47,6 +47,40 @@ export const home = {
   "home.toast.backupOpenElsewhere":
     "This project is open in another tab. Close it there, then restore the backup.",
 
+  // A project as one file, to take to another computer (S15.2).
+  "home.card.archive": "Save as one file…",
+  "home.archive.openButton": "Open a project file…",
+  "home.archive.saveTitle": "Save {name} as one file",
+  "home.archive.saveText":
+    "The file holds the project with its media, fonts, packs, LUTs and pictures, so it opens the same on another computer. Backups are not in it.",
+  "home.archive.looking": "Looking for the project’s files…",
+  "home.archive.size": "About {size}",
+  "home.archive.fileType": "Renderly project file",
+  "home.archive.missing": "These cannot be read now and will not be in the file:",
+  "home.archive.reconnect": "Give permission to read the media",
+  "home.archive.save": "Save…",
+  "home.archive.saving": "Saving the project file",
+  "home.archive.starting": "Getting ready…",
+  "home.archive.progress": "{done} of {total}",
+  "home.archive.saved": "Saved {name} ({size})",
+  "home.archive.saveFailed": "The file was not saved. {reason}.",
+  "home.archive.invalid": "This project cannot be read. Open it to see why",
+  "home.archive.openTitle": "Opening {name}",
+  "home.archive.opening": "Opening the project file",
+  "home.archive.opened": "{name} is here",
+  "home.archive.openedText":
+    "The project is now with your other projects. You can delete the file, or keep it as a copy.",
+  "home.archive.openProject": "Open the project",
+  "home.archive.close": "Close",
+  "home.archive.missingInside":
+    "These were not in the file. Media can be found again from the library:",
+  "home.archive.openFailed": "The file was not opened, and nothing was added. {reason}.",
+  "home.archive.kind.media": "Media",
+  "home.archive.kind.font": "Font",
+  "home.archive.kind.lut": "LUT",
+  "home.archive.kind.picture": "Picture",
+  "home.archive.kind.pack": "Pack",
+
   // A project card and its menu.
   "home.card.edited": "Edited {date}",
   "home.card.moreFor": "More actions for {name}",
