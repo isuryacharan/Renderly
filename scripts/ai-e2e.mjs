@@ -1166,7 +1166,8 @@ const scenarios = {
     }
     await shots(page, page, "cutout");
 
-    // Every frame of an export has its own mask: 2 s from a stretch no one looked at.
+    // Every frame of an export has its own mask: 2 s the preview, which works up to 2.5 s ahead
+    // of the 7.4 s seen above, has not reached.
     const before = await page.evaluate(() => ({ ...window.renderlyInputs.service.stats }));
     const result = await page.evaluate(async (S) => {
       const root = await navigator.storage.getDirectory();
@@ -1190,7 +1191,7 @@ const scenarios = {
           captions: "burn",
           sidecar: "none",
         },
-        { from: 9 * S, to: 11 * S },
+        { from: 10 * S, to: 12 * S },
         handle,
       );
       const end = await done;

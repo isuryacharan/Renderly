@@ -50,6 +50,8 @@ Edge, RTX 5060, other sessions on the machine (CPU 26-37% busy).
   the lowest, 5 of 236 dropped, 68% of frames with their own mask.
 - 1080p60 preview: prepared 59.6 fps, 0 dropped, every frame its own mask; not prepared 59.6 fps but
   1% with their own mask: the model is slower than the footage, so prepare the clip first.
+- The speed check run again the same day: 1080p30 not prepared 29.8 fps, 0 of 220 dropped, 66% own
+  masks; 1080p60 not prepared 58.6 fps, 1 of 426 dropped, 15%. Prepared clips as above.
 - Preview at rest equals export (largest difference 0). 62 model runs for 60 source frames with
   three readers in preview and export.
 
