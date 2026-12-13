@@ -477,6 +477,9 @@ export {
   type TextAnimationSlots,
   type TextUnits,
 } from "./text-animation";
+export * from "./shape-schema";
+export * from "./shape";
+export { AddShape, AddShapeNodes, MoveShapeNode, RemoveShapeNode } from "./shape-commands";
 export { AddText, SetTextAnimation, SetTextContent, SetTextStyle } from "./text-commands";
 export { ReplaceText } from "./text-edit-commands";
 export { TEXT_STYLE_PRESETS, type TextStylePreset } from "./text-presets";

@@ -165,7 +165,7 @@ function pictureClips(project: DProject, sequenceId: string, ids: readonly strin
         if (track.kind === "audio" || track.kind === "effect" || track.captions)
           throw new CommandError(
             "rejected",
-            "Only pictures, texts and stickers have a place in the frame to line up",
+            "Only pictures, texts, shapes and stickers have a place in the frame to line up",
             "clips",
           );
         if (track.locked) throw new CommandError("rejected", "The track is locked", "clips");

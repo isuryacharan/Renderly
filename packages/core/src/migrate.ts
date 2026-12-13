@@ -420,6 +420,14 @@ export function upgrade30to31(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 31 → 32 (shapes, S10.3, decision 0058): nothing stored changes. Video tracks may now hold
+ * sourceless clips with a `shape` component; older projects have none.
+ */
+export function upgrade31to32(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -451,6 +459,7 @@ const UPGRADES: Record<number, Upgrade> = {
   28: upgrade28to29,
   29: upgrade29to30,
   30: upgrade30to31,
+  31: upgrade31to32,
 };
 
 export function migrate(raw: unknown): MigrateResult {

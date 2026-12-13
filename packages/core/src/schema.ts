@@ -7,6 +7,7 @@
 import { z } from "./zod";
 import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
+import { shapeProblems, type GraphShape } from "./shape";
 import { textComponentProblems } from "./text";
 import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { LoudnessNormalisation } from "./loudness-schema";
@@ -15,7 +16,7 @@ import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATE
 import { linkProblems } from "./links";
 import { referenceProblems } from "./references";
 
-export const CURRENT_VERSION = 31;
+export const CURRENT_VERSION = 32;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -467,6 +468,14 @@ function buildProjectSchema() {
             }
             const sourceless =
               clip.media === undefined && clip.sequence === undefined && clip.sticker === undefined;
+            // A shape clip (version 32): no source, on a video track.
+            const shape = (clip.components as { type: string }[]).some((c) => c.type === "shape");
+            if (shape && (!sourceless || track.kind !== "video"))
+              ctx.addIssue({
+                code: "custom",
+                path,
+                message: "has a shape: it goes on a video track, without a source",
+              });
             const captions = (clip.components as { type: string }[]).some(
               (c) => c.type === "captions",
             );
@@ -486,7 +495,7 @@ function buildProjectSchema() {
                   path,
                   message: "is on a text track: only text clips go there",
                 });
-            } else if (sourceless !== (track.kind === "effect")) {
+            } else if (!shape && sourceless !== (track.kind === "effect")) {
               ctx.addIssue({
                 code: "custom",
                 path,
@@ -558,6 +567,13 @@ function buildProjectSchema() {
                   path: [...path, "components", k, "type"],
                   message: "is a caption look: it goes on a caption clip",
                 });
+              if (type === "shape")
+                for (const problem of shapeProblems(component as unknown as GraphShape))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, ...problem.path],
+                    message: problem.message,
+                  });
               if (type === "text" || type === "textAnimation") {
                 for (const problem of textComponentProblems(component, track.kind))
                   ctx.addIssue({

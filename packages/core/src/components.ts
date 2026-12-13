@@ -10,6 +10,7 @@ import { z } from "./zod";
 import { ID_PATTERN } from "./ids";
 import { FLICKS_PER_SECOND } from "./time";
 import { counterFields, textAnimationFields, textFields } from "./text-schema";
+import { shapeFields } from "./shape-schema";
 import { curveProblem } from "./timemap";
 import { loudnessFields } from "./loudness-schema";
 import { curvesFields, hslFields, wheelsFields } from "./colour-depth";
@@ -183,7 +184,17 @@ export function drivableRange(type: string, path: string): NumberRange | null {
     const def: Def | undefined = bare(node)?.def as unknown as Def | undefined;
     if (!def) return null;
     // An effect's parameter: what it stores says whether it is a number (its pack has its range).
-    if (def.type === "union") return i === parts.length - 1 && /^[xy]$/.test(part) ? {} : null;
+    if (def.type === "union") {
+      // A shape's node, of whatever kind: a field's range is the same in every kind that has it.
+      const holder: ComponentShape | undefined = def.options
+        ?.map((o) => (bare(o)?.def as unknown as Def | undefined)?.shape)
+        .find((shape) => shape && Object.hasOwn(shape, part));
+      if (holder) {
+        node = holder[part];
+        continue;
+      }
+      return i === parts.length - 1 && /^[xy]$/.test(part) ? {} : null;
+    }
     if (def.type === "object" && def.shape && Object.hasOwn(def.shape, part))
       node = def.shape[part];
     else if (def.type === "tuple" && def.items?.length === 2 && /^[xy]$/.test(part))
@@ -726,6 +737,14 @@ registerComponent(
  * ranges of it, and how the block is sized. A text clip has no source and sits on a text track.
  */
 registerComponent("text", textFields, { still: ["runs", "width"] });
+
+/**
+ * A shape clip's drawing (version 32, S10.3, decision 0058; shape-schema.ts): a tree of groups,
+ * sources (rectangle, ellipse, star or polygon, path) and paints, kept by node id so that keys
+ * and expressions name a node's field ("nodes.<id>.size"). A shape clip has no source and sits on
+ * a video track.
+ */
+registerComponent("shape", shapeFields, { still: ["root"] });
 
 /**
  * A text clip's counter (version 30, S7.6): its content is replaced by a number that keys or an

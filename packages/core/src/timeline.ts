@@ -26,7 +26,7 @@ type SourceFields = Pick<Clip, "media" | "sequence"> & {
 };
 
 /**
- * A clip that reads no source: an adjustment layer or a text clip. Nothing limits how far it is
+ * A clip that reads no source: an adjustment layer, a text or a shape. Nothing limits how far it is
  * trimmed or how long it lasts.
  */
 export const isSourceless = (clip: SourceFields) =>
@@ -47,9 +47,14 @@ export const isCamera = (clip: SourceFields) =>
   isSourceless(clip) &&
   (clip.components ?? []).some((c) => (c as { type?: unknown }).type === "camera");
 
-/** An adjustment layer: a clip with no source, no text, null or camera, on an effect track (version 6). */
+/** A shape (version 32, S10.3): no source, a `shape` component, on a video track. */
+export const isShape = (clip: SourceFields) =>
+  isSourceless(clip) &&
+  (clip.components ?? []).some((c) => (c as { type?: unknown }).type === "shape");
+
+/** An adjustment layer: a clip with no source, no text, shape, null or camera, on an effect track (version 6). */
 export const isAdjustment = (clip: SourceFields) =>
-  isSourceless(clip) && !isText(clip) && !isNull(clip) && !isCamera(clip);
+  isSourceless(clip) && !isText(clip) && !isShape(clip) && !isNull(clip) && !isCamera(clip);
 
 /** A sticker clip (version 12): shows a pack's sticker item. */
 export const isSticker = (clip: { sticker?: unknown }) => clip.sticker !== undefined;

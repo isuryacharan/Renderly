@@ -42,6 +42,7 @@ import {
   clipEnd,
   clipTiming,
   isSourceless,
+  isShape,
   isText,
   sourceAt,
   sourceDuration,
@@ -578,8 +579,12 @@ export const AddClips = defineCommand({
           throw new CommandError("rejected", "a caption track holds caption clips", `${where}`);
       } else if (input.sequence === undefined) {
         // A text clip (version 13): no source, on a text track (text-commands.ts adds them).
+        // A shape (version 32): no source, on a video track.
         // An adjustment layer: no source, on an effect track.
-        if (track.kind !== "effect" && track.kind !== "text")
+        const shape = input.components.some((c) => c["type"] === "shape");
+        if (shape && track.kind !== "video")
+          throw new CommandError("rejected", "a shape goes on a video track", `${where}`);
+        if (!shape && track.kind !== "effect" && track.kind !== "text")
           throw new CommandError(
             "rejected",
             "an adjustment layer goes on an effect track",
@@ -900,7 +905,9 @@ export const SetSpeed = defineCommand({
   apply: (project, { clips, speed, curve, keepPitch, linked }) => {
     const all = linked ? withLinked(project, clips) : clips;
     // Freeze frames and text clips (version 13: no source to play faster) are left as they are.
-    const found = locateClips(project, all).filter(({ clip }) => clip.speed > 0 && !isText(clip));
+    const found = locateClips(project, all).filter(
+      ({ clip }) => clip.speed > 0 && !isText(clip) && !isShape(clip),
+    );
     if (found.length === 0)
       throw new CommandError(
         "rejected",
