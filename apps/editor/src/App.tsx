@@ -2,7 +2,7 @@ import { ToastProvider } from "@renderly/ui/react";
 import { type ComponentType, lazy, Suspense, useEffect, useState } from "react";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { GpuUnavailable } from "./gpu/GpuMessage";
-import { webgl2Available } from "./gpu/webgl";
+import { useWebgl2 } from "./gpu/webgl";
 import { Home } from "./home/Home";
 import { t } from "./i18n";
 import type { Place } from "./places";
@@ -102,9 +102,9 @@ function IdleLoad() {
   return <Home />;
 }
 
-/** The editor, or what to do when the browser gives the page no WebGL 2 (checked on opening). */
+/** The editor, or what to do when the browser gives the page no WebGL 2 (asked again until it does). */
 function EditorRoute({ place, folder }: { place: Place; folder: string }) {
-  const [gpu] = useState(webgl2Available);
+  const gpu = useWebgl2();
   return gpu ? <Editor place={place} folder={folder} /> : <GpuUnavailable />;
 }
 

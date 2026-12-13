@@ -40,7 +40,7 @@ import { ReportProblemDialog } from "../diagnostics/ReportProblem";
 import { UpdateBanner } from "../update/UpdateBanner";
 import { updates } from "../update/updates";
 import { BrowserFeaturesBanner, BrowserFeaturesDialog } from "../capabilities/BrowserFeatures";
-import { webgl2Available } from "../gpu/webgl";
+import { useWebgl2 } from "../gpu/webgl";
 import { t } from "../i18n";
 import {
   chooseFolder,
@@ -75,7 +75,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 export function Home() {
   const toast = useToast();
   // Without WebGL 2 projects can be managed here but not edited (decision record 0021).
-  const [gpu] = useState(webgl2Available);
+  const gpu = useWebgl2();
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [featuresOpen, setFeaturesOpen] = useState(false);
   const [problemOpen, setProblemOpen] = useState(false);
