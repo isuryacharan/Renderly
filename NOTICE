@@ -41,3 +41,6 @@ Third-party material bundled with Renderly:
   set in the app; the Whisper weights (https://github.com/openai/whisper), Copyright (c) 2022
   OpenAI, are under the MIT License, converted to ONNX by the onnx-community organisation on
   Hugging Face.
+- The model that finds people is not bundled either and is downloaded the same way: MODNet
+  (https://github.com/ZHKKKe/MODNet), code and weights under the Apache License 2.0, converted to
+  ONNX as Xenova/modnet on Hugging Face.

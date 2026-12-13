@@ -122,6 +122,15 @@ const setTheme = (page, theme) =>
 async function shots(page, target, name) {
   for (const theme of ["dark", "light"]) {
     await setTheme(page, theme);
+    // Colours fade to the new theme; a picture taken before that shows a mix of both.
+    await page.waitForFunction(
+      () =>
+        !document
+          .getAnimations()
+          .some((a) => a instanceof CSSTransition && a.playState === "running"),
+      undefined,
+      { polling: 50 },
+    );
     await target.screenshot({ path: join(OUT, `${name}-${theme}.png`) });
   }
   await setTheme(page, "dark");

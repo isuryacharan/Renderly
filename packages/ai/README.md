@@ -4,6 +4,10 @@ On-device speech recognition (S4.7): words with their start and end in media tim
 and the language, from any media file the app can decode. Nothing is uploaded. Decisions and
 measurements: `docs/decisions/0016-speech-recognition.md`.
 
+It also finds people in pictures (S11.1, S11.2): `InputService` gives one mask per source frame to
+the preview, export and effects, through the analysis cache. See
+`docs/decisions/0059-person-masks-and-ai-inputs.md`.
+
 ## Use
 
 ```ts
@@ -61,6 +65,9 @@ analysis cache (`transcriptPath`, `readTranscript`, `writeTranscript`) and `Sha2
 | `src/ai-worker.ts`, `src/protocol.ts` | The worker that downloads and recognises, and its messages. |
 | `src/analysis-cache.ts` | Transcripts in the project's analysis cache (`@renderly/storage`, decision 0049). |
 | `src/speech.ts` | `SpeechService`, the public API. |
+| `src/inputs.ts` | `InputService`: shares person masks among their readers, most urgent first, one model run per source frame. |
+| `src/vision-worker.ts`, `src/vision-protocol.ts` | The worker that reads the source's frames and runs the model, and its messages. |
+| `src/person-model.ts`, `src/person-smoothing.ts`, `src/person-reader.ts` | The model's session, the fixed smoothing window, and reading one chunk of masks from a file. |
 
 ## Development
 
