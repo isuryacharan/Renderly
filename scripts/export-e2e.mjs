@@ -377,7 +377,7 @@ const scenarios = {
     // 24 s: eight clips, with everything that could carry state from one frame to the next.
     const page = await exportProject(context, "Parallel frames", 8);
     await loadSource(context);
-    const done = await page.evaluate(async (S) => {
+    const done = await page.evaluate(() => {
       const t = window.renderlyTimeline;
       const { store, view } = t["options"];
       const id = (n) => String(n).padStart(16, "0");
@@ -1021,6 +1021,57 @@ const scenarios = {
     // AAC where the browser has an encoder for it; the dialog falls back to Opus where it has not.
     check(["aac", "opus"].includes(r.audio?.codec), `sound ${r.audio?.codec}`);
     return `six platform presets offered with the shape note where the shape differs; TikTok on 1080 × 1920 wrote ${r.video.frames} ${r.video.codec} frames at ${r.video.width} × ${r.video.height} with ${r.audio.codec} sound`;
+  },
+
+  async "a sound file with no picture under a video: the film exports with both"({ context }) {
+    const page = await exportProject(context, "Export with a song");
+    // A 3 s, 48 kHz mono WAV: a quiet steady tone, no video track in the file.
+    await page.evaluate(() => {
+      const n = 3 * 48_000;
+      const view = new DataView(new ArrayBuffer(44 + n * 2));
+      const text = (at, word) =>
+        [...word].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+      text(0, "RIFF");
+      view.setUint32(4, 36 + n * 2, true);
+      text(8, "WAVEfmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, 48_000, true);
+      view.setUint32(28, 96_000, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      text(36, "data");
+      view.setUint32(40, n * 2, true);
+      for (let i = 0; i < n; i++) view.setInt16(44 + i * 2, 2000 * Math.sin(i * 0.02), true);
+      const data = new DataTransfer();
+      data.items.add(new File([view.buffer], "song.wav", { type: "audio/wav" }));
+      document
+        .querySelector(".r-bin")
+        .dispatchEvent(
+          new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }),
+        );
+    });
+    await until(page, () =>
+      window.renderlyTimeline["project"].media.some((m) => m.name === "song.wav" && m.audio),
+    );
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(
+        t["project"].media.find((m) => m.name === "song.wav"),
+        0,
+        null,
+      );
+      t["options"].view.set({ selection: [] });
+    });
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const id = await exportFromDialog(page, "song.mp4");
+    const job = await finished(page, id);
+    check(job.state === "done", `export ended ${job.state}: ${JSON.stringify(job.result)}`);
+    const r = await inspect(context, "song.mp4");
+    check(r.video.frames === 90, `frames ${r.video.frames} (want 90)`);
+    check(r.audio.duration > 2.9, `sound ${r.audio.duration} s`);
+    return `${r.video.frames} frames with ${r.audio.duration.toFixed(3)} s of sound`;
   },
 
   async "sound only, a GIF of a range, and the current frame"({ context }) {
