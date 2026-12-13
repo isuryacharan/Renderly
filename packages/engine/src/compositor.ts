@@ -100,6 +100,7 @@ import { textMaskDraw } from "./mask-text";
 import type { GraphShape, GraphText } from "@renderly/core";
 import type { TextFontData, TextItemData } from "./text-layouts";
 import { shapeSceneAt } from "./shape-layout";
+import type { ShapeScene } from "./shape-scene";
 import { ShapeRuntime } from "./shape-runtime";
 import { TextRuntime, type TextDrawStats } from "./text-runtime";
 import { LruKeys } from "./scrub";
@@ -943,11 +944,55 @@ export class Compositor {
     if (this.background.kind === "blur" && bottom) this.drawBlurredFill(bottom.layer);
     if (this.background.kind === "image") this.drawBackgroundImage();
     this.groupsUsed.clear();
-    for (const draw of draws) this.drawOne(draw);
+    this.drawAll(draws);
     // An intermediate no compound used in this frame is given back (S7.2).
     this.groupTargets.forEach((_, depth) => {
       if (!this.groupsUsed.has(depth)) this.releaseGroup(depth);
     });
+  }
+
+  /**
+   * Draws in order. Shapes that follow one another with nothing of their own to go through
+   * (`plainShape`) go straight over the composite together: what each would add through a picture
+   * of its own, without a picture, two clears and three draws a shape (decision 0057).
+   */
+  private drawAll(draws: readonly LayerDraw[]): void {
+    let run: ShapeScene[] = [];
+    const flush = () => {
+      if (run.length > 0 && this.output) this.shapes.drawOver(run, this.output);
+      run = [];
+    };
+    for (const draw of draws) {
+      const scene = this.plainShape(draw);
+      if (scene) run.push(scene);
+      else {
+        flush();
+        this.drawOne(draw);
+      }
+    }
+    flush();
+  }
+
+  /**
+   * A shape's scene when its paints can go over the composite as they are: no effects, mask,
+   * matte, blend mode, motion blur or compound's box, and no opacity over several paints (those
+   * would show through each other).
+   */
+  private plainShape(draw: LayerDraw): ShapeScene | null {
+    const { shape, transform: t } = draw;
+    if (!shape || draw.group || draw.adjustment || draw.transition || draw.motion) return null;
+    if (draw.matte || t.mask || t.masks?.length || t.opacity <= 0) return null;
+    if (blendIndex(t.blend) !== 0 || this.packSteps(draw).length > 0) return null;
+    const { width, height } = this.size;
+    if (layerPlanes(t, width, height, this.planeSkip).length > 0) return null;
+    const paints = Object.values(shape.shape.nodes).filter(
+      (node) => (node.kind === "fill" || node.kind === "stroke") && node.enabled,
+    );
+    if (t.opacity < 1 && paints.length > 1) return null;
+    const scene = shapeSceneAt(shape.shape, shape.time, t, this.size);
+    return t.opacity >= 1
+      ? scene
+      : { ...scene, paints: scene.paints.map((p) => ({ ...p, opacity: p.opacity * t.opacity })) };
   }
 
   /** One draw of a frame over the composite so far. */
@@ -975,7 +1020,7 @@ export class Compositor {
     const target = this.groupTarget(depth);
     if (!target) {
       this.refusedGroups++;
-      for (const member of group.members) this.drawOne(member);
+      this.drawAll(group.members);
       return;
     }
     this.groupsUsed.add(depth);
@@ -990,7 +1035,7 @@ export class Compositor {
     this.groupDepth = depth;
     this.planeSkip = 12 * (depth + 1);
     try {
-      for (const member of group.members) this.drawOne(member);
+      this.drawAll(group.members);
     } finally {
       // Blend modes inside swap the pair: keep both, whichever holds the result.
       this.groupTargets[depth] = [this.output, this.spare];

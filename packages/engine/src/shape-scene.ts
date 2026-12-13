@@ -61,6 +61,27 @@ export type Ink =
 let scratch = new Float32Array(4096);
 let used = 0;
 
+/**
+ * Room for paints' edges: each takes the next part of it, and a full one is left to the paints
+ * that hold it. One buffer for thousands of paints instead of one each: hundreds of small typed
+ * arrays a frame made the collector stop playback for longer than a frame.
+ */
+let pool = new Float32Array(0);
+let taken = 0;
+const POOL = 1 << 19;
+
+function pooled(edges: Float32Array, length: number): Float32Array {
+  if (length > POOL / 4) return edges.slice(0, length);
+  if (taken + length > pool.length) [pool, taken] = [new Float32Array(POOL), 0];
+  const out = pool.subarray(taken, taken + length);
+  out.set(edges.subarray(0, length));
+  taken += length;
+  return out;
+}
+
+/** The points of the paint being made, placed in the frame: x, y pairs, reused as `scratch` is. */
+let placed = new Float64Array(4096);
+
 /** Keeps an edge, unless it is straight up or down (it covers nothing). */
 function keep(x0: number, y0: number, x1: number, y1: number): void {
   if (used + 4 > scratch.length) {
@@ -105,6 +126,9 @@ function cutEdge(x0: number, y0: number, x1: number, y1: number, w: number, h: n
   }
 }
 
+/** The ramps of a scene without gradients: one clear row, only read. */
+const NO_RAMPS = new Float32Array(RAMP_SIZE * 4);
+
 /** The premultiplied ramps of a scene's gradients, one row for each list of stops. */
 export class Ramps {
   private readonly rows: Float32Array[] = [];
@@ -116,7 +140,8 @@ export class Ramps {
 
   /** At least one row, so there is always a texture to bind. */
   finish(): { ramps: Float32Array; rows: number } {
-    const rows = Math.max(1, this.rows.length);
+    const rows = this.rows.length;
+    if (rows === 0) return { ramps: NO_RAMPS, rows: 1 };
     const ramps = new Float32Array(rows * RAMP_SIZE * 4);
     this.rows.forEach((row, i) => ramps.set(row, i * RAMP_SIZE * 4));
     return { ramps, rows };
@@ -163,21 +188,32 @@ export function shapePaint(
   ramps: Ramps,
 ): ShapePaint | null {
   if (!(opacity > 0)) return null;
-  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  const placed = outlines.map(({ points }) => {
-    const out = new Float64Array(points.length);
-    for (let i = 0; i < points.length; i += 2) {
-      const x = m[0] * (points[i] as number) + m[2] * (points[i + 1] as number) + m[4];
-      const y = m[1] * (points[i] as number) + m[3] * (points[i + 1] as number) + m[5];
-      out[i] = x;
-      out[i + 1] = y;
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  let total = 0;
+  for (const { points } of outlines) total += points.length;
+  if (total > placed.length) placed = new Float64Array(total * 2);
+  // Scalars and reused memory: this runs for every point of every shape that changes in a frame.
+  const at = placed;
+  const [a, b, c, d, e, f] = m;
+  let o = 0;
+  for (const { points } of outlines) {
+    const n = points.length;
+    for (let i = 0; i < n; i += 2) {
+      const px = points[i] as number;
+      const py = points[i + 1] as number;
+      const x = a * px + c * py + e;
+      const y = b * px + d * py + f;
+      at[o++] = x;
+      at[o++] = y;
       if (x < x0) x0 = x;
       if (y < y0) y0 = y;
       if (x > x1) x1 = x;
       if (y > y1) y1 = y;
     }
-    return out;
-  });
+  }
   const rect: PixelRect = [
     Math.max(0, Math.floor(x0)),
     Math.max(0, Math.floor(y0)),
@@ -190,20 +226,47 @@ export function shapePaint(
   used = 0;
   // Nothing to cut when the frame holds all of it.
   const whole = x0 >= 0 && y0 >= 0 && x1 <= size.width && y1 <= size.height;
-  for (const p of placed) {
-    const n = p.length;
+  // A point makes at most one edge, so there is room for them all.
+  if (whole && total * 2 > scratch.length) scratch = new Float32Array(total * 4);
+  const [left, top] = rect;
+  const edges = scratch;
+  let end = 0;
+  let count = 0;
+  for (const { points } of outlines) {
+    const n = points.length;
+    const from = end;
+    end += n;
     if (n < 6) continue;
-    let px = (p[n - 2] as number) - rect[0];
-    let py = (p[n - 1] as number) - rect[1];
-    for (let i = 0; i < n; i += 2) {
-      const x = (p[i] as number) - rect[0];
-      const y = (p[i + 1] as number) - rect[1];
-      if (whole) keep(px, py, x, y);
-      else cutEdge(px, py, x, y, w, h);
+    if (!whole) {
+      let px = (at[end - 2] as number) - left;
+      let py = (at[end - 1] as number) - top;
+      for (let i = from; i < end; i += 2) {
+        const x = (at[i] as number) - left;
+        const y = (at[i + 1] as number) - top;
+        cutEdge(px, py, x, y, w, h);
+        px = x;
+        py = y;
+      }
+      continue;
+    }
+    // `keep`, written out: compared as 32-bit floats, as both renderers see them.
+    let px = Math.fround((at[end - 2] as number) - left);
+    let py = Math.fround((at[end - 1] as number) - top);
+    for (let i = from; i < end; i += 2) {
+      const x = Math.fround((at[i] as number) - left);
+      const y = Math.fround((at[i + 1] as number) - top);
+      if (x !== px) {
+        edges[count] = px;
+        edges[count + 1] = py;
+        edges[count + 2] = x;
+        edges[count + 3] = y;
+        count += 4;
+      }
       px = x;
       py = y;
     }
   }
+  if (whole) used = count;
   if (used === 0) return null;
   let color: ShapePaint["color"] = [0, 0, 0, 0];
   if (ink.kind === "solid") {
@@ -213,7 +276,7 @@ export function shapePaint(
   }
   return {
     rect,
-    edges: scratch.slice(0, used),
+    edges: pooled(scratch, used),
     rule,
     color,
     gradient: ink.kind === "solid" ? null : gradientOf(ink, m, ramps),

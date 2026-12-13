@@ -12,7 +12,7 @@ import * as THREE from "three";
 import { makeTarget, type PixelRect, withinRect } from "./gpu";
 import type { Size } from "./layout";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
-import { sceneRect, type ShapePaint, type ShapeScene } from "./shape-scene";
+import { Ramps, sceneRect, type ShapePaint, type ShapeScene } from "./shape-scene";
 import { RAMP_SIZE } from "./text-scene";
 
 const HEAD = /* glsl */ `
@@ -24,7 +24,7 @@ precision highp sampler2D;
 const EDGE_VERTEX = /* glsl */ `${HEAD}
 in vec2 corner;
 in vec4 a_edge;
-in vec4 a_place;
+in vec4 a_place; // where its paint is in the sums (x, y), nothing, the height of its rectangle
 uniform vec2 u_target;
 flat out vec4 v_edge;
 flat out vec2 v_place;
@@ -226,26 +226,77 @@ interface Placed {
   y: number;
 }
 
+/** The most edges one draw takes (32 bytes each), unless one paint alone has more. */
+const MAX_EDGES = 1 << 17;
+
 /** Paints in batches, each paint given a place in a `size` picture (shelves, in paint order). */
 export function packPaints(paints: readonly ShapePaint[], size: Size): Placed[][] {
   const batches: Placed[][] = [];
   let batch: Placed[] = [];
   let [x, y, shelf] = [0, 0, 0];
+  let edges = 0;
   for (const paint of paints) {
     const w = paint.rect[2] - paint.rect[0];
     const h = paint.rect[3] - paint.rect[1];
     if (x + w > size.width) [x, y, shelf] = [0, y + shelf, 0];
-    if (y + h > size.height) {
+    const more = paint.edges.length / 4;
+    if (y + h > size.height || (edges > 0 && edges + more > MAX_EDGES)) {
       batches.push(batch);
       batch = [];
       [x, y, shelf] = [0, 0, 0];
+      edges = 0;
     }
+    edges += more;
     batch.push({ paint, x, y });
     x += w;
     shelf = Math.max(shelf, h);
   }
   if (batch.length > 0) batches.push(batch);
   return batches;
+}
+
+/** The most rows of ramps one draw takes: within every WebGL 2 texture size. */
+const MAX_ROWS = 1024;
+
+/** Scenes drawn one over the other as one, or as few as their gradients' ramps allow. */
+export function joinScenes(scenes: readonly ShapeScene[]): ShapeScene[] {
+  const out: ShapeScene[] = [];
+  let paints: ShapePaint[] = [];
+  let ramps: Float32Array[] = [];
+  let rows = 0;
+  const end = () => {
+    if (paints.length === 0) return;
+    if (rows === 0) {
+      out.push({ paints, ...new Ramps().finish() });
+      paints = [];
+      return;
+    }
+    const all = new Float32Array(rows * RAMP_SIZE * 4);
+    let at = 0;
+    for (const part of ramps) {
+      all.set(part, at);
+      at += part.length;
+    }
+    out.push({ paints, ramps: all, rows });
+    [paints, ramps, rows] = [[], [], 0];
+  };
+  for (const scene of scenes) {
+    const shaded = scene.paints.some((p) => p.gradient);
+    if (shaded && rows > 0 && rows + scene.rows > MAX_ROWS) end();
+    const first = rows;
+    for (const paint of scene.paints)
+      paints.push(
+        paint.gradient && first > 0
+          ? { ...paint, gradient: { ...paint.gradient, row: paint.gradient.row + first } }
+          : paint,
+      );
+    if (shaded) {
+      ramps.push(scene.ramps);
+      rows += scene.rows;
+    }
+  }
+  end();
+  return out;
 }
 
 export class ShapeRuntime {
@@ -299,11 +350,34 @@ export class ShapeRuntime {
       r.setRenderTarget(picture);
       r.clear(true, false, false);
     });
+    this.lay(scene, sums, picture);
+    return picture;
+  }
+
+  /**
+   * Draws scenes over `output` (premultiplied, of the output size), first at the bottom, in as
+   * few draws as their sums fit in. Past the memory ceiling it draws nothing.
+   */
+  drawOver(scenes: readonly ShapeScene[], output: THREE.WebGLRenderTarget): void {
+    const targets = this.targets(output);
+    if (!targets) return;
+    for (const scene of joinScenes(scenes)) this.lay(scene, targets.sums, output);
+  }
+
+  /** A scene's paints over what `into` holds. */
+  private lay(
+    scene: ShapeScene,
+    sums: THREE.WebGLRenderTarget,
+    into: THREE.WebGLRenderTarget,
+  ): void {
+    if (scene.paints.length === 0) return;
+    const r = this.renderer;
+    r.setClearColor(new THREE.Color(0, 0, 0), 0);
     this.uploadRamps(scene);
     const u = this.paints.material.uniforms;
     (u["u_sums"] as THREE.IUniform).value = sums.texture;
     (u["u_ramps"] as THREE.IUniform).value = this.ramps;
-    for (const batch of packPaints(scene.paints, size)) {
+    for (const batch of packPaints(scene.paints, sums)) {
       let count = 0;
       let used: [number, number, number, number] = [0, 0, 0, 0];
       for (const { paint, x, y } of batch) {
@@ -315,20 +389,21 @@ export class ShapeRuntime {
           Math.max(used[3], y + paint.rect[3] - paint.rect[1]),
         ];
       }
-      const edges = this.edges.begin(count);
+      const all = this.edges.begin(count);
       const quads = this.paints.begin(batch.length);
       let o = 0;
       batch.forEach(({ paint, x, y }, i) => {
-        const [x0, y0, x1, y1] = paint.rect;
-        for (let e = 0; e < paint.edges.length; e += 4) {
-          edges[o++] = paint.edges[e] as number;
-          edges[o++] = paint.edges[e + 1] as number;
-          edges[o++] = paint.edges[e + 2] as number;
-          edges[o++] = paint.edges[e + 3] as number;
-          edges[o++] = x;
-          edges[o++] = y;
-          edges[o++] = x1 - x0;
-          edges[o++] = y1 - y0;
+        const [, y0, , y1] = paint.rect;
+        const { edges } = paint;
+        const bottom = y1 - y0;
+        for (let e = 0; e < edges.length; e += 4, o += 8) {
+          all[o] = edges[e] as number;
+          all[o + 1] = edges[e + 1] as number;
+          all[o + 2] = edges[e + 2] as number;
+          all[o + 3] = edges[e + 3] as number;
+          all[o + 4] = x;
+          all[o + 5] = y;
+          all[o + 7] = bottom;
         }
         const g = paint.gradient;
         const [a, b, c, d, e, f] = g?.matrix ?? [0, 0, 0, 0, 0, 0];
@@ -349,9 +424,8 @@ export class ShapeRuntime {
         r.clear(true, false, false);
         this.edges.draw(r, sums, this.camera);
       });
-      this.paints.draw(r, picture, this.camera);
+      this.paints.draw(r, into, this.camera);
     }
-    return picture;
   }
 
   /** The part of the picture the last bounded `draw` wrote (null: the whole picture). */
@@ -361,6 +435,8 @@ export class ShapeRuntime {
 
   private uploadRamps(scene: ShapeScene): void {
     const kept = this.ramps;
+    // Nothing reads them.
+    if (kept && scene.paints.every((p) => !p.gradient)) return;
     if (kept && kept.image.height === scene.rows) {
       (kept.image.data as Float32Array).set(scene.ramps);
       kept.needsUpdate = true;

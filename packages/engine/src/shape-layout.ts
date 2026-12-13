@@ -82,21 +82,35 @@ const MAX_KEPT = 8;
 
 /** `make()`, or what it made the last time for the same `from` (compared one by one). */
 function keep(owner: object, from: readonly unknown[], make: () => Polyline[]): Polyline[] {
-  const list = kept.get(owner) ?? [];
-  const found = list.find(
+  const list = kept.get(owner);
+  const found = list?.find(
     (k) => k.from.length === from.length && k.from.every((v, i) => v === from[i]),
   );
   if (found) return found.lines;
   const made = { from, lines: make() };
-  kept.set(owner, [made, ...list].slice(0, MAX_KEPT));
+  if (!list) kept.set(owner, [made]);
+  else {
+    list.unshift(made);
+    if (list.length > MAX_KEPT) list.pop();
+  }
   return made.lines;
 }
 
-/** The outlines a paint fills, in its group's space; `scale` is that space's in the frame. */
-function outlinesOf(paint: PaintNode, sources: readonly Placed[], scale: number): Polyline[] {
+/**
+ * The outlines a paint fills, in its group's space; `scale` is that space's in the frame. `still`:
+ * none of the nodes it is made of was made for this frame, so it is worth keeping (keeping the
+ * others would never be used, and cost the collector more than making them).
+ */
+function outlinesOf(
+  paint: PaintNode,
+  sources: readonly Placed[],
+  scale: number,
+  still: (node: ShapeNode) => boolean,
+): Polyline[] {
   const first = sources[0];
   if (!first || !(scale > 0) || !Number.isFinite(scale)) return [];
-  const tolerance = TOLERANCE / 2 ** Math.ceil(Math.log2(scale));
+  // Less a hair: a turned shape's scale can round to just above 1, which is not twice the size.
+  const tolerance = TOLERANCE / 2 ** Math.ceil(Math.log2(scale) - 1e-6);
   const stroke = paint.kind === "stroke" ? paint : null;
   if (stroke && !(stroke.width > 0)) return [];
   const style = stroke
@@ -109,8 +123,7 @@ function outlinesOf(paint: PaintNode, sources: readonly Placed[], scale: number)
         ...stroke.dashes,
       ]
     : [];
-  const from = [tolerance, ...style, ...sources.flatMap((s) => [s.node, ...s.path])];
-  return keep(first.node, from, () => {
+  const make = () => {
     const turn = stroke ? arcStep(stroke.width / 2, tolerance) : undefined;
     const lines = sources.map(({ node, path, matrix }) => {
       const contour = sourceContour(node);
@@ -125,7 +138,10 @@ function outlinesOf(paint: PaintNode, sources: readonly Placed[], scale: number)
       ? lines.flatMap((line) => dashes(line, stroke.dashes, stroke.dashOffset))
       : lines;
     return dashed.flatMap((line) => strokeOutline(line, stroke, tolerance));
-  });
+  };
+  if (!sources.every((s) => still(s.node) && s.path.every(still))) return make();
+  const from = [tolerance, ...style, ...sources.flatMap((s) => [s.node, ...s.path])];
+  return keep(first.node, from, make);
 }
 
 const inkOf = (paint: PaintNode): Ink =>
@@ -140,8 +156,23 @@ const inkOf = (paint: PaintNode): Ink =>
         highlightAngle: paint.highlightAngle,
       };
 
-/** A shape's tree placed by `view` (its units to the frame's pixels). */
-export function treeScene(tree: ShapeTree, view: Affine, size: Size): ShapeScene {
+/**
+ * A shape's tree placed by `view` (its units to the frame's pixels). `stored` holds the nodes as
+ * they are kept from frame to frame, when `tree` was made from them for a time (core `shapeAt`).
+ */
+export function treeScene(
+  tree: ShapeTree,
+  view: Affine,
+  size: Size,
+  stored: ShapeTree["nodes"] = tree.nodes,
+): ShapeScene {
+  const made = new Set(
+    Object.keys(tree.nodes).flatMap((id) => {
+      const node = tree.nodes[id];
+      return node && node !== stored[id] ? [node] : [];
+    }),
+  );
+  const still = (node: ShapeNode) => !made.has(node);
   const ramps = new Ramps();
   // Top first, as the tree lists them.
   const paints: ShapePaint[] = [];
@@ -158,7 +189,7 @@ export function treeScene(tree: ShapeTree, view: Affine, size: Size): ShapeScene
         const alpha = opacity * node.opacity;
         if (alpha <= 0) continue;
         const paint = shapePaint(
-          outlinesOf(node, sources, maxScale(place)),
+          outlinesOf(node, sources, maxScale(place), still),
           place,
           node.kind === "fill" ? node.rule : "nonzero",
           inkOf(node),
@@ -213,4 +244,4 @@ export const shapeSceneAt = (
   time: number,
   transform: Transform,
   size: Size,
-): ShapeScene => treeScene(shapeAt(shape, time), shapeView(transform, size), size);
+): ShapeScene => treeScene(shapeAt(shape, time), shapeView(transform, size), size, shape.nodes);

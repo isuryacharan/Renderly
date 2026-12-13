@@ -431,6 +431,38 @@ export function shapeGolden(pictures: Pictures, packs: EffectPacks): ShapeGolden
       track("y", "video", [badge("s")]),
     ],
   });
+  // Shapes with nothing of their own to go through are drawn over the composite together, across
+  // tracks, until something else comes between them (a see-through one with two paints here).
+  const disc = (name: string, x: number, fill: Fields, transform: Fields = {}, more: Nodes = {}) =>
+    shape(
+      name,
+      [...Object.keys(more), "e", "f"],
+      {
+        ...more,
+        e: { kind: "ellipse", size: [460, 460] },
+        f: { kind: "fill", ...fill },
+      },
+      { transform: { position: [x, 0], ...transform } },
+    );
+  const shade = { paint: "linear", stops: RAINBOW, start: [-200, 0], end: [200, 100] };
+  const ring: Nodes = { s: { kind: "stroke", width: 50, color: "#ffffff" } };
+  add("several, one over the other", {
+    tracks: [
+      still,
+      ...[
+        disc("1", -0.3, shade),
+        disc("2", -0.2, { color: "#20c0ffa0" }),
+        disc("3", -0.1, { ...shade, paint: "radial", start: [0, 0] }, { rotation: 70 }),
+        disc("4", 0, { color: "#ff4080" }, { opacity: 0.5 }),
+        disc("5", 0.1, shade, { opacity: 0.6 }, ring),
+        disc("6", 0.2, { color: "#60e080" }, { opacity: 0.8 }),
+        disc("7", 0.3, {
+          ...shade,
+          stops: [...RAINBOW].reverse().map((s, i) => ({ ...s, at: i / 2 })),
+        }),
+      ].map((c, i) => track(`y${i}`, "video", [c])),
+    ],
+  });
   const moving: Scene = over(
     shape(
       "s",

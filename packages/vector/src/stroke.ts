@@ -2,7 +2,7 @@
 // Every outline winds the same way around what it covers, however the path runs, so outlines
 // that overlap only add to each other and a non-zero fill of them all is the stroke.
 
-import type { Polyline } from "./flatten";
+import { length, type Polyline } from "./flatten";
 
 export const CAPS = ["butt", "round", "square"] as const;
 export const JOINS = ["miter", "round", "bevel"] as const;
@@ -26,11 +26,22 @@ const MAX_DASHES = 20_000;
 export const arcStep = (r: number, tolerance: number) =>
   r <= tolerance ? Math.PI / 2 : Math.min(Math.PI / 2, 2 * Math.acos(1 - tolerance / r));
 
+/** The segments of the line being stroked, reused from one to the next. */
+let lengths = new Float64Array(256);
+let directions = new Float64Array(512);
+
 /** Points without those that repeat the one before (and, closed, the first). */
 function distinct({ closed, points }: Polyline): number[] {
+  const last = points.length - 2;
+  let repeats = closed && last > 0 && points[0] === points[last] && points[1] === points[last + 1];
+  for (let i = 2; i <= last && !repeats; i += 2)
+    repeats = points[i] === points[i - 2] && points[i + 1] === points[i - 1];
+  // Nearly always; only read by its callers.
+  if (!repeats) return points;
   const out: number[] = [];
   for (let i = 0; i < points.length; i += 2) {
-    const [x, y] = [points[i] as number, points[i + 1] as number];
+    const x = points[i] as number;
+    const y = points[i + 1] as number;
     const n = out.length;
     if (n > 0 && out[n - 2] === x && out[n - 1] === y) continue;
     out.push(x, y);
@@ -81,25 +92,36 @@ export function strokeOutline(line: Polyline, style: StrokeStyle, tolerance: num
   const closed = line.closed && n > 2;
   const segments = closed ? n : n - 1;
   // Each segment's direction and length.
-  const dir: number[] = [];
-  const len: number[] = [];
+  if (segments > lengths.length) {
+    lengths = new Float64Array(segments * 2);
+    directions = new Float64Array(segments * 4);
+  }
+  const dir = directions;
+  const len = lengths;
   for (let i = 0; i < segments; i++) {
     const j = (i + 1) % n;
     const dx = (p[2 * j] as number) - (p[2 * i] as number);
     const dy = (p[2 * j + 1] as number) - (p[2 * i + 1] as number);
-    const l = Math.hypot(dx, dy);
-    len.push(l);
-    dir.push(dx / l, dy / l);
+    const l = length(dx, dy);
+    len[i] = l;
+    dir[2 * i] = dx / l;
+    dir[2 * i + 1] = dy / l;
   }
 
   /** The corner at point `i` from segment `a` to `b`, on the side the walk keeps on its left. */
   const corner = (out: number[], i: number, a: number, b: number, back: boolean) => {
-    const [x, y] = [p[2 * i] as number, p[2 * i + 1] as number];
+    const x = p[2 * i] as number;
+    const y = p[2 * i + 1] as number;
     const s = back ? -1 : 1;
-    const [ax, ay] = [s * (dir[2 * a] as number), s * (dir[2 * a + 1] as number)];
-    const [bx, by] = [s * (dir[2 * b] as number), s * (dir[2 * b + 1] as number)];
+    const ax = s * (dir[2 * a] as number);
+    const ay = s * (dir[2 * a + 1] as number);
+    const bx = s * (dir[2 * b] as number);
+    const by = s * (dir[2 * b + 1] as number);
     // The side walked on is at (dy, -dx): with y down, the left of the way walked.
-    const [n1x, n1y, n2x, n2y] = [h * ay, -h * ax, h * by, -h * bx];
+    const n1x = h * ay;
+    const n1y = -h * ax;
+    const n2x = h * by;
+    const n2y = -h * bx;
     const cross = ax * by - ay * bx;
     const dot = ax * bx + ay * by;
     if (Math.abs(cross) < 1e-12 && dot > 0) {
@@ -110,21 +132,22 @@ export function strokeOutline(line: Polyline, style: StrokeStyle, tolerance: num
     const outer = Math.abs(cross) < 1e-12 ? !back : cross > 0;
     const reach = h * Math.sqrt(Math.max(0, (1 - dot) / (1 + dot)));
     const k = 1 / (1 + dot);
-    const miter = () => out.push(x + (n1x + n2x) * k, y + (n1y + n2y) * k);
+    const mx = x + (n1x + n2x) * k;
+    const my = y + (n1y + n2y) * k;
     if (!outer) {
       // Where the two sides cross, when neither line gives up more than half of itself to this
       // corner (its other corner may take the rest); else round the point itself. Either way no
       // part of the outline winds backwards, so nothing it covers cancels out.
-      if (dot > -0.999 && reach <= Math.min(len[a] as number, len[b] as number) / 2) miter();
+      if (dot > -0.999 && reach <= Math.min(len[a] as number, len[b] as number) / 2)
+        out.push(mx, my);
       else out.push(x + n1x, y + n1y, x, y, x + n2x, y + n2y);
       return;
     }
-    if (dot > SMOOTH) {
-      miter();
-      return;
-    }
-    if (style.join === "miter" && dot > -0.999999 && 2 / (1 + dot) <= style.miterLimit ** 2) {
-      miter();
+    if (
+      dot > SMOOTH ||
+      (style.join === "miter" && dot > -0.999999 && 2 / (1 + dot) <= style.miterLimit ** 2)
+    ) {
+      out.push(mx, my);
       return;
     }
     out.push(x + n1x, y + n1y);
@@ -172,15 +195,20 @@ export function dashes(line: Polyline, pattern: readonly number[], offset = 0): 
     Math.max(0, v),
   );
   const total = list.reduce((a, b) => a + b, 0);
-  const p = distinct(line);
+  let p = distinct(line);
   const n = p.length / 2;
   if (!(total > 0) || !Number.isFinite(total) || n < 2) return [line];
-  const at = (i: number) => [p[2 * (i % n)] as number, p[2 * (i % n) + 1] as number] as const;
   const segments = line.closed ? n : n - 1;
-  let length = 0;
-  for (let i = 0; i < segments; i++)
-    length += Math.hypot(at(i + 1)[0] - at(i)[0], at(i + 1)[1] - at(i)[1]);
-  if ((length / total) * (list.length / 2) > MAX_DASHES) return [line];
+  // A closed line's first point again, so each segment's end is the next pair.
+  if (line.closed) p = [...p, p[0] as number, p[1] as number];
+  const spans = new Float64Array(segments);
+  let all = 0;
+  for (let i = 0; i < segments; i++) {
+    const dx = (p[2 * i + 2] as number) - (p[2 * i] as number);
+    const dy = (p[2 * i + 3] as number) - (p[2 * i + 1] as number);
+    all += spans[i] = length(dx, dy);
+  }
+  if ((all / total) * (list.length / 2) > MAX_DASHES) return [line];
   let index = 0;
   let left = ((offset % total) + total) % total;
   // A dash of no length right at the start is kept: it is a dot.
@@ -191,15 +219,17 @@ export function dashes(line: Polyline, pattern: readonly number[], offset = 0): 
   left = (list[index] as number) - left;
   const startsOn = index % 2 === 0;
   const out: Polyline[] = [];
-  let open: number[] | null = startsOn ? [...at(0)] : null;
+  let open: number[] | null = startsOn ? [p[0] as number, p[1] as number] : null;
   const end = () => {
     if (open) out.push({ closed: false, points: open });
     open = null;
   };
   for (let i = 0; i < segments; i++) {
-    const [x0, y0] = at(i);
-    const [x1, y1] = at(i + 1);
-    const l = Math.hypot(x1 - x0, y1 - y0);
+    const x0 = p[2 * i] as number;
+    const y0 = p[2 * i + 1] as number;
+    const x1 = p[2 * i + 2] as number;
+    const y1 = p[2 * i + 3] as number;
+    const l = spans[i] as number;
     let done = 0;
     while (l - done > left) {
       done += left;

@@ -85,34 +85,63 @@ function limitOf(path: string) {
   return limit;
 }
 
+/** A copy of a node's value: plain lists and objects of plain values. */
+function copyOf<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(copyOf) as T;
+  if (typeof value !== "object" || value === null) return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) out[key] = copyOf((value as Record<string, unknown>)[key]);
+  return out as T;
+}
+
+interface KeyedField {
+  node: string;
+  field: string;
+  list: Key[];
+  colour: boolean;
+  limit: ReturnType<typeof limitOf>;
+}
+/** What a shape's keys are about: their paths are read once, not at every frame. */
+const keyed = new WeakMap<object, KeyedField[]>();
+
+function keyedFields(shape: GraphShape): KeyedField[] {
+  let fields = keyed.get(shape);
+  if (!fields) {
+    fields = Object.entries(shape.keys ?? {}).flatMap(([path, list]) => {
+      const at = shapePathParts(path);
+      const node = at && Object.hasOwn(shape.nodes, at.node) ? shape.nodes[at.node] : undefined;
+      if (!at || !node || list.length === 0) return [];
+      const colour = isHexColour(getPath(node, at.field));
+      return [{ ...at, list, colour, limit: limitOf(path) }];
+    });
+    keyed.set(shape, fields);
+  }
+  return fields;
+}
+
 /** The tree at clip time `t`: keyed values applied, kept in their ranges. */
 export function shapeAt(shape: GraphShape, t: number): ShapeTree {
-  const { keys, root, nodes: stored } = shape;
-  const entries = Object.entries(keys ?? {});
-  if (entries.length === 0) return { root, nodes: stored };
+  const { root, nodes: stored } = shape;
+  const fields = keyedFields(shape);
+  if (fields.length === 0) return { root, nodes: stored };
   const nodes = { ...stored };
-  const copied = new Set<string>();
-  for (const [path, list] of entries) {
-    const at = shapePathParts(path);
-    const node = at && nodes[at.node];
-    if (!at || !node || list.length === 0) continue;
-    if (!copied.has(at.node)) {
+  for (const { node: id, field, list, colour, limit } of fields) {
+    const node = stored[id] as ShapeNode;
+    if (nodes[id] === node) {
       // The vertices are only read: a path with many is not copied for a moving width.
-      const vertices = node.kind === "path" && !at.field.startsWith("vertices");
-      nodes[at.node] = vertices ? { ...node } : (JSON.parse(JSON.stringify(node)) as ShapeNode);
-      copied.add(at.node);
+      const vertices = node.kind === "path" && !field.startsWith("vertices");
+      nodes[id] = vertices ? { ...node } : copyOf(node);
     }
     const value = valueAt(list, t);
-    if (isHexColour(getPath(nodes[at.node], at.field))) {
-      setPath(nodes[at.node], at.field, keyToColour(Array.isArray(value) ? value : [value]));
+    if (colour) {
+      setPath(nodes[id], field, keyToColour(Array.isArray(value) ? value : [value]));
       continue;
     }
-    const limit = limitOf(path);
     const fix = (v: number) =>
       Number.isFinite(v)
         ? Math.min(limit?.max ?? Infinity, Math.max(limit?.min ?? -Infinity, v))
         : 0;
-    setPath(nodes[at.node], at.field, Array.isArray(value) ? value.map(fix) : fix(value));
+    setPath(nodes[id], field, Array.isArray(value) ? value.map(fix) : fix(value));
   }
   return { root, nodes };
 }

@@ -11,6 +11,7 @@ import {
 } from "@renderly/vector";
 import { describe, expect, it } from "vitest";
 import { shapePicture } from "./reference";
+import { joinScenes, packPaints } from "./shape-runtime";
 import { type Ink, Ramps, shapePaint, type ShapeScene } from "./shape-scene";
 
 const SIZE = { width: 64, height: 48 };
@@ -154,5 +155,46 @@ describe("shape paints", () => {
     expect(alpha(draw(box, { opacity: 0.5 }), 20, 20)).toBe(0.5);
     expect(sceneOf(box, { opacity: 0 }).paints).toEqual([]);
     expect(sceneOf(box, { ink: { kind: "solid", color: "#ffffff00" } }).paints).toEqual([]);
+  });
+});
+
+describe("shapes drawn together", () => {
+  const box = (x: number) => [lines(rectangle([x, 20], [20, 20]))];
+  const shade = (color: string): Ink => ({
+    kind: "linear",
+    stops: [
+      { at: 0, color },
+      { at: 1, color: "#00ff0080" },
+    ],
+    start: [0, 0],
+    end: [40, 0],
+  });
+
+  it("are the same picture as one over the other, each with its own gradient", () => {
+    const scenes = [
+      sceneOf(box(16), { ink: shade("#ff0000") }),
+      sceneOf(box(24), { opacity: 0.5 }),
+      sceneOf(box(32), { ink: shade("#0000ff"), opacity: 0.7 }),
+    ];
+    const [joined, ...others] = joinScenes(scenes);
+    expect(others).toEqual([]);
+    expect(joined!.rows).toBe(2);
+    const together = shapePicture(joined!, SIZE.width, SIZE.height);
+    const apart = scenes.map((s) => shapePicture(s, SIZE.width, SIZE.height));
+    for (let i = 0; i < together.data.length; i++) {
+      const alphaAt = i - (i % 4) + 3;
+      const over = apart.reduce((under, p) => p.data[i]! + under * (1 - p.data[alphaAt]!), 0);
+      expect(together.data[i]).toBeCloseTo(over, 5);
+    }
+  });
+
+  it("take more draws past the ramps and the edges one draw takes", () => {
+    const shaded = sceneOf(box(16), { ink: shade("#ff0000") });
+    const joined = joinScenes(Array.from({ length: 1500 }, () => shaded));
+    expect(joined.map((s) => s.rows)).toEqual([1024, 476]);
+    expect(joinScenes([])).toEqual([]);
+    const paint = { ...shaded.paints[0]!, edges: new Float32Array(4 * 50_000) };
+    const batches = packPaints([paint, paint, paint], { width: 1920, height: 1080 });
+    expect(batches.map((b) => b.length)).toEqual([2, 1]);
   });
 });
