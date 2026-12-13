@@ -62,6 +62,7 @@ export function useExpressions(
         : {}),
       onEdit: () => actions.run("expression.edit", { target: args }),
       onRemove: () => actions.run("expression.remove", { target: args }),
+      onSound: (row) => actions.run("keyframes.fromSound", { target: args, row }),
     };
   };
 }

@@ -63,6 +63,18 @@ export interface ExpressionState {
   onEdit: () => void;
   /** Takes the expression away. */
   onRemove: () => void;
+  /** Opens "Keyframes from a sound" for the property, shown as its row shows it. */
+  onSound?: ((row: ShownAs) => void) | undefined;
+}
+
+/** How a row shows its number: shown value = value × `display`. */
+export interface ShownAs {
+  label: string;
+  display: number;
+  precision: number;
+  unit?: string | undefined;
+  /** The stored values that can be typed there. */
+  range: readonly [number, number];
 }
 
 /** Previous key, add/remove (right-click: easing), next key. */
@@ -71,10 +83,13 @@ export function KeyframeControl({
   keyframe,
   disabled = false,
   expression,
+  onSound,
 }: {
   label: string;
   keyframe?: KeyframeState | undefined;
   disabled?: boolean;
+  /** Offers "Keyframes from a sound…" in the right-click menu. */
+  onSound?: (() => void) | undefined;
   /** Offers "Expression or link…" in the right-click menu. */
   expression?: ExpressionState | undefined;
 }) {
@@ -126,6 +141,7 @@ export function KeyframeControl({
           ...(expression
             ? [
                 { label: "Expression or link…", onSelect: expression.onEdit },
+                ...(onSound ? [{ label: "Keyframes from a sound…", onSelect: onSound }] : []),
                 ...(expression.source !== undefined
                   ? [{ label: "Remove the expression", onSelect: expression.onRemove }]
                   : []),
@@ -237,6 +253,7 @@ export function PropertyRow({
   typedRange = [min, max],
 }: PropertyRowProps) {
   const driven = expression !== undefined && expression.source !== undefined;
+  const onSound = expression?.onSound;
   const drag = useRef<{ last: number } | null>(null);
   const clamp = (n: number) => Math.min(max, Math.max(min, n));
   const log = scale === "log" && min > 0 && max > min;
@@ -373,6 +390,9 @@ export function PropertyRow({
           keyframe={keyframe}
           disabled={disabled}
           expression={expression}
+          onSound={
+            onSound && (() => onSound({ label, display, precision, unit, range: typedRange }))
+          }
         />
       ) : (
         <span className="r-keyframe-control r-keyframe-control--none" aria-hidden="true" />

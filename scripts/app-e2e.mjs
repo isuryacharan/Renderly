@@ -6404,6 +6404,279 @@ const scenarios = {
     results.push("preview equals export (max 0); undo restores the frame byte for byte");
     return results.join("; ");
   },
+  async "keyframes from a sound: the level onto scale and the beats onto opacity, from the dialog; each equals the sound at every frame, one step each; preview equals export; undo"({
+    context,
+  }) {
+    const { BEAT_SIGNALS } = await import("../packages/audio/src/beat-signals.ts");
+    const signal = BEAT_SIGNALS["drums 128"]({ seconds: 20, rate: 44_100 });
+    const wav = writeWav(signal.samples, signal.rate).toString("base64");
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async (wav) => {
+      await mediaLab.makeClip("a.webm", 6, "a", false);
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle("outside", { create: true });
+      const file = await (await dir.getFileHandle("song.wav", { create: true })).createWritable();
+      await file.write(Uint8Array.from(atob(wav), (c) => c.charCodeAt(0)));
+      await file.close();
+      const folder = await mediaLab.createProject("Sound keys");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["a.webm", "song.wav"]);
+      await mediaLab.close();
+      return folder;
+    }, wav);
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyTimeline["project"].media.length === 2);
+    await until(page, () => window.renderlyViewer.updates > 0);
+    // The song from its third second, at one and a half times its speed, from 1 s on the timeline.
+    const [IN, SPEED, START] = [2, 1.5, 1];
+    const { a, fps } = await page.evaluate(
+      ({ SECOND, IN, SPEED, START }) => {
+        const t = window.renderlyTimeline;
+        const { store, view } = t["options"];
+        const run = (type, payload) => {
+          const result = store.dispatch({ type, payload });
+          if (!result.ok) throw new Error(`${type}: ${result.error.message}`);
+        };
+        const media = (name) => t["project"].media.find((m) => m.name === name);
+        t.addMedia(media("a.webm"), 0, null);
+        const a = t.sequence.tracks.flatMap((x) => x.clips)[0].id;
+        const [track, song] = ["a".repeat(16), "b".repeat(16)];
+        run("track.add", { sequence: t.sequence.id, id: track, kind: "audio" });
+        const clip = {
+          id: song,
+          media: media("song.wav").id,
+          start: START * SECOND,
+          in: IN * SECOND,
+        };
+        run("clip.add", { track, clips: [{ ...clip, duration: 6 * SECOND }] });
+        run("clip.speed", { clips: [song], speed: SPEED });
+        view.set({ selection: [a], playhead: 2 * SECOND });
+        return { a, fps: t.sequence.fps[0] / t.sequence.fps[1] };
+      },
+      { SECOND, IN, SPEED, START },
+    );
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const content = () =>
+      page.evaluate(() =>
+        JSON.stringify({ ...window.renderlyTimeline["options"].store.committed, revision: 0 }),
+      );
+    const keysOf = (name) =>
+      page.evaluate(
+        ({ a, name }) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((x) => x.clips)
+            .find((c) => c.id === a)
+            .components.find((c) => c.type === "transform")?.keys?.[name] ?? [],
+        { a, name },
+      );
+    /** The value of plain linear keys at every frame of the 6 s clip. */
+    const onFrames = (keys) =>
+      Array.from({ length: Math.round(6 * fps) }, (_, n) => {
+        const time = (n * SECOND) / fps;
+        const i = keys.findIndex((k) => k.t >= time);
+        if (i === 0) return keys[0].v;
+        if (i < 0) return keys[keys.length - 1].v;
+        const [p, q] = [keys[i - 1], keys[i]];
+        const u = (time - p.t) / (q.t - p.t);
+        const at = (x, y) => x + (y - x) * u;
+        return Array.isArray(p.v) ? p.v.map((x, axis) => at(x, q.v[axis])) : at(p.v, q.v);
+      });
+    const frame = (name, time) =>
+      page.evaluate(
+        async ({ name, time }) => {
+          let last = null;
+          const started = performance.now();
+          while (performance.now() - started < 30_000) {
+            await window.renderlyViewer.settled();
+            const bytes = await window.renderlyViewer.preview.readFrame(time);
+            if (last && last.length === bytes.length && last.every((v, i) => v === bytes[i])) {
+              window[name] = bytes;
+              return;
+            }
+            last = bytes;
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          throw new Error("the preview never settled");
+        },
+        { name, time },
+      );
+    const differs = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const [x, y] = [window[a], window[b]];
+          if (x.length !== y.length) return 255;
+          let max = 0;
+          for (let i = 0; i < x.length; i++) max = Math.max(max, Math.abs(x[i] - y[i]));
+          return max;
+        },
+        { a, b },
+      );
+
+    const original = await content();
+    const before = await steps();
+    const T = Math.round(2.5 * fps) * (SECOND / fps);
+    await frame("plain", T);
+    await inspectorTab(page, "Video");
+    const dialog = page.locator("dialog[open]");
+    const field = async (name, value) => {
+      const box = dialog.getByRole("textbox", { name, exact: true });
+      await box.fill(String(value));
+      await box.press("Tab");
+    };
+    /** The dialog has faded in. */
+    const shownWhole = async () => {
+      await dialog.waitFor();
+      await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    };
+    const open = async (label) => {
+      await page
+        .getByRole("button", { name: new RegExp(`^(Add a|Remove the) ${label} keyframe`) })
+        .click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Keyframes from a sound…" }).click();
+      await shownWhole();
+    };
+    const make = async () => {
+      await dialog.getByRole("button", { name: "Make keyframes" }).click();
+      await dialog.waitFor({ state: "detached", timeout: 60_000 });
+    };
+
+    // The level onto the linked scale, 100% to 150%, unsmoothed.
+    await open("Scale");
+    check(
+      (await dialog.getByRole("combobox", { name: "Sound" }).textContent()).includes("song.wav"),
+      "the song is not the sound offered first",
+    );
+    await field("At its loudest", 150);
+    await field("Smoothing", 0);
+    await shots(page, page, "sound-keys-level");
+    await make();
+    check((await steps()) === before + 1, "the level is not one undo step");
+    const scaleKeys = await keysOf("scale");
+    const scale = onFrames(scaleKeys);
+    // Against the samples themselves: peaks are 5 ms long, so a frame's loudest sample lies
+    // between those of its stretch less and plus a peak at either end (and a peak is 1/255 fine).
+    const loudest = (from, to) => {
+      let max = 0;
+      const last = Math.min(signal.samples.length, Math.ceil(to * signal.rate));
+      for (let i = Math.max(0, Math.floor(from * signal.rate)); i < last; i++)
+        max = Math.max(max, Math.abs(signal.samples[i]));
+      return max;
+    };
+    const sourceAt = (n) => IN + (n / fps - START) * SPEED;
+    const frames = Array.from({ length: Math.round(4 * fps) }, (_, i) => i); // of the song
+    const whole = frames.map((i) => [
+      loudest(IN + (i * SPEED) / fps + 0.006, IN + ((i + 1) * SPEED) / fps - 0.006),
+      loudest(IN + (i * SPEED) / fps - 0.006, IN + ((i + 1) * SPEED) / fps + 0.006),
+    ]);
+    const [quietLow, quietHigh] = [0, 1].map((k) => Math.min(...whole.map((w) => w[k])));
+    const [loudLow, loudHigh] = [0, 1].map((k) => Math.max(...whole.map((w) => w[k])));
+    let spread = [Infinity, -Infinity];
+    for (const [n, value] of scale.entries()) {
+      check(value[0] === value[1], "the two axes of the scale differ");
+      spread = [Math.min(spread[0], value[0]), Math.max(spread[1], value[0])];
+      const at = sourceAt(n);
+      if (at < IN || n >= (START + 4) * fps) continue;
+      const least = loudest(at + 0.006, at + SPEED / fps - 0.006) - 1 / 128;
+      const most = loudest(at - 0.006, at + SPEED / fps + 0.006) + 1 / 128;
+      const share = (value[0] - 1) / 0.5;
+      check(
+        share >= (least - quietHigh) / (loudHigh - quietHigh) - 0.01 &&
+          share <= (most - quietLow) / (loudLow - quietLow) + 0.01,
+        `frame ${n}: ${share.toFixed(3)} for a level of ${least.toFixed(3)} to ${most.toFixed(3)}`,
+      );
+    }
+    for (let n = 0; n < START * fps; n++)
+      check(scale[n][0] === 1, `frame ${n}, before the song, is scaled ${scale[n][0]}`);
+    check(spread[0] >= 1 && spread[1] <= 1.5 && spread[1] > 1.3, `the scale goes ${spread}`);
+
+    // The beats onto the opacity, from the palette's window this time.
+    await page.evaluate(() => window.renderlyActions.run("keyframes.fromSound"));
+    await shownWhole();
+    await dialog.getByRole("combobox", { name: "Property" }).click();
+    await page.getByRole("option", { name: "Transform: opacity", exact: true }).click();
+    await dialog.getByRole("combobox", { name: "Follow" }).click();
+    await page.getByRole("option", { name: "Its beats" }).click();
+    await field("Between beats", 30);
+    await field("On a beat", 100);
+    await shots(page, page, "sound-keys-beats");
+    await make();
+    check((await steps()) === before + 2, "the beats are not one undo step");
+    const opacityKeys = await keysOf("opacity");
+    const opacity = onFrames(opacityKeys);
+    const beats = signal.beats
+      .map((b) => ({ b, n: ((b - IN) / SPEED + START) * fps }))
+      .filter(({ b, n }) => b >= IN + 0.01 && n < (START + 4) * fps - 1);
+    check(beats.length >= 10, `only ${beats.length} beats to follow`);
+    for (const { b, n } of beats) {
+      const near = [Math.floor(n) - 1, Math.floor(n), Math.ceil(n), Math.ceil(n) + 1];
+      check(
+        near.some((i) => Math.abs(opacity[i] - 1) < 1e-9),
+        `no pulse at the beat at ${b.toFixed(3)} s (frame ${n.toFixed(1)}): ${near.map((i) => opacity[i])}`,
+      );
+    }
+    // Nothing else pulses while the song plays (outside it, the opacity stays at its own 100%).
+    const peaks = opacity.slice(START * fps, (START + 4) * fps).filter((v) => v > 1 - 1e-9).length;
+    check(peaks === beats.length, `${peaks} pulses for ${beats.length} beats`);
+    check(Math.min(...opacity) >= 0.3 - 1e-9, `the opacity falls to ${Math.min(...opacity)}`);
+    await shots(page, page, "sound-keys-timeline");
+
+    // The film exports with a file that has sound and no picture on its timeline.
+    const film = await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle("outside", { create: true });
+      const { done } = window.renderlyExports.start(
+        {
+          kind: "video",
+          preset: "hd",
+          container: "mp4",
+          videoCodec: "avc",
+          size: 360,
+          rate: "sequence",
+          quality: "high",
+          videoMbps: 4,
+          audioCodec: "aac",
+          audioKbps: 192,
+          audioFormat: "wav",
+          gifWidth: 480,
+          gifFps: 15,
+          captions: "burn",
+          sidecar: "none",
+        },
+        null,
+        await dir.getFileHandle("sound-keys.mp4", { create: true }),
+      );
+      return done;
+    });
+    check(film.ok, `the film does not export: ${JSON.stringify(film)}`);
+    check(film.value.frames === 6 * fps, `the film has ${film.value.frames} frames`);
+
+    // What is seen is what is exported, on a pulse and between two.
+    const pulse = Math.round(beats[3].n);
+    for (const n of [pulse, pulse + Math.round(fps / 10)]) {
+      const time = n * (SECOND / fps);
+      await frame("baked", time);
+      await page.evaluate(async (time) => {
+        window.exported = await window.renderlyExports.exportPixels(time);
+      }, time);
+      const off = await differs("baked", "exported");
+      check(off === 0, `frame ${n}: the export is up to ${off} steps off the preview`);
+    }
+    await frame("baked", T);
+    check((await differs("plain", "baked")) > 20, "the keyframes change nothing in the picture");
+
+    await page.evaluate(() => {
+      const { store } = window.renderlyTimeline["options"];
+      store.undo();
+      store.undo();
+    });
+    check((await content()) === original, "undo did not restore the project");
+    await frame("undone", T);
+    check((await differs("plain", "undone")) === 0, "undo did not restore the picture");
+    return `${scaleKeys.length} scale and ${opacityKeys.length} opacity keys over ${4 * fps} frames of sound; ${beats.length} beats, each with its pulse; scale ${spread.map((v) => v.toFixed(3)).join(" to ")}; preview equals export (max 0)`;
+  },
+
   async "property links: an expression and a link from the property row, errors, a counter and stagger; one step each; preview equals export"({
     context,
   }) {

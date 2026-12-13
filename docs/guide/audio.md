@@ -65,6 +65,21 @@ music when you trim the clip or change its speed. **Remove beat markers from the
 in the command palette takes them away. Very fast music may be marked on every second beat, and
 sound without a steady beat is left unmarked.
 
+## Keyframes from a sound
+
+A picture, a text or an effect can move with a sound. Select the clip, right-click the keyframe
+diamond of a number (Scale, say) and choose **Keyframes from a sound…**, or run **Make keyframes
+from a sound…** from the command palette. Then choose:
+
+- the **Sound**: any clip with sound on this timeline, muted or not;
+- what to **Follow**: how loud it is, or its beats;
+- the number's value at the quietest and the loudest moment, or between beats and on a beat;
+- **Smoothing** for a calmer motion, or how fast a beat's pulse rises and falls.
+
+You get ordinary keyframes for as long as the sound plays, in one undo step; the number keeps its
+old value or keyframes everywhere else. They do not follow the sound afterwards: if you move it or
+change its speed, make them again.
+
 ## Loudness
 
 Beside the master meter, the transport shows the loudness of what has played since you pressed

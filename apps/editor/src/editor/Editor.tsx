@@ -741,6 +741,7 @@ function Frame({
         <LoudnessCentre exports={exports} store={session.store} view={view} />
         <RecordingCentre
           session={session}
+          project={project}
           view={view}
           status={status}
           jobs={exports.jobs}

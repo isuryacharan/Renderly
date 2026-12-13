@@ -22,6 +22,7 @@ export {
   EffectParamValue,
   REPEATABLE_COMPONENTS,
   componentTypes,
+  drivableRange,
   Ease,
   Keyframe,
   Keys,
@@ -279,6 +280,15 @@ export {
   SetKeyframe,
   ShapeKeyframePath,
 } from "./keyframe-commands";
+export { BakeKeyframes, MAX_BAKED_KEYS } from "./bake-command";
+export {
+  fullRange,
+  levelOnFrames,
+  ontoRange,
+  pulsesOnFrames,
+  smoothFrames,
+  type FrameValues,
+} from "./sound-frames";
 export {
   bezierPoint,
   bezierTangent,

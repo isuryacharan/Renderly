@@ -499,6 +499,115 @@ export function shiftKeys(input: readonly Key[], by: number): Key[] {
   return stored(keys);
 }
 
+/** A key's value for one frame, at its clip time. */
+export interface FrameValue {
+  t: number;
+  v: KeyValue;
+}
+
+/**
+ * Linear keys through a value at every frame, without the ones a straight line between their
+ * neighbours already gives (held stretches, the sides of a pulse). What is left out differs from
+ * the line by rounding only: at most 1e-12 of the largest value. One pass (a "swinging door": the
+ * range of slopes from the last kept key that pass within that of every value since).
+ */
+export function thinKeys(frames: readonly FrameValue[]): Key[] {
+  const out: Key[] = [];
+  const keep = (f: FrameValue) => out.push({ t: f.t, v: copy(f.v), ease: "linear" });
+  const first = frames[0];
+  if (!first) return out;
+  keep(first);
+  const size = asArray(first.v).length;
+  let largest = 0;
+  for (const f of frames) for (const x of asArray(f.v)) largest = Math.max(largest, Math.abs(x));
+  const slack = largest * 1e-12;
+  let anchor = first;
+  let lo: number[] = new Array<number>(size).fill(-Infinity);
+  let hi: number[] = new Array<number>(size).fill(Infinity);
+  for (let i = 1; i < frames.length; i++) {
+    const last = frames[i - 1] as FrameValue;
+    const at = frames[i] as FrameValue;
+    const slopes = (from: FrameValue, by = 0) =>
+      asArray(at.v).map((x, k) => (x - (asArray(from.v)[k] as number) + by) / (at.t - from.t));
+    if (slopes(anchor).some((m, k) => m < (lo[k] as number) || m > (hi[k] as number))) {
+      keep(last);
+      anchor = last;
+      lo = new Array<number>(size).fill(-Infinity);
+      hi = new Array<number>(size).fill(Infinity);
+    }
+    const least = slopes(anchor, -slack);
+    const most = slopes(anchor, slack);
+    lo = lo.map((m, k) => Math.max(m, least[k] as number));
+    hi = hi.map((m, k) => Math.min(m, most[k] as number));
+  }
+  if (frames.length > 1) keep(frames[frames.length - 1] as FrameValue);
+  return out;
+}
+
+/**
+ * A property's keys with the stretch `frames` covers (a value for every frame, `frame` flicks
+ * apart) replaced by those values, the motion of every other frame of the clip unchanged. `own`
+ * are its keys (none: it holds `base`). The keys outside keep their easing; a key is added on the
+ * frame either side to keep the motion up to there. A list that loops, ping-pongs or continues
+ * cannot keep doing so around the new keys, so what it showed is written out, also as a value for
+ * every frame. Keys left over past the clip's ends on a side the stretch reaches are dropped.
+ */
+export function replaceFrames(
+  own: readonly Key[] | undefined,
+  base: KeyValue,
+  frames: readonly FrameValue[],
+  frame: number,
+  duration: number,
+): Key[] {
+  const first = frames[0];
+  const last = frames[frames.length - 1];
+  if (!first || !last) return own ? [...own] : [];
+  const list = own && own.length > 0 ? sorted(own).map((k) => ({ ...k })) : null;
+  const left = Math.max(0, first.t - frame); // the last frame before, when there is one
+  const right = last.t + frame; // the first frame after
+  const before = first.t > 0;
+  const after = right < duration;
+  const baked = thinKeys(frames);
+  if (!list)
+    return [
+      ...(before ? [{ t: left, v: copy(base), ease: "linear" } as Key] : []),
+      ...baked,
+      ...(after ? [{ t: right, v: copy(base), ease: "linear" } as Key] : []),
+    ];
+  const shown = (t: number): FrameValue => ({ t, v: copy(undrivenAt(list, t)) });
+  if (cycles(list)) {
+    const early: FrameValue[] = [];
+    for (let t = first.t - frame; t > 0; t -= frame) early.unshift(shown(t));
+    if (before) early.unshift(shown(0));
+    const late: FrameValue[] = [];
+    for (let t = right; t < duration; t += frame) late.push(shown(t));
+    return [...thinKeys(early), ...baked, ...thinKeys(late)];
+  }
+  let head: Key[] = [];
+  if (before) {
+    const keys = insertKey(list, left);
+    const i = keys.findIndex((k) => k.t === left);
+    freeze(keys, i, ["in"]);
+    const edge = keys[i] as Key;
+    Reflect.deleteProperty(edge, "pathOut");
+    // Straight to the first new key: its old handle was made for another span.
+    if (edge.ease === "auto" || edge.ease === "bezier") edge.out = [(first.t - left) / 3, 1 / 3];
+    else delete edge.out;
+    head = keys.slice(0, i + 1);
+  }
+  let tail: Key[] = [];
+  if (after) {
+    const keys = insertKey(list, right);
+    const i = keys.findIndex((k) => k.t === right);
+    freeze(keys, i, ["out"]);
+    const edge = keys[i] as Key;
+    delete edge.in;
+    Reflect.deleteProperty(edge, "pathIn");
+    tail = keys.slice(i);
+  }
+  return stored([...head, ...baked, ...tail]);
+}
+
 /** The ease presets of the keyframe menu, applied to the key at index `i`. */
 export type EasePreset = "linear" | "ease-in" | "ease-out" | "ease-in-out" | "auto" | "hold";
 

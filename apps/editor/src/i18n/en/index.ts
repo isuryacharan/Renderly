@@ -20,6 +20,7 @@ import { links } from "./links";
 import { loudness } from "./loudness";
 import { reverse } from "./reverse";
 import { scopes } from "./scopes";
+import { soundKeys } from "./soundKeys";
 import { studio } from "./studio";
 import { text } from "./text";
 import { store } from "./store";
@@ -53,6 +54,7 @@ export const areas = {
   compound,
   beats,
   voiceOver,
+  soundKeys,
 };
 
 export const en = {
@@ -81,4 +83,5 @@ export const en = {
   ...compound,
   ...beats,
   ...voiceOver,
+  ...soundKeys,
 } as const;

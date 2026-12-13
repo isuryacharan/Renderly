@@ -12,7 +12,7 @@ import type { Loudness } from "../audio/loudness";
 import type { VoiceOver } from "../audio/voice-over";
 import type { Jobs, ProjectStore, RunStyleValue, ViewStore } from "@renderly/core";
 import type { FontProvider } from "@renderly/text";
-import type { IconName } from "@renderly/ui/react";
+import type { IconName, ShownAs } from "@renderly/ui/react";
 import type { ExportKind, ExportRange } from "../export/options";
 import { actionLabel } from "../i18n";
 import type { TimelineView } from "../timeline/view";
@@ -191,6 +191,13 @@ export interface ActionContext {
   voiceOver?: VoiceOverUiApi | null;
   /** The windows of property links (S7.6); attached by the editor frame. */
   links?: LinksUiApi | null;
+  /** The window that makes keyframes from a sound (S8.5); attached by the editor frame. */
+  soundKeys?: SoundKeysUiApi | null;
+}
+
+/** Keyframes from a sound (S8.5): for one property, shown as its row does, or one to choose. */
+export interface SoundKeysUiApi {
+  open(target?: ExpressionEditTarget, row?: ShownAs): void;
 }
 
 /** Recording a voice-over (S8.4): its bar and the work behind it. */

@@ -2533,10 +2533,14 @@ export class TimelineView {
       ctx.beginPath();
       ctx.rect(x0, y, w, h);
       ctx.clip();
+      // Keys baked from a sound (S8.5) come one a frame: those nearly on top of another are left
+      // out until the view is close enough to tell them apart.
+      let lastKey = -Infinity;
       for (const t of clipKeyTimes(clip).keys()) {
         const kx = Math.round(timeToX(view, clip.start + t)) + 0.5;
         if (kx > width + KEY_SIZE) break; // times are in order
-        if (kx < -KEY_SIZE) continue;
+        if (kx < -KEY_SIZE || kx - lastKey < KEY_SIZE / 2) continue;
+        lastKey = kx;
         ctx.beginPath();
         ctx.moveTo(kx, mid - KEY_SIZE / 2);
         ctx.lineTo(kx + KEY_SIZE / 2, mid);

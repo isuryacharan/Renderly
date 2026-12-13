@@ -158,7 +158,7 @@ The diamond beside a property adds a keyframe at the playhead; change the value 
 to add the next one. The arrows beside it go to the previous and next keyframe. Right-click a
 keyframe's diamond to choose its easing: **Linear**, **Ease in**, **Ease out**, **Ease in and
 out**, **Auto (smooth)** or **Hold**. Keyframes show as diamonds on the clip in the timeline; drag
-one to move every keyframe at that time.
+one to move every keyframe at that time. Zoom in to see each of many close together.
 
 The **Animation presets** in the library's **Presets** tab (and the inspector's Animation tab for
 text) add ready-made keyframes, which you can then edit.
