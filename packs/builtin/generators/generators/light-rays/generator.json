@@ -1,0 +1,19 @@
+{
+  "id": "light-rays",
+  "name": "Light rays",
+  "description": "Beams of light that fan out from a point and shimmer.",
+  "category": "light",
+  "tags": ["light", "rays", "beams", "sun", "overlay", "moving"],
+  "shader": "glsl300es",
+  "params": [
+    { "key": "color", "type": "color", "default": "#ffe2a8", "alpha": true },
+    { "key": "center", "type": "point", "default": [0.3, -0.1] },
+    { "key": "intensity", "type": "range", "min": 0, "max": 1, "default": 0.7 },
+    { "key": "density", "type": "range", "min": 1, "max": 30, "default": 9 },
+    { "key": "length", "type": "range", "min": 0.1, "max": 4, "default": 1.6 },
+    { "key": "softness", "type": "range", "min": 0, "max": 1, "default": 0.5 },
+    { "key": "speed", "type": "range", "min": 0, "max": 4, "default": 1 }
+  ],
+  "uniforms": { "u_edge": "mix(0.08, 0.5, softness)", "u_drift": "time * speed * 0.4" },
+  "passes": [{ "frag": "light-rays.frag", "target": "out" }]
+}

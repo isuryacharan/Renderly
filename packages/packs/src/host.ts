@@ -6,7 +6,9 @@
 //   u_  host inputs and the item's shaped uniforms   p_  parameters
 //   t_  the item's render targets                    rl_ prelude functions and constants
 
-export type ItemKind = "effect" | "transition" | "filter";
+export type ItemKind = "effect" | "transition" | "generator" | "filter";
+/** The kinds of item the effect runtime runs passes for. A generator (S12.1) reads no picture. */
+export type ShaderKind = "effect" | "transition" | "generator";
 
 /** AI inputs an item may declare. The engine runs the model, sizes it and caches the result (M7). */
 export const AI_INPUTS = ["personMask", "depth", "face", "pose"] as const;
@@ -44,8 +46,8 @@ export const HOST_UNIFORMS = {
   time: {
     glsl: "u_time",
     type: "float",
-    kinds: ["effect", "transition"],
-    doc: "Seconds since the start of the clip (of the transition, for a transition). Timeline time, never wall-clock time.",
+    kinds: ["effect", "transition", "generator"],
+    doc: "Seconds since the start of the clip (of the transition, for a transition; for a generator, its own time, which trims, splits and speed change like footage). Timeline time, never wall-clock time.",
   },
   progress: {
     glsl: "u_progress",
@@ -56,31 +58,31 @@ export const HOST_UNIFORMS = {
   resolution: {
     glsl: "u_resolution",
     type: "vec2",
-    kinds: ["effect", "transition"],
+    kinds: ["effect", "transition", "generator"],
     doc: "The output size in pixels.",
   },
   frame: {
     glsl: "u_frame",
     type: "int",
-    kinds: ["effect", "transition"],
+    kinds: ["effect", "transition", "generator"],
     doc: "The frame number since the start of the clip (of the transition), at the sequence's rate.",
   },
   seed: {
     glsl: "u_seed",
     type: "uint",
-    kinds: ["effect", "transition"],
-    doc: "A seed fixed for this use of the item (derived from the clip's id): the same on every frame, in preview and export.",
+    kinds: ["effect", "transition", "generator"],
+    doc: "A seed fixed for this use of the item (derived from the clip's id; for a generator, kept with the clip): the same on every frame, in preview and export.",
   },
   random: {
     glsl: "u_random",
     type: "float",
-    kinds: ["effect", "transition"],
+    kinds: ["effect", "transition", "generator"],
     doc: "A random value in [0, 1) for this frame: rl_random01(u_seed, uint(u_frame)). Changes every frame, repeats exactly on every render.",
   },
   targetSize: {
     glsl: "u_targetSize",
     type: "vec2",
-    kinds: ["effect", "transition"],
+    kinds: ["effect", "transition", "generator"],
     doc: "The size in pixels of the target the current pass writes.",
   },
   layerScale: {

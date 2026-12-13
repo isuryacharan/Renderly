@@ -77,7 +77,7 @@ retro-vhs/                     the pack's root folder (or the root of a .zip)
 | `homepage` | no | An `https://` address. |
 | `requires.renderly` | no | Versions of Renderly the pack works with, such as `">=1.0"` (see [versions](#versions-and-licences)). |
 | `requires.inputs` | no | Every AI input any item reads (`personMask`, `depth`, `face`, `pose`). |
-| `items` | yes | 1 to 500 entries of `{ "type", "path": "….json" }`; `type` is one of `effect`, `transition`, `filter`, `animation`, `curve`, `sticker`, `adjustment`, `textAnimation`, `captionStyle`. |
+| `items` | yes | 1 to 500 entries of `{ "type", "path": "….json" }`; `type` is one of `effect`, `transition`, `filter`, `animation`, `curve`, `sticker`, `adjustment`, `textAnimation`, `captionStyle`, `generator`. |
 
 Unknown fields are errors in every file of the format, so a misspelt field never goes unnoticed.
 
@@ -97,7 +97,7 @@ Every item file has these fields:
 | `license` | no | Overrides the pack's licence for this item. |
 | `attribution` | with CC-BY-4.0 | Credit line for this item. |
 
-Effects and transitions are **shader items**. They also have:
+Effects, transitions and generators are **shader items**. They also have:
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -610,12 +610,33 @@ styles, each showing a different part of this format:
 
 `packages/cli/templates/captionStyle/` is the smallest valid pack of this type.
 
+### Generators
+
+Item type `generator`: a picture made by shader passes alone, shown by a generator clip that the
+person places on a video track (solids, gradients, textures, light). It is a shader item with no
+`slot` and no picture to read: `source`, `from` and `to` do not exist, a pass's `inputs` may name
+render targets only, and the item's AI `inputs` must be empty.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `duration` | no | Seconds a new generator clip lasts, 0.05 to 600 (default 5). |
+
+The passes run at the sequence's frame size and write **premultiplied** colour; what they leave
+see-through shows the clips below. The clip then takes a transform, crop, colour, effects, a mask
+and a blend mode like any picture. `u_time` and `u_frame` count the generator's own time: from 0 at
+the start of a new clip, carried on through splits and trimmed starts, faster or slower with the
+clip's speed. `u_seed` is kept with the clip: both halves of a split draw the same picture, and the
+person can change it for another variation. How the app stores and draws them:
+[decision record 0061](../decisions/0061-generators-and-alpha-export.md).
+
+`packages/cli/templates/generator/` is the smallest valid pack of this type.
+
 ### Templates and built-in examples
 
 `packages/cli/templates/<item-type>/` holds a minimal valid pack with one item of each type; the
 app's own `builtin.presets` (animation, curve and adjustment presets), `builtin.stickers` (a
 still, an animated PNG and a Lottie file, drawn by `scripts/make-sticker-assets.mjs`),
-`builtin.text` (text animations) and `builtin.captions` (caption styles) are the built-in
+`builtin.text` (text animations), `builtin.captions` (caption styles) and `builtin.generators` are the built-in
 examples. "Save as pack item" in the editor writes presets into a personal pack,
 `personal.my-presets`, kept in the browser and exported as a zip from the Presets tab.
 
@@ -748,24 +769,24 @@ randomness only from the prelude (`rl_random`, `rl_noise`, `u_random`), which is
 `u_seed`; and never read a target from a previous frame (there is no way to, and items that need
 history are a later, scripted tier). Do not `discard` in a pass that writes `out`: the output
 picture is not cleared before the pass, so a discarded pixel keeps whatever was there, often the
-previous frame. The registry's CI renders frame N cold and after playing from frame 0, and the two
+previous frame. (A generator's output is cleared first.) The registry's CI renders frame N cold and after playing from frame 0, and the two
 must match.
 
 ### Host inputs
 
-| Manifest name | GLSL | Type | Effects | Transitions | Meaning |
-|---|---|---|---|---|---|
-| `source` | `u_source` | `sampler2D` | yes | — | The clip's picture (on an adjustment layer, everything below it). |
-| `from` | `u_from` | `sampler2D` | — | yes | The outgoing clip's picture. |
-| `to` | `u_to` | `sampler2D` | — | yes | The incoming clip's picture. |
-| `time` | `u_time` | `float` | yes | yes | Seconds since the clip (the transition) started. Timeline time, never wall-clock time. |
-| `progress` | `u_progress` | `float` | — | yes | 0 at the transition's start, 1 at its end, after easing. |
-| `resolution` | `u_resolution` | `vec2` | yes | yes | The output size in pixels. |
-| `frame` | `u_frame` | `int` | yes | yes | Frames since the clip (the transition) started, at the sequence's rate. |
-| `seed` | `u_seed` | `uint` | yes | yes | Fixed for this use of the item (derived from the clip's id): the same on every frame. |
-| `random` | `u_random` | `float` | yes | yes | A value in [0, 1) for this frame: `rl_random01(u_seed, uint(u_frame))`. |
-| `targetSize` | `u_targetSize` | `vec2` | yes | yes | Size in pixels of the target this pass writes. |
-| `layerScale` | `u_layerScale` | `float` | yes | yes | How much the finished clip is magnified above its own transform: by cameras, compound clips and parents. 1 without them. |
+| Manifest name | GLSL | Type | Effects | Transitions | Generators | Meaning |
+|---|---|---|---|---|---|---|
+| `source` | `u_source` | `sampler2D` | yes | — | — | The clip's picture (on an adjustment layer, everything below it). |
+| `from` | `u_from` | `sampler2D` | — | yes | — | The outgoing clip's picture. |
+| `to` | `u_to` | `sampler2D` | — | yes | — | The incoming clip's picture. |
+| `time` | `u_time` | `float` | yes | yes | yes | Seconds since the clip (the transition) started. Timeline time, never wall-clock time. |
+| `progress` | `u_progress` | `float` | — | yes | — | 0 at the transition's start, 1 at its end, after easing. |
+| `resolution` | `u_resolution` | `vec2` | yes | yes | yes | The output size in pixels. |
+| `frame` | `u_frame` | `int` | yes | yes | yes | Frames since the clip (the transition) started, at the sequence's rate. |
+| `seed` | `u_seed` | `uint` | yes | yes | yes | Fixed for this use of the item (derived from the clip's id): the same on every frame. |
+| `random` | `u_random` | `float` | yes | yes | yes | A value in [0, 1) for this frame: `rl_random01(u_seed, uint(u_frame))`. |
+| `targetSize` | `u_targetSize` | `vec2` | yes | yes | yes | Size in pixels of the target this pass writes. |
+| `layerScale` | `u_layerScale` | `float` | yes | yes | — | How much the finished clip is magnified above its own transform: by cameras, compound clips and parents. 1 without them. |
 
 **Following a zoom.** Effects run over the clip as it already sits in the frame, so a size in
 pixels stays that size on screen when a camera zooms in, and the effect seems to shrink against

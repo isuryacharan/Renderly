@@ -1,0 +1,18 @@
+{
+  "id": "noise",
+  "name": "Noise",
+  "description": "Soft clouds of two colours that drift and change shape.",
+  "category": "texture",
+  "tags": ["noise", "clouds", "smoke", "fog", "moving"],
+  "shader": "glsl300es",
+  "params": [
+    { "key": "color", "type": "color", "default": "#101820", "alpha": true },
+    { "key": "secondaryColor", "type": "color", "default": "#7fb2d9", "alpha": true },
+    { "key": "scale", "type": "range", "min": 0.5, "max": 40, "default": 4 },
+    { "key": "detail", "type": "range", "min": 1, "max": 6, "step": 1, "default": 4 },
+    { "key": "contrast", "type": "range", "min": 0, "max": 1, "default": 0.5 },
+    { "key": "speed", "type": "range", "min": 0, "max": 4, "default": 0.5 }
+  ],
+  "uniforms": { "u_gain": "mix(1, 4, contrast)", "u_drift": "time * speed" },
+  "passes": [{ "frag": "noise.frag", "target": "out" }]
+}

@@ -13,6 +13,7 @@ import {
   OUTPUT_TARGET,
   pictureInputs,
   RESERVED_KEYS,
+  type ShaderKind,
 } from "./host";
 import { FONT_ONLY_LICENCES, requiresAttribution } from "./licences";
 import { lottieProblems } from "./lottie";
@@ -23,6 +24,7 @@ import {
   type CurveItem,
   type EffectItem,
   type FilterItem,
+  type GeneratorItem,
   type StickerItem,
   type TextAnimationItem,
   itemSchemas,
@@ -82,6 +84,7 @@ export interface CompiledShaderItem {
 export type LoadedItem =
   | (ItemBase & { type: "effect"; def: EffectItem; compiled: CompiledShaderItem })
   | (ItemBase & { type: "transition"; def: TransitionItem; compiled: CompiledShaderItem })
+  | (ItemBase & { type: "generator"; def: GeneratorItem; compiled: CompiledShaderItem })
   | (ItemBase & { type: "filter"; def: FilterItem; lutFile: string })
   | (ItemBase & { type: "animation"; def: AnimationItem })
   | (ItemBase & { type: "curve"; def: CurveItem })
@@ -511,13 +514,15 @@ export async function validatePack(
     const shaderItem = def as ShaderItem;
     const compiled = await checkShaderItem(type, file, dir, shaderItem);
     if (!compiled || c.issues.slice(before).some((x) => x.severity === "error")) return null;
+    if (type === "generator")
+      return { type, path: file, dir, def: shaderItem as GeneratorItem, compiled };
     return type === "effect"
       ? { type, path: file, dir, def: shaderItem as EffectItem, compiled }
       : { type: "transition", path: file, dir, def: shaderItem as TransitionItem, compiled };
   }
 
   async function checkShaderItem(
-    kind: "effect" | "transition",
+    kind: ShaderKind,
     file: string,
     dir: string,
     item: ShaderItem,
@@ -544,6 +549,10 @@ export async function validatePack(
           `reads "${input}", which pack.json's requires.inputs does not list`,
         );
     });
+
+    // A generator has no picture for a model to look at.
+    if (kind === "generator" && item.inputs.length > 0)
+      c.error(file, "$.inputs", "must be empty for a generator: it has no picture to analyse");
 
     // Render targets.
     const pictures = new Set<string>([...pictureInputs(kind), ...item.inputs]);
@@ -611,7 +620,7 @@ export async function validatePack(
         if (pictures.has(input)) return;
         const target = targets.get(input);
         if (!target) {
-          const known = [...pictures, ...targets.keys()].join(", ");
+          const known = [...pictures, ...targets.keys()].join(", ") || "none";
           c.error(file, at, `"${input}" is not a picture this ${kind} has (it has: ${known})`);
         } else if (input === pass.target && !target.pingPong)
           c.error(
