@@ -180,6 +180,9 @@ importers:
       '@renderly/core':
         specifier: workspace:*
         version: link:../core
+      '@renderly/media':
+        specifier: workspace:*
+        version: link:../media
       '@renderly/storage':
         specifier: workspace:*
         version: link:../storage

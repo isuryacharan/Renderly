@@ -7,8 +7,10 @@ export {
   fileUrl,
   modelHash,
   modelSize,
+  PERSON_MODEL,
   SPEECH_MODELS,
   speechModel,
+  VISION_MODELS,
   WHISPER_LANGUAGES,
   type ModelFile,
   type SpeechModel,
@@ -32,3 +34,11 @@ export { isOutOfMemory, modelFits, modelMemoryMb, probeWasmMemoryMb } from "./me
 export type { Device } from "./protocol";
 export type { Transcript, TranscriptWord } from "./transcript";
 export { Sha256 } from "./sha256";
+export {
+  InputService,
+  INPUT_SUPPORT,
+  type InputAvailability,
+  type InputMedia,
+  type InputServiceOptions,
+  type InputStats,
+} from "./inputs";
