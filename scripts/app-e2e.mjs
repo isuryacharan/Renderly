@@ -4080,12 +4080,14 @@ const scenarios = {
         const worst = (a, b) => {
           let max = 0;
           let off = 0;
+          let one = 0;
           for (let i = 0; i < a.length; i++) {
             const d = Math.abs(a[i] - b[i]);
             if (d > 1) off++;
+            else if (d === 1) one++;
             max = Math.max(max, d);
           }
-          return { max, off: off / a.length };
+          return { max, off: off / a.length, one, length: a.length };
         };
         const exported = [];
         const mix = await window.renderlyViewer.compareMix(0, 5.5);
@@ -4098,7 +4100,7 @@ const scenarios = {
           for (const n of frames.slice(from, from + 10)) {
             const shown = await read(n * FRAME);
             if (kept.push(shown) === 5)
-              exported.push(worst(shown, await window.renderlyExports.exportPixels(n * FRAME)).max);
+              exported.push(worst(shown, await window.renderlyExports.exportPixels(n * FRAME)));
             if (last && worst(shown, last).max > 20) changes++;
             last = shown;
           }
@@ -4122,8 +4124,9 @@ const scenarios = {
     );
     check(result.changes > 30, `only ${result.changes} of the frames changed: nothing to compare`);
     check(
-      result.exported.every((m) => m === 0),
-      `the export differs from the preview by ${result.exported}`,
+      // Golden frames' tolerance, as on Direct3D 11 a few values can be a step off (decision 0028).
+      result.exported.every((d) => d.max <= 1 && d.one <= d.length * 0.0001),
+      `the export differs from the preview: ${JSON.stringify(result.exported)}`,
     );
     check(
       result.mix.peak > 0.05 && result.mix.maxDifference <= 1e-6,
@@ -4139,7 +4142,7 @@ const scenarios = {
       return cached > 0 && pending === 0;
     });
     await shots(page, page.locator("body"), "remap-compound");
-    return `${frames.length} frames equal the compound's at the mapped times (footage, backwards footage, an effect, a text, a remapped compound inside), ${result.changes} of them new pictures; export equals preview (max 0), sound equal (${result.mix.maxDifference}, ${result.mix.lanes} lanes)`;
+    return `${frames.length} frames equal the compound's at the mapped times (footage, backwards footage, an effect, a text, a remapped compound inside), ${result.changes} of them new pictures; export equals preview (at most ${Math.max(...result.exported.map((d) => d.one))} values a step off), sound equal (${result.mix.maxDifference}, ${result.mix.lanes} lanes)`;
   },
 
   async "reverse copies: 4K footage played backwards is copied in the background, played from the copy, and exported from the original"({
