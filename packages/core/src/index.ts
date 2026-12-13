@@ -370,6 +370,7 @@ export {
   IDENTITY_TRANSFORM,
   NO_GRADE_VALUES,
   DEFAULT_MASK_VALUES,
+  effectUseAt,
   stableHash,
   transformAt,
   placementAt,

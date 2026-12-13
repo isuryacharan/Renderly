@@ -57,6 +57,7 @@ import {
 } from "./golden-effects";
 import { loadTransitions, transitionCases, transitionChecks } from "./golden-transitions";
 import { builtinCases, builtinDeterminism, builtinReference, loadBuiltin } from "./golden-builtin";
+import { generatorGolden, loadGenerators } from "./golden-generators";
 import { stickerGolden } from "./golden-stickers";
 import { textGolden } from "./golden-text";
 import { linkDeterminism, motionCases, motionDeterminism } from "./golden-motion";
@@ -1105,6 +1106,8 @@ let packs: EffectPacks | null = null;
 /** builtin.transitions (S3.3). */
 let transitions: EffectItemData[] = [];
 let builtin: EffectItemData[] = [];
+/** builtin.generators (S12.1). */
+let generators: EffectItemData[] = [];
 let effect: ReferenceEffect | undefined;
 /** Stickers (S3.10) and their determinism cases. */
 let stickers: StickerData[] = [];
@@ -1118,7 +1121,7 @@ let textItems: Record<string, TextItemData> = {};
 /** Effects the compositor reported it cannot run, by key: the readable message. */
 const effectErrors: Record<string, string> = {};
 const gpuOptions = (emoji = false) => ({
-  effects: [...(packs?.items ?? []), ...transitions, ...builtin],
+  effects: [...(packs?.items ?? []), ...transitions, ...builtin, ...generators],
   stickers,
   fonts: emoji && emojiFont ? [...textFonts, emojiFont] : textFonts,
   textItems,
@@ -1193,13 +1196,16 @@ const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) =>
 /**
  * The determinism check (AGENTS rule 4) for every built-in item and both packs: frame N rendered
  * cold equals frame N after rendering frames 0 to N in turn, byte for byte. Also says whether the
- * frames differ from each other (the item animates) and from the clip without effects.
+ * frames differ from each other (the item animates) and from the clip without effects. `only`
+ * keeps to the cases whose name contains it.
  */
-async function determinism(frames = 12) {
+async function determinism(frames = 12, only = "") {
+  const wanted = <T>(cases: Record<string, T>) =>
+    Object.entries(cases).filter(([name]) => name.includes(only));
   if (!packs) throw new Error("packs are not loaded");
   const results = [];
   // Stickers: the animated picture and the Lottie (S3.10), decoded first.
-  for (const [name, at] of Object.entries(stickerDeterminism)) {
+  for (const [name, at] of wanted(stickerDeterminism)) {
     const canvas = () => document.createElement("canvas");
     const [cold] = await renderGoldenReady(
       canvas(),
@@ -1229,7 +1235,7 @@ async function determinism(frames = 12) {
   // Motion blur (S5.6): a blurred clip's frame, cold and after playing, and without its samples.
   // Property links (S7.6) the same way: a wiggle holds no state either.
   const movingClips = { ...motionDeterminism(base, overlay), ...linkDeterminism(base, overlay) };
-  for (const [name, blur] of Object.entries(movingClips)) {
+  for (const [name, blur] of wanted(movingClips)) {
     const canvas = () => document.createElement("canvas");
     const cold = renderGolden(canvas(), WIDTH, HEIGHT, blur.frame(frames));
     const played = renderGoldenFrames(
@@ -1248,7 +1254,7 @@ async function determinism(frames = 12) {
     });
   }
   const cases = { ...determinismCases(packs, base, overlay), ...builtinDeterminism(builtin, base) };
-  for (const [name, at] of Object.entries(cases)) {
+  for (const [name, at] of wanted(cases)) {
     const canvas = () => document.createElement("canvas");
     const cold = renderGolden(canvas(), WIDTH, HEIGHT, at(frames), undefined, gpuOptions());
     const played = renderGoldenFrames(
@@ -1320,11 +1326,12 @@ void Promise.all([
   loadPacks(),
   loadTransitions(),
   loadBuiltin(),
+  loadGenerators(),
   stickerGolden(base, WIDTH, HEIGHT),
   textGolden(base, WIDTH, HEIGHT),
   backgroundCases(),
 ])
-  .then(async ([loaded, builtinTransitions, own, stickerSet, textSet, backgrounds]) => {
+  .then(async ([loaded, builtinTransitions, own, made, stickerSet, textSet, backgrounds]) => {
     Object.assign(CASES, backgrounds);
     stickers = stickerSet.stickers;
     // Text cases need the Noto fonts in .cache/fonts; without them they are left out (and said).
@@ -1338,6 +1345,10 @@ void Promise.all([
     packs = loaded;
     transitions = builtinTransitions;
     builtin = own;
+    generators = made;
+    const generated = generatorGolden(made, base, WIDTH, HEIGHT);
+    Object.assign(CASES, generated.cases);
+    Object.assign(stickerDeterminism, generated.determinism);
     Object.assign(CASES, transitionCases(base, negative, letterboxed(0.6)));
     const packEffect = referenceEffect(loaded);
     effect = (use, picture, clipTime, layerScale) =>

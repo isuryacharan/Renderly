@@ -111,8 +111,8 @@ export function cutsFromGraph(
         });
         continue;
       }
-      if (clip.sticker) {
-        // A sticker (S3.10): nothing to decode; the compositor draws it from its item.
+      if (clip.sticker || clip.generator) {
+        // A sticker (S3.10) or a generator (S12.1): nothing to decode; the compositor draws it.
         cuts.push({
           source: -1,
           in: clip.in,
@@ -121,7 +121,8 @@ export function cutsFromGraph(
           layer: index,
           transform: clip.transform,
           muted: true,
-          sticker: clip.sticker,
+          ...(clip.sticker ? { sticker: clip.sticker } : {}),
+          ...(clip.generator ? { generator: clip.generator } : {}),
           ...(clip.keys ? { keys: clip.keys } : {}),
           ...placed(clip),
           ...refsOf(clip),

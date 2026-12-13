@@ -249,11 +249,11 @@ function uploadFrame(
 ): LayerDraw[] {
   const upload = (
     layer: number,
-    { image, box, adjustment, lut, transform, sticker, text }: ReferenceLayer,
+    { image, box, adjustment, lut, transform, sticker, generator, text }: ReferenceLayer,
   ): void => {
     if (lut && transform.lut) compositor.setLut(transform.lut, lut);
-    // A sticker's picture and a text are drawn by the compositor itself.
-    if (adjustment || sticker || text) return;
+    // A sticker's or a generator's picture and a text are drawn by the compositor itself.
+    if (adjustment || sticker || generator || text) return;
     if (box) compositor.setPictureBox(layer, box);
     const target = compositor.layerTarget(layer);
     if (!target) throw new Error("No layer target");
@@ -266,13 +266,14 @@ function uploadFrame(
   };
   const draw = (
     layer: number,
-    { transform, adjustment, seed, clipTime, sticker, text, motion }: ReferenceLayer,
+    { transform, adjustment, seed, clipTime, sticker, generator, text, motion }: ReferenceLayer,
   ) => ({
     layer,
     transform,
     ...(motion ? { motion } : {}),
     ...(adjustment ? { adjustment } : {}),
     ...(sticker ? { sticker } : {}),
+    ...(generator ? { generator } : {}),
     ...(text ? { text: { text: text.text, time: text.time } } : {}),
     ...(seed === undefined ? {} : { seed }),
     ...(clipTime === undefined ? {} : { clipTime }),

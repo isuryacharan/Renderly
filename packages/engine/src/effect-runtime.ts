@@ -363,6 +363,24 @@ export class EffectRuntime {
     return output.texture;
   }
 
+  /**
+   * Runs a generator item (S12.1), which reads no picture, into `target` at the target's size.
+   * False when it cannot run.
+   */
+  runGenerator(step: EffectStep, target: THREE.WebGLRenderTarget): boolean {
+    const state = this.items.get(step.program.key);
+    if (!state?.passes) return false;
+    const r = this.renderer;
+    r.setRenderTarget(target);
+    r.setClearColor(0x000000, 0);
+    r.clear(true, false, false);
+    const started = this.begin(step.program.key);
+    const ok = this.runItem(state, step, {}, target, target);
+    this.end(step.program.key, started);
+    if (ok) this.used.add(step.program.key);
+    return ok;
+  }
+
   private runItem(
     state: ItemState,
     step: EffectStep,

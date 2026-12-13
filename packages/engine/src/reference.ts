@@ -280,6 +280,11 @@ export interface ReferenceLayer {
    */
   sticker?: { key: string; time: number };
   /**
+   * A generator (S12.1): the GPU makes the picture from the item at this time; the reference uses
+   * `image`, which must be that picture at the output size (premultiplied).
+   */
+  generator?: { use: EffectUse; time: number };
+  /**
    * A text clip (S4.3): the GPU lays out and draws `text` at clip time `time` itself; the
    * reference draws `scene`, the same text's scene (text-scene.ts, built by the caller with the
    * same fonts), on the CPU (`textPicture`). `image` is not used.
