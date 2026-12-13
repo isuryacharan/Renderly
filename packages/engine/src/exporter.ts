@@ -499,15 +499,18 @@ export function serveExporter(endpoint: Endpoint): void {
           .concat(this.maskTexts),
       );
       if (missing.length > 0) throw new Error(fontsMissingMessage(missing));
-      // The first decoder opens every source once to learn sizes and rotation.
+      // The first decoder opens every source with pictures to show once, to learn sizes and
+      // rotation. The others may have no picture at all: a song's file.
+      const shown = new Set(this.timeline.runs.map((run) => run.source));
       const slot = slots[0];
       if (!slot) throw new Error("Exporter has no decoders");
       for (const [i, input] of this.sources.entries()) {
+        if (!shown.has(i)) continue;
         const result = await slot.client.open(input, framesEach(slots.length));
         this.infos[i] = result.ok ? result : null;
         if (!result.ok) throw new Error(`Cannot open source ${i}: ${result.reason}`);
+        slot.source = i;
       }
-      slot.source = this.sources.length - 1;
     }
 
     /** Forgets what is on screen, so the next frame may be any: nothing carries over to it. */
