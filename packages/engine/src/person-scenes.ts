@@ -67,6 +67,50 @@ function scene(width: number, height: number): Scene {
   };
 }
 
+/**
+ * A drawn figure standing in `image`, and its mask: what the previews and checks of effects that
+ * read `u_personMask` are shown on, since the preview footage shows no people (AGENTS.md).
+ * `sway` moves it sideways, in frame heights.
+ */
+export function standIn(image: Image, sway = 0): { image: Image; mask: InputMask } {
+  const { width, height } = image;
+  const data = new Float32Array(image.data);
+  const mask = new Uint8Array(width * height);
+  const COAT = [0.74, 0.27, 0.2] as const;
+  const SKIN = [0.84, 0.62, 0.49] as const;
+  const HAIR = [0.2, 0.13, 0.1] as const;
+  const pixel = 1.5 / height;
+  /** Distance to a box of half size (w, h) with corners of radius r. */
+  const box = (x: number, y: number, w: number, h: number, r: number) => {
+    const dx = Math.abs(x) - w + r;
+    const dy = Math.abs(y) - h + r;
+    return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - r;
+  };
+  for (let py = 0; py < height; py++)
+    for (let px = 0; px < width; px++) {
+      const x = (px + 0.5 - width / 2) / height - sway;
+      const y = (py + 0.5 - height / 2) / height;
+      const o = py * width + px;
+      const head = box(x, y + 0.2, 0.078, 0.102, 0.077);
+      const hair = box(x, y + 0.235, 0.088, 0.085, 0.082);
+      const neck = box(x, y + 0.08, 0.036, 0.07, 0.01);
+      const body = box(x, y - 0.4, 0.2 + 0.05 * smooth(-0.05, 0.4, y), 0.44, 0.13);
+      const a = 1 - smooth(-pixel, pixel, Math.min(head, hair, neck, body));
+      if (a === 0) continue;
+      mask[o] = Math.round(255 * a);
+      // Lit from one side, so the figure reads as a body and not as a cut-out of paper.
+      const light = 1 - 0.45 * smooth(-0.12, 0.2, x);
+      const face = Math.min(head, neck) < 0 && y > -0.235 + 0.25 * x;
+      const colour = body < 0 ? COAT : face ? SKIN : HAIR;
+      for (let c = 0; c < 3; c++)
+        data[o * 4 + c] = (data[o * 4 + c] ?? 0) * (1 - a) + (colour[c] ?? 0) * light * a;
+    }
+  return {
+    image: { width, height, data },
+    mask: { id: `stand-in ${sway}`, width, height, data: mask },
+  };
+}
+
 /** A pack effect that shows the mask it is given (red) beside the clip's own alpha (green). */
 const SHOWS_MASK: EffectItemData = {
   pack: "test.people",

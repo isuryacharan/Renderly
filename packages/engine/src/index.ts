@@ -193,5 +193,5 @@ export {
   type ScopeComparison,
   type ScopePicture,
 } from "./scopes-golden";
-export { personTest, type PersonTest } from "./person-scenes";
+export { personTest, standIn, type PersonTest } from "./person-scenes";
 export { betweenCost, betweenTest, smearTest, type BetweenScene } from "./retime-scenes";

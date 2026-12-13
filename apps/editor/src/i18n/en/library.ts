@@ -52,6 +52,7 @@ export const library = {
   "library.category.retro": "Retro",
   "library.category.cinematic": "Cinematic",
   "library.category.looks": "Looks",
+  "library.category.people": "People",
   "library.category.light": "Light",
   "library.category.other": "Other",
   "library.category.project": "In this project",

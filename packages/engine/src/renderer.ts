@@ -844,6 +844,9 @@ export function serveRenderer(scope: RendererScope): void {
     dirty = scopesDue = true;
   }
 
+  /** About what half a second of masks takes to work out (0.35-0.4 s at 30 fps, 0.7 s at 60). */
+  const LATE_LEAD = FLICKS_PER_SECOND / 2;
+
   /**
    * Gives the compositor the person masks of the layers' pictures (S11.1), as far as they are
    * here, and asks for the rest and for those of the next seconds. While one is late the nearest
@@ -862,10 +865,12 @@ export function serveRenderer(scope: RendererScope): void {
     persons = givePersons(gpu.compositor, inputs, needs, pictures);
     personsExact += persons.exact;
     personsWaiting += persons.waiting;
-    inputs?.want([
-      ...personsNeeded,
-      ...personNeedsAhead(gpu.compositor, timeline, at, new Set(needs.keys())),
-    ]);
+    const ahead = personNeedsAhead(gpu.compositor, timeline, at, new Set(needs.keys()));
+    // Playing on with masks late, the ones under the playhead would be late again: first the
+    // footage from LATE_LEAD on, which can still be in time.
+    const late = playing && persons.waiting > 0;
+    const soon = personNeedsAhead(gpu.compositor, timeline, at + LATE_LEAD, new Set(needs.keys()));
+    inputs?.want(late ? [...soon, ...personsNeeded, ...ahead] : [...personsNeeded, ...ahead]);
   }
 
   /** Shows the exact frames at timeline time `t`. Resolves with the bottom layer's frame time. */

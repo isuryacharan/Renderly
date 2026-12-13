@@ -874,6 +874,60 @@ async function reopen(context, folder) {
   return page;
 }
 
+/** Puts the person model in this browser, from the dev server, without the editor's dialogs. */
+async function givePersonModel(context) {
+  const lab = await openLab(context);
+  await until(lab, () => window.aiLabReady === true, null, { timeout: 120_000 });
+  await lab.evaluate((source) => aiLab.reset({ source }), LOCAL_MODELS);
+  await lab.evaluate(() => aiLab.refresh());
+  const got = await lab.evaluate(() => aiLab.download("modnet"));
+  check(got.result.ok, `download: ${JSON.stringify(got.result)}`);
+  await lab.close();
+}
+
+/** Plays the first `seconds`, and what the engine says of it. */
+async function playFor(page, seconds) {
+  return page.evaluate(
+    async ({ seconds, S }) => {
+      const { preview } = window.renderlyViewer;
+      await window.renderlyViewer.settled();
+      window.renderlyActions.run("playback.start");
+      await window.renderlyViewer.settled();
+      const reports = [];
+      const end = preview.onStats((stats) => reports.push(structuredClone(stats)));
+      const head = () => window.renderlyTimeline["options"].view.get().playhead;
+      window.renderlyActions.run("playback.toggle");
+      const deadline = performance.now() + 60_000;
+      const wait = async (until) => {
+        while (!until() && performance.now() < deadline) await new Promise(requestAnimationFrame);
+      };
+      await wait(() => head() > 0.1 * S);
+      reports.length = 0;
+      const started = performance.now();
+      const at = head();
+      await wait(() => head() >= seconds * S);
+      const wall = (performance.now() - started) / 1000;
+      const speed = (head() - at) / S / wall;
+      window.renderlyActions.run("playback.toggle");
+      if (typeof end === "function") end();
+      const sum = (f) => reports.reduce((n, r) => n + f(r), 0);
+      const last = reports.at(-1);
+      const exact = sum((r) => r.persons.exact);
+      const waiting = sum((r) => r.persons.waiting);
+      return {
+        speed,
+        fps: Math.min(...reports.slice(1).map((r) => r.fps)),
+        dropped: last?.dropped,
+        presented: last?.presented,
+        exact,
+        waiting,
+        share: exact / Math.max(1, exact + waiting),
+      };
+    },
+    { seconds, S: 705_600_000 },
+  );
+}
+
 /** The whole frame at `t`, from the preview at rest or the export path, as RGBA bytes. */
 async function frame(page, t, from = "preview") {
   const base64 = await page.evaluate(
@@ -1188,6 +1242,123 @@ const scenarios = {
     check(stats.runs === 0 && stats.fromCache > 0, `after reopening: ${JSON.stringify(stats)}`);
     check(furthest(found, wanted) === 0, "the reopened project draws another picture");
     return `green ${shares.map((s) => s.toFixed(2)).join(", ")}; preview = export (max ${worst}); 60 exported frames (${(result.ms / 1000).toFixed(1)} s with ${after.runs - before.runs} model runs on ${after.device}), green step at most ${jump.toFixed(3)}; after reopening 0 runs, ${stats.fromCache} chunks from the cache; model ${(after.frames / (after.ms / 1000)).toFixed(0)} frames/s, ${all.runs} runs for 360 frames`;
+  },
+
+  async "cut-out effects: three readers of one mask, one model run a frame"({ context }) {
+    await givePersonModel(context);
+    const { page } = await editorWithPeople(context, "people-1080p30.mp4", 30);
+    const S = 705_600_000;
+    const plain = await frame(page, S);
+    const dispatch = (command) =>
+      page.evaluate((command) => {
+        const t = window.renderlyTimeline;
+        const clip = t.sequence.tracks.flatMap((x) => x.clips)[0];
+        command.payload.clips = [clip.id];
+        const r = t["options"].store.dispatch(command);
+        if (!r.ok) throw new Error(r.error.message);
+      }, command);
+
+    // From the library, as a person adds them: spotlight and people in colour; then a cut-out.
+    await chooseTab(page, "Library contents", "Effects");
+    const runs = () => page.evaluate(() => ({ ...window.renderlyInputs.service.stats }));
+    for (const item of ["subject-colour", "spotlight"])
+      await page
+        .locator(`.r-library__item[data-key="builtin.people/${item}@1.0.0"] .r-library__apply`)
+        .click();
+    await until(page, () => {
+      const clip = window.renderlyTimeline.sequence.tracks.flatMap((x) => x.clips)[0];
+      return clip.components.filter((c) => c.type === "effect").length === 2;
+    });
+    await dispatch({
+      type: "component.setMany",
+      payload: { component: "cutout", field: "enabled", value: true },
+    });
+    const shown = await frame(page, S);
+    check(furthest(shown, plain) > 60, "the effects change the picture");
+    await until(page, () => document.querySelectorAll(".viewer__persons").length === 0);
+    const exported = await frame(page, S, "export");
+    check(furthest(shown, exported) === 0, `preview against export: ${furthest(shown, exported)}`);
+    await shots(page, page, "people-effects");
+
+    // Three things read the mask, in the preview and in the export; each source frame is worked
+    // out once (the frame after the last chunk too, as smoothing reads it).
+    const stats = await runs();
+    check(
+      stats.runs <= stats.frames + 2 * stats.chunks && stats.runs >= stats.frames,
+      `${stats.runs} runs for ${stats.frames} frames: ${JSON.stringify(stats)}`,
+    );
+    for (let i = 0; i < 15; i++) await frame(page, S + i * (S / 30));
+    const again = await runs();
+    check(
+      again.runs <= again.frames + 2 * again.chunks,
+      `looking on: ${again.runs} runs for ${again.frames} frames`,
+    );
+
+    // Clones over the plain clip, and hovering a tile shows it without touching the project.
+    await page.evaluate(() => {
+      for (let i = 0; i < 3; i++) window.renderlyTimeline["options"].store.undo();
+    });
+    check(furthest(await frame(page, S), plain) === 0, "undone, the clip is as it was");
+    const tile = page.locator('.r-library__item[data-key="builtin.people/clones@1.0.0"]');
+    await tile.hover();
+    await until(
+      page,
+      () => window.renderlyViewer.previewing?.key === "builtin.people/clones@1.0.0",
+    );
+    await until(page, () => window.renderlyViewer.stats?.persons.now === 0);
+    await page.locator(".editor__viewer").screenshot({ path: join(OUT, "people-hover.png") });
+    await tile.locator(".r-library__apply").click();
+    await page.mouse.move(800, 300);
+    const clones = await frame(page, S);
+    check(furthest(clones, plain) > 60, "clones change the picture");
+    check(furthest(clones, await frame(page, S, "export")) === 0, "clones: preview = export");
+    await page.locator(".editor__viewer").screenshot({ path: join(OUT, "people-clones.png") });
+    return `${stats.runs} runs for ${stats.frames} frames with 3 readers in preview and export; preview = export`;
+  },
+
+  async "cut-out speed: playback at 1080p, as found and prepared"({ context }) {
+    await givePersonModel(context);
+    const lines = [];
+    for (const [name, fps] of [
+      ["people-1080p30.mp4", 30],
+      ["people-1080p60.mp4", 60],
+    ]) {
+      const { page } = await editorWithPeople(context, name, fps);
+      await page.evaluate(() => {
+        const t = window.renderlyTimeline;
+        const clip = t.sequence.tracks.flatMap((x) => x.clips)[0];
+        const r = t["options"].store.dispatch({
+          type: "component.setMany",
+          payload: { clips: [clip.id], component: "cutout", field: "enabled", value: true },
+        });
+        if (!r.ok) throw new Error(r.error.message);
+      });
+      const cold = await playFor(page, 8);
+      await page.evaluate(() => window.renderlyActions.run("persons.prepare"));
+      await until(
+        page,
+        () =>
+          window.renderlyExports.jobs.list().find((j) => j.kind === "person-masks")?.state ===
+          "done",
+        null,
+        { timeout: 120_000 },
+      );
+      const { rate } = await page.evaluate(() => {
+        const s = window.renderlyInputs.service.stats;
+        return { rate: s.frames / (s.ms / 1000) };
+      });
+      const ready = await playFor(page, 8);
+      const say = (r) =>
+        `${r.fps.toFixed(1)} fps at least, ${r.dropped} of ${r.presented + r.dropped} dropped, own mask on ${(r.share * 100).toFixed(0)}%, speed ${r.speed.toFixed(2)}`;
+      lines.push(
+        `1080p${fps}: as found ${say(cold)}; prepared ${say(ready)}; model ${rate.toFixed(1)} frames/s`,
+      );
+      log(lines.at(-1));
+      check(ready.share > 0.99, `prepared, ${ready.waiting} pictures waited for their mask`);
+      check(cold.speed > 0.95 && ready.speed > 0.95, "playback keeps its speed");
+      await page.close();
+    }
+    return lines.join("; ");
   },
 
   async "cut-out masks: the same on both devices, in any order, one model run a frame"({

@@ -1,0 +1,16 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "builtin.people",
+  "version": "1.0.0",
+  "name": "Renderly people effects",
+  "description": "Effects that know where the people in a clip are. They need the person model.",
+  "author": { "name": "Renderly contributors" },
+  "license": "Apache-2.0",
+  "requires": { "renderly": ">=1.0", "inputs": ["personMask"] },
+  "items": [
+    { "type": "effect", "path": "effects/subject-colour/effect.json" },
+    { "type": "effect", "path": "effects/spotlight/effect.json" },
+    { "type": "effect", "path": "effects/clones/effect.json" }
+  ]
+}
