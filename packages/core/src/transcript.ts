@@ -10,6 +10,7 @@
 // quietest moment around the words; and finding filler words and silences to review.
 
 import { captionWordsFrom } from "./caption-generate";
+import { isRemapped } from "./remap";
 import { isReversed } from "./reverse";
 import type { Clip, Project, Sequence } from "./schema";
 import { FLICKS_PER_SECOND, flicksPerFrame } from "./time";
@@ -67,7 +68,7 @@ export interface TranscriptParagraph {
   words: TranscriptWord[];
 }
 
-export type SpeechSkip = "reversed" | "compound";
+export type SpeechSkip = "reversed" | "remapped" | "compound";
 
 export interface SequenceTranscript {
   paragraphs: TranscriptParagraph[];
@@ -101,6 +102,10 @@ export function speechClips(
       if (!media?.audio || sound?.["enabled"] === false) continue;
       if (isReversed(clip)) {
         skipped.push({ clip: clip.id, reason: "reversed" });
+        continue;
+      }
+      if (isRemapped(clip)) {
+        skipped.push({ clip: clip.id, reason: "remapped" });
         continue;
       }
       clips.push({

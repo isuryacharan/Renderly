@@ -54,7 +54,7 @@ Import video and audio files with **Import** (<kbd>Ctrl+I</kbd>), **Import a fol
 dropping files on the Media tab. A file is linked, not copied: the project remembers where it is
 and reads it from there, so importing is quick even for large files. **Copy into project** in an
 item's menu copies the file into the project's folder, which keeps the project whole if you move
-it to another computer.
+it to another computer ([or save the project as one file](storage.md#taking-a-project-to-another-computer)).
 
 If a linked file is moved, renamed or changed, its clips show as **Offline**. **Find in a
 folder…** looks for the missing files in a folder you choose and relinks every one it finds;

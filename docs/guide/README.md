@@ -12,8 +12,11 @@ on your computer: nothing is uploaded.
 5. [Text and captions](text-and-captions.md): titles, fonts, text animation, generating and
    styling captions.
 6. [Export](export.md): video, sound, GIFs and still frames.
-7. [Storage and backups](storage.md): where projects live, saving, backups and the recycle bin.
+7. [Storage and backups](storage.md): where projects live, saving, backups, the recycle bin, and
+   taking a project to another computer.
 8. [Keyboard shortcuts](shortcuts.md): every default key, generated from the app.
+9. [Scripts and suggestions](automation.md): letting a script on your computer look at a project,
+   suggest changes or edit it.
 
 To make your own effects, transitions and other items, see the
 [pack author guide](../packs/authoring.md).

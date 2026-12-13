@@ -705,6 +705,8 @@ export class TimelineView {
     // Working on the timeline ends a source preview: the viewer goes back to the sequence.
     const source = this.options.view.get().source;
     if (source) this.options.view.set({ source: null, playhead: source.resume });
+    // So does it end a look at a suggestion, whose clips are not the timeline's (S16.2).
+    this.options.view.set({ suggestion: null });
 
     if (e.button === 1 || y >= this.height - SCROLLBAR) {
       this.capture(e);

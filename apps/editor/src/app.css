@@ -82,6 +82,23 @@ body {
   white-space: nowrap;
 }
 
+/* What a project file does not hold, and why it was not opened. */
+.home__archive-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  color: var(--text-primary);
+}
+.home__archive-warning > svg {
+  flex: none;
+  color: var(--warning);
+}
+.home__archive-missing {
+  max-height: 160px;
+  overflow: auto;
+  color: var(--text-secondary);
+}
+
 /* --- editor --- */
 
 .editor {

@@ -12,6 +12,10 @@ export const transcript = {
   "transcript.partial": "Only parts of {name} have been transcribed.",
   "transcript.transcribe": "Transcribe",
   "transcript.noWords": "No speech was heard in {name}.",
+  "transcript.skip.remapped": {
+    one: "{count} clip with a time remap is left out.",
+    other: "{count} clips with a time remap are left out.",
+  },
   "transcript.skip.reversed": {
     one: "{count} reversed clip is left out.",
     other: "{count} reversed clips are left out.",

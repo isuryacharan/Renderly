@@ -67,3 +67,5 @@ record.
 | [0056](0056-time-remap.md) | Time remap: keyed source time, evaluated as stretches that run one way | Accepted (for the owner) |
 | [0055](0055-prerender.md) | Prerendered ranges: parts too heavy to play live, rendered ahead for playback only | Accepted (for the owner) |
 | [0060](0060-transcript-editing.md) | Transcript editing: derived from the kept words, deletes time from the whole sequence, cuts where it is quiet | Accepted (for the owner) |
+| [0062](0062-automation-and-shadow-sequences.md) | Automation interface through a folder, its threat model, and shadow sequences | Accepted (for the owner) |
+| [0063](0063-project-archive.md) | A project as one file: a streamed zip with a checked list | Accepted (for the owner) |

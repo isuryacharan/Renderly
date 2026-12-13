@@ -487,6 +487,7 @@ const scenarios = {
     // Restore it from the card's menu, by keyboard: the card takes the backup's name.
     await activate(page, "More actions for Wedding final");
     await page.keyboard.press("End"); // Delete
+    await page.keyboard.press("ArrowUp"); // Save as one file…
     await page.keyboard.press("ArrowUp"); // Restore from a backup…
     check((await focusedName(page)) === "Restore from a backup…", "the menu has the restore item");
     await page.keyboard.press("Enter");

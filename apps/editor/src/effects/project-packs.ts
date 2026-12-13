@@ -15,7 +15,7 @@
 // they were. "Download again" (`effects.redownload`) tries the shelves once more. Installing a
 // newer version changes no clip; "update this clip" (`effects.updateClip`) does, as one undo step.
 
-import type { ProjectStore } from "@renderly/core";
+import type { Project, ProjectStore } from "@renderly/core";
 import { effectDataKey, loadEffectPack, type EffectItemData } from "@renderly/engine";
 import {
   creditFromManifest,
@@ -136,18 +136,7 @@ export class ProjectPacks {
     const project = this.store.project;
     if (project.sequences !== this.sequences) {
       this.sequences = project.sequences;
-      for (const key of builtinPacksUsed(project)) {
-        if (this.builtins.has(key)) continue;
-        this.builtins.add(key);
-        const [id = "", version = ""] = key.split("@");
-        this.track(
-          this.library.loadPack(id, version).then((reasons) => {
-            if (!reasons) return;
-            this.builtins.delete(key); // asked for again on the next change
-            console.warn(`${key} could not be loaded: ${reasons.join("; ")}`);
-          }),
-        );
-      }
+      this.loadBuiltins(project);
     }
     const pins = this.store.project.packs;
     if (pins !== this.pins) {
@@ -167,6 +156,22 @@ export class ProjectPacks {
         this.uncopied.delete(key);
         this.track(this.copy(pin, files));
       }
+  }
+
+  /** Starts loading the app's own packs `project` uses (the open one, or a suggestion's copy). */
+  loadBuiltins(project: Project): void {
+    for (const key of builtinPacksUsed(project)) {
+      if (this.builtins.has(key)) continue;
+      this.builtins.add(key);
+      const [id = "", version = ""] = key.split("@");
+      this.track(
+        this.library.loadPack(id, version).then((reasons) => {
+          if (!reasons) return;
+          this.builtins.delete(key); // asked for again on the next change
+          console.warn(`${key} could not be loaded: ${reasons.join("; ")}`);
+        }),
+      );
+    }
   }
 
   private track(job: Promise<void>): void {

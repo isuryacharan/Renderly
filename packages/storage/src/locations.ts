@@ -26,10 +26,10 @@ export const canPickFolder = (): boolean =>
   typeof (globalThis as PickerWindow).showDirectoryPicker === "function";
 
 /** Asks the user for a disk folder (needs a user gesture). */
-export async function pickDiskRoot(): Promise<Dir> {
+export async function pickDiskRoot(id = "renderly-projects"): Promise<Dir> {
   const picker = (globalThis as PickerWindow).showDirectoryPicker;
   if (!picker) throw new Error("This browser cannot open folders on disk; use browser storage");
-  return picker.call(globalThis, { id: "renderly-projects", mode: "readwrite" });
+  return picker.call(globalThis, { id, mode: "readwrite" });
 }
 
 /**

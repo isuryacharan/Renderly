@@ -7,10 +7,11 @@
 // being typed on the viewer (its field is `[data-text-editor]`), only the text tool's own
 // actions, scoped to that field, run.
 
+import type { Automation } from "../automation/automation";
 import type { Beats } from "../audio/beats";
 import type { Loudness } from "../audio/loudness";
 import type { VoiceOver } from "../audio/voice-over";
-import type { Jobs, ProjectStore, RunStyleValue, ViewStore } from "@renderly/core";
+import type { Jobs, ProjectStore, RunStyleValue, Suggestions, ViewStore } from "@renderly/core";
 import type { FontProvider } from "@renderly/text";
 import type { IconName, ShownAs } from "@renderly/ui/react";
 import type { ExportKind, ExportRange } from "../export/options";
@@ -195,6 +196,10 @@ export interface ActionContext {
   soundKeys?: SoundKeysUiApi | null;
   /** The transcript (S11.5); attached by the library's Transcript tab while it shows. */
   transcript?: TranscriptApi | null;
+  /** The automation interface (S16.1); attached by the editor frame. */
+  automation?: AutomationUiApi | null;
+  /** A script's suggestion (S16.2), waiting for the person; attached by the editor frame. */
+  suggestions?: Suggestions | null;
 }
 
 /** The transcript panel (S11.5): what is chosen in it, and the edits made of that. */
@@ -212,6 +217,12 @@ export interface TranscriptApi {
   removeTicked(): void;
   /** The first recording of the sequence with no transcript, or only a part of one. */
   missing(): string | null;
+}
+
+/** The automation interface (S16.1, decision 0062): its window and the work behind it. */
+export interface AutomationUiApi {
+  open(): void;
+  readonly service: Automation;
 }
 
 /** Keyframes from a sound (S8.5): for one property, shown as its row does, or one to choose. */

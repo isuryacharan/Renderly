@@ -3,6 +3,7 @@
 
 import { AI_ACTIONS } from "./ai-actions";
 import { APP_ACTIONS } from "./app-actions";
+import { AUTOMATION_ACTIONS } from "./automation-actions";
 import { AUDIO_EFFECT_ACTIONS } from "./audio-effect-actions";
 import { COMPOUND_ACTIONS } from "./compound-actions";
 import { EDITOR_ACTIONS } from "./editor-actions";
@@ -20,6 +21,7 @@ import type { Action } from "./registry";
 import { SCOPE_ACTIONS } from "./scope-actions";
 import { STUDIO_ACTIONS } from "./studio-actions";
 import { TRANSCRIPT_ACTIONS } from "./transcript-actions";
+import { SUGGESTION_ACTIONS } from "./suggestion-actions";
 
 export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   EDITOR_ACTIONS,
@@ -40,4 +42,6 @@ export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   LINK_ACTIONS,
   REMAP_ACTIONS,
   TRANSCRIPT_ACTIONS,
+  AUTOMATION_ACTIONS,
+  SUGGESTION_ACTIONS,
 ];

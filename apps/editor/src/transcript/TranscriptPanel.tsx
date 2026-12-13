@@ -376,7 +376,7 @@ export function TranscriptPanel({
   const untold = recordings.filter((r) => r.heard === null || r.heard?.whole === false);
   const silent = recordings.filter((r) => r.heard?.whole && r.heard.transcript.words.length === 0);
   const looking = recordings.some((r) => r.heard === undefined);
-  const left = (["reversed", "compound"] as const)
+  const left = (["reversed", "remapped", "compound"] as const)
     .map((reason) => ({ reason, count: skipped.filter((s) => s.reason === reason).length }))
     .filter((s) => s.count > 0);
   const hasWords = transcript.words.length > 0;

@@ -36,7 +36,17 @@
 /* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
 
 import { execSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, firefox, webkit } from "playwright-core";
@@ -230,6 +240,114 @@ async function projectWith(context, name, clips) {
   );
   await lab.close();
   return folder;
+}
+
+/**
+ * A folder on disk for automation (decision 0062). A headless browser cannot be given a disk
+ * folder with leave to write (the prompt has no answer), so the page's folder picker gives one in
+ * browser storage and this mirrors the two: everything but the browser's own disk handle is real,
+ * the script's process and files included.
+ */
+async function automationFolder(page) {
+  const path = mkdtempSync(join(tmpdir(), "renderly-automation-"));
+  const channel = join(path, "renderly-automation");
+  await page.evaluate(() => {
+    window.showDirectoryPicker = async () =>
+      (await navigator.storage.getDirectory()).getDirectoryHandle("automation", { create: true });
+  });
+  let open = true;
+  const sent = new Set();
+  let before = new Map();
+  const mirror = (async () => {
+    while (open) {
+      const requests = existsSync(join(channel, "requests"))
+        ? readdirSync(join(channel, "requests")).filter((n) => !n.endsWith(".part") && !sent.has(n))
+        : [];
+      const given = requests.map((name) => {
+        sent.add(name);
+        return [name, readFileSync(join(channel, "requests", name), "utf8")];
+      });
+      const files = await page
+        .evaluate(
+          async ({ given, known }) => {
+            const root = await (
+              await navigator.storage.getDirectory()
+            ).getDirectoryHandle("automation", { create: true });
+            const dir = await root.getDirectoryHandle("renderly-automation").catch(() => null);
+            if (!dir) return [];
+            for (const [name, text] of given) {
+              const to = await dir.getDirectoryHandle("requests", { create: true });
+              const w = await (await to.getFileHandle(name, { create: true })).createWritable();
+              await w.write(text);
+              await w.close();
+            }
+            const found = [];
+            const walk = async (at, prefix) => {
+              for await (const entry of at.values()) {
+                if (entry.name === "requests" || entry.name.endsWith(".crswap")) continue;
+                if (entry.kind === "directory") {
+                  await walk(entry, `${prefix}${entry.name}/`);
+                  continue;
+                }
+                const file = await entry.getFile();
+                const stamp = `${file.lastModified}:${file.size}`;
+                const name = prefix + entry.name;
+                let data = null;
+                if (file.size > 0 && known[name] !== stamp) {
+                  const bytes = new Uint8Array(await file.arrayBuffer());
+                  let text = "";
+                  for (let i = 0; i < bytes.length; i += 0x8000)
+                    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+                  data = btoa(text);
+                }
+                found.push([name, stamp, data]);
+              }
+            };
+            await walk(dir, "");
+            return found;
+          },
+          { given, known: Object.fromEntries(before) },
+        )
+        .catch(() => null);
+      if (files) {
+        mkdirSync(join(channel, "requests"), { recursive: true });
+        // Pictures before the replies that name them.
+        for (const [name, , data] of files.sort((a, b) => a[0].localeCompare(b[0])))
+          if (data !== null) {
+            mkdirSync(join(channel, name, ".."), { recursive: true });
+            writeFileSync(join(channel, name), Buffer.from(data, "base64"));
+          }
+        const now = new Map(files.map(([name, stamp]) => [name, stamp]));
+        for (const name of before.keys())
+          if (!now.has(name)) rmSync(join(channel, name), { force: true });
+        before = now;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  })();
+  return {
+    path,
+    /** Runs a script of this repository as its own process, given the folder; its output. */
+    run: (script, ...args) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [script, path, ...args], { cwd: root });
+        let text = "";
+        let errors = "";
+        child.stdout.on("data", (d) => (text += d));
+        child.stderr.on("data", (d) => (errors += d));
+        child.on("close", (code) => (code === 0 ? resolve(text) : reject(new Error(errors))));
+      }),
+    async until(condition, timeout = 15_000) {
+      for (const end = Date.now() + timeout; !condition();) {
+        if (Date.now() > end) throw new Error(`waited ${timeout} ms for ${condition}`);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    },
+    close() {
+      open = false;
+      void mirror.then(() => rmSync(path, { recursive: true, force: true }));
+    },
+  };
 }
 
 /** Decodes outside/<path> in a media lab page. */
@@ -4659,6 +4777,478 @@ const scenarios = {
       `mix ${master.measured.toFixed(2)} LUFS + ${master.gain.toFixed(2)} dB → export ${mixExport.integrated.toFixed(2)} LUFS ` +
       `(TP ${mixExport.truePeak.toFixed(2)}, LRA ${mixExport.range.toFixed(2)}); undone ${undone.integrated.toFixed(2)}`
     );
+  },
+
+  async "automation: an external script edits the project through the folder; stale writes are refused"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Automation", [["shot.webm", 3, "shot", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+    });
+    const state = () =>
+      page.evaluate(() => {
+        const store = window.renderlyTimeline["options"].store;
+        return {
+          revision: store.revision,
+          undo: store.undoLabels,
+          content: JSON.stringify({ ...store.project, revision: 0 }),
+        };
+      });
+    const before = await state();
+
+    // Off by default: nothing on screen, no folder.
+    check((await page.locator("[data-automation]").count()) === 0, "automation is on by itself");
+
+    // Turned on from the palette's action; the window explains it and asks for the folder.
+    const disk = await automationFolder(page);
+    try {
+      await page.evaluate(() => window.renderlyActions.run("automation.open"));
+      const dialog = page.getByRole("dialog", { name: "Let a script work on this project" });
+      await dialog.waitFor();
+      await shots(page, dialog, "automation-dialog");
+      // Suggestions are the default; editing has to be chosen.
+      await dialog.getByRole("combobox", { name: "It may" }).click();
+      await page.getByRole("option", { name: "Look at and edit the project" }).click();
+      await dialog.getByRole("button", { name: "Choose a folder…" }).click();
+      await page.locator('[data-automation="on"]').waitFor();
+      await shots(page, page, "automation-on");
+
+      // The published example, in a process of its own, knowing only the folder.
+      const ran = await disk.run("docs/automation/example.mjs", "From a script");
+      const output = JSON.parse(ran);
+      const after = await state();
+      check(after.undo.length === before.undo.length + 1, `the edit made ${after.undo} undo steps`);
+      check(after.undo[0] === "Add a title", `the undo step is called ${after.undo[0]}`);
+      check(after.content.includes("From a script"), "the title is not in the project");
+      check(
+        existsSync(join(disk.path, "renderly-automation", output.frame.file)),
+        "no picture of the frame was written",
+      );
+      check(output.frame.width === 640 && output.frame.height === 360, JSON.stringify(output));
+
+      // A write against the revision before that edit.
+      const { connect } = await import("../docs/automation/client.mjs");
+      const renderly = await connect(disk.path);
+      const stale = await renderly.call("write", {
+        expectedRevision: before.revision,
+        commands: [{ type: "project.rename", payload: { name: "Stale" } }],
+      });
+      check(!stale.ok && stale.error.code === "conflict", JSON.stringify(stale));
+      check((await state()).content === after.content, "the stale write changed the project");
+      const strip = await renderly.call("strip", { count: 4, width: 160 });
+      check(strip.ok && strip.result.columns === 2 && strip.result.rows === 2, "no strip");
+      writeFileSync(
+        out("automation-strip.jpg"),
+        readFileSync(join(renderly.folder, strip.result.file)),
+      );
+      const words = await renderly.call("transcript");
+      check(words.result.texts[0]?.text === "From a script", JSON.stringify(words));
+      writeFileSync(join(renderly.folder, "requests", "broken.json"), "{ not json");
+      await disk.until(() => existsSync(join(renderly.folder, "replies", "broken.json")));
+
+      // One undo takes the script's edit back, byte for byte.
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+      check((await state()).content === before.content, "undo did not restore the project");
+
+      // Stop: the banner goes, the folder says so, a request is not answered.
+      await page.getByRole("button", { name: "Stop automation" }).click();
+      await page.locator("[data-automation]").waitFor({ state: "detached" });
+      await disk.until(() => !existsSync(join(renderly.folder, "session.json")));
+      writeFileSync(
+        join(renderly.folder, "requests", "late.json"),
+        JSON.stringify({
+          session: renderly.session.session,
+          method: "write",
+          params: {
+            expectedRevision: (await state()).revision,
+            commands: [{ type: "project.rename", payload: { name: "Late" } }],
+          },
+        }),
+      );
+      await page.waitForTimeout(1500);
+      check((await state()).content === before.content, "a request was taken after the stop");
+      return `one undo step, undone byte for byte; stale write: ${stale.error.message}`;
+    } finally {
+      disk.close();
+    }
+  },
+
+  async "project file: a project saved as one file opens in a fresh profile with its media, fonts and packs, the same frame"({
+    context,
+  }) {
+    const T = 0.5 * SECOND;
+    const NAME = "Trip to the coast";
+    // --- 1. Linked media (one file then lost), a pack no app file has, a LUT and a local font. ---
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async (name) => {
+      await mediaLab.makeClip("shot.webm", 3, "shot");
+      await mediaLab.makeClip("lost.webm", 1, "lost");
+      const folder = await mediaLab.createProject(name);
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["shot.webm", "lost.webm"], false);
+      await mediaLab.close();
+      const opfs = await navigator.storage.getDirectory();
+      await (await opfs.getDirectoryHandle("outside")).removeEntry("lost.webm");
+      return folder;
+    }, NAME);
+    await lab.close();
+    let page = await openWithFonts(context, folder, "mirror");
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(
+        t["project"].media.find((m) => m.name === "shot.webm"),
+        0,
+        null,
+      );
+    });
+    const problems = await page.evaluate((files) => window.renderlyEffects.add(files), {
+      "pack.json": JSON.stringify({
+        format: "renderly-pack",
+        formatVersion: 1,
+        id: "test.carried",
+        version: "1.0.0",
+        name: "Carried",
+        author: { name: "Tests" },
+        license: "MIT",
+        items: [{ type: "effect", path: "fx/effect.json" }],
+      }),
+      "fx/effect.json": JSON.stringify({
+        id: "swap",
+        name: "Carried swap",
+        shader: "glsl300es",
+        params: [],
+        passes: [{ frag: "swap.frag", inputs: ["source"], target: "out" }],
+      }),
+      "fx/swap.frag": "void main() {\n  o_color = texture(u_source, v_uv).brga;\n}\n",
+    });
+    check(problems.length === 0, `the test pack is valid: ${problems}`);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t["options"].view.set({ selection: [t.sequence.tracks[0].clips[0].id], playhead: 0 });
+    });
+    await inspectorTab(page, "Effects");
+    await choose(page, page.locator("#inspector-effect-add"), "Carried swap");
+    await until(page, () => window.renderlyFonts["store"].project.packs.length === 1);
+    await inspectorTab(page, "Colour");
+    const cube = ['TITLE "Dim red"', "LUT_3D_SIZE 2"];
+    for (const b of [0, 1])
+      for (const g of [0, 1]) for (const r of [0, 1]) cube.push(`${r * 0.4} ${g} ${b}`);
+    await page.setInputFiles('input[aria-label="Import a .cube LUT"]', {
+      name: "dim.cube",
+      mimeType: "text/plain",
+      buffer: Buffer.from(cube.join("\n")),
+    });
+    await until(page, () => window.renderlyFonts["store"].project.luts.length === 1);
+    const chooser = page.waitForEvent("filechooser");
+    await page.evaluate(() => window.renderlyActions.run("fonts.addLocal"));
+    await (await chooser).setFiles(fileURLToPath(GEIST_MONO_FILE));
+    await until(page, () => window.renderlyFonts["store"].project.fonts.length === 1);
+    await page.evaluate((SECOND) => {
+      const store = window.renderlyFonts["store"];
+      const sequence = window.renderlyTimeline.sequence.id;
+      const family = store.project.fonts[0].family;
+      for (const command of [
+        { type: "track.add", payload: { sequence, id: "t100000000000000", kind: "text" } },
+        {
+          type: "text.add",
+          payload: {
+            track: "t100000000000000",
+            id: "t200000000000000",
+            start: 0,
+            duration: 2 * SECOND,
+            content: "Carried along",
+            style: { size: 160, font: { family } },
+          },
+        },
+      ]) {
+        const result = store.dispatch(command);
+        if (!result.ok) throw new Error(result.error.message);
+      }
+    }, SECOND);
+    const settled = async (page) => {
+      await page.evaluate(() => window.renderlyProjectPacks.settled());
+      return settledTextFrame(page, T);
+    };
+    const original = await settled(page);
+    await until(page, () => document.querySelector(".r-status")?.textContent === "Saved");
+    // The pack is copied into the project's folder a moment after it is first used.
+    const inFolder = async () =>
+      page.evaluate(async (folder) => {
+        const opfs = await navigator.storage.getDirectory();
+        try {
+          const dir = await (await opfs.getDirectoryHandle("projects")).getDirectoryHandle(folder);
+          const pack = await (
+            await dir.getDirectoryHandle("packs")
+          ).getDirectoryHandle("test.carried@1.0.0");
+          await (await pack.getDirectoryHandle("fx")).getFileHandle("swap.frag");
+          return true;
+        } catch {
+          return false;
+        }
+      }, folder);
+    const deadline = Date.now() + 15_000;
+    while (!(await inFolder())) {
+      check(Date.now() < deadline, "the pack never reached the project's folder");
+      await page.waitForTimeout(100);
+    }
+    await page.close();
+
+    // --- 2. Home: save it as one file. Without a save picker the browser downloads it. ---
+    const shots = async (page, name) => {
+      for (const theme of ["dark", "light"]) {
+        await page.evaluate((v) => document.documentElement.setAttribute("data-theme", v), theme);
+        await page.waitForTimeout(300); // the theme's colour transitions, for the picture only
+        await page.screenshot({ path: fileURLToPath(new URL(`${name}-${theme}.png`, OUT)) });
+      }
+      await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    };
+    page = watch(await context.newPage());
+    await page.addInitScript(() => delete window.showSaveFilePicker);
+    await page.goto(`${BASE}/#/`);
+    await page.getByRole("button", { name: `More actions for ${NAME}` }).click();
+    await page.getByRole("menuitem", { name: "Save as one file…" }).click();
+    const saving = page.getByRole("dialog", { name: `Save ${NAME} as one file` });
+    await saving.getByText("lost.webm").waitFor();
+    await shots(page, "archive-save");
+    const downloading = page.waitForEvent("download", { timeout: 60_000 });
+    await saving.getByRole("button", { name: "Save…" }).click();
+    const download = await downloading;
+    check(
+      download.suggestedFilename() === `${NAME}.renderly.zip`,
+      `the file is called ${download.suggestedFilename()}`,
+    );
+    const path = fileURLToPath(new URL("moved.renderly.zip", OUT));
+    await download.saveAs(path);
+    await page.getByText(`Saved ${NAME}.renderly.zip`).waitFor();
+    await page.close();
+    const bytes = readFileSync(path);
+
+    // --- 3. A fresh profile with no network: damaged files refused, a cancel, then the file. ---
+    const blocked = [];
+    const fresh = await cleanProfile(context, blocked);
+    try {
+      page = watch(await fresh.newPage());
+      await page.addInitScript(() => {
+        // Lets the check hold the import between two writes.
+        const write = FileSystemWritableFileStream.prototype.write;
+        FileSystemWritableFileStream.prototype.write = async function (...args) {
+          await window.holdWrites;
+          return write.apply(this, args);
+        };
+      });
+      await page.goto(`${BASE}/#/`);
+      const choose = async (name, buffer) =>
+        page.setInputFiles('input[type="file"][accept=".zip"]', {
+          name,
+          mimeType: "application/zip",
+          buffer,
+        });
+      const folders = () =>
+        page.evaluate(async () => {
+          const opfs = await navigator.storage.getDirectory();
+          const names = [];
+          for await (const name of (await opfs.getDirectoryHandle("projects")).keys())
+            if (!name.startsWith(".")) names.push(name);
+          return names;
+        });
+      const changed = Buffer.from(bytes);
+      changed[Math.floor(bytes.length / 3)] ^= 1;
+      const refused = [];
+      for (const [name, buffer, why] of [
+        ["cut.renderly.zip", bytes.subarray(0, bytes.length >> 1), "cut short"],
+        ["changed.renderly.zip", changed, "does not match its checksum"],
+        ["notes.zip", Buffer.from("just some words"), "not a project file"],
+      ]) {
+        await choose(name, buffer);
+        const alert = page.getByRole("dialog").getByRole("alert");
+        await alert.waitFor();
+        const said = await alert.textContent();
+        check(said.includes(why), `${name}: ${said}`);
+        refused.push(said);
+        if (name.startsWith("changed")) await shots(page, "archive-refused");
+        await page.getByRole("button", { name: "Close", exact: true }).click();
+        check((await folders()).length === 0, `${name} left something behind`);
+      }
+      await page.evaluate(() => {
+        window.holdWrites = new Promise((resolve) => (window.letGo = resolve));
+      });
+      await choose("moved.renderly.zip", bytes);
+      await page.getByRole("dialog").getByRole("progressbar").waitFor();
+      await shots(page, "archive-progress");
+      await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+      await page.evaluate(() => {
+        window.holdWrites = undefined;
+        window.letGo();
+      });
+      await until(page, () => document.querySelector("dialog[open]") === null);
+      check((await folders()).length === 0, "the cancelled import left something behind");
+
+      await choose("moved.renderly.zip", bytes);
+      const opened = page.getByRole("dialog", { name: `${NAME} is here` });
+      await opened.waitFor({ timeout: 30_000 });
+      await opened.getByText("lost.webm").waitFor();
+      await shots(page, "archive-opened");
+      await opened.getByRole("button", { name: "Open the project" }).click();
+      await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 30_000 });
+      await until(page, () => window.renderlyProjectPacks !== undefined);
+      const here = await settled(page);
+      check(here.lit === original.lit && here.hash === original.hash, "another frame than before");
+      const state = await page.evaluate(() => ({
+        pack: window.renderlyProjectPacks.stateOf("test.carried", "1.0.0"),
+        media: window.renderlyFonts["store"].project.media.map((m) => [m.name, m.link, m.path]),
+        offline: document.querySelectorAll(".r-bin__item").length,
+      }));
+      check(
+        state.pack?.state === "ok" && state.pack.from === "project",
+        `the pack: ${JSON.stringify(state.pack)}`,
+      );
+      check(
+        JSON.stringify(state.media[0]) === '["shot.webm","copy","media/shot.webm"]',
+        `the media: ${JSON.stringify(state.media)}`,
+      );
+      const same = await page.evaluate(async (T) => {
+        const exported = await window.renderlyExports.exportPixels(T);
+        let max = 0;
+        for (let i = 0; i < exported.length; i++)
+          max = Math.max(max, Math.abs(window.textFrame[i] - exported[i]));
+        return max;
+      }, T);
+      check(same === 0, `export differs from the preview by up to ${same} steps`);
+      check(blocked.length === 0, `requests outside the app: ${blocked.join(", ")}`);
+      return `${NAME} (a linked clip with a pack's effect and a LUT, a text in a local font) saved as one file of ${bytes.length} bytes; in a fresh profile with the network blocked a cut, a changed and a foreign file were refused and a cancel left nothing; the file opened and drew the same frame (SHA-256 ${here.hash.slice(0, 12)}…, ${here.lit} lit pixels), export equal (max 0), the lost file named on both sides`;
+    } finally {
+      await fresh.close();
+    }
+  },
+
+  async "suggestion: a script's change is previewed, discarded, used or inserted; no trace until then"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Suggestion", [["shot.webm", 3, "shot", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      t["options"].view.set({ playhead: 0 });
+    });
+    const state = () =>
+      page.evaluate(() => {
+        const store = window.renderlyTimeline["options"].store;
+        return {
+          undo: store.undoLabels.length,
+          content: JSON.stringify({ ...store.project, revision: 0 }),
+          sequences: store.project.sequences.length,
+          clips: store.project.sequences[0].tracks.map((t) => t.clips.length),
+        };
+      });
+    const hash = (kind) =>
+      page.evaluate(async (kind) => {
+        await window.renderlyViewer.settled();
+        const bytes =
+          kind === "preview"
+            ? await window.renderlyViewer.preview.readFrame(0)
+            : await window.renderlyExports.exportPixels(0);
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      }, kind);
+    const before = await state();
+    const original = await hash("preview");
+    const exported = await hash("export");
+    const banner = page.locator("[data-suggestion]");
+    const press = (name) => page.getByRole("button", { name }).click();
+
+    const disk = await automationFolder(page);
+    try {
+      await page.evaluate(() => window.renderlyActions.run("automation.open"));
+      const dialog = page.getByRole("dialog", { name: "Let a script work on this project" });
+      // The default: a script may suggest, not edit.
+      await dialog.getByRole("button", { name: "Choose a folder…" }).click();
+      await page.locator('[data-automation="on"]').waitFor();
+      const { connect } = await import("../docs/automation/client.mjs");
+      const renderly = await connect(disk.path);
+      const direct = await renderly.call("write", {
+        expectedRevision: (await renderly.call("summary")).revision,
+        commands: [{ type: "project.rename", payload: { name: "Taken over" } }],
+      });
+      check(!direct.ok && direct.error.code === "not-allowed", JSON.stringify(direct));
+
+      const suggest = async () => {
+        const made = JSON.parse(await disk.run("docs/automation/suggest.mjs", "Suggested"));
+        await page.locator('[data-suggestion="proposed"]').waitFor();
+        return made;
+      };
+      // Proposed, shown, and discarded: nothing of it was ever in the project.
+      const made = await suggest();
+      check(made.changes.changed === 1 && made.changes.added === 1, JSON.stringify(made.changes));
+      const same = async (when) => {
+        const now = await state();
+        check(now.content === before.content, `${when}: the project changed`);
+        check(now.undo === before.undo, `${when}: the undo history changed`);
+      };
+      await same("a suggestion waiting");
+      check((await hash("preview")) === original, "the viewer shows the suggestion unasked");
+      await press("Show the suggestion");
+      const suggested = await hash("preview");
+      check(suggested !== original, "the viewer does not show the suggestion");
+      check((await hash("export")) === exported, "an export has the suggestion in it");
+      await same("a suggestion shown");
+      await shots(page, page, "suggestion-shown");
+      await press("Show the suggestion");
+      check((await hash("preview")) === original, "the viewer did not go back to the project");
+      await press("Discard the suggestion");
+      await banner.waitFor({ state: "detached" });
+      await same("a suggestion discarded");
+      const told = await renderly.call("summary");
+      check(told.result.lastSuggestion === "discarded", JSON.stringify(told.result));
+
+      // Used in place of the sequence: one undo step, the picture that was shown, undone to bytes.
+      await suggest();
+      await press("Show the suggestion");
+      await press("Use the suggestion");
+      await banner.waitFor({ state: "detached" });
+      const used = await state();
+      check(used.undo === before.undo + 1, `using it made ${used.undo - before.undo} undo steps`);
+      check(used.sequences === before.sequences, "using it left a sequence behind");
+      check((await hash("preview")) === suggested, "what was used is not what was shown");
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+      await same("using it undone");
+
+      // The sequence edited meanwhile: it cannot take its place, but it can be inserted.
+      await suggest();
+      await page.evaluate(() => {
+        const { store } = window.renderlyTimeline["options"];
+        const sequence = store.project.sequences[0];
+        store.dispatch({
+          type: "marker.add",
+          payload: { sequence: sequence.id, id: "k000000000000000", t: 0 },
+        });
+      });
+      const use = page.getByRole("button", { name: "Use the suggestion" });
+      await until(page, () =>
+        [...document.querySelectorAll("[data-suggestion] button")].some(
+          (b) => b.textContent.includes("Use the suggestion") && b.disabled,
+        ),
+      );
+      check(await use.isDisabled(), "an outdated suggestion can still replace the sequence");
+      const edited = await state();
+      await press("Insert the suggestion at the playhead");
+      await banner.waitFor({ state: "detached" });
+      const inserted = await state();
+      check(inserted.undo === edited.undo + 1, "inserting it is not one undo step");
+      check(inserted.sequences === edited.sequences + 1, "no compound was made");
+      check((await hash("preview")) === suggested, "the inserted suggestion looks different");
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+      check((await state()).content === edited.content, "undoing the insert left something");
+      return `shown, discarded, used and inserted; preview ${original.slice(0, 8)} → ${suggested.slice(0, 8)}`;
+    } finally {
+      disk.close();
+    }
   },
 
   async "M2 exit: clips, picture in picture, colour, music under speech, speed, exported and decoded"({

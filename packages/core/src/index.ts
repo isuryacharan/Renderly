@@ -95,7 +95,18 @@ export {
   type FailureCode,
 } from "./commands";
 export {
+  AUTOMATION_PROTOCOL,
+  AutomationHost,
+  automationCapabilities,
+  MAX_REQUEST_LENGTH,
+  type AutomationAccess,
+  type AutomationEyes,
+  type AutomationReply,
+} from "./automation";
+export {
   ProjectStore,
+  type BatchOptions,
+  type BatchResult,
   type DispatchOptions,
   type DispatchResult,
   type Gesture,
@@ -264,6 +275,9 @@ export {
   type ReferenceRole,
 } from "./references";
 export { Crossfade, DetachAudio, LinkClips, UnlinkClips } from "./audio-commands";
+export { SetSequenceState } from "./target-state";
+export { InsertSequence, ReplaceSequence, SequenceDraft, type DraftSummary } from "./draft";
+export { Suggestions, type Suggestion, type SuggestionOutcome } from "./suggestions";
 export { ExpandCompound, MakeCompound, nestedTrackId } from "./compound-commands";
 export * from "./loudness";
 export { LoudnessNormalisation } from "./loudness-schema";
