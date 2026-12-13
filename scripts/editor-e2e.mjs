@@ -344,7 +344,35 @@ const scenarios = {
             return name in want && want[name] === shown;
           }) && document.querySelectorAll(".r-card").length === Object.keys(want).length,
         want,
-      );
+      ).catch(async (error) => {
+        // Say what the cards show and what storage holds: which of the two is behind.
+        const cards = await page.evaluate(() =>
+          [...document.querySelectorAll(".r-card")].map((card) => {
+            const img = card.querySelector(".r-card__cover img");
+            const name = card.querySelector(".r-card__name").textContent;
+            return `${name}: ${img ? `picture ${img.naturalWidth} wide` : "no picture"}`;
+          }),
+        );
+        const stored = await page.evaluate(async () => {
+          const root = await (
+            await navigator.storage.getDirectory()
+          ).getDirectoryHandle("projects");
+          const out = [];
+          for await (const [name, dir] of root.entries()) {
+            if (name.startsWith(".")) continue; // the recycle bin
+            const meta = await (await dir.getFileHandle("project.meta.json")).getFile();
+            const picture = await dir
+              .getDirectoryHandle("cache")
+              .then((cache) => cache.getFileHandle("cover.jpg"))
+              .catch(() => null);
+            out.push({ name, meta: JSON.parse(await meta.text()), picture: picture !== null });
+          }
+          return out;
+        });
+        throw new Error(
+          `${error.message}; wanted ${JSON.stringify(want)}, cards: ${cards.join(", ")}; stored: ${JSON.stringify(stored)}`,
+        );
+      });
     /**
      * The covers once every wanted one can be read. The list may redraw a card between showing
      * its picture and reading it (a new picture not decoded yet), so read until all are there.

@@ -88,11 +88,13 @@ export class CoverKeeper {
     private readonly delay = COVER_DELAY,
   ) {
     this.stop.push(store.subscribe(() => this.schedule()));
+    // What the cover on disk shows: an edit made while the meta file is read is not in it.
+    const opened = store.revision;
     // A project opened without a cover (made before covers, or never drawn) gets one soon.
     void readMeta(dir)
       .then((meta) => {
         if (meta && !meta.cover) this.schedule();
-        else this.drawn = store.revision;
+        else this.drawn = opened;
       })
       .catch(() => undefined);
   }

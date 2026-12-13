@@ -1,6 +1,6 @@
 import type { Cut } from "@renderly/engine";
-import { describe, expect, it } from "vitest";
-import { coverSize, coverTime } from "./cover";
+import { describe, expect, it, vi } from "vitest";
+import { CoverKeeper, coverSize, coverTime } from "./cover";
 
 const F = 100; // one frame, in flicks, for these cases
 const cut = (start: number, length: number, extra: Partial<Cut> = {}): Cut => ({
@@ -44,5 +44,54 @@ describe("cover", () => {
     expect(coverTime([], 0, F)).toBeNull();
     expect(coverTime([cut(0, 10 * F, { adjustment: true })], 0, F)).toBeNull();
     expect(coverTime([cut(0, 0)], 0, F)).toBeNull();
+  });
+});
+
+describe("cover keeper", () => {
+  type Args = ConstructorParameters<typeof CoverKeeper>;
+
+  /** A keeper for a project that has a cover, whose meta file is read once `read` is called. */
+  function opened() {
+    let read = () => {};
+    const gate = new Promise<void>((resolve) => (read = resolve));
+    const meta = JSON.stringify({ version: 2, name: "A", cover: "cache/cover.jpg" });
+    const dir = {
+      getFileHandle: async () => ({
+        getFile: async () => {
+          await gate;
+          return { text: async () => meta };
+        },
+      }),
+    };
+    const store = { revision: 0, project: { sequences: [] }, subscribe: () => () => {} };
+    const snapshot = vi.fn(() => null);
+    const keeper = new CoverKeeper(
+      dir as unknown as Args[0],
+      "a",
+      store as unknown as Args[2],
+      { get: () => ({ sequence: null, nest: [], playhead: 0 }) } as unknown as Args[3],
+      { snapshot } as unknown as Args[4],
+      () => true,
+    );
+    const settle = async () => {
+      read();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    return { keeper, store, snapshot, settle };
+  }
+
+  it("draws again on leaving after an edit made while the project was still opening", async () => {
+    const { keeper, store, snapshot, settle } = opened();
+    store.revision = 1;
+    await settle();
+    await keeper.leave();
+    expect(snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws nothing on leaving a project that was not edited", async () => {
+    const { keeper, snapshot, settle } = opened();
+    await settle();
+    await keeper.leave();
+    expect(snapshot).not.toHaveBeenCalled();
   });
 });
