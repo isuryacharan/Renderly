@@ -227,6 +227,24 @@
     { "name": "audio", "tabler": "music", "usage": "Audio clips and tracks" },
     { "name": "text", "tabler": "typography", "usage": "Text clips and tracks" },
     { "name": "effect", "tabler": "sparkles", "usage": "Effect clips and tracks" },
+    { "name": "shape", "tabler": "triangle-square-circle", "usage": "Shape clips; add a shape" },
+    { "name": "rectangle", "tabler": "rectangle", "usage": "A rectangle in a shape" },
+    { "name": "ellipse", "tabler": "circle", "usage": "An ellipse in a shape" },
+    { "name": "polystar", "tabler": "pentagon", "usage": "A star or a polygon in a shape" },
+    { "name": "path", "tabler": "vector-bezier-2", "usage": "A drawn path in a shape" },
+    { "name": "fill", "tabler": "bucket-droplet", "usage": "A fill in a shape" },
+    { "name": "stroke", "tabler": "line", "usage": "A stroke in a shape" },
+    {
+      "name": "group",
+      "tabler": "stack-2",
+      "usage": "A group of a shape's parts; put a part in one"
+    },
+    {
+      "name": "group-in",
+      "tabler": "stack-push",
+      "usage": "Move a part into the group next to it"
+    },
+    { "name": "group-out", "tabler": "stack-pop", "usage": "Take a part out of its group" },
 
     { "name": "keyboard", "tabler": "keyboard", "usage": "Keyboard shortcuts and the keymap" },
     { "name": "layout", "tabler": "layout-dashboard", "usage": "Panel layouts of the editor" },

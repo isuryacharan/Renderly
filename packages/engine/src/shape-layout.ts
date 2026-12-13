@@ -17,6 +17,7 @@ import {
 } from "@renderly/core";
 import {
   arcStep,
+  boundsOf,
   dashes,
   ellipse,
   flatten,
@@ -29,6 +30,7 @@ import {
   strokeOutline,
   transformContour,
   type Affine,
+  type Bounds,
   type Contour,
   type Polyline,
 } from "@renderly/vector";
@@ -171,6 +173,38 @@ export function treeScene(tree: ShapeTree, view: Affine, size: Size): ShapeScene
   };
   walk(tree.root, view, 1);
   return { paints: paints.reverse(), ...ramps.finish() };
+}
+
+/**
+ * The box around what a shape paints at clip time `time`, in its own units (the tangents' ends and
+ * a stroke's miters aside): x0, y0, x1, y1, or null when it paints nothing.
+ */
+export function shapeBounds(shape: GraphShape, time: number): Bounds | null {
+  const tree = shapeAt(shape, time);
+  let box: Bounds | null = null;
+  const walk = (ids: readonly string[], place: Affine): Contour[] => {
+    const sources: Contour[] = [];
+    for (const id of ids) {
+      const node = tree.nodes[id];
+      if (!node?.enabled) continue;
+      if (node.kind === "group")
+        sources.push(...walk(node.children, multiply(place, placement(node))));
+      else if (node.kind === "fill" || node.kind === "stroke") {
+        const b = node.opacity > 0 ? boundsOf(sources) : null;
+        if (!b) continue;
+        const grow = node.kind === "stroke" ? (node.width / 2) * maxScale(place) : 0;
+        box = [
+          Math.min(box?.[0] ?? Infinity, b[0] - grow),
+          Math.min(box?.[1] ?? Infinity, b[1] - grow),
+          Math.max(box?.[2] ?? -Infinity, b[2] + grow),
+          Math.max(box?.[3] ?? -Infinity, b[3] + grow),
+        ];
+      } else sources.push(transformContour(sourceContour(node), place));
+    }
+    return sources;
+  };
+  walk(tree.root, IDENTITY);
+  return box;
 }
 
 /** A shape clip's scene at clip time `time`, placed in a frame of `size`. */

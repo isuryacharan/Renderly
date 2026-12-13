@@ -8,7 +8,7 @@ import {
   type ShapeNodeInput,
 } from "@renderly/core";
 import { describe, expect, it } from "vitest";
-import { shapeSceneAt } from "./shape-layout";
+import { shapeBounds, shapeSceneAt } from "./shape-layout";
 import type { ShapeScene } from "./shape-scene";
 import { toTransform } from "./timeline";
 
@@ -74,6 +74,16 @@ describe("shape scenes", () => {
     expect(off({ r: { kind: "path" } })).toBe(0);
     expect(off({ r: { kind: "group", scale: [0, 0] } })).toBe(0);
     expect(rects(scene(tree(["r", "f"], base), { scaleX: 0, scaleY: 0 }))).toEqual([]);
+  });
+
+  it("have a box around what they paint, strokes included", () => {
+    const s = tree(["g"], {
+      g: { kind: "group", children: ["r", "s"], position: [100, 0] },
+      r: { kind: "rectangle", size: [200, 100] },
+      s: { kind: "stroke", width: 20 },
+    });
+    expect(shapeBounds(s, 0)).toEqual([-10, -60, 210, 60]);
+    expect(shapeBounds(tree(["r"], { r: { kind: "rectangle" } }), 0)).toBeNull();
   });
 
   it("make a stroke in its group's space, so the group's scale stretches it", () => {

@@ -29,6 +29,8 @@ import {
   type ProjectStore,
   type Sequence,
   type ViewStore,
+  isShape,
+  type ContentShare,
 } from "@renderly/core";
 import { colors } from "@renderly/ui/tokens";
 import { cssZoom, localPoint, windowPoint } from "@renderly/ui/react";
@@ -36,6 +38,7 @@ import { fitUvScale, heartDistance, pictureBox, viewRect, type ViewerView } from
 import type { FontProvider } from "@renderly/text";
 import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
+import { shapeShare } from "../shapes/shape";
 import { TextEditor } from "./text-edit/editor";
 import { CameraHandles } from "./camera-handles";
 import { t } from "../i18n";
@@ -235,7 +238,7 @@ export class ViewerOverlay {
       view: options.view,
       sequence: () => this.sequence,
       picture: () => this.picture(),
-      share: (clip) => this.text.blockShare(clip) ?? undefined,
+      share: (clip) => this.share(clip) ?? undefined,
       readOnly: options.readOnly,
       onError: options.onError,
       pause: options.pause,
@@ -1423,11 +1426,21 @@ export class ViewerOverlay {
     }
   }
 
-  /** Measured shares of the frame for the texts among `clips` (S5.5: align by what shows). */
-  shares(clips: readonly string[]): Record<string, [number, number]> {
-    const out: Record<string, [number, number]> = {};
+  /** The share of the frame a text or a shape covers at the playhead; null for other clips. */
+  private share(id: string): ContentShare | null {
+    const sequence = this.sequence;
+    const clip = sequence?.tracks.flatMap((track) => track.clips).find((c) => c.id === id);
+    if (!sequence || !clip) return null;
+    return isShape(clip)
+      ? shapeShare(clip, sequence, this.options.view.get().playhead)
+      : this.text.blockShare(id);
+  }
+
+  /** Measured shares of the frame for `clips` (S5.5: align by what shows). */
+  shares(clips: readonly string[]): Record<string, ContentShare> {
+    const out: Record<string, ContentShare> = {};
     for (const clip of clips) {
-      const share = this.text.blockShare(clip);
+      const share = this.share(clip);
       if (share) out[clip] = share;
     }
     return out;

@@ -10,7 +10,7 @@
 import type { Beats } from "../audio/beats";
 import type { Loudness } from "../audio/loudness";
 import type { VoiceOver } from "../audio/voice-over";
-import type { Jobs, ProjectStore, RunStyleValue, ViewStore } from "@renderly/core";
+import type { ContentShare, Jobs, ProjectStore, RunStyleValue, ViewStore } from "@renderly/core";
 import type { FontProvider } from "@renderly/text";
 import type { IconName, ShownAs } from "@renderly/ui/react";
 import type { ExportKind, ExportRange } from "../export/options";
@@ -240,7 +240,7 @@ export interface LayoutToolsApi {
   toFrame: boolean;
   setToFrame(on: boolean): void;
   /** Shares of the frame for clips core cannot measure (texts' laid-out blocks), by clip. */
-  shares(clips: readonly string[]): Record<string, [number, number]>;
+  shares(clips: readonly string[]): Record<string, ContentShare>;
 }
 
 /**

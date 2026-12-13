@@ -117,7 +117,7 @@ export {
   decodeBackgroundImage,
   type BackgroundImageData,
 } from "./background-image";
-export { shapeSceneAt, shapeView, sourceContour, treeScene } from "./shape-layout";
+export { shapeBounds, shapeSceneAt, shapeView, sourceContour, treeScene } from "./shape-layout";
 export { textMaskDraw } from "./mask-text";
 // Text clips (S4.3, S4.5): fonts as data, layouts, scenes (shared by the GPU and the reference).
 export {

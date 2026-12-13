@@ -225,6 +225,26 @@ export const ICONS = {
   "text": [["path",{"d":"M4 20l3 0"}],["path",{"d":"M14 20l7 0"}],["path",{"d":"M6.9 15l6.9 0"}],["path",{"d":"M10.2 6.3l5.8 13.7"}],["path",{"d":"M5 20l6 -16l2 0l7 16"}]],
   /** Effect clips and tracks. Tabler: sparkles. */
   "effect": [["path",{"d":"M16 18a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m0 -12a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m-7 12a6 6 0 0 1 6 -6a6 6 0 0 1 -6 -6a6 6 0 0 1 -6 6a6 6 0 0 1 6 6"}]],
+  /** Shape clips; add a shape. Tabler: triangle-square-circle. */
+  "shape": [["path",{"d":"M12 3l-4 7h8l-4 -7"}],["path",{"d":"M14 17a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"}],["path",{"d":"M4 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4"}]],
+  /** A rectangle in a shape. Tabler: rectangle. */
+  "rectangle": [["path",{"d":"M3 7a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-10"}]],
+  /** An ellipse in a shape. Tabler: circle. */
+  "ellipse": [["path",{"d":"M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"}]],
+  /** A star or a polygon in a shape. Tabler: pentagon. */
+  "polystar": [["path",{"d":"M13.163 2.168l8.021 5.828c.694 .504 .984 1.397 .719 2.212l-3.064 9.43a1.978 1.978 0 0 1 -1.881 1.367h-9.916a1.978 1.978 0 0 1 -1.881 -1.367l-3.064 -9.43a1.978 1.978 0 0 1 .719 -2.212l8.021 -5.828a1.978 1.978 0 0 1 2.326 0"}]],
+  /** A drawn path in a shape. Tabler: vector-bezier-2. */
+  "path": [["path",{"d":"M3 4a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2"}],["path",{"d":"M17 18a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2"}],["path",{"d":"M7 5l7 0"}],["path",{"d":"M10 19l7 0"}],["path",{"d":"M8 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M14 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}],["path",{"d":"M7 5.5a5 6.5 0 0 1 5 6.5a5 6.5 0 0 0 5 6.5"}]],
+  /** A fill in a shape. Tabler: bucket-droplet. */
+  "fill": [["path",{"d":"M5 16l1.465 1.638a2 2 0 1 1 -3.015 .099l1.55 -1.737"}],["path",{"d":"M13.737 9.737c2.299 -2.3 3.23 -5.095 2.081 -6.245c-1.15 -1.15 -3.945 -.217 -6.244 2.082c-2.3 2.299 -3.231 5.095 -2.082 6.244c1.15 1.15 3.946 .218 6.245 -2.081"}],["path",{"d":"M7.492 11.818c.362 .362 .768 .676 1.208 .934l6.895 4.047c1.078 .557 2.255 -.075 3.692 -1.512c1.437 -1.437 2.07 -2.614 1.512 -3.692c-.372 -.718 -1.72 -3.017 -4.047 -6.895a6.015 6.015 0 0 0 -.934 -1.208"}]],
+  /** A stroke in a shape. Tabler: line. */
+  "stroke": [["path",{"d":"M4 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"}],["path",{"d":"M16 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"}],["path",{"d":"M7.5 16.5l9 -9"}]],
+  /** A group of a shape's parts; put a part in one. Tabler: stack-2. */
+  "group": [["path",{"d":"M12 4l-8 4l8 4l8 -4l-8 -4"}],["path",{"d":"M4 12l8 4l8 -4"}],["path",{"d":"M4 16l8 4l8 -4"}]],
+  /** Move a part into the group next to it. Tabler: stack-push. */
+  "group-in": [["path",{"d":"M6 10l-2 1l8 4l8 -4l-2 -1"}],["path",{"d":"M4 15l8 4l8 -4"}],["path",{"d":"M12 4v7"}],["path",{"d":"M15 8l-3 3l-3 -3"}]],
+  /** Take a part out of its group. Tabler: stack-pop. */
+  "group-out": [["path",{"d":"M7 9.5l-3 1.5l8 4l8 -4l-3 -1.5"}],["path",{"d":"M4 15l8 4l8 -4"}],["path",{"d":"M12 11v-7"}],["path",{"d":"M9 7l3 -3l3 3"}]],
   /** Keyboard shortcuts and the keymap. Tabler: keyboard. */
   "keyboard": [["path",{"d":"M2 8a2 2 0 0 1 2 -2h16a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2l0 -8"}],["path",{"d":"M6 10l0 .01"}],["path",{"d":"M10 10l0 .01"}],["path",{"d":"M14 10l0 .01"}],["path",{"d":"M18 10l0 .01"}],["path",{"d":"M6 14l0 .01"}],["path",{"d":"M18 14l0 .01"}],["path",{"d":"M10 14l4 .01"}]],
   /** Panel layouts of the editor. Tabler: layout-dashboard. */

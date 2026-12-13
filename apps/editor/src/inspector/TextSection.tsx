@@ -785,7 +785,7 @@ function ContentSection({
 }
 
 /** A colour with its keyframe control: the native colour well, keeping the colour's alpha. */
-function ColourRow({
+export function ColourRow({
   label,
   value,
   onChange,
@@ -857,7 +857,7 @@ function Toggle({
   );
 }
 
-function ChoiceRow<T extends string>({
+export function ChoiceRow<T extends string>({
   label,
   value,
   options,

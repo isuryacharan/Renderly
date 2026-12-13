@@ -6987,6 +6987,268 @@ const scenarios = {
     );
   },
 
+  async "shapes: added, drawn, every inspector edit one undo step, keys, links, align; preview equals export"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Shapes", [["a.webm", 4, "a", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyTimeline["project"].media.length === 1);
+    await until(page, () => window.renderlyViewer.updates > 0);
+    const T = SECOND;
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      t["options"].view.set({ selection: [], playhead: 0 });
+    });
+    /** The frame at `time`, once two reads agree, kept on the page as `name`; its hash. */
+    const frame = (name, time = T) =>
+      page.evaluate(
+        async ({ name, time }) => {
+          let last = null;
+          const started = performance.now();
+          while (performance.now() - started < 30_000) {
+            await window.renderlyViewer.settled();
+            const bytes = await window.renderlyViewer.preview.readFrame(time);
+            if (last && last.length === bytes.length && last.every((v, i) => v === bytes[i])) {
+              window[name] = bytes;
+              const hash = await crypto.subtle.digest("SHA-256", bytes);
+              return [...new Uint8Array(hash)].join();
+            }
+            last = bytes;
+            await new Promise((r) => setTimeout(r, 100));
+          }
+          throw new Error("the preview never settled");
+        },
+        { name, time },
+      );
+    const versusExport = async (name, time = T) => {
+      await frame(name, time);
+      const max = await page.evaluate(
+        async ({ name, time }) => {
+          const [a, b] = [window[name], await window.renderlyExports.exportPixels(time)];
+          return a.length === b.length
+            ? a.reduce((most, v, i) => Math.max(most, Math.abs(v - b[i])), 0)
+            : 255;
+        },
+        { name, time },
+      );
+      check(max === 0, `${name}: the export differs from the preview by up to ${max}`);
+    };
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const content = () =>
+      page.evaluate(() =>
+        JSON.stringify({ ...window.renderlyTimeline["options"].store.committed, revision: 0 }),
+      );
+    /** The selected shape's component. */
+    const shape = () =>
+      page.evaluate(() => {
+        const t = window.renderlyTimeline;
+        const id = t["options"].view.get().selection[0];
+        return t.sequence.tracks
+          .flatMap((x) => x.clips)
+          .find((c) => c.id === id)
+          ?.components.find((c) => c.type === "shape");
+      });
+    let edits = 0;
+    /** Runs one edit of the interface and checks it left exactly one undo step and a new project. */
+    const edit = async (what, run) => {
+      const [before, was] = [await steps(), await content()];
+      await run();
+      await until(
+        page,
+        (n) => window.renderlyTimeline["options"].store.undoLabels.length > n,
+        before,
+        { timeout: 10_000 },
+      ).catch(() => {
+        throw new Error(`${what}: no undo step`);
+      });
+      const after = await steps();
+      check(after === before + 1, `${what}: ${after - before} undo steps`);
+      const now = await content();
+      check(now !== was, `${what}: nothing changed`);
+      // One undo takes exactly this edit back.
+      const undone = await page.evaluate(() => {
+        const store = window.renderlyTimeline["options"].store;
+        store.undo();
+        const bytes = JSON.stringify({ ...store.committed, revision: 0 });
+        store.redo();
+        return bytes;
+      });
+      check(undone === was, `${what}: undo did not restore the project`);
+      edits += 1;
+    };
+    const inspector = page.locator(".inspector");
+    const button = (name, exact = true) => inspector.getByRole("button", { name, exact });
+    const type = (label, value) => async () => {
+      const field = inspector.getByRole("textbox", { name: `${label} value`, exact: true });
+      await field.fill(String(value));
+      await field.press("Enter");
+    };
+    const segment = (group, name) => () =>
+      inspector
+        .getByRole("group", { name: group, exact: true })
+        .getByRole("button", { name, exact: true })
+        .click();
+    const addPart = (name) => async () => {
+      await button("Add a part to the shape").click();
+      await page.getByRole("menuitem", { name, exact: true }).click();
+    };
+    const part = (name) =>
+      inspector.locator(".inspector__shape-tree").getByRole("button", { name, exact: true });
+    const colour = (hex) => () => inspector.getByLabel("Colour", { exact: true }).fill(hex);
+
+    const original = await content();
+    const plain = await frame("plain");
+    await edit("add a rectangle", async () => {
+      await page.getByRole("button", { name: "Add a shape", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Add a rectangle", exact: true }).click();
+    });
+    await inspectorTab(page, "Shape");
+    check(
+      JSON.stringify(await inspectorTabs(page)) ===
+        JSON.stringify(["Shape", "Video", "Animation", "Effects"]),
+      `a shape's tabs are ${await inspectorTabs(page)}`,
+    );
+    check((await frame("rectangle")) !== plain, "the rectangle is not drawn");
+
+    // The rectangle: typed, dragged and named.
+    await edit("width", type("Width", 640));
+    await edit("corners, dragged", async () => {
+      const slider = inspector.getByRole("slider", { name: "Corners", exact: true });
+      const box = await slider.boundingBox();
+      await page.mouse.move(box.x + 3, box.y + box.height / 2);
+      await page.mouse.down();
+      for (let i = 1; i <= 8; i++)
+        await page.mouse.move(box.x + 3 + (box.width * i) / 40, box.y + box.height / 2);
+      await page.mouse.up();
+    });
+    check(Object.values((await shape()).nodes)[0].radius > 20, "the corners did not turn round");
+    await edit("name", async () => {
+      await inspector.getByRole("textbox", { name: "Name", exact: true }).fill("Card");
+      await inspector.getByRole("textbox", { name: "Name", exact: true }).press("Enter");
+    });
+    // The fill: a colour, then a gradient.
+    await part("Fill").click();
+    await edit("fill colour", colour("#2266cc"));
+    await edit("linear fill", segment("Paint", "Linear"));
+    await edit("gradient end", type("End X", 320));
+    await edit("radial fill", segment("Paint", "Radial"));
+    await edit("highlight", type("Highlight", 40));
+    await edit("overlaps", segment("Overlaps", "Cut out"));
+    // A dashed stroke under the rectangle.
+    await part("Card").click();
+    await edit("add a stroke", addPart("Add a stroke to the shape"));
+    await edit("stroke width", type("Width", 24));
+    await edit("dashed", segment("Line", "Dashed"));
+    await edit("dash length", type("Dash", 60));
+    await edit("corners", () =>
+      choose(page, inspector.getByRole("combobox", { name: "Corners" }), "Sharp"),
+    );
+    await edit("line ends", () =>
+      choose(page, inspector.getByRole("combobox", { name: "Line ends" }), "Flat"),
+    );
+    await edit("stroke colour", colour("#ffcc33"));
+    // A star in a group of its own, over the card.
+    await part("Card").click();
+    await edit("add a group", addPart("Add a group to the shape"));
+    await edit("add a star", addPart("Add a star to the shape"));
+    await edit("points", type("Points", 7));
+    await edit("inner radius", type("Inner radius", 150));
+    await part("Group").click();
+    await edit("group turn", type("Rotation", 20));
+    await edit("group scale", type("Scale X", 70));
+    await edit("add a fill", addPart("Add a fill to the shape"));
+    await edit("star colour", colour("#f04060"));
+    await versusExport("built");
+    await shots(page, page, "shape-inspector");
+
+    // Moving a part: out of the group, back in, down; hiding and removing it.
+    await part("Star").click();
+    await edit("out of the group", () => button("Take Star out of its group").click());
+    await edit("into the group", () => button("Move Star into the group next to it").click());
+    await edit("down", () => button("Move Star down").click());
+    const built = await frame("built");
+    await edit("hide", () => button("Hide Star").click());
+    check((await frame("hidden")) !== built, "a hidden part is still drawn");
+    await edit("show", () => button("Show Star").click());
+    await edit("up", () => button("Move Star up").click());
+    await edit("remove the fill", async () => {
+      await part("Fill").first().click();
+      await button("Remove Fill").click();
+    });
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    edits -= 1;
+
+    // Keys: the star's outer radius at 0 and at 2 s, through the property row.
+    await part("Star").click();
+    await edit("first key", () => button("Add a Outer radius keyframe").click());
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ playhead: t }),
+      2 * SECOND,
+    );
+    await edit("second key", type("Outer radius", 420));
+    const star = Object.entries((await shape()).nodes).find(([, n]) => n.kind === "polystar")[0];
+    const keys = (await shape()).keys?.[`nodes.${star}.outerRadius`];
+    check(
+      keys?.length === 2 && keys[1].t === 2 * SECOND && keys[1].v === 420,
+      `keys ${JSON.stringify(keys)}`,
+    );
+    const atOne = await frame("keyed", T);
+    check(atOne !== (await frame("later", 2 * SECOND)), "the star does not grow");
+    await versusExport("keyed", T);
+    await shots(page, page, "shape-keys");
+
+    // An expression on another of its numbers, from the same menu every property has.
+    await button("Add a Rotation keyframe").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Expression or link…" }).click();
+    const dialog = page.locator("dialog[open]");
+    await dialog.waitFor();
+    await page.getByRole("textbox", { name: "Expression" }).fill("time * 45");
+    await edit("expression", async () => {
+      await dialog.getByRole("button", { name: "Apply" }).click();
+      await dialog.waitFor({ state: "detached" });
+    });
+    check(
+      (await shape()).exprs?.[`nodes.${star}.rotation`]?.source === "time * 45",
+      "the expression is not on the star",
+    );
+    check((await frame("driven", T)) !== atOne, "the expression does not turn the star");
+    await versusExport("driven", T);
+
+    // Lined up by what it paints, not by its layer.
+    await page.evaluate(() => {
+      window.renderlyTimeline["options"].view.set({ selection: [] });
+      window.renderlyActions.run("shape.add.ellipse");
+    });
+    edits += 1;
+    await edit("align left", () =>
+      page.evaluate(() => void window.renderlyActions.run("layout.alignLeft")),
+    );
+    const left = await page.evaluate(async () => {
+      const { view } = window.renderlyTimeline["options"];
+      await window.renderlyViewer.settled();
+      const { width, height } = window.renderlyTimeline.sequence;
+      const id = view.get().selection[0];
+      const clip = window.renderlyTimeline.sequence.tracks
+        .flatMap((x) => x.clips)
+        .find((c) => c.id === id);
+      const at = clip.components.find((c) => c.type === "transform").position[0];
+      // 400 style units across, its middle that far from the left edge.
+      return (0.5 + at) * width - (200 * Math.min(width, height)) / 1080;
+    });
+    check(Math.abs(left) < 0.01, `the ellipse's left edge is ${left} px from the frame's`);
+
+    // The panel stands up to the accessibility check, and everything undoes to the start.
+    const found = await accessibility(page);
+    check(found.problems.length === 0, found.problems.join("\n"));
+    for (let i = 0; i < edits; i++)
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    check((await content()) === original, "undoing every edit did not restore the project");
+    check((await frame("undone")) === plain, "undoing every edit did not restore the picture");
+    log(`${edits} edits, one undo step each`);
+  },
+
   async "layout tools: align, guides, snapping, scale handles and clip markers"({ context }) {
     const folder = await projectWith(context, "Layout", [["a.webm", 3, "a", false]]);
     const page = await openEditor(context, folder);

@@ -10562,6 +10562,7 @@
                                             "const": "group"
                                           },
                                           "name": {
+                                            "default": "",
                                             "type": "string",
                                             "maxLength": 128
                                           },
@@ -10665,6 +10666,7 @@
                                             "const": "rectangle"
                                           },
                                           "name": {
+                                            "default": "",
                                             "type": "string",
                                             "maxLength": 128
                                           },
@@ -10732,6 +10734,7 @@
                                             "const": "ellipse"
                                           },
                                           "name": {
+                                            "default": "",
                                             "type": "string",
                                             "maxLength": 128
                                           },
@@ -10793,6 +10796,7 @@
                                             "const": "polystar"
                                           },
                                           "name": {
+                                            "default": "",
                                             "type": "string",
                                             "maxLength": 128
                                           },
@@ -10874,6 +10878,7 @@
                                             "const": "path"
                                           },
                                           "name": {
+                                            "default": "",
                                             "type": "string",
                                             "maxLength": 128
                                           },
@@ -10930,6 +10935,7 @@
                                             "const": "fill"
                                           },
                                           "name": {
+                                            "default": "",
                                             "type": "string",
                                             "maxLength": 128
                                           },
@@ -11059,6 +11065,7 @@
                                             "const": "stroke"
                                           },
                                           "name": {
+                                            "default": "",
                                             "type": "string",
                                             "maxLength": 128
                                           },

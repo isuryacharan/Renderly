@@ -25,7 +25,8 @@ const Length = z.number().min(0).max(40_000);
 const Share = z.number().min(0).max(1);
 
 const common = {
-  name: z.string().max(128).optional(),
+  /** "" for none: what the node is. */
+  name: z.string().max(128).default(""),
   enabled: z.boolean().default(true),
 };
 
