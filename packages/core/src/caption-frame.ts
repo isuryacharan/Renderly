@@ -27,7 +27,8 @@ import {
 } from "./text-animation";
 import type { TextStyleValue } from "./text-schema";
 import { clipTiming } from "./timeline";
-import { clipOffset, sourceOffset, type ClipTiming } from "./timemap";
+import { timingSpans } from "./remap";
+import { sourceOffset, type ClipTiming } from "./timemap";
 
 /** A caption clip as the graph keeps it (`GraphText.caption`). */
 export interface GraphCaption {
@@ -207,15 +208,20 @@ export function captionFrameAt(
   if (at < content.length) spans.push({ start: at, end: content.length, style: base });
 
   // The page's in and out animations over its own time on the clip.
-  const clipTime = (source: number) => Math.round(clipOffset(graph.timing, source - graph.in));
   const span = one
     ? [
         (words[active] as CaptionWordValue).start,
         active + 1 < page.to ? (words[active + 1] as CaptionWordValue).start : page.end,
       ]
     : [page.start, page.end];
-  const pageStart = clipTime(span[0] as number);
-  const pageLength = Math.max(1, clipTime(span[1] as number) - pageStart);
+  // A remapped clip (S9.6) may show the page several times: the one `t` is in.
+  const times = timingSpans(
+    graph.timing,
+    (span[0] as number) - graph.in,
+    (span[1] as number) - graph.in,
+  );
+  const [pageStart, pageEnd] = times.find(([a, b]) => t >= a && t < b) ?? times[0] ?? [t, t + 1];
+  const pageLength = Math.max(1, pageEnd - pageStart);
   const slots: TextAnimationSlots = {};
   if (style.pageIn)
     slots.in = { duration: style.pageIn.duration, animators: style.pageIn.animators };
@@ -248,8 +254,9 @@ export function captionFrameAt(
 export function captionPageTimes(graph: GraphCaption, duration: number): number[] {
   const out: number[] = [];
   for (const page of pagesOf(graph.words)) {
-    const t = Math.round(clipOffset(graph.timing, page.start - graph.in));
-    if (t >= 0 && t < duration) out.push(t);
+    const a = page.start - graph.in;
+    for (const [t] of timingSpans(graph.timing, a, Math.max(a + 1, page.end - graph.in)))
+      if (t >= 0 && t < duration) out.push(t);
   }
   return out;
 }

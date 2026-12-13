@@ -9,6 +9,7 @@
 import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
+import { isRemapped } from "./remap";
 import { Background, Id, MotionBlur, type Project } from "./schema";
 import { clipEnd, sourceDuration } from "./timeline";
 import { pack } from "./timeline-commands";
@@ -81,7 +82,7 @@ function regrid(project: DProject, sequence: DProject["sequences"][number], rate
     for (const clip of track.clips) {
       const start = snap(clip.start);
       let end = snap(clipEnd(clip));
-      if (clip.media !== undefined && clip.speed > 0) {
+      if (clip.media !== undefined && clip.speed > 0 && !isRemapped(clip)) {
         // Rounding up may read a little past the media: stop at the last whole frame inside.
         const room = sourceDuration(project as Project, clip) - clip.in;
         const latest = start + Math.floor(room / clip.speed / frame) * frame;

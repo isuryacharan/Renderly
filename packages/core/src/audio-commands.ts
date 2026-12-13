@@ -94,7 +94,7 @@ export const DetachAudio = defineCommand({
       if (target.clips.some((c) => c.start < end && clipEnd(c) > clip.start))
         throw new CommandError("rejected", "The audio track is not free there", "track");
       const kept = componentsOf(clip)
-        .filter((c) => ["audio", "audioFade", "reverse"].includes(String(c["type"])))
+        .filter((c) => ["audio", "audioFade", "reverse", "remap"].includes(String(c["type"])))
         .map((c) => JSON.parse(JSON.stringify(c)) as Record<string, unknown>);
       const detached: Clip = {
         id,

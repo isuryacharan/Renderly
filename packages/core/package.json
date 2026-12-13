@@ -7,6 +7,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./clock": "./src/clock.ts",
     "./keyframes": "./src/keyframes.ts",
     "./timemap": "./src/timemap.ts"
   },

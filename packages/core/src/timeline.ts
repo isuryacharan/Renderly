@@ -12,6 +12,7 @@
 
 import type { Clip, Project, Sequence, Track } from "./schema";
 import { flicksPerFrame } from "./time";
+import { isRemapped, remapOf, remapTimes, remapTiming } from "./remap";
 import { clipOffset, sourceOffset, type ClipTiming, type CurvePoint } from "./timemap";
 
 export const clipEnd = (clip: Pick<Clip, "start" | "duration">) => clip.start + clip.duration;
@@ -68,8 +69,13 @@ export function speedCurveOf(clip: Pick<Clip, "components">): CurvePoint[] | und
   return speed?.curve;
 }
 
-/** How a clip's time runs (timemap.ts). A freeze frame has a span of 0. */
+/**
+ * How a clip's time runs (timemap.ts). A freeze frame has a span of 0. A remapped clip's (S9.6)
+ * is its map, whose time may turn: it has no inverse, and its span is no measure of its source.
+ */
 export function clipTiming(clip: Pick<Clip, "duration" | "speed" | "components">): ClipTiming {
+  const remap = remapOf(clip);
+  if (remap) return remapTiming(remap, clip.duration);
   const curve = clip.speed > 0 ? speedCurveOf(clip) : undefined;
   return { duration: clip.duration, span: sourceSpan(clip), ...(curve ? { curve } : {}) };
 }
@@ -162,6 +168,14 @@ export function clipMarkerTimes(
   clip: Pick<Clip, "start" | "duration" | "in" | "speed" | "components" | "markers">,
 ): { marker: ClipMarker; time: number }[] {
   if (!clip.markers?.length) return [];
+  const remap = remapOf(clip);
+  if (remap)
+    // Once for every time the clip comes to the marker's moment, in timeline order.
+    return clip.markers
+      .flatMap((marker) =>
+        remapTimes(remap, clip.duration, marker.t).map((t) => ({ marker, time: clip.start + t })),
+      )
+      .sort((a, b) => a.time - b.time);
   const timing = clipTiming(clip);
   const out: { marker: ClipMarker; time: number }[] = [];
   for (const marker of clip.markers) {
@@ -204,7 +218,9 @@ export function checkTimeline(project: Project): string[] {
         if (track.magnetic && clip.start !== previousEnd)
           problems.push(`${where} leaves a gap on a magnetic track`);
         const pastEnd =
-          clip.media !== undefined && clip.in + sourceSpan(clip) > sourceDuration(project, clip);
+          clip.media !== undefined &&
+          !isRemapped(clip) &&
+          clip.in + sourceSpan(clip) > sourceDuration(project, clip);
         if (clip.in < 0 || pastEnd) problems.push(`${where} reads outside its source`);
         previousEnd = clipEnd(clip);
       }

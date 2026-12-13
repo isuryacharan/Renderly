@@ -1686,6 +1686,7 @@ export function serveRenderer(scope: RendererScope): void {
         run.matteSource ?? false,
         run.freeze ?? false,
         JSON.stringify(run.timing ?? null),
+        JSON.stringify(run.sourceClock ?? null),
         run.reverse ?? "",
         JSON.stringify(run.retime ?? null),
         JSON.stringify(run.quick ?? null),

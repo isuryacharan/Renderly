@@ -688,7 +688,7 @@ export class EngineLink {
         l.clips.map((c) =>
           c.reverse === undefined
             ? null
-            : (copyOf(c.media, c.reverse - c.out, c.reverse - c.in)?.file ?? null),
+            : (copyOf(c.media, Math.max(0, c.reverse - c.out), c.reverse - c.in)?.file ?? null),
         ),
       ),
     ];

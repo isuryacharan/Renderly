@@ -10,8 +10,11 @@
 
 import {
   FLICKS_PER_SECOND,
+  evaluateSequence,
+  isRemapped,
   isReversed,
   sourceSpan,
+  sourceTimeOf,
   speedCurveOf,
   type Jobs,
   type MediaItem,
@@ -76,6 +79,36 @@ export function copyBytes(
   return (pixels * PROXY_BITS_PER_PIXEL) / 8;
 }
 
+/**
+ * The footage time remaps play backwards (S9.6, decision 0056), at any depth of compound clips:
+ * what the evaluator makes of them.
+ */
+function remappedStretches(project: Project, tier: DeviceTier): Stretch[] {
+  const items = new Map(project.media.map((m) => [m.id, m]));
+  const out: Stretch[] = [];
+  if (!project.sequences.some((s) => s.tracks.some((t) => t.clips.some(isRemapped)))) return out;
+  for (const sequence of project.sequences)
+    for (const layer of evaluateSequence(project, sequence.id).layers)
+      for (const clip of layer.clips) {
+        const item = items.get(clip.media);
+        if (!clip.source || clip.reverse === undefined || !item?.video) continue;
+        let fastest = 0;
+        const step = clip.duration / 16;
+        for (let k = 0; k < 16; k++) {
+          const at = (n: number) => sourceTimeOf(clip, clip.start + Math.round(step * n));
+          fastest = Math.max(fastest, (at(k + 1) - at(k)) / step);
+        }
+        if (!needsCopy(item.video, fastest, tier)) continue;
+        const stretch = {
+          media: item.id,
+          from: Math.floor(Math.max(0, clip.reverse - clip.out - HANDLE) / GRID) * GRID,
+          to: Math.min(item.duration, Math.ceil((clip.reverse - clip.in + HANDLE) / GRID) * GRID),
+        };
+        if (copyBytes(item.video, stretch) <= MAX_BYTES) out.push(stretch);
+      }
+  return out;
+}
+
 /** The copies a project's reversed clips call for, each stretch once, smaller ones inside others left out. */
 export function wantedCopies(project: Project, tier: DeviceTier): Stretch[] {
   const items = new Map(project.media.map((m) => [m.id, m]));
@@ -99,6 +132,7 @@ export function wantedCopies(project: Project, tier: DeviceTier): Stretch[] {
         if (copyBytes(item.video, stretch) <= MAX_BYTES) out.push(stretch);
       }
     }
+  out.push(...remappedStretches(project, tier));
   const holds = (a: Stretch, b: Stretch) => a.media === b.media && a.from <= b.from && a.to >= b.to;
   return out.filter(
     (s, i) => !out.some((o, k) => k !== i && holds(o, s) && (!holds(s, o) || k < i)),

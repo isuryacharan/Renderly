@@ -63,3 +63,4 @@ record.
 | [0050](0050-voice-over-and-beats.md) | Voice-over recording and beat detection | Accepted |
 | [0051](0051-parallel-export.md) | Parallel export: chunks on several workers when the encoder is slow, one pass otherwise | Accepted (for the owner) |
 | [0052](0052-reverse-and-optical-flow.md) | Reverse, smooth slow motion and footage motion blur | Accepted (for the owner) |
+| [0056](0056-time-remap.md) | Time remap: keyed source time, evaluated as stretches that run one way | Proposed |

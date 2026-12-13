@@ -18,7 +18,7 @@ import {
   isNull,
   isText,
   captionsOf,
-  captionTimeOf,
+  captionPageSpans,
   pagesOf,
   pageText,
   visiblePages,
@@ -26,6 +26,7 @@ import {
   sequenceDuration,
   snapTargets,
   sourceOffset,
+  isRemapped,
   isReversed,
   reversedFrom,
   speedCurveOf,
@@ -2305,10 +2306,17 @@ export class TimelineView {
     const font = this.font("caption");
     ctx.save();
     ctx.textBaseline = "middle";
-    for (const page of visiblePages(clip)) {
-      const px0 = Math.max(x0, timeToX(view, captionTimeOf(clip, page.start)));
-      if (px0 > width) break;
-      const px1 = Math.min(x1, timeToX(view, captionTimeOf(clip, page.end)));
+    // A remapped clip (S9.6) may show its pages out of order and more than once.
+    const remapped = isRemapped(clip);
+    const spans = function* () {
+      for (const page of visiblePages(clip))
+        for (const span of captionPageSpans(clip, page)) yield { page, ...span };
+    };
+    for (const { page, start, end } of spans()) {
+      const px0 = Math.max(x0, timeToX(view, start));
+      if (px0 > width && !remapped) break;
+      if (px0 > width) continue;
+      const px1 = Math.min(x1, timeToX(view, end));
       if (px1 < 0) continue;
       const w = Math.max(1, px1 - px0 - 1);
       ctx.globalAlpha = 0.22;
