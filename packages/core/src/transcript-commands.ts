@@ -274,22 +274,33 @@ function openSpace(
   const through = new Set<string>();
   const group = groupOf(own.clip);
   const partner = (clip: DClip) => group !== undefined && groupOf(clip) === group;
+  // Clips that run through `t`, and whether each has the footage to grow. Keys after `t` belong to
+  // what is there, so an animated clip is cut and its end moves on. Every cut is made before
+  // anything moves: a cut can make others (a clip read by a delayed link, decision 0044), whose
+  // pieces move on as well.
+  const spans = new Map<DTrack, { clip: DClip; room: boolean }>();
+  for (const track of sequence.tracks) {
+    if (track.locked || track === own.track) continue;
+    const clip = track.clips.find((c) => c.start < t && t < clipEnd(c));
+    if (clip) spans.set(track, { clip, room: roomAfter(project, clip) >= length });
+  }
+  for (const [track, { clip, room }] of spans)
+    if ((!room || animated(clip)) && clip.start < t && t < clipEnd(clip))
+      splitAt(project, track, clip, t);
   for (const track of sequence.tracks) {
     if (track.locked) continue;
     const before = track.clips.find((c) => clipEnd(c) === t);
     const after = track.clips.find((c) => c.start === t);
-    const spanning = track.clips.find((c) => c.start < t && t < clipEnd(c));
+    const spanned = spans.get(track);
     const later = track.clips.filter((c) => c.start >= t);
     for (const clip of later) clip.start += length;
     if (track === own.track) continue;
     let filled = later.length === 0;
-    if (spanning) {
-      // Keys after `t` belong to what is there, so an animated clip is cut and its end moves on.
-      const room = roomAfter(project, spanning) >= length;
-      if (room && !animated(spanning)) through.add(spanning.id);
-      else splitAt(project, track, spanning, t).start += length;
-      if (room) lengthen(project, spanning, length);
-      filled = room;
+    if (spanned) {
+      const clip = before ?? spanned.clip;
+      if (clipEnd(clip) > t) through.add(clip.id);
+      if (spanned.room) lengthen(project, clip, length);
+      filled = spanned.room;
     } else {
       const grows = (clip: DClip) => roomAfter(project, clip) >= length;
       const hidden = // the footage between two halves of one clip, cut at the same place

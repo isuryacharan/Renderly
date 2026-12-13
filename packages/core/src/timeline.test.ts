@@ -30,6 +30,7 @@ import {
 import { ProjectStore } from "./store";
 import {
   checkTimeline,
+  clipEnd,
   clipAt,
   clipsInRange,
   sequenceDuration,
@@ -1389,6 +1390,44 @@ function toCommand(
   }
 }
 
+// Found by the test below (seed -324636609): the cut where the space opens cut the clip again, a
+// flick later, for the link that reads it late, and that piece stayed behind under its neighbour.
+it("bringing words back moves every piece of a clip a delayed link reads", () => {
+  const store = new ProjectStore(project());
+  const run = (type: string, payload: unknown) => {
+    const result = store.dispatch({ type, payload } as Command);
+    expect(result.ok ? "ok" : result.error.message).toBe("ok");
+  };
+  const read = id("cf");
+  run("clip.add", {
+    track: A1,
+    mode: "overwrite",
+    clips: [{ id: read, media: AV, start: 44 * F, duration: 76 * F, in: 5 * F }],
+  });
+  run("audio.duck", {
+    clips: [read],
+    speech: [{ from: 50 * F, to: 51 * F }],
+    amount: 1,
+    fadeDown: 0,
+    fadeUp: 0,
+    hold: 0,
+  });
+  run("expr.set", {
+    clip: id("ce"),
+    component: "transform",
+    path: "opacity",
+    source: "src",
+    links: { src: { clip: read, component: "transform", path: "opacity", delay: 1 } },
+  });
+  run("words.restore", {
+    sequence: SEQ,
+    restore: [{ clip: id("ca"), side: "after", from: 60 * F, to: 61 * F }],
+  });
+  expect(checkTimeline(store.project)).toEqual([]);
+  const sound = store.project.sequences[0]?.tracks.find((x) => x.id === A1)?.clips ?? [];
+  expect(clipEnd(sound.at(-1) as Clip)).toBe(121 * F);
+});
+
 it("no random sequence of edits breaks a timeline rule, and undo restores the start", () => {
   const counts = new Map<string, number>();
   fc.assert(
@@ -1428,7 +1467,7 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
       expect(serialiseProject({ ...store.project, revision: 0 })).toBe(original);
     }),
     // FUZZ_SEED replays a failing run's seed.
-    { numRuns: 3000, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
+    { numRuns: 5000, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
   );
   // Most edits should succeed; a fuzz test that only exercises refusals proves little. Each type
   // must succeed often enough to matter (closing a gap is the rarest: about 25-60 per 3,000 runs
@@ -1472,6 +1511,6 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "audio.unduck",
   ])
     expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
-  // 3,000 runs take ~2 s alone and ~2.5 s beside the other test files; the default 5 s limit
+  // 5,000 runs take ~4 s alone and ~2.5 s beside the other test files; the default 5 s limit
   // was hit once on a busy machine (2026-11-30).
 }, 30_000);
