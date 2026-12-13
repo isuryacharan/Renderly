@@ -12,6 +12,7 @@ import {
   type InputAudioTrack,
   type InputVideoTrack,
 } from "mediabunny";
+import { imageFormatOf, readImage, type ProbedImage } from "./image-file";
 import { secondsToFlicks } from "./time";
 
 export type Rotation = 0 | 90 | 180 | 270;
@@ -40,13 +41,15 @@ export interface ProbedAudio {
 export type ProbeResult =
   | {
       ok: true;
-      /** From the first frame or sample to the end, in flicks. */
+      /** From the first frame or sample to the end, in flicks (an image's: one loop, or 1). */
       duration: number;
       video?: ProbedVideo;
       audio?: ProbedAudio;
+      /** An image file (decision 0064): then neither video nor audio. */
+      image?: ProbedImage;
       /** SHA-256 of the first 64 KiB, for recognising the file when relinking. */
       head: string;
-      /** A JPEG of an early frame, at most 320 pixels wide, when the video can be decoded. */
+      /** A JPEG of an early frame (an image's: a WebP), at most 320 pixels wide, when it decodes. */
       thumbnail?: Blob;
     }
   | {
@@ -75,6 +78,8 @@ export interface ProbeOptions {
 
 export async function probe(file: Blob, options: ProbeOptions = {}): Promise<ProbeResult> {
   const head = await fingerprintHead(file);
+  const image = imageFormatOf(new Uint8Array(await file.slice(0, 64).arrayBuffer()));
+  if (image) return probeImage(file, image, head, options);
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
   try {
     const videoTrack = await input.getPrimaryVideoTrack();
@@ -106,7 +111,7 @@ export async function probe(file: Blob, options: ProbeOptions = {}): Promise<Pro
       return {
         ok: false,
         reason: "unreadable",
-        detail: "This is not a video or audio file Renderly can read.",
+        detail: "This is not a video, audio or image file Renderly can read.",
         head,
       };
     return {
@@ -117,6 +122,29 @@ export async function probe(file: Blob, options: ProbeOptions = {}): Promise<Pro
     };
   } finally {
     input.dispose();
+  }
+}
+
+async function probeImage(
+  file: Blob,
+  format: NonNullable<ReturnType<typeof imageFormatOf>>,
+  head: string,
+  options: ProbeOptions,
+): Promise<ProbeResult> {
+  const refused = (detail: string) => ({ ok: false, reason: "unreadable", detail, head }) as const;
+  if (format === "heic")
+    return refused("This browser cannot read HEIC photos. Save it as a JPEG and import that.");
+  try {
+    const { image, thumbnail } = await readImage(file, format, options.thumbnail !== false);
+    return {
+      ok: true,
+      duration: Math.max(1, secondsToFlicks((image.animation?.loop ?? 0) / 1e6)),
+      image,
+      head,
+      ...(thumbnail ? { thumbnail } : {}),
+    };
+  } catch {
+    return refused("This picture is damaged, or too large for this browser to open.");
   }
 }
 

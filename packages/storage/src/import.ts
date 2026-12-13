@@ -5,6 +5,7 @@
 
 import {
   createId,
+  IMAGE_DURATION,
   MEDIA_SAMPLE_RATES,
   nearestMediaRate,
   type MediaItem,
@@ -13,6 +14,7 @@ import {
 import type { ProbeResult } from "@renderly/media";
 import type { Dir } from "./fs";
 import { copyIntoProject, linkMedia, saveThumbnail } from "./media";
+import { drawSvg, isSvg } from "./svg";
 
 /** A file to import: from a picker or a drop with a handle (linkable), or a bare File. */
 export interface ImportSource {
@@ -41,7 +43,7 @@ export interface ImportResult {
   failed: { name: string; reason: string }[];
 }
 
-/** Video and audio file extensions picked up when importing a whole folder. */
+/** Video, audio and image file extensions picked up when importing a whole folder. */
 export const MEDIA_EXTENSIONS = [
   "mp4",
   "m4v",
@@ -62,6 +64,13 @@ export const MEDIA_EXTENSIONS = [
   "opus",
   "aif",
   "aiff",
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "avif",
+  "gif",
+  "svg",
 ];
 
 const isMediaName = (name: string) =>
@@ -109,13 +118,27 @@ export function mediaItem(
   link: { link: "handle" | "copy"; path: string },
 ): MediaItem {
   const audioRate = probe.audio?.sampleRate ?? 0;
+  const { image } = probe;
   return {
     id,
     name: file.name,
     link: link.link,
     path: link.path,
     fingerprint: { size: file.size, modified: file.lastModified, head: probe.head },
-    duration: probe.duration,
+    // An image has no length: its item holds the one a new clip gets, at least one whole loop.
+    duration: image ? Math.max(IMAGE_DURATION, probe.duration) : probe.duration,
+    ...(image
+      ? {
+          image: {
+            width: image.width,
+            height: image.height,
+            format: image.format,
+            ...(image.animation
+              ? { animation: { frames: image.animation.frames, loop: probe.duration } }
+              : {}),
+          },
+        }
+      : {}),
     ...(probe.video
       ? {
           video: {
@@ -159,8 +182,11 @@ export async function importMedia(
     options.onProgress?.({ done, total: sources.length, ...(copying ? { copying } : {}) });
 
   const one = async (source: ImportSource): Promise<MediaItem | null> => {
-    const file = source.handle ? await source.handle.getFile() : source.file;
-    if (!file) return null;
+    const original = source.handle ? await source.handle.getFile() : source.file;
+    if (!original) return null;
+    // An SVG is kept as the picture it draws, always inside the project.
+    const drawn = isSvg(original);
+    const file = drawn ? await drawSvg(original) : original;
     const probed = await probe(file);
     if (!probed.ok) {
       result.failed.push({ name: file.name, reason: probed.detail });
@@ -168,10 +194,10 @@ export async function importMedia(
     }
     const id = createId();
     let link: { link: "handle" | "copy"; path: string };
-    if (options.link) {
+    if (options.link && !drawn) {
       await options.link(id, source, file);
       link = { link: "handle", path: file.name };
-    } else if (options.copy || !source.handle) {
+    } else if (options.copy || drawn || !source.handle) {
       const path = await copyIntoProject(dir, file, (written, total) =>
         report({ name: file.name, share: total > 0 ? written / total : 1 }),
       );
@@ -181,14 +207,22 @@ export async function importMedia(
       link = { link: "handle", path: file.name };
     }
     if (probed.thumbnail) await saveThumbnail(dir, id, probed.thumbnail).catch(() => undefined);
-    return mediaItem(id, file, probed, link);
+    return { ...mediaItem(id, file, probed, link), name: original.name };
+  };
+
+  const failed = (source: ImportSource, error: unknown): null => {
+    result.failed.push({
+      name: source.handle?.name ?? source.file?.name ?? "file",
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    return null;
   };
 
   // Copies go one at a time (they are disk-bound); probes overlap in the worker pool.
   const items: (MediaItem | null)[] = [];
   if (options.copy) {
     for (const source of sources) {
-      items.push(await one(source));
+      items.push(await one(source).catch((error: unknown) => failed(source, error)));
       done++;
       report();
     }
@@ -196,13 +230,7 @@ export async function importMedia(
     items.push(
       ...(await Promise.all(
         sources.map(async (source) => {
-          const item = await one(source).catch((error: unknown) => {
-            result.failed.push({
-              name: source.handle?.name ?? source.file?.name ?? "file",
-              reason: error instanceof Error ? error.message : String(error),
-            });
-            return null;
-          });
+          const item = await one(source).catch((error: unknown) => failed(source, error));
           done++;
           report();
           return item;

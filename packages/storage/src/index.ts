@@ -10,6 +10,7 @@ export * from "./session";
 export * from "./library";
 export * from "./media";
 export * from "./import";
+export * from "./svg";
 export * from "./luts";
 export * from "./images";
 export * from "./fonts";
