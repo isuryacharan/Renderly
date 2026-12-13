@@ -11,7 +11,7 @@ import type { Automation } from "../automation/automation";
 import type { Beats } from "../audio/beats";
 import type { Loudness } from "../audio/loudness";
 import type { VoiceOver } from "../audio/voice-over";
-import type { Jobs, ProjectStore, RunStyleValue, ViewStore } from "@renderly/core";
+import type { Jobs, ProjectStore, RunStyleValue, Suggestions, ViewStore } from "@renderly/core";
 import type { FontProvider } from "@renderly/text";
 import type { IconName, ShownAs } from "@renderly/ui/react";
 import type { ExportKind, ExportRange } from "../export/options";
@@ -196,6 +196,8 @@ export interface ActionContext {
   soundKeys?: SoundKeysUiApi | null;
   /** The automation interface (S16.1); attached by the editor frame. */
   automation?: AutomationUiApi | null;
+  /** A script's suggestion (S16.2), waiting for the person; attached by the editor frame. */
+  suggestions?: Suggestions | null;
 }
 
 /** The automation interface (S16.1, decision 0062): its window and the work behind it. */

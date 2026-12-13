@@ -43,6 +43,7 @@ import {
   type TextLayout,
 } from "@renderly/text";
 import { t } from "../../i18n";
+import { elsewhere } from "../elsewhere";
 import { TextEditSession, allHave } from "./session";
 import { TextLayouts } from "./layout";
 
@@ -139,7 +140,7 @@ export class TextEditor {
   /** Text layers showing at the playhead, bottom first. */
   textLayers(): FrameLayer[] {
     const sequence = this.sequence;
-    if (!sequence || this.options.view.get().source) return [];
+    if (!sequence || elsewhere(this.options.view)) return [];
     const graph = evaluateSequence(this.options.store.project, sequence.id);
     return frameAt(graph, this.options.view.get().playhead).layers.filter((l) => l.text);
   }

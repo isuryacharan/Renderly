@@ -36,6 +36,8 @@ export type BatchResult =
 export interface BatchOptions extends DispatchOptions {
   /** The undo step's name; the first command's when left out. */
   label?: string;
+  /** Looks at the finished edit before it is committed; a failure refuses all of it. */
+  check?: (before: Project, after: Project) => Failure | null;
 }
 
 export interface HistoryEntry {
@@ -367,6 +369,8 @@ export class ProjectStore {
       entry.inverse.unshift(...attempt.inverse);
       entry.label ||= attempt.label;
     }
+    const objection = next === before ? null : options.check?.(before, next);
+    if (objection) return fail(objection);
     const changes = diffEntities(before, next);
     const dryRun = options.dryRun === true;
     if (!dryRun && next !== before) {

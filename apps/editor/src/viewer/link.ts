@@ -348,6 +348,10 @@ export class EngineLink {
         (s) => s.source?.media ?? null,
         () => this.sync(),
       ),
+      view.select(
+        (s) => s.suggestion,
+        () => this.sync(),
+      ),
     );
     const loop = (now: number) => {
       this.frameId = requestAnimationFrame(loop);
@@ -588,12 +592,13 @@ export class EngineLink {
   }
 
   /**
-   * What the viewer shows: the sequence on screen, or (source preview) a sequence made only here
+   * What the viewer shows: the sequence on screen, a suggestion's copy of one (S16.2), or (source preview) a sequence made only here
    * that plays one library item on the sequence's frame grid.
    */
   private target(): { project: Project; sequence: Project["sequences"][number] | undefined } {
-    const project = this.store.project;
-    const id = this.view.get().sequence;
+    const { suggestion } = this.view.get();
+    const project = suggestion?.project ?? this.store.project;
+    const id = suggestion?.sequence ?? this.view.get().sequence;
     const sequence = project.sequences.find((s) => s.id === id) ?? project.sequences[0];
     const source = this.view.get().source;
     if (source && sequence) {

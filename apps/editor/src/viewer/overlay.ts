@@ -50,6 +50,7 @@ import {
   type MotionPath,
   type TangentHit,
 } from "./motion-path";
+import { elsewhere } from "./elsewhere";
 import { onCanvasRestored } from "../gpu/canvas-loss";
 
 type Point = { x: number; y: number };
@@ -516,7 +517,7 @@ export class ViewerOverlay {
   // --- pointer ---
 
   private selectedLayers(layers = this.layers()): FrameLayer[] {
-    if (this.options.view.get().source) return [];
+    if (elsewhere(this.options.view)) return [];
     const selected = new Set(this.options.view.get().selection);
     return layers.filter((l) => selected.has(l.clip));
   }
@@ -524,7 +525,7 @@ export class ViewerOverlay {
   private onDown(e: PointerEvent): void {
     if (e.button !== 0 || this.options.readOnly()) return;
     // A source preview shows a library item, not the sequence's clips: nothing to grab.
-    if (this.options.view.get().source) return;
+    if (elsewhere(this.options.view)) return;
     const point = this.local(e);
     if (this.picking) {
       const p = this.picture();
@@ -610,7 +611,7 @@ export class ViewerOverlay {
   /** The nulls at the playhead (S7.3) and where their handles sit on screen. */
   private nullHandles(): { clip: string; transform: LayerTransform; at: Point }[] {
     const sequence = this.sequence;
-    if (!sequence || this.options.view.get().source) return [];
+    if (!sequence || elsewhere(this.options.view)) return [];
     return nullsAt(sequence, this.options.view.get().playhead).flatMap((n) => {
       const at = this.toScreen(n.transform, n.transform.anchorX, n.transform.anchorY);
       return at ? [{ clip: n.clip, transform: n.transform, at }] : [];

@@ -9,11 +9,17 @@ import { ActionTextButton, useActions } from "../actions/react";
 import { t } from "../i18n";
 import { CHANNEL_FOLDER, type Automation } from "./automation";
 
+const ON = {
+  read: "automation.onRead",
+  suggest: "automation.onSuggest",
+  edit: "automation.onEdit",
+} as const;
+
 export function AutomationCentre({ service, writer }: { service: Automation; writer: boolean }) {
   const actions = useActions();
   const state = useSyncExternalStore(service.subscribe, () => service.state);
   const [open, setOpen] = useState(false);
-  const [access, setAccess] = useState<AutomationAccess>("edit");
+  const [access, setAccess] = useState<AutomationAccess>("suggest");
   const id = useId();
   useEffect(() => {
     actions.attach({ automation: { open: () => setOpen(true), service } });
@@ -46,10 +52,8 @@ export function AutomationCentre({ service, writer }: { service: Automation; wri
             {t("automation.on")}
           </span>
           <span>
-            {t(state.access === "edit" ? "automation.onEdit" : "automation.onRead", {
-              folder: state.folder ?? "",
-            })}{" "}
-            {t("automation.edits", { count: state.edits })}
+            {t(ON[state.access], { folder: state.folder ?? "" })}{" "}
+            {state.access === "edit" && t("automation.edits", { count: state.edits })}
           </span>
           <ActionTextButton id="automation.stop" />
         </div>
@@ -89,6 +93,7 @@ export function AutomationCentre({ service, writer }: { service: Automation; wri
             id={id}
             value={access}
             options={[
+              { value: "suggest", label: t("automation.access.suggest") },
               { value: "edit", label: t("automation.access.edit") },
               { value: "read", label: t("automation.access.read") },
             ]}

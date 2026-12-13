@@ -1,6 +1,8 @@
 // View state: where the user is looking, not what the project is. Playhead, zoom, scroll and
 // selection change constantly and are never part of undo or the saved project.
 
+import type { Project } from "./schema";
+
 /**
  * One step into a compound clip (decision 0041): the sequence it was opened from, the compound
  * clip, and where the person was looking there, to go back to.
@@ -42,6 +44,11 @@ export interface ViewState {
    */
   source: { media: string; resume: number } | null;
   /**
+   * A suggestion the viewer shows instead of the project (S16.2): the document its hidden copy of
+   * `sequence` is in. The timeline goes on showing the project.
+   */
+  suggestion: { project: Project; sequence: string } | null;
+  /**
    * Record mode (S5.2): a change in the inspector or the viewer keys the property at the
    * playhead. Off whenever a project opens (a new view store starts with it off).
    */
@@ -60,6 +67,7 @@ export const INITIAL_VIEW: ViewState = {
   playing: false,
   loop: false,
   source: null,
+  suggestion: null,
   record: false,
 };
 

@@ -3713,6 +3713,9 @@ const scenarios = {
       const dialog = page.getByRole("dialog", { name: "Let a script work on this project" });
       await dialog.waitFor();
       await shots(page, dialog, "automation-dialog");
+      // Suggestions are the default; editing has to be chosen.
+      await dialog.getByRole("combobox", { name: "It may" }).click();
+      await page.getByRole("option", { name: "Look at and edit the project" }).click();
       await dialog.getByRole("button", { name: "Choose a folder…" }).click();
       await page.locator('[data-automation="on"]').waitFor();
       await shots(page, page, "automation-on");
@@ -3772,6 +3775,131 @@ const scenarios = {
       await page.waitForTimeout(1500);
       check((await state()).content === before.content, "a request was taken after the stop");
       return `one undo step, undone byte for byte; stale write: ${stale.error.message}`;
+    } finally {
+      disk.close();
+    }
+  },
+
+  async "suggestion: a script's change is previewed, discarded, used or inserted; no trace until then"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Suggestion", [["shot.webm", 3, "shot", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      t["options"].view.set({ playhead: 0 });
+    });
+    const state = () =>
+      page.evaluate(() => {
+        const store = window.renderlyTimeline["options"].store;
+        return {
+          undo: store.undoLabels.length,
+          content: JSON.stringify({ ...store.project, revision: 0 }),
+          sequences: store.project.sequences.length,
+          clips: store.project.sequences[0].tracks.map((t) => t.clips.length),
+        };
+      });
+    const hash = (kind) =>
+      page.evaluate(async (kind) => {
+        await window.renderlyViewer.settled();
+        const bytes =
+          kind === "preview"
+            ? await window.renderlyViewer.preview.readFrame(0)
+            : await window.renderlyExports.exportPixels(0);
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      }, kind);
+    const before = await state();
+    const original = await hash("preview");
+    const exported = await hash("export");
+    const banner = page.locator("[data-suggestion]");
+    const press = (name) => page.getByRole("button", { name }).click();
+
+    const disk = await automationFolder(page);
+    try {
+      await page.evaluate(() => window.renderlyActions.run("automation.open"));
+      const dialog = page.getByRole("dialog", { name: "Let a script work on this project" });
+      // The default: a script may suggest, not edit.
+      await dialog.getByRole("button", { name: "Choose a folder…" }).click();
+      await page.locator('[data-automation="on"]').waitFor();
+      const { connect } = await import("../docs/automation/client.mjs");
+      const renderly = await connect(disk.path);
+      const direct = await renderly.call("write", {
+        expectedRevision: (await renderly.call("summary")).revision,
+        commands: [{ type: "project.rename", payload: { name: "Taken over" } }],
+      });
+      check(!direct.ok && direct.error.code === "not-allowed", JSON.stringify(direct));
+
+      const suggest = async () => {
+        const made = JSON.parse(await disk.run("docs/automation/suggest.mjs", "Suggested"));
+        await page.locator('[data-suggestion="proposed"]').waitFor();
+        return made;
+      };
+      // Proposed, shown, and discarded: nothing of it was ever in the project.
+      const made = await suggest();
+      check(made.changes.changed === 1 && made.changes.added === 1, JSON.stringify(made.changes));
+      const same = async (when) => {
+        const now = await state();
+        check(now.content === before.content, `${when}: the project changed`);
+        check(now.undo === before.undo, `${when}: the undo history changed`);
+      };
+      await same("a suggestion waiting");
+      check((await hash("preview")) === original, "the viewer shows the suggestion unasked");
+      await press("Show the suggestion");
+      const suggested = await hash("preview");
+      check(suggested !== original, "the viewer does not show the suggestion");
+      check((await hash("export")) === exported, "an export has the suggestion in it");
+      await same("a suggestion shown");
+      await shots(page, page, "suggestion-shown");
+      await press("Show the suggestion");
+      check((await hash("preview")) === original, "the viewer did not go back to the project");
+      await press("Discard the suggestion");
+      await banner.waitFor({ state: "detached" });
+      await same("a suggestion discarded");
+      const told = await renderly.call("summary");
+      check(told.result.lastSuggestion === "discarded", JSON.stringify(told.result));
+
+      // Used in place of the sequence: one undo step, the picture that was shown, undone to bytes.
+      await suggest();
+      await press("Show the suggestion");
+      await press("Use the suggestion");
+      await banner.waitFor({ state: "detached" });
+      const used = await state();
+      check(used.undo === before.undo + 1, `using it made ${used.undo - before.undo} undo steps`);
+      check(used.sequences === before.sequences, "using it left a sequence behind");
+      check((await hash("preview")) === suggested, "what was used is not what was shown");
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+      await same("using it undone");
+
+      // The sequence edited meanwhile: it cannot take its place, but it can be inserted.
+      await suggest();
+      await page.evaluate(() => {
+        const { store } = window.renderlyTimeline["options"];
+        const sequence = store.project.sequences[0];
+        store.dispatch({
+          type: "marker.add",
+          payload: { sequence: sequence.id, id: "k000000000000000", t: 0 },
+        });
+      });
+      const use = page.getByRole("button", { name: "Use the suggestion" });
+      await until(page, () =>
+        [...document.querySelectorAll("[data-suggestion] button")].some(
+          (b) => b.textContent.includes("Use the suggestion") && b.disabled,
+        ),
+      );
+      check(await use.isDisabled(), "an outdated suggestion can still replace the sequence");
+      const edited = await state();
+      await press("Insert the suggestion at the playhead");
+      await banner.waitFor({ state: "detached" });
+      const inserted = await state();
+      check(inserted.undo === edited.undo + 1, "inserting it is not one undo step");
+      check(inserted.sequences === edited.sequences + 1, "no compound was made");
+      check((await hash("preview")) === suggested, "the inserted suggestion looks different");
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+      check((await state()).content === edited.content, "undoing the insert left something");
+      return `shown, discarded, used and inserted; preview ${original.slice(0, 8)} → ${suggested.slice(0, 8)}`;
     } finally {
       disk.close();
     }

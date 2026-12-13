@@ -4,6 +4,7 @@
 import { ai } from "./ai";
 import { app } from "./app";
 import { automation } from "./automation";
+import { suggestion } from "./suggestion";
 import { beats } from "./beats";
 import { bin } from "./bin";
 import { browser } from "./browser";
@@ -57,6 +58,7 @@ export const areas = {
   voiceOver,
   soundKeys,
   automation,
+  suggestion,
 };
 
 export const en = {
@@ -87,4 +89,5 @@ export const en = {
   ...voiceOver,
   ...soundKeys,
   ...automation,
+  ...suggestion,
 } as const;

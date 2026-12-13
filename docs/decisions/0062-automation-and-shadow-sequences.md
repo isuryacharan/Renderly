@@ -62,6 +62,41 @@ that stays, and stopped by one button. Stopping refuses requests already waiting
   (`ProjectStore.batch`: worked out completely before anyone is told).
 - The request id is the retry key.
 
+## Decision: a suggestion is never in the project (S16.2)
+
+A shadow sequence could be stored as a hidden sequence of the project. Then everything that reads
+the project (export, cover, compound lists, font, media and pack use, saving, older versions) needs
+a rule to skip it, and one missed rule is a leak. Instead it is a second `ProjectStore` over the
+same document (`SequenceDraft`, `packages/core/src/draft.ts`), in memory, in which the same
+commands edit the same sequence under the same id. Nothing is stored, so there is no new schema
+version, and nothing can leak because there is nothing to find.
+
+- **One at a time**, made by a script through `suggest` and `propose`. Once proposed it stands
+  still: what the person looks at is what they accept.
+- **It changes only its own sequence** and compounds made in it. A command that reaches the
+  project's name, media, LUTs, fonts or another sequence is refused.
+- **Use it** (`sequence.replace`): the sequence takes the copy's content, one undo step, only what
+  differs. Refused when the sequence has changed since the copy was taken; there is no merging.
+- **Insert it** (`sequence.insert`): the copy, under new ids, goes on a new top track at the
+  playhead as a compound clip, one undo step. This always works.
+- These two commands take a whole sequence, so they are not offered to scripts: they would step
+  around the rule about deleting.
+- **The viewer shows it on request**, through the same evaluation and renderer; the timeline goes on
+  showing the project. Working on the timeline or any edit ends the look.
+- A reload or leaving the project drops it, as does stopping automation before it is proposed. That
+  is the price of storing nothing; a script can make it again.
+
+**Suggesting is the default** of the three things the person can allow (look, suggest, edit).
+
+### Target states
+
+`sequence.setState` takes how some tracks should end up. What is not named stays: a track that is
+not listed, a field left out, the clips of a track listed without `clips`. A listed `clips` is
+complete, so a clip missing from it would be deleted; that is refused, naming the clips, unless
+`allowDelete` says so. Times snap to frames, magnetic tracks are packed, the timeline rules are
+checked at the end, and a state that is already there makes no undo step. Removing a whole track,
+markers, guides and sequence settings have commands of their own and are not part of a state.
+
 ## Consequences
 
 - Safari and Firefox cannot open folders on disk, so automation is not offered there.

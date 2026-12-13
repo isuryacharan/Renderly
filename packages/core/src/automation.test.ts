@@ -2,7 +2,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AutomationHost, automationCapabilities, MAX_REQUEST_LENGTH } from "./automation";
-import { commandTypes, parseProject, ProjectStore, serialiseProject, type Project } from "./index";
+import {
+  commandTypes,
+  parseProject,
+  ProjectStore,
+  serialiseProject,
+  Suggestions,
+  type AutomationAccess,
+  type Project,
+} from "./index";
 
 const fixture = readFileSync(
   join(import.meta.dirname, "..", "fixtures", "holiday-edit.project.json"),
@@ -18,13 +26,15 @@ const MAIN = "s0a1b2c3d4e5f6g7";
 const content = (project: Project) => serialiseProject({ ...project, revision: 0 });
 const rename = (name: string) => ({ type: "project.rename", payload: { name } });
 
-function host(access: "read" | "edit" = "edit") {
+function host(access: AutomationAccess = "edit") {
   const store = new ProjectStore(load());
+  const suggestions = new Suggestions(store);
   const drawn: { times: readonly number[]; width: number }[] = [];
   const automation = new AutomationHost({
     store,
     session: "now",
     access,
+    suggestions,
     eyes: {
       picture: async ({ times, width }) => {
         drawn.push({ times, width });
@@ -35,7 +45,7 @@ function host(access: "read" | "edit" = "edit") {
   let n = 0;
   const send = (method: string, params: unknown = {}, id = `r${n++}`, session = "now") =>
     automation.handle(id, JSON.stringify({ session, method, params }));
-  return { store, automation, send, drawn };
+  return { store, automation, send, drawn, suggestions };
 }
 
 describe("store.batch", () => {
@@ -86,7 +96,14 @@ describe("automation", () => {
     const offered = commands.map((c) => c.type);
     for (const type of commandTypes())
       expect(offered.includes(type), type).toBe(
-        !["media.import", "font.add", "font.addFiles", "lut.add"].includes(type),
+        ![
+          "media.import",
+          "font.add",
+          "font.addFiles",
+          "lut.add",
+          "sequence.replace",
+          "sequence.insert",
+        ].includes(type),
       );
     for (const command of commands)
       expect(Object.keys(command.payload).length, command.type).toBeGreaterThan(1);
@@ -205,5 +222,70 @@ describe("automation", () => {
     automation.close();
     expect(await waiting).toMatchObject({ ok: false, error: { code: "not-allowed" } });
     expect(store.canUndo).toBe(false);
+  });
+});
+
+describe("suggestions through automation", () => {
+  const remove = { type: "clip.delete", payload: { clips: [CLIP] } };
+  const ok = (reply: { ok: boolean }) => {
+    expect(reply).toMatchObject({ ok: true });
+    return reply as unknown as { revision: number; result: Record<string, unknown> };
+  };
+
+  it("lets a script work, look and propose without touching the project", async () => {
+    const { store, send, suggestions, drawn } = host("suggest");
+    const { project, revision } = store;
+    expect(await send("write", { commands: [remove], expectedRevision: revision })).toMatchObject({
+      ok: false,
+      error: { code: "not-allowed" },
+    });
+    expect(await send("read", { suggestion: true })).toMatchObject({
+      ok: false,
+      error: { code: "not-found" },
+    });
+    ok(await send("suggest"));
+    expect(await send("suggest")).toMatchObject({ ok: false, error: { code: "not-allowed" } });
+    const write = { suggestion: true, commands: [remove], expectedRevision: revision };
+    expect(ok(await send("write", write)).revision).toBe(revision + 1);
+    // Its own revisions: a stale write to it is refused too.
+    expect(await send("write", write)).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(await send("read", { id: CLIP, suggestion: true })).toMatchObject({ ok: false });
+    ok(await send("read", { id: CLIP }));
+    ok(await send("frame", { time: 0, suggestion: true }));
+    expect(drawn).toHaveLength(1);
+    expect(await send("propose", { note: " " })).toMatchObject({ ok: false });
+    ok(await send("propose", { note: "Cut the opening" }));
+    expect(suggestions.current).toMatchObject({ note: "Cut the opening", proposed: true });
+    // With the person now: the script can look and withdraw, not change.
+    const later = { ...write, expectedRevision: revision + 1 };
+    expect(await send("write", later)).toMatchObject({ error: { code: "not-allowed" } });
+    expect(ok(await send("summary")).result["suggestion"]).toMatchObject({
+      state: "proposed",
+      outdated: false,
+      changes: { removed: 1 },
+    });
+    expect(store.project).toBe(project);
+    expect(store.canUndo).toBe(false);
+    expect(suggestions.replace()).toMatchObject({ ok: true });
+    expect(ok(await send("summary")).result).toMatchObject({
+      suggestion: null,
+      lastSuggestion: "replaced",
+    });
+  });
+
+  it("refuses to propose nothing, and what only the person may do", async () => {
+    const { store, send, suggestions } = host("edit");
+    ok(await send("suggest", { sequence: MAIN }));
+    expect(await send("propose", { note: "Nothing" })).toMatchObject({ ok: false });
+    const accept = { type: "sequence.replace", payload: { sequence: MAIN, value: {} } };
+    const write = { commands: [accept], expectedRevision: store.revision };
+    expect(await send("write", write)).toMatchObject({ error: { code: "not-allowed" } });
+    ok(await send("withdraw"));
+    expect([suggestions.current, suggestions.outcome]).toEqual([null, "withdrawn"]);
+  });
+
+  it("is not there when the person allowed looking only", async () => {
+    const { send } = host("read");
+    expect(await send("suggest")).toMatchObject({ error: { code: "not-allowed" } });
   });
 });

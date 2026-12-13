@@ -8,10 +8,14 @@ import {
   automationCapabilities,
   type AutomationAccess,
   type ProjectStore,
+  type Suggestions,
   type ViewStore,
 } from "@renderly/core";
 import type { Dir } from "@renderly/storage";
 import type { Exports } from "../export/exports";
+import { captionStyles } from "../captions/caption-styles";
+import { catalogue } from "../effects/catalogue";
+import type { ProjectPacks } from "../effects/project-packs";
 import { CHANNEL_FOLDER, FolderChannel } from "./folder-channel";
 
 export interface AutomationState {
@@ -46,6 +50,8 @@ export class Automation {
     private readonly store: ProjectStore,
     private readonly view: ViewStore,
     private readonly exports: Exports,
+    private readonly suggestions: Suggestions,
+    private readonly packs: ProjectPacks,
   ) {}
 
   get state(): AutomationState {
@@ -72,9 +78,14 @@ export class Automation {
       store: this.store,
       session,
       access,
+      suggestions: this.suggestions,
       onScreen: () => this.view.get().sequence,
       eyes: {
         picture: async ({ id, project, sequence, times, width }) => {
+          // Packs and caption styles load when something uses them: wait, or the picture lacks them.
+          this.packs.loadBuiltins(project);
+          captionStyles.ensure(project);
+          await catalogue.idle();
           const sheet = await this.exports.contactSheet(project, sequence, times, width);
           if (!this.channel) throw new Error("Automation was turned off");
           const { picture, ...about } = sheet;
@@ -127,6 +138,8 @@ export class Automation {
     this.turn++;
     const { channel } = this;
     this.host?.close();
+    // Nobody is left to finish a suggestion that was not handed over; one that was stays.
+    if (this.suggestions.current?.proposed === false) this.suggestions.drop("withdrawn");
     this.host = null;
     this.channel = null;
     if (this.current.status !== "off" || problem !== null) this.set({ ...OFF, problem });

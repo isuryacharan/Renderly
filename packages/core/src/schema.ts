@@ -103,7 +103,8 @@ export const Media = z.strictObject({
     .optional(),
 });
 
-function clipSchema() {
+/** One clip, for the component types registered so far (build it when it is needed). */
+export function clipSchema() {
   return z
     .strictObject({
       id: Id,
@@ -305,7 +306,8 @@ export const Guide = z.strictObject({
   at: z.number().min(0).max(1),
 });
 
-function sequenceSchema() {
+/** One sequence, for the component types registered so far (build it when it is needed). */
+export function sequenceSchema() {
   return z.strictObject({
     id: Id,
     name: z.string().min(1),

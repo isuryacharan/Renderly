@@ -3,7 +3,7 @@
 
 import { ProjectProxies, setProjectProxies } from "../proxies/proxies";
 import { ReverseCopies, setReverseCopies } from "../reverse/copies";
-import { ViewStore, type Project } from "@renderly/core";
+import { Suggestions, ViewStore, type Project } from "@renderly/core";
 import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/storage";
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -39,6 +39,7 @@ import { EditingDialogs } from "./EditingDialogs";
 import { LinkWindows } from "../links/LinkWindows";
 import { Automation } from "../automation/automation";
 import { AutomationCentre } from "../automation/AutomationCentre";
+import { SuggestionCentre } from "../suggestion/SuggestionCentre";
 import { LoudnessCentre } from "../audio/LoudnessDialog";
 import { RecordingCentre } from "../audio/VoiceOverBar";
 import { Layout } from "./Layout";
@@ -254,8 +255,14 @@ function Frame({
     // The fonts text clips are drawn with, for the render and export workers (S4.3).
     const feed = new TextFontFeed(
       fonts,
-      () => session.store.project,
-      (listener) => session.store.subscribe(listener),
+      () => view.get().suggestion?.project ?? session.store.project,
+      (listener) => {
+        const stops = [
+          session.store.subscribe(listener),
+          view.select((s) => s.suggestion, listener),
+        ];
+        return () => stops.forEach((stop) => stop());
+      },
     );
     setTextFontFeed(feed);
     return () => {
@@ -264,7 +271,7 @@ function Frame({
       fonts.dispose();
       if (window.renderlyFonts === fonts) delete window.renderlyFonts;
     };
-  }, [fonts]);
+  }, [fonts, session, view]);
   // Exports run in the background from a snapshot; leaving the project cancels them.
   const exports = useMemo(
     () => new Exports(session.store, view, status, luts),
@@ -278,9 +285,11 @@ function Frame({
     };
   }, [exports]);
   // Automation (S16.1, decision 0062): off until the person turns it on, and off again on leaving.
+  // A script's suggestion (S16.2) lives beside the project, never in it, until it is accepted.
+  const suggestions = useMemo(() => new Suggestions(session.store), [session]);
   const automation = useMemo(
-    () => new Automation(session.store, view, exports),
-    [session, view, exports],
+    () => new Automation(session.store, view, exports, suggestions, packs),
+    [session, view, exports, suggestions, packs],
   );
   useEffect(() => {
     if (import.meta.env.DEV) window.renderlyAutomation = automation;
@@ -672,6 +681,12 @@ function Frame({
           <ActionTextButton id="app.update" />
         </UpdateBanner>
         <AutomationCentre service={automation} writer={role === "writer"} />
+        <SuggestionCentre
+          suggestions={suggestions}
+          store={session.store}
+          view={view}
+          writer={role === "writer"}
+        />
         {role === "follower" && (
           <div className="r-banner r-banner--warning" role="status">
             <span className="r-banner__kind">

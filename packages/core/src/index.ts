@@ -256,6 +256,9 @@ export {
   type ReferenceRole,
 } from "./references";
 export { Crossfade, DetachAudio, LinkClips, UnlinkClips } from "./audio-commands";
+export { SetSequenceState } from "./target-state";
+export { InsertSequence, ReplaceSequence, SequenceDraft, type DraftSummary } from "./draft";
+export { Suggestions, type Suggestion, type SuggestionOutcome } from "./suggestions";
 export { ExpandCompound, MakeCompound, nestedTrackId } from "./compound-commands";
 export * from "./loudness";
 export { LoudnessNormalisation } from "./loudness-schema";

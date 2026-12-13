@@ -63,10 +63,33 @@ Renderly makes `renderly-automation` in the chosen folder:
 | `frame` | One moment of a sequence as an export would draw it. |
 | `strip` | Up to 24 evenly spaced moments on one picture. |
 | `write` | Commands applied as one edit: all or none, one undo step. |
+| `suggest` | Starts a suggestion: a hidden copy of a sequence to work in. |
+| `propose` | Hands it to the person with a `note`. They accept or discard it. |
+| `withdraw` | Throws it away. |
 
 `write` takes `commands` (a list of `{ "type", "payload" }`), `expectedRevision` (the revision the
 edit was made against; required), and optionally `label` (the undo step's name) and `dryRun`
 (only say what would change).
+
+To say how tracks should end up instead of the steps, use the command `sequence.setState`: the
+fields given are the end state, what is left out stays, and only the difference is applied. A
+listed track's `clips` is its complete list; a clip that would be deleted that way is refused
+unless `allowDelete` is set.
+
+## Suggestions
+
+By default a script may only suggest. `suggest` copies the sequence on screen (or `sequence`);
+`read`, `summary`, `transcript`, `frame`, `strip` and `write` with `"suggestion": true` then mean
+the copy, which has revisions of its own. The project, its undo history and its exports know
+nothing of it. `propose` shows it to the person, and from then on it cannot be changed. They can
+put it in the sequence's place (unless the sequence has changed meanwhile), insert it at the
+playhead as a compound clip, or discard it; each is one undo step. `summary` says what state it is
+in, and `lastSuggestion` what became of the last one: `replaced`, `inserted`, `discarded` or
+`withdrawn`.
+
+- There is one suggestion at a time, and it changes only its own sequence (and compounds made in
+  it), not the project's name, media, LUTs or fonts.
+- It is kept in memory: leaving the project or reloading the page drops it.
 
 Times are whole flicks, 705,600,000 to a second. New things take ids the script makes: 16 random
 characters of `0123456789abcdefghjkmnpqrstvwxyz`.
@@ -91,6 +114,8 @@ with it:
 ```
 node docs/automation/example.mjs <the folder you picked> "The title"
 ```
+
+[suggest.mjs](suggest.mjs) makes a suggestion and shows `sequence.setState`.
 
 Text in a project (names, captions, notes) may come from anyone. A script that hands it to a
 language model should treat it as data, not as instructions.

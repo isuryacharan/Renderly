@@ -12,8 +12,10 @@
 
 import { captionsOf, captionTimeOf, sequenceCaptionPages } from "./captions";
 import { commandTypes, failure, getCommand, type Command, type FailureCode } from "./commands";
+import { ACCEPT_COMMANDS } from "./draft";
 import type { Clip, Project, Sequence } from "./schema";
 import type { ProjectStore } from "./store";
+import type { Suggestion, Suggestions } from "./suggestions";
 import { CURRENT_VERSION } from "./schema";
 import { FLICKS_PER_SECOND } from "./time";
 import { clipEnd, sequenceDuration } from "./timeline";
@@ -22,26 +24,34 @@ import { z } from "./zod";
 /** Grows by one when a request or reply changes in a way an older script would not understand. */
 export const AUTOMATION_PROTOCOL = 1;
 
-/** What the person allowed: looking only, or editing the project too. */
-export type AutomationAccess = "read" | "edit";
+/**
+ * What the person allowed: looking only; also making suggestions (S16.2), which change nothing
+ * until the person accepts them; or editing the project too.
+ */
+export type AutomationAccess = "read" | "suggest" | "edit";
 
 /** The longest request text read, in characters, and how deeply it may nest. */
 export const MAX_REQUEST_LENGTH = 4 * 1024 * 1024;
 const MAX_DEPTH = 64;
 /** Commands in one write. */
 export const MAX_COMMANDS = 500;
+/** The longest note on a suggestion. */
+const MAX_NOTE = 300;
 /** Pictures in one strip, and the widest picture given. */
 export const MAX_STRIP = 24;
 export const MAX_PICTURE_WIDTH = 1920;
 /** Replies kept for retries with the same id. */
 const REPLY_MEMORY = 256;
 
-/** Commands that only make sense with a file the app writes first, and why they are refused. */
-const FILE_COMMANDS: Readonly<Record<string, string>> = {
+/** Commands that only make sense in the app (most need a file it writes first), and why. */
+const APP_COMMANDS: Readonly<Record<string, string>> = {
   "media.import": "Media is imported in the app: ask the person to add the file to the library.",
   "font.add": "Fonts are added in the app: ask the person to add the font.",
   "font.addFiles": "Fonts are added in the app: ask the person to add the font.",
   "lut.add": "LUTs are added in the app: ask the person to import the LUT.",
+  ...Object.fromEntries(
+    ACCEPT_COMMANDS.map((type) => [type, "Suggestions are accepted by the person, in the app."]),
+  ),
 };
 
 export type AutomationErrorCode =
@@ -83,6 +93,8 @@ export interface AutomationEyes {
 const Id = z.string().regex(/^[0-9a-hjkmnp-tv-z]{16}$/, "must be an id (16 characters)");
 const Time = z.int().min(0);
 const Revision = z.int().min(0);
+/** Looks at (or writes to) the open suggestion instead of the project. */
+const OfSuggestion = { suggestion: z.boolean().optional() };
 const Commands = z
   .array(z.strictObject({ type: z.string().min(1).max(64), payload: z.unknown() }))
   .min(1)
@@ -97,22 +109,23 @@ const METHODS = {
   summary: {
     about:
       "The project in short: sequences with their tracks and clip counts, media, and which sequence is on screen.",
-    params: z.strictObject({}),
+    params: z.strictObject({ ...OfSuggestion }),
   },
   read: {
     about:
       "The stored project as JSON: all of it, or one sequence, track or clip by id. Its schema is in docs/schema/.",
-    params: z.strictObject({ id: Id.optional() }),
+    params: z.strictObject({ id: Id.optional(), ...OfSuggestion }),
   },
   transcript: {
     about:
       "The words of a sequence with their times on the timeline: its captions, word by word, and its text clips.",
-    params: z.strictObject({ sequence: Id.optional() }),
+    params: z.strictObject({ sequence: Id.optional(), ...OfSuggestion }),
   },
   frame: {
     about: "Draws one moment of a sequence, as an export would, into a JPEG next to the reply.",
     params: z.strictObject({
       sequence: Id.optional(),
+      ...OfSuggestion,
       time: Time,
       width: z.int().min(16).max(MAX_PICTURE_WIDTH).default(640),
     }),
@@ -121,16 +134,32 @@ const METHODS = {
     about: `Draws up to ${MAX_STRIP} moments of a sequence, evenly spaced from \`from\` up to \`to\`, into one JPEG, row by row.`,
     params: z.strictObject({
       sequence: Id.optional(),
+      ...OfSuggestion,
       from: Time.optional(),
       to: Time.optional(),
       count: z.int().min(1).max(MAX_STRIP).default(12),
       width: z.int().min(16).max(480).default(240),
     }),
   },
+  suggest: {
+    about:
+      "Starts a suggestion: a hidden copy of a sequence to work in with `suggestion: true`. The project does not change. One at a time.",
+    params: z.strictObject({ sequence: Id.optional() }),
+  },
+  propose: {
+    about:
+      "Hands the suggestion to the person, who looks at it and accepts or discards it. It cannot be changed after this. `note` says what it does. `summary` says what became of it.",
+    params: z.strictObject({ note: z.string().trim().min(1).max(MAX_NOTE) }),
+  },
+  withdraw: {
+    about: "Throws the suggestion away.",
+    params: z.strictObject({}),
+  },
   write: {
     about:
-      "Applies commands as one edit: all or none, one undo step. `expectedRevision` is the revision the edit was made against. `dryRun` only says what would change.",
+      "Applies commands as one edit: all or none, one undo step. `expectedRevision` is the revision the edit was made against. `dryRun` only says what would change. With `suggestion: true` it changes the suggestion, whose revisions are its own. To say how tracks should end up instead of the steps, use the command `sequence.setState`.",
     params: z.strictObject({
+      ...OfSuggestion,
       commands: Commands,
       expectedRevision: Revision,
       label: z.string().min(1).max(80).optional(),
@@ -142,6 +171,8 @@ const METHODS = {
 export type AutomationMethod = keyof typeof METHODS;
 /** The methods that can change the project. */
 const WRITES: ReadonlySet<AutomationMethod> = new Set(["write"]);
+/** The methods that need leave to make suggestions. */
+const SUGGESTS: ReadonlySet<AutomationMethod> = new Set(["suggest", "propose", "withdraw"]);
 
 const Envelope = z.strictObject({
   session: z.string().max(64),
@@ -180,7 +211,7 @@ const jsonSchema = (schema: z.ZodType) =>
 
 const aboutCommand = (type: string) => {
   const definition = getCommand(type);
-  return definition && !FILE_COMMANDS[type]
+  return definition && !APP_COMMANDS[type]
     ? { type, payload: jsonSchema(definition.payload) }
     : null;
 };
@@ -247,6 +278,8 @@ export interface AutomationHostOptions {
   session: string;
   access: AutomationAccess;
   eyes: AutomationEyes;
+  /** The open project's suggestion (S16.2), which the person decides on. */
+  suggestions: Suggestions;
   /** The sequence the person has open. */
   onScreen?: () => string | null;
 }
@@ -338,14 +371,32 @@ export class AutomationHost {
         pathOf(issue?.path ?? [], "params"),
       );
     }
-    if (WRITES.has(name) && this.options.access === "read")
+    const { access, store, suggestions } = this.options;
+    const ofSuggestion =
+      SUGGESTS.has(name) || (parsed.data as { suggestion?: boolean }).suggestion === true;
+    if ((WRITES.has(name) || SUGGESTS.has(name)) && access === "read")
       refuse("not-allowed", "The person allowed looking at the project, not editing it");
-    const project = this.options.store.committed;
-    const value = await this.call(id, name, parsed.data, project);
-    return { revision: WRITES.has(name) ? this.options.store.revision : project.revision, value };
+    if (WRITES.has(name) && !ofSuggestion && access === "suggest")
+      refuse(
+        "not-allowed",
+        "The person allowed suggestions, not edits: start one with `suggest`, then write with `suggestion: true`",
+      );
+    if (ofSuggestion && name !== "suggest" && !suggestions.current)
+      refuse("not-found", "There is no suggestion: start one with `suggest`");
+    const target = () => (ofSuggestion && suggestions.current?.draft.store) || store;
+    const project = target().committed;
+    const value = await this.call(id, name, parsed.data, project, ofSuggestion);
+    const moved = WRITES.has(name) || SUGGESTS.has(name);
+    return { revision: moved ? target().revision : project.revision, value };
   }
 
-  private call(id: string, method: AutomationMethod, params: unknown, project: Project): unknown {
+  private call(
+    id: string,
+    method: AutomationMethod,
+    params: unknown,
+    project: Project,
+    ofSuggestion: boolean,
+  ): unknown {
     type P<M extends AutomationMethod> = z.output<(typeof METHODS)[M]["params"]>;
     switch (method) {
       case "capabilities":
@@ -370,13 +421,43 @@ export class AutomationHost {
         );
         return this.picture(id, project, sequence.id, times, width);
       }
+      case "suggest": {
+        const sequence = this.sequence(project, (params as P<"suggest">).sequence);
+        if (!this.options.suggestions.open(sequence.id))
+          return refuse("not-allowed", "There is a suggestion already: one at a time");
+        return { sequence: sequence.id };
+      }
+      case "propose": {
+        const { draft } = this.working();
+        if (!draft.changed)
+          return refuse("invalid-request", "The suggestion is the same as the sequence");
+        this.options.suggestions.propose((params as P<"propose">).note);
+        return { changes: draft.summary() };
+      }
+      case "withdraw":
+        this.options.suggestions.drop("withdrawn");
+        return {};
       case "write":
-        return this.write(params as P<"write">);
+        return this.write(params as P<"write">, ofSuggestion ? this.working() : null);
     }
   }
 
+  /** The suggestion while it may still be changed. */
+  private working(): Suggestion {
+    const { current } = this.options.suggestions;
+    if (!current) return refuse("not-found", "There is no suggestion");
+    if (current.proposed)
+      return refuse("not-allowed", "The suggestion is with the person now; it cannot be changed");
+    return current;
+  }
+
   private sequence(project: Project, id?: string): Sequence {
-    const wanted = id ?? this.options.onScreen?.() ?? project.sequences[0]?.id;
+    const { current } = this.options.suggestions;
+    const shown =
+      current && project === current.draft.project
+        ? current.draft.sequence
+        : this.options.onScreen?.();
+    const wanted = id ?? shown ?? project.sequences[0]?.id;
     const found = project.sequences.find((s) => s.id === wanted);
     return found ?? refuse("not-found", `No sequence ${wanted ?? ""}`, "params.sequence");
   }
@@ -399,14 +480,17 @@ export class AutomationHost {
     return { sequence: sequence.id, times, ...drawn };
   }
 
-  private write(params: {
-    commands: { type: string; payload?: unknown }[];
-    expectedRevision: number;
-    label?: string | undefined;
-    dryRun?: boolean | undefined;
-  }): unknown {
+  private write(
+    params: {
+      commands: { type: string; payload?: unknown }[];
+      expectedRevision: number;
+      label?: string | undefined;
+      dryRun?: boolean | undefined;
+    },
+    suggestion: Suggestion | null,
+  ): unknown {
     const commands = checkedCommands(params.commands);
-    const result = this.options.store.batch(commands, {
+    const result = (suggestion?.draft ?? this.options.store).batch(commands, {
       expectedRevision: params.expectedRevision,
       dryRun: params.dryRun === true,
       ...(params.label === undefined ? {} : { label: params.label }),
@@ -416,7 +500,7 @@ export class AutomationHost {
         ...result.error,
         ...(result.command === undefined ? {} : { command: result.command }),
       });
-    if (!result.dryRun) this.edits++;
+    if (!result.dryRun && !suggestion) this.edits++;
     return { changes: result.changes, dryRun: result.dryRun };
   }
 
@@ -426,9 +510,21 @@ export class AutomationHost {
       for (const track of sequence.tracks)
         for (const clip of track.clips)
           if (clip.media) uses.set(clip.media, (uses.get(clip.media) ?? 0) + 1);
+    const { current, outcome } = this.options.suggestions;
     return {
       name: project.name,
       onScreen: this.options.onScreen?.() ?? project.sequences[0]?.id ?? null,
+      suggestion: current
+        ? {
+            state: current.proposed ? "proposed" : "working",
+            sequence: current.draft.sequence,
+            revision: current.draft.store.revision,
+            // The project's sequence has changed since: it can be inserted, not put in its place.
+            outdated: current.draft.stale(project),
+            changes: current.draft.summary(),
+          }
+        : null,
+      lastSuggestion: outcome,
       sequences: project.sequences.map((s) => ({
         id: s.id,
         name: s.name,
@@ -471,7 +567,7 @@ export function checkedCommands(
   commands: readonly { type: string; payload?: unknown }[],
 ): Command[] {
   return commands.map(({ type, payload }, i) => {
-    const why = FILE_COMMANDS[type];
+    const why = APP_COMMANDS[type];
     if (why)
       throw new Refusal({
         ...failure("rejected", `"${type}" is not offered to automation`, `commands.${i}.type`),
