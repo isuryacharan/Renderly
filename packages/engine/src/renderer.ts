@@ -35,10 +35,16 @@ import { FrameQueue } from "./frame-queue";
 import { FrameUploader } from "./frame-upload";
 import { makeTarget } from "./gpu";
 import { viewRect, workingSize, type PreviewScale, type Size, type ViewerView } from "./layout";
-import { decodedFrameBytes, MemoryBudget, mipmappedTextureBytes } from "./memory";
+import {
+  decodedFrameBytes,
+  halfFloatTargetBytes,
+  MemoryBudget,
+  mipmappedTextureBytes,
+} from "./memory";
 import { Presenter } from "./present";
 import { Loupe, ScopeRenderer, type LoupeColours } from "./scopes-gpu";
 import type { ScopeSettings } from "./scopes";
+import type { CachedRange, RangePlay } from "./prerender";
 import type { FromRenderer, LayerStats, LoadResult, RenderStats, ToRenderer } from "./protocol";
 import { RefreshMeter } from "./refresh-meter";
 import { Retimer } from "./retime";
@@ -50,6 +56,7 @@ import type { TextFontData, TextItemData } from "./text-layouts";
 import { textStats } from "./text-runtime";
 import { timelineWords } from "./mask-text";
 import {
+  IDENTITY,
   runAnimates,
   runDraw,
   runIdAt,
@@ -112,6 +119,8 @@ interface TimelineFrame {
 interface Stream {
   run: number;
   slot: Slot;
+  /** Timeline time of its first frame. */
+  from: number;
   queue: FrameQueue<TimelineFrame>;
   ended: boolean;
   stopped: boolean;
@@ -143,6 +152,19 @@ interface LayerState {
    */
   pair: { run: number; a: TimelineFrame; drawn: string } | null;
 }
+
+/**
+ * A prerendered range as a decoder stream plays it (S9.3): a run of its own file. Their ids, and
+ * their files' numbers, start where no timeline run's or source's do.
+ */
+interface RangeRun {
+  id: number;
+  range: CachedRange;
+  run: Run;
+}
+const RANGE_IDS = 1e9;
+/** How long before a range begins it may take a decoder from a layer being drawn. */
+const RANGE_TAKES_DECODER = 0.5 * FLICKS_PER_SECOND;
 
 const STATS_INTERVAL_MS = 1000;
 /**
@@ -351,6 +373,28 @@ export function serveRenderer(scope: RendererScope): void {
     cacheHits: 0,
   });
   let scrubStats = newScrubStats();
+  // Prerendered ranges (S9.3, decision 0055), shown only while playing.
+  /** The ranges offered, by start, each with the number its stream and file go by. */
+  let ranges: RangeRun[] = [];
+  let nextRangeId = RANGE_IDS;
+  /** The files of the ranges offered. */
+  const rangeFiles = new Map<number, { input: MediaInput; info: SourceInfo | null }>();
+  /** The sequence's frame and a range's length in flicks, or 0 before they are known. */
+  let grid = { frame: 0, length: 0 };
+  /** The range being shown, or null while drawing live. */
+  let inRange: RangeRun | null = null;
+  /** Back from a range: its last picture stays until every layer has one of its own. */
+  let leaving = false;
+  let rangeTarget: THREE.WebGLRenderTarget | null = null;
+  /** The frame of a range on screen. */
+  let rangeShown: { time: number; duration: number } | null = null;
+  const newRangeStats = () => ({ presented: 0, dropped: 0, late: 0, entered: 0 });
+  let rangeStats = newRangeStats();
+  /** How each range has played live since this play started, and which changed since the report. */
+  const livePlays = new Map<number, RangePlay>();
+  const livePlaysChanged = new Set<number>();
+  let liveFrame = -1;
+  let liveLate = -1;
   /** Audio session this playback follows; 0 when it runs on the display refresh. */
   let audioSession = 0;
   let goSent = false;
@@ -386,6 +430,8 @@ export function serveRenderer(scope: RendererScope): void {
 
   const post = (message: FromRenderer) => scope.postMessage(message, []);
   const runOf = (id: number) => timeline.runs[id] as Run;
+  const sourceOf = (source: number) =>
+    source >= RANGE_IDS ? rangeFiles.get(source) : sources[source];
 
   function init(
     canvas: OffscreenCanvas,
@@ -533,6 +579,7 @@ export function serveRenderer(scope: RendererScope): void {
     gpu?.retimer.releaseAll();
     gpu?.cache.resize(workingSize(sequence, scale));
     gpu?.scrubCompositor.resize(scrubSize(workingSize(sequence, scale)));
+    dropRangeTarget();
     display = null;
     for (const state of layers) state.shown = null;
   }
@@ -551,7 +598,7 @@ export function serveRenderer(scope: RendererScope): void {
   // --- decoders ---
 
   async function openOn(slot: Slot, source: number): Promise<OpenResult> {
-    const entry = sources[source];
+    const entry = sourceOf(source);
     if (!entry) throw new Error(`No source ${source}`);
     const result = await slot.client.open(entry.input, framesInFlight);
     slot.source = result.ok ? source : -1;
@@ -584,6 +631,7 @@ export function serveRenderer(scope: RendererScope): void {
     const stream: Stream = {
       run: id,
       slot,
+      from: Math.max(run.start, t),
       queue: new FrameQueue<TimelineFrame>(),
       ended: false,
       stopped: false,
@@ -653,12 +701,22 @@ export function serveRenderer(scope: RendererScope): void {
           decodeTotal += decoded.decodeMs;
           decodes++;
         }
-        stream.queue.push({
-          decoded,
-          run: stream.run,
-          time: timelineTime(run, decoded.time),
-          duration: timelineDuration(run, decoded.time, decoded.duration),
-        });
+        stream.queue.push(
+          run.source >= RANGE_IDS
+            ? {
+                decoded,
+                run: stream.run,
+                // On the sequence's frames exactly: the file's own times are rounded.
+                time: run.start + Math.round(decoded.time / grid.frame) * grid.frame,
+                duration: grid.frame,
+              }
+            : {
+                decoded,
+                run: stream.run,
+                time: timelineTime(run, decoded.time),
+                duration: timelineDuration(run, decoded.time, decoded.duration),
+              },
+        );
       },
       paceMs,
       readOf(run, budgets.reverseHoldMB * 1024 * 1024),
@@ -676,6 +734,43 @@ export function serveRenderer(scope: RendererScope): void {
     stream.ended = true;
     // Everything is decoded and queued here: the decoder can prepare another run.
     if (slot.stream === stream) slot.stream = null;
+  }
+
+  /** Starts a decoder stream for a prerendered range, if a decoder is free. */
+  function ensureRangeStream(entry: RangeRun, t: number): void {
+    const { id, run, range } = entry;
+    const slot = streams.has(id) ? null : idleSlot(run.source);
+    if (!slot) return;
+    const stream: Stream = {
+      run: id,
+      slot,
+      from: Math.max(run.start, t),
+      queue: new FrameQueue<TimelineFrame>(),
+      ended: false,
+      stopped: false,
+      stop: () => {},
+      unpace: () => {},
+    };
+    slot.stream = stream;
+    slot.lastUsed = performance.now();
+    streams.set(id, stream);
+    const paceMs = clockStart === null && t >= run.start ? 0 : PREPARE_PACE_MS;
+    startStream(stream, run, stream.from - run.start, paceMs).catch((error: unknown) => {
+      // A file that cannot be played (cut short, deleted): drawn live from here on, and the
+      // editor is told, which deletes it.
+      const wanted = !stream.stopped;
+      retire(stream);
+      if (!wanted) return;
+      ranges = ranges.filter((other) => other !== entry);
+      rangeFiles.delete(id);
+      if (inRange === entry) leaveRange();
+      post({
+        type: "range-failed",
+        key: range.key,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      if (playing) schedule(playhead);
+    });
   }
 
   /** Stops a stream, frees its decoder and releases what it still holds. */
@@ -887,7 +982,7 @@ export function serveRenderer(scope: RendererScope): void {
           )
         ) {
           state.keyframes++;
-          composite();
+          if (!inRange && !leaving) composite();
         }
       } finally {
         keyframeBusy = false;
@@ -1106,7 +1201,179 @@ export function serveRenderer(scope: RendererScope): void {
 
   function stopPlayback(): void {
     playing = false;
+    inRange = null;
+    leaving = false;
     retireAll();
+  }
+
+  // --- prerendered ranges (S9.3) ---
+
+  /**
+   * Ranges stand in for the whole picture while it plays, so they are left alone whenever the
+   * picture is not simply the project's: a matte view, an item being tried, scopes (they measure
+   * the frame itself) and the magnifier.
+   */
+  const rangesOn = () =>
+    matte === null && override === null && scopeSettings === null && magnifier === null;
+
+  function setRanges(offered: CachedRange[], frame: number, length: number): void {
+    if (grid.frame !== frame || grid.length !== length) livePlays.clear();
+    grid = { frame, length };
+    const old = new Map(ranges.map((entry) => [`${entry.range.key}@${entry.range.start}`, entry]));
+    ranges = offered.map((range) => {
+      const name = `${range.key}@${range.start}`;
+      const kept = old.get(name);
+      old.delete(name);
+      if (kept && kept.range.end === range.end) return kept;
+      const id = nextRangeId++;
+      rangeFiles.set(id, { input: range.file, info: null });
+      return {
+        id,
+        range,
+        run: {
+          source: id,
+          in: 0,
+          // Past the last frame's start however its time was rounded.
+          out: range.end - range.start,
+          start: range.start,
+          end: range.end,
+          layer: -1,
+          transform: IDENTITY,
+        },
+      };
+    });
+    ranges.sort((a, b) => a.range.start - b.range.start);
+    const ids = new Set(ranges.map(({ id }) => id));
+    for (const id of [...rangeFiles.keys()]) if (!ids.has(id)) rangeFiles.delete(id);
+    for (const stream of [...streams.values()])
+      if (stream.run >= RANGE_IDS && !ids.has(stream.run)) retire(stream);
+    if (inRange && !ids.has(inRange.id)) leaveRange();
+  }
+
+  const rangeAtTime = (t: number) =>
+    ranges.find(({ range }) => range.start <= t && t < range.end) ?? null;
+
+  /** Where the ranges that follow one another from `entry` end. */
+  function stretchEnd(entry: RangeRun): number {
+    let { end } = entry.range;
+    for (const { range } of ranges) if (range.start === end) ({ end } = range);
+    return end;
+  }
+
+  /** Live drawing takes over: the range's last picture holds until every layer has one. */
+  function leaveRange(): void {
+    if (!inRange) return;
+    inRange = null;
+    leaving = true;
+  }
+
+  /**
+   * The range to show at `t`, or null to draw live. One is entered at the play's start or where it
+   * begins, with its first frame decoded, and kept to its end: never taken up half way.
+   */
+  function rangeFor(t: number): RangeRun | null {
+    const here = rangesOn() ? rangeAtTime(t) : null;
+    if (here === inRange) return here;
+    const entering =
+      here !== null &&
+      (clockStart === null
+        ? t === playFrom
+        : (composedAt < here.range.start || inRange !== null || playFrom === t) &&
+          (streams.get(here.id)?.queue.length ?? 0) > 0);
+    if (!entering) {
+      leaveRange();
+      return null;
+    }
+    inRange = here;
+    leaving = false;
+    rangeStats.entered++;
+    // What the layers hold is of before the range.
+    for (const state of layers) {
+      dropPair(state);
+      state.shown = null;
+      state.cutAt = null;
+      state.heldFor = null;
+    }
+    return here;
+  }
+
+  function dropRangeTarget(): void {
+    if (!rangeTarget) return;
+    if (display === rangeTarget.texture) display = null;
+    rangeTarget.dispose();
+    rangeTarget = null;
+    budget.release("range");
+  }
+
+  /** Puts a range's frame on screen in place of the composite. */
+  function showRangeFrame({ decoded, time, duration }: TimelineFrame): boolean {
+    try {
+      if (!gpu || contextLost) return false;
+      if (!rangeTarget) {
+        const { width, height } = workingSize(sequence, scale);
+        if (!budget.reserve("range", halfFloatTargetBytes(width, height))) return false;
+        rangeTarget = makeTarget(width, height);
+      }
+      gpu.uploader.upload(decoded.frame, 0, rangeTarget, "stretch");
+      budget.set(
+        "upload",
+        mipmappedTextureBytes(decoded.frame.codedWidth, decoded.frame.codedHeight),
+      );
+      rangeShown = { time, duration };
+      display = rangeTarget.texture;
+      dirty = true;
+      return true;
+    } finally {
+      decoded.release();
+    }
+  }
+
+  /** `advance` through a range: its frame for the playhead, if a new one is due. */
+  function advanceRange(entry: RangeRun): void {
+    for (const [i, state] of layers.entries()) state.currentRun = runIdAt(timeline, i, playhead);
+    const stream = streams.get(entry.id);
+    stream?.unpace();
+    const pick = stream?.queue.take(playhead) ?? { frame: null, dropped: [] };
+    for (const frame of pick.dropped) frame.decoded.release();
+    rangeStats.dropped += pick.dropped.length;
+    if (pick.frame) {
+      firstShown ??= pick.frame.time;
+      if (showRangeFrame(pick.frame)) {
+        rangeStats.presented++;
+        for (const state of layers) if (state.currentRun >= 0) state.presentedSinceReport++;
+      } else rangeStats.dropped++;
+    } else if (!rangeShown || playhead >= rangeShown.time + rangeShown.duration) rangeStats.late++;
+    if (audioSession) checkSync();
+  }
+
+  /**
+   * Counts the sequence's frames that fell due while drawing live and the ones not seen on time:
+   * passed between two refreshes, or due with a layer's frame still missing. It decides which
+   * ranges are over budget on this device (prerender.ts `rangeNeed`).
+   */
+  function measureLive(now: number, late: boolean): void {
+    if (grid.frame <= 0) return;
+    const index = Math.floor(playhead / grid.frame);
+    const since = index - liveFrame;
+    const settling = clockStart === null || now - clockStart < START_GRACE_MS;
+    // The first refresh, the start, and a jump of over a second (a tab in the background).
+    const counted =
+      liveFrame >= 0 && !settling && since > 0 && since * grid.frame < FLICKS_PER_SECOND;
+    const start = Math.floor(playhead / grid.length) * grid.length;
+    const play = livePlays.get(start) ?? { start, due: 0, missed: 0 };
+    if (counted) {
+      play.due += since;
+      play.missed += since - 1;
+    }
+    if (late && !settling && liveLate !== index && play.missed < play.due) {
+      play.missed++;
+      liveLate = index;
+    }
+    if (since !== 0) liveFrame = index;
+    if (counted || late) {
+      livePlays.set(start, play);
+      livePlaysChanged.add(start);
+    }
   }
 
   function play(from: number, session: number): void {
@@ -1125,6 +1392,11 @@ export function serveRenderer(scope: RendererScope): void {
     audioSession = session;
     goSent = false;
     firstShown = null;
+    rangeShown = null;
+    rangeStats = newRangeStats();
+    livePlays.clear();
+    livePlaysChanged.clear();
+    liveFrame = -1;
     playFrom = from;
     playhead = from;
     clockStart = null;
@@ -1151,19 +1423,47 @@ export function serveRenderer(scope: RendererScope): void {
    * rest. Decoders are limited; runs left without one fall back to keyframe updates.
    */
   function schedule(t: number): void {
-    const { current, ahead } = wantedRuns(timeline, t, {
-      minAhead: MIN_RUNS_AHEAD,
-      lookahead: LOOKAHEAD,
-      maxStreams: MAX_PREPARED_RUNS,
-    });
-    const wanted = new Set([...current, ...ahead]);
+    const entry = rangeFor(t);
+    const next = rangesOn()
+      ? ranges.find(({ range }) => range.start > t && range.start <= t + LOOKAHEAD)
+      : undefined;
+    const cached = [entry, next].filter((r) => r !== null && r !== undefined);
+    // Within a range nothing is decoded live until it is about to be needed, where the ranges end.
+    const live = entry ? stretchEnd(entry) : t;
+    const needed = !entry || (live - t <= LOOKAHEAD && live < timeline.duration);
+    const { current, ahead } = needed
+      ? wantedRuns(timeline, live, {
+          minAhead: entry ? 0 : MIN_RUNS_AHEAD,
+          lookahead: entry ? 0 : LOOKAHEAD,
+          maxStreams: MAX_PREPARED_RUNS,
+        })
+      : { current: [], ahead: [] };
+    // Runs that begin under the range coming up are not needed before it ends.
+    const soon = entry || !next ? ahead : ahead.filter((id) => runOf(id).start < next.range.start);
+    const wanted = new Set([...current, ...soon, ...cached.map(({ id }) => id)]);
     for (const stream of [...streams.values()]) {
       if (!wanted.has(stream.run)) {
         const left = retire(stream);
-        if (runOf(stream.run).end <= t) droppedAtCuts += left;
-      }
+        if (stream.run < RANGE_IDS && runOf(stream.run).end <= t) droppedAtCuts += left;
+      } else if (
+        entry &&
+        stream.run < RANGE_IDS &&
+        stream.from !== Math.max(runOf(stream.run).start, live)
+      )
+        // Started before the range, or for where another list of ranges ended.
+        retire(stream);
     }
-    for (const id of [...current, ...ahead]) ensureStream(id, t);
+    // The range about to begin takes a decoder from the lowest layer when every one is busy: a
+    // timeline with more layers than decoders is what ranges are for.
+    const due = !entry && next && next.range.start - t <= RANGE_TAKES_DECODER ? next : null;
+    if (due && !streams.has(due.id) && !idleSlot(due.id)) {
+      const last = streams.get([...soon, ...current].findLast((id) => streams.has(id)) ?? -1);
+      if (last) retire(last);
+    }
+    if (entry || due) for (const range of cached) ensureRangeStream(range, t);
+    for (const id of current) ensureStream(id, live);
+    for (const range of cached) ensureRangeStream(range, t);
+    for (const id of soon) ensureStream(id, live);
   }
 
   /**
@@ -1171,6 +1471,11 @@ export function serveRenderer(scope: RendererScope): void {
    * the playhead (a gap, or a timeline of sound alone), so the clock can start.
    */
   function primed(): boolean {
+    if (inRange) {
+      const stream = streams.get(inRange.id);
+      if (!stream) return false;
+      return stream.queue.length >= prerollFrames || (stream.ended && stream.queue.length > 0);
+    }
     let any = false;
     for (const state of layers) {
       const stream = streams.get(state.currentRun);
@@ -1248,7 +1553,7 @@ export function serveRenderer(scope: RendererScope): void {
       if (texture) {
         const rect = viewRect(sequence, canvasSize, view);
         gpu.presenter.present(texture, rect, background);
-        if (magnifier) {
+        if (magnifier && display !== rangeTarget?.texture) {
           loupe ??= new Loupe(gpu.renderer);
           loupe.draw(texture, rect, magnifier.x, magnifier.y, magnifier.colours, sequence);
         }
@@ -1257,7 +1562,14 @@ export function serveRenderer(scope: RendererScope): void {
     }
     // Scopes of the frame as shown (S6.4): only when it changed, and only those on screen. A frame
     // skipped while earlier ones are still read back is done on a later refresh.
-    if (scopeSettings && scopesDue && gpu && !contextLost) {
+    // Never of a prerendered range: turned on during one, they wait for live drawing.
+    if (
+      scopeSettings &&
+      scopesDue &&
+      gpu &&
+      !contextLost &&
+      (display === null || display !== rangeTarget?.texture)
+    ) {
       const texture = display ?? gpu.compositor.texture;
       scopes ??= new ScopeRenderer(gpu.renderer);
       scopes.set(scopeSettings.kinds);
@@ -1287,10 +1599,20 @@ export function serveRenderer(scope: RendererScope): void {
   function advance(time: number, now: number): void {
     playhead = time;
     if (playhead >= Math.max(timeline.duration, soundEnd)) {
+      // The frame that stays after the end is drawn live, never a range's.
+      const fromRange = inRange !== null || leaving;
       stopPlayback();
+      if (fromRange) void showExact(Math.max(0, timeline.duration - Math.max(1, grid.frame)));
       return;
     }
     schedule(playhead);
+    if (inRange) {
+      liveFrame = -1;
+      advanceRange(inRange);
+      return;
+    }
+    const lateBefore = lateFrames();
+    let starved = false;
     let changed = false;
     for (const [i] of timeline.layers.entries()) {
       const state = layers[i] as LayerState;
@@ -1307,6 +1629,7 @@ export function serveRenderer(scope: RendererScope): void {
       if (id < 0) continue;
       const stream = streams.get(id);
       if (!stream) {
+        starved = true;
         keyframeUpdate(i, id, playhead, now);
         continue;
       }
@@ -1345,6 +1668,17 @@ export function serveRenderer(scope: RendererScope): void {
         if (!stream.ended || stream.queue.length > 0) state.late++;
       }
     }
+    if (leaving) liveFrame = -1;
+    else measureLive(now, starved || lateFrames() > lateBefore);
+    if (leaving) {
+      if (layers.some((s) => s.currentRun >= 0 && !s.shown && streams.has(s.currentRun))) {
+        // The range's picture holds; `composedAt` follows so a range ahead counts as ahead.
+        composedAt = playhead;
+        return;
+      }
+      leaving = false;
+      changed = true;
+    }
     // An animated layer changes every refresh, even on the same frame, and so does grain.
     const animated =
       (override !== null && playhead >= override.start && playhead < override.end) ||
@@ -1362,6 +1696,8 @@ export function serveRenderer(scope: RendererScope): void {
       composite();
     if (audioSession) checkSync();
   }
+
+  const lateFrames = () => layers.reduce((n, state) => n + state.late, 0);
 
   /**
    * A retimed layer's share of `advance`: its picture is made for each frame of the sequence, as
@@ -1459,10 +1795,12 @@ export function serveRenderer(scope: RendererScope): void {
    * from). In sync: 0 <= offset < duration.
    */
   function checkSync(): void {
-    const shown = layers[0]?.shown;
-    if (!shown || layers[0]?.currentRun !== shown.run) return;
+    const bottom = layers[0]?.shown;
+    const shown = inRange ? rangeShown : bottom;
+    if (!shown) return;
     // A layer on keyframe-only updates lags by design; sync is measured on decoded playback.
-    if (!streams.has(shown.run)) return;
+    if (!inRange && (layers[0]?.currentRun !== bottom?.run || !streams.has(bottom?.run ?? -1)))
+      return;
     const offset = playhead - shown.time;
     const ms = (offset * 1000) / FLICKS_PER_SECOND;
     syncChecks++;
@@ -1475,7 +1813,7 @@ export function serveRenderer(scope: RendererScope): void {
   function measureMemory(): void {
     let frames = 0;
     for (const slot of [...slots, ...(reserved ? [reserved] : [])]) {
-      const info = sources[slot.source]?.info;
+      const info = sourceOf(slot.source)?.info;
       if (info) frames += slot.client.outstanding * decodedFrameBytes(info.width, info.height);
     }
     budget.set("frames", frames);
@@ -1500,9 +1838,9 @@ export function serveRenderer(scope: RendererScope): void {
     const mb = (bytes: number) => Math.round(bytes / 1048576);
     const stats: RenderStats = {
       fps: active.length ? Math.min(...active.map((layer) => layer.fps)) : 0,
-      presented: sum("presented"),
-      dropped: sum("dropped"),
-      late: sum("late"),
+      presented: sum("presented") + rangeStats.presented,
+      dropped: sum("dropped") + rangeStats.dropped,
+      late: sum("late") + rangeStats.late,
       tickMeanMs: ticks ? Math.round((tickTotal / ticks) * 100) / 100 : 0,
       tickMaxMs: Math.round(tickMax * 100) / 100,
       decodeMeanMs: decodes ? Math.round((decodeTotal / decodes) * 10) / 10 : 0,
@@ -1549,6 +1887,15 @@ export function serveRenderer(scope: RendererScope): void {
         outOfMemory,
       },
       tier: budgets.tier,
+      ranges: {
+        offered: ranges.length,
+        showing: inRange !== null,
+        ...rangeStats,
+        live: [...livePlaysChanged].flatMap((start) => {
+          const play = livePlays.get(start);
+          return play ? [{ ...play }] : [];
+        }),
+      },
       effects: gpu?.compositor.effectStatus() ?? [],
       text: textStats(gpu?.compositor.textStats() ?? { times: [], glyphs: 0, frames: 0 }),
       scopes: {
@@ -1564,6 +1911,7 @@ export function serveRenderer(scope: RendererScope): void {
       },
     };
     post({ type: "stats", stats });
+    livePlaysChanged.clear();
     for (const state of layers) state.presentedSinceReport = 0;
     tickTotal = tickMax = ticks = refreshMax = 0;
     decodeTotal = decodes = 0;
@@ -1699,6 +2047,8 @@ export function serveRenderer(scope: RendererScope): void {
     // Streams of unchanged runs move to their new ids; the rest stop.
     const moved: Stream[] = [];
     for (const stream of [...streams.values()]) {
+      // A range's stream is no run's: which ranges still hold was said before this edit.
+      if (stream.run >= RANGE_IDS) continue;
       const id = remap(stream.run);
       if (id < 0) {
         retire(stream);
@@ -1743,7 +2093,7 @@ export function serveRenderer(scope: RendererScope): void {
     gpu?.cache.clear();
     if (playing) {
       schedule(playhead);
-      composite();
+      if (!inRange && !leaving) composite();
     } else if (scrubbing) {
       for (const job of scrubJobs) job.cancel();
       scrubJobs = timeline.layers.map((_, i) => new LatestWins(scrubJob(i)));
@@ -1905,15 +2255,24 @@ export function serveRenderer(scope: RendererScope): void {
       case "play":
         play(message.from, message.session);
         return;
+      case "ranges":
+        setRanges(message.ranges, message.frame, message.length);
+        if (playing) schedule(playhead);
+        return;
       case "pause": {
+        // A range's picture stands in only while it moves: the frame that stays is drawn live.
+        const fromRange = inRange !== null || leaving || display === rangeTarget?.texture;
+        const resting = inRange ? rangeShown : null;
         stopPlayback();
         // A resting playhead is frame-exact: the start of the bottom layer's frame on screen.
         // Resuming from there shows that same frame first.
         const shown = layers[0]?.shown;
-        if (shown && layers[0]?.currentRun === shown.run) playhead = shown.time;
+        if (resting) playhead = resting.time;
+        else if (shown && layers[0]?.currentRun === shown.run) playhead = shown.time;
         post({ type: "paused", id: message.id, time: playhead });
         // What played from a quick copy is drawn again from the footage itself.
-        if (layers.some(({ currentRun }) => timeline.runs[currentRun]?.quick)) repaint();
+        if (fromRange || layers.some(({ currentRun }) => timeline.runs[currentRun]?.quick))
+          repaint();
         return;
       }
       case "read-frame": {
