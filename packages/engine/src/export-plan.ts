@@ -135,6 +135,37 @@ export function exportWorkers(load: ExportLoad): number {
   return load.movingTexts >= MANY_MOVING_TEXTS ? 2 : 1;
 }
 
+/** Decoders every export has: up to three layers on screen plus the run coming up. */
+export const BASE_DECODERS = 4;
+
+/**
+ * Decoders for an export: one per run on screen at the same moment within [from, to), and one for
+ * the run coming up, up to `most`. Past that the exporter's layers take turns on them
+ * (exporter.ts, `makeRoom`), which is exact but decodes from a keyframe at every turn.
+ */
+export function exportDecoders(
+  runs: readonly { start: number; end: number }[],
+  from: number,
+  to: number,
+  most: number,
+): number {
+  const shown = runs.filter((run) => run.start < to && run.end > from);
+  // The most runs at once is reached where one of them starts.
+  const peak = shown.reduce(
+    (max, { start }) =>
+      Math.max(max, shown.filter((r) => r.start <= start && r.end > start).length),
+    0,
+  );
+  return Math.max(BASE_DECODERS, Math.min(most, peak + 1));
+}
+
+/**
+ * Decoded frames each of `decoders` may have out: six, fewer when there are many, so that their
+ * memory stays bounded. Three is the least a retimed layer draws from.
+ */
+export const framesEach = (decoders: number): number =>
+  Math.max(3, Math.min(6, Math.floor(24 / Math.max(1, decoders))));
+
 /** The parts of a decoder configuration that must be the same in every chunk of one track. */
 export function sameDecoderConfig(
   a: VideoDecoderConfig | undefined,

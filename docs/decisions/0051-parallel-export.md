@@ -127,10 +127,20 @@ The dip is the encoder's rate control starting again. Joins are at cuts where th
   passed frames back while waiting. The exporter before this slice hangs on the same project.
 - **Fixed at integration:** three workers crash the tab of a 32-bit browser 3-4 s into an export.
   Such a browser gets one worker, but it was not recognised on 64-bit Windows (0022's correction).
-- **Not fixed:** an export with five or more video layers at once never ends: there are four
-  decoders and each layer holds one.
-- **Not fixed:** exporting 4K60 HEVC now and then writes a wrong source frame (about 3 % of
-  frames); it looks like a hardware decoder's picture reused before it was read.
+- **Fixed afterwards (2026-12-13):** an export with more video layers on screen than its four
+  decoders never ended. An export now has a decoder for every layer it shows at once and one for
+  the next clip, up to twice the preview's pool (12, 8 or 6; decision 0022), shared between split
+  workers, with fewer frames out each when there are many (at least three) and 1 GB in all held for
+  reversed clips. Past that the layers take turns on the decoders: the same frames, each turn
+  decoded from its keyframe. Fourteen 1080p60 layers on twelve decoders take 9.1 s for 4 s, eight
+  layers 2.7 s.
+- **Fixed afterwards (2026-12-13):** exports of 4K60 HEVC wrote a later source frame now and then
+  (46 to 79 of 240 frames differed between four runs). Drawing a decoded picture only queues the
+  read, and this hardware decoder writes its next picture over one that was closed without waiting
+  for it. Waiting for the GPU before closing gave 0 differences; waiting before drawing did not
+  help. `FrameUploader` (preview and export) now keeps a handle to each picture until a GPU fence
+  says it was read. Cost: exports at most 3% slower, and about four more dropped frames in the
+  preview's 100-cut 4K stress run.
 
 ## Consequences
 

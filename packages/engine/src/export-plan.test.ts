@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { FLICKS_PER_SECOND as S } from "@renderly/media";
-import { exportWorkers, planChunks, sameDecoderConfig, type ChunkPlanOptions } from "./export-plan";
+import {
+  exportDecoders,
+  exportWorkers,
+  framesEach,
+  planChunks,
+  sameDecoderConfig,
+  type ChunkPlanOptions,
+} from "./export-plan";
 
 const plan = (options: Partial<ChunkPlanOptions>) =>
   planChunks({
@@ -111,5 +118,23 @@ describe("sameDecoderConfig", () => {
     expect(sameDecoderConfig(config(), config({ codec: "avc1.42001f" }))).toBe(false);
     expect(sameDecoderConfig(config(), config({ colorSpace: { fullRange: true } }))).toBe(false);
     expect(sameDecoderConfig(config(), undefined)).toBe(false);
+  });
+});
+
+describe("exportDecoders", () => {
+  const runs = (...spans: [number, number][]) => spans.map(([start, end]) => ({ start, end }));
+
+  it("has one for every run on screen at once and one ahead, between the base and the most", () => {
+    const many = runs(...Array.from({ length: 7 }, (_, i): [number, number] => [i, 20]));
+    expect(exportDecoders([], 0, 10, 12)).toBe(4);
+    expect(exportDecoders(runs([0, 5], [5, 10], [10, 15], [15, 20], [20, 25]), 0, 25, 12)).toBe(4);
+    expect(exportDecoders(many, 0, 20, 12)).toBe(8);
+    expect(exportDecoders(many, 0, 20, 6)).toBe(6);
+    // Only what the range shows: at most four of them have started by 4.
+    expect(exportDecoders(many, 0, 4, 12)).toBe(5);
+  });
+
+  it("lets each decoder have fewer frames out when there are many, never under three", () => {
+    expect([1, 4, 6, 8, 12].map(framesEach)).toEqual([6, 6, 4, 3, 3]);
   });
 });

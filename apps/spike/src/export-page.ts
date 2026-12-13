@@ -211,6 +211,29 @@ const scattered = (source: number, count: number, length: number, layer = 0, spa
     };
   });
 
+/** `count` clips on screen at once, cut half way through at different moments. */
+const layered = async (count: number, seconds: number): Promise<BenchTimeline> => ({
+  sources: [media("b_1080p60_h264_1min.mp4")],
+  cuts: Array.from({ length: count }, (_, layer) => {
+    const cut = Math.round((seconds / 2 + layer / 30) * 30) / 30;
+    const transform = {
+      x: ((layer % 4) - 1.5) / 4,
+      y: (Math.floor(layer / 4) - 1.5) / 4,
+      scale: 0.25,
+    };
+    const at = (start: number, end: number, from: number): Cut => ({
+      source: 0,
+      in: Math.round(from * S),
+      out: Math.round((from + end - start) * S),
+      start: Math.round(start * S),
+      layer,
+      transform,
+    });
+    return [at(0, cut, layer), at(cut, seconds, 20 + layer)];
+  }).flat(),
+  settings: settingsAt(1920, 1080),
+});
+
 const timelines: Record<string, (seconds: number) => Promise<BenchTimeline>> = {
   /** One 1080p60 clip cut every 4 s: bound by the encoder. */
   async plain(seconds) {
@@ -298,6 +321,15 @@ const timelines: Record<string, (seconds: number) => Promise<BenchTimeline>> = {
       settings: settingsAt(1920, 1080),
     };
   },
+  /** The same from 4K60 H.264. */
+  async decode4kAvc(seconds) {
+    const hevc = await (timelines["decode4k"] as (s: number) => Promise<BenchTimeline>)(seconds);
+    return { ...hevc, sources: [media("g_4k60_h264_50mbps_3min.mp4")] };
+  },
+  /** Four, eight and fourteen 1080p60 clips on screen at once, each from its own place. */
+  layers4: (seconds) => layered(4, seconds),
+  layers8: (seconds) => layered(8, seconds),
+  layers14: (seconds) => layered(14, seconds),
   /** Three 1080p layers with five effects each. */
   async effects(seconds) {
     const items = await loadBuiltin();

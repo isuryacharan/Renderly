@@ -2,6 +2,7 @@
 // - an MP4 made from the dialog has every frame (decoded back and counted), each showing the
 //   source frame of its time, with the beeps of its sound on the whole seconds; ffprobe counts
 //   the frames again when it is on PATH;
+// - more video layers on screen than there are decoders still give every frame, the right one;
 // - cancelling (running, and paused) leaves no file;
 // - editing during an export does not change what it writes (the same pictures and sound as an
 //   export without the edit, while an export after the edit differs);
@@ -569,6 +570,70 @@ const scenarios = {
     const off = Math.max(...r.audio.beeps.map((t, i) => Math.abs(t - i)));
     check(off < 0.003, `beeps off by ${(off * 1000).toFixed(2)} ms`);
     return `720 frames, every one the right source frame; 24 beeps within ${(off * 1000).toFixed(2)} ms; joins at ${result.joins.join(", ")}`;
+  },
+
+  async "more video layers than decoders: every frame is there and the right one"({ context }) {
+    // Fourteen clips on screen at once, more than any machine's decoders (decision 0022), each a
+    // few frames later than the one below, on tracks that cut to a second clip.
+    const layers = 14;
+    const page = await exportProject(context, "Many layers", 2);
+    await page.evaluate(
+      ({ S, layers }) => {
+        const t = window.renderlyTimeline;
+        const { store, view } = t["options"];
+        const [media] = t["project"].media;
+        for (let i = 1; i < layers; i++) {
+          const before = new Set(t.sequence.tracks.map((track) => track.id));
+          const start = 2 * i * (S / 30);
+          t.addMedia(media, start, null);
+          const track = t.sequence.tracks.find(({ id }) => !before.has(id));
+          t.addMedia(media, start + 3 * S, track.id);
+          const position = [((i % 4) - 1.5) / 4, (Math.floor(i / 4) - 1.5) / 4];
+          const clips = t.sequence.tracks.find(({ id }) => id === track.id).clips.map((c) => c.id);
+          for (const [field, value] of [
+            ["scale", [0.25, 0.25]],
+            ["position", position],
+          ]) {
+            const r = store.dispatch({
+              type: "component.setMany",
+              payload: { clips, component: "transform", field, value },
+            });
+            if (!r.ok) throw new Error(r.error.message);
+          }
+        }
+        view.set({ playhead: 0, selection: [] });
+      },
+      { S: SECOND, layers },
+    );
+    const range = (from, to) => ({
+      Range: "Custom",
+      "Range start in seconds": from,
+      "Range end in seconds": to,
+    });
+    // On a software GPU only the stretch where the tracks cut, one after another.
+    const [from, to] = software ? [2.8, 4] : [0, 6];
+    const whole = await resultOf(
+      page,
+      await exportOn(page, "layers.webm", 1, { fields: range(from, to) }),
+    );
+    check(whole.result?.ok, JSON.stringify(whole.job));
+    const hashes = whole.result.frameHashes;
+    check(hashes.length === Math.round((to - from) * 30), `${hashes.length} frames`);
+    // (The clips' whole milliseconds show some source frames twice: see shownSourceFrame.)
+    check(new Set(hashes).size > hashes.length / 2, "the frames hardly change");
+    // Frames drawn cold, at the start of an export of their own, are the same ones.
+    const starts = software ? [3] : [0.5, 2.9, 3.4, 5];
+    for (const at of starts) {
+      const cold = await resultOf(
+        page,
+        await exportOn(page, "cold.webm", 1, { fields: range(at, at + 0.2) }),
+      );
+      check(cold.result?.ok, JSON.stringify(cold.job));
+      const first = Math.round((at - from) * 30);
+      const wrong = cold.result.frameHashes.filter((hash, k) => hash !== hashes[first + k]);
+      check(wrong.length === 0, `${wrong.length} frames from ${at} s differ from the export's`);
+    }
+    return `${layers} layers, ${hashes.length} frames in ${whole.result.seconds} s; ${starts.length} stretches drawn cold are the same`;
   },
 
   async "parallel: pause, resume and cancel reach every worker"({ context }) {
