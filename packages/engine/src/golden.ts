@@ -9,6 +9,7 @@ import { Pass } from "./gpu";
 import { MemoryBudget } from "./memory";
 import { Presenter } from "./present";
 import type { Image, ReferenceLayer } from "./reference";
+import type { MediaImageData } from "./media-images";
 import type { StickerData } from "./sticker-runtime";
 import type { BackgroundImageData } from "./background-image";
 import { textMaskDraw } from "./mask-text";
@@ -29,6 +30,8 @@ export interface GoldenOptions {
   onEffectError?: (key: string, message: string) => void;
   /** Sticker items the layers name (S3.10); `renderGoldenReady` waits until they are decoded. */
   stickers?: readonly StickerData[];
+  /** Image files the layers name as stickers, by their key (decision 0064). */
+  images?: Readonly<Record<string, MediaImageData>>;
   /** Fonts text layers use (S4.3); `renderGoldenReady` waits until their texts can be drawn. */
   fonts?: readonly TextFontData[];
   /** Text-related pack items texts name (S4.5, S4.8), by pack/item@version. */
@@ -101,6 +104,8 @@ export class StillRenderer {
     this.compositor.resize({ width, height });
     for (const item of options.effects ?? []) this.setItem(item);
     for (const sticker of options.stickers ?? []) this.compositor.setSticker(sticker.key, sticker);
+    for (const [key, image] of Object.entries(options.images ?? {}))
+      this.compositor.images.set(key, image);
     if (options.fonts) this.compositor.setTextFonts(options.fonts);
     for (const [key, item] of Object.entries(options.textItems ?? {}))
       this.compositor.setTextItem(key, item);
@@ -128,6 +133,7 @@ export class StillRenderer {
       this.compositor.effectsReady(),
       this.compositor.textReady(texts),
       this.compositor.backgroundReady(),
+      this.compositor.images.prepare(frames.flat(), true),
     ]);
   }
 

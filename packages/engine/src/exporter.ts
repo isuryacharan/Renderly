@@ -17,6 +17,7 @@
 // Jobs follow the shared job protocol (core `jobs.ts`): progress, pause, cancel, typed result.
 
 import type { LutData } from "./grade-shader";
+import type { MediaImageData } from "./media-images";
 import type { StickerData } from "./sticker-runtime";
 import type { BackgroundImageData } from "./background-image";
 import { textMaskDraw } from "./mask-text";
@@ -102,6 +103,7 @@ import {
   type Timeline,
   runDraw,
   frameDraws,
+  stickerDraws,
   toTransform,
 } from "./timeline";
 
@@ -150,6 +152,8 @@ export interface ExportSettings {
   effects?: Record<string, PackItemData>;
   /** Sticker items the sticker clips name, by pack/item@version (S3.10). */
   stickers?: Record<string, StickerData>;
+  /** The image files image clips show, by their key (`mediaImageKey`, decision 0064). */
+  images?: Record<string, MediaImageData>;
   /** The picture of a picture background (version 18), by its file. */
   backgroundImages?: Record<string, BackgroundImageData>;
   /** Fonts text clips use (S4.3), carried in the export's snapshot. */
@@ -474,6 +478,8 @@ export function serveExporter(endpoint: Endpoint): void {
         this.compositor.setEffectItem(key, item);
       for (const [key, item] of Object.entries(settings.stickers ?? {}))
         this.compositor.setSticker(key, item);
+      for (const [key, image] of Object.entries(settings.images ?? {}))
+        this.compositor.images.set(key, image);
       for (const [file, image] of Object.entries(settings.backgroundImages ?? {}))
         this.compositor.setBackgroundImage(file, image);
       this.compositor.setTextFonts(settings.fonts ?? []);
@@ -777,6 +783,8 @@ export function serveExporter(endpoint: Endpoint): void {
         if (!shown || id < 0) return [];
         return [runDraw(layer, this.timeline.runs[id] as Run, t)];
       });
+      // Image files are decoded as they are needed, and this frame waits for its own.
+      await this.compositor.images.prepare(stickerDraws(this.timeline, t), true);
       this.compositor.composite(frameDraws(this.timeline, draws, t));
       const texture = this.compositor.texture;
       const { width, height } = this.settings;

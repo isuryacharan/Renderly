@@ -3,6 +3,7 @@
 import type { LutData } from "./grade-shader";
 import type { PackItemData } from "./compositor";
 import type { EffectStatus } from "./effect-runtime";
+import type { MediaImageData } from "./media-images";
 import type { StickerData } from "./sticker-runtime";
 import type { BackgroundImageData } from "./background-image";
 import type { TextFontData, TextItemData } from "./text-layouts";
@@ -205,6 +206,8 @@ export type ToRenderer =
   | { type: "effect-item"; key: string; item: PackItemData | null }
   /** A sticker item sticker clips name by `key` (pack/item@version), or null to forget it (S3.10). */
   | { type: "sticker-item"; key: string; item: StickerData | null }
+  /** An image file clips show by `key` (decision 0064), or null to forget it. */
+  | { type: "media-image"; key: string; image: MediaImageData | null }
   /** A background picture a sequence's background names by its file, or null to forget it. */
   | { type: "background-image"; file: string; image: BackgroundImageData | null }
   /**

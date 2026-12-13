@@ -39,6 +39,8 @@ export type {
 } from "./exporter";
 export { GifWriter, gifDelays, lzwEncode, quantise } from "./gif";
 export { cutsFromGraph } from "./project";
+export { isMediaImageKey, keptSize, mediaImageKey, type ImageUse } from "./image-frames";
+export type { MediaImageData } from "./media-images";
 export {
   drawLottie,
   frameIndexAt,

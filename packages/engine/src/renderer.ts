@@ -44,6 +44,7 @@ import { RefreshMeter } from "./refresh-meter";
 import { Retimer } from "./retime";
 import { drawRetimed, readOf, seekPair, seekRun } from "./retime-layer";
 import { LatestWins, SETTLE_MS } from "./scrub";
+import { MediaImages, type MediaImageData } from "./media-images";
 import type { StickerData } from "./sticker-runtime";
 import type { BackgroundImageData } from "./background-image";
 import type { TextFontData, TextItemData } from "./text-layouts";
@@ -57,6 +58,8 @@ import {
   frameDraws,
   quickRun,
   adjustmentsChange,
+  imageUses,
+  stickerDraws,
   stickersAt,
   textsChange,
   shownTime,
@@ -89,6 +92,8 @@ interface Gpu {
   fastUploader: FrameUploader;
   /** Pictures between source frames (S9.5). */
   retimer: Retimer;
+  /** The project's image files, for both compositors (decision 0064). */
+  images: MediaImages;
 }
 
 type SourceInfo = Extract<OpenResult, { ok: true }>;
@@ -165,6 +170,8 @@ const START_GRACE_MS = 500;
 /** Runs after the current one that always have a decoder ready, and how far ahead in time. */
 const MIN_RUNS_AHEAD = 2;
 const LOOKAHEAD = 1.5 * FLICKS_PER_SECOND;
+/** Image files are decoded this far before their clips start (a large photo takes ~0.3 s). */
+const IMAGE_LOOKAHEAD = 3 * FLICKS_PER_SECOND;
 /**
  * Runs per layer that may be prepared at once. More than there are decoders: a decoder is freed
  * as soon as its run is fully decoded (its frames wait in the render queue), so a string of clips
@@ -292,6 +299,7 @@ export function serveRenderer(scope: RendererScope): void {
   const effectItems = new Map<string, PackItemData>();
   /** Sticker items clips name (S3.10), kept to give a new compositor after a context loss. */
   const stickerItems = new Map<string, StickerData>();
+  const mediaImages = new Map<string, MediaImageData>();
   /** Background pictures by file (version 18), kept likewise. */
   const backgroundImages = new Map<string, BackgroundImageData>();
   let textFonts: TextFontData[] = [];
@@ -420,21 +428,33 @@ export function serveRenderer(scope: RendererScope): void {
       contextLost = false;
       contextRestores++;
       post({ type: "gpu-context", lost: false });
-      // three.js re-creates its GPU objects on next use; the pictures must be redrawn.
+      // three.js re-creates its GPU objects on next use; the pictures must be redrawn, and the
+      // image files read again (their decoded pictures were given back once on the GPU).
+      gpu?.images.reset();
       repaint();
     });
+    const images = new MediaImages(renderer, budget, imageArrived);
+    for (const [key, image] of mediaImages) images.set(key, image);
     gpu = {
       canvas,
+      images,
       renderer,
       uploader: new FrameUploader(renderer),
       presenter: new Presenter(renderer),
-      compositor: new Compositor(renderer, budget, "", reportEffect, () => {
-        // An effect's images arrived: redraw the picture with them.
-        gpu?.cache.clear();
-        if (!playing) composite();
-      }),
+      compositor: new Compositor(
+        renderer,
+        budget,
+        "",
+        reportEffect,
+        () => {
+          // An effect's images arrived: redraw the picture with them.
+          gpu?.cache.clear();
+          if (!playing) composite();
+        },
+        images,
+      ),
       cache: new FrameCache(renderer, budget, budgets.frameCacheEntries),
-      scrubCompositor: new Compositor(renderer, budget, "scrub ", reportEffect),
+      scrubCompositor: new Compositor(renderer, budget, "scrub ", reportEffect, undefined, images),
       retimer: new Retimer(renderer, budget),
       fastUploader: new FrameUploader(renderer, false),
     };
@@ -543,6 +563,20 @@ export function serveRenderer(scope: RendererScope): void {
    * item): the next refresh composites once for all of them (newest wins).
    */
   let compositeDue = false;
+
+  /** An image file, or an animated one's next frame, was decoded: redraw what is on screen. */
+  function imageArrived(): void {
+    gpu?.cache.clear();
+    if (playing) return;
+    if (scrubbing && scrubJobs.length > 0)
+      for (const job of scrubJobs) job.request({ t: scrubTarget, exact: settled });
+    else compositeDue = true;
+  }
+
+  /** Resolves once the image files on screen at `t` can be drawn. */
+  async function imagesReady(t: number): Promise<void> {
+    await gpu?.images.prepare(stickerDraws(timeline, t));
+  }
 
   function repaint(): void {
     if (!playing) void showExact(playhead);
@@ -854,6 +888,8 @@ export function serveRenderer(scope: RendererScope): void {
       state.heldFor = run.hold ? `${id}:${shownTime(run, t)}` : null;
       if (i === 0) bottom = time;
     }
+    await imagesReady(t);
+    if (playing) return bottom;
     composite(t);
     return bottom;
   }
@@ -931,6 +967,8 @@ export function serveRenderer(scope: RendererScope): void {
       const id = runIdAt(timeline, layerIndex, t);
       state.currentRun = id;
       if (id < 0) {
+        if (exact) await imagesReady(t);
+        if (playing) return;
         composite();
         if (exact) markExact(layerIndex, t);
         return;
@@ -940,6 +978,8 @@ export function serveRenderer(scope: RendererScope): void {
       const asked = sourceTime(run, t);
       if (exact && run.retime) {
         if (await showPairAt(slot.client, layerIndex, id, t, () => scrubbing)) {
+          await imagesReady(t);
+          if (playing) return;
           composite();
           scrubStats.updates++;
           scrubStats.exact++;
@@ -971,6 +1011,8 @@ export function serveRenderer(scope: RendererScope): void {
           timelineDuration(run, decoded.time, decoded.duration),
         )
       ) {
+        await imagesReady(t);
+        if (playing) return;
         composite();
         scrubStats.updates++;
         scrubStats.exact++;
@@ -1032,6 +1074,8 @@ export function serveRenderer(scope: RendererScope): void {
       return;
     }
     for (const job of scrubJobs) job.request({ t, exact: false });
+    // Nothing to decode (texts, stickers, images alone): the next refresh draws it.
+    if (scrubJobs.length === 0) compositeDue = true;
   }
 
   /** The playhead rested: replace keyframe pictures with exact frames for the target. */
@@ -1045,6 +1089,10 @@ export function serveRenderer(scope: RendererScope): void {
       // The cache is half size: still render the full exact frame for the resting picture.
     }
     for (const job of scrubJobs) job.request({ t: scrubTarget, exact: true });
+    if (scrubJobs.length === 0)
+      void showExact(scrubTarget).finally(() => {
+        if (settled) for (const resolve of settleWaiters.splice(0)) resolve();
+      });
   }
 
   function markExact(layerIndex: number, t: number): void {
@@ -1164,6 +1212,10 @@ export function serveRenderer(scope: RendererScope): void {
       }
     }
     for (const id of [...current, ...ahead]) ensureStream(id, t);
+    if (mediaImages.size > 0 && gpu) {
+      const images = imageUses(timeline, t, IMAGE_LOOKAHEAD);
+      gpu.images.plan(images.now, images.ahead);
+    }
   }
 
   /**
@@ -1171,6 +1223,13 @@ export function serveRenderer(scope: RendererScope): void {
    * the playhead (a gap, or a timeline of sound alone), so the clock can start.
    */
   function primed(): boolean {
+    // An image file on screen at the start is worth a short wait, like a decoder's first frames.
+    if (
+      mediaImages.size > 0 &&
+      performance.now() - playRequestedAt < MAX_START_WAIT_MS &&
+      imageUses(timeline, playhead, 0).now.some(({ key }) => gpu?.images.pending(key))
+    )
+      return false;
     let any = false;
     for (const state of layers) {
       const stream = streams.get(state.currentRun);
@@ -1752,6 +1811,10 @@ export function serveRenderer(scope: RendererScope): void {
       // settling would wait for layers that no longer exist and never end.
       if (settled) layerExactAt = timeline.layers.map(() => null);
       for (const job of scrubJobs) job.request({ t: scrubTarget, exact: settled });
+      if (scrubJobs.length === 0) {
+        if (settled) settle();
+        else compositeDue = true;
+      }
     } else {
       await showExact(playhead);
     }
@@ -1820,6 +1883,12 @@ export function serveRenderer(scope: RendererScope): void {
         gpu?.scrubCompositor.setSticker(message.key, message.item);
         gpu?.cache.clear();
         if (!playing) compositeDue = true;
+        return;
+      case "media-image":
+        if (message.image) mediaImages.set(message.key, message.image);
+        else mediaImages.delete(message.key);
+        gpu?.images.set(message.key, message.image);
+        imageArrived();
         return;
       case "background-image":
         if (message.image) backgroundImages.set(message.file, message.image);
