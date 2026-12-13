@@ -81,15 +81,17 @@ export function useStoreRevision(): number {
   );
 }
 
-const KINDS: ItemType[] = ["effect", "transition", "filter"];
+const KINDS: ItemType[] = ["effect", "generator", "transition", "filter"];
 const kindLabel = (kind: string) =>
   kind === "effect"
     ? t("store.kind.effect")
-    : kind === "transition"
-      ? t("store.kind.transition")
-      : kind === "filter"
-        ? t("store.kind.filter")
-        : kind;
+    : kind === "generator"
+      ? t("store.kind.generator")
+      : kind === "transition"
+        ? t("store.kind.transition")
+        : kind === "filter"
+          ? t("store.kind.filter")
+          : kind;
 
 function bytes(size: number): string {
   return size < 1024 * 1024

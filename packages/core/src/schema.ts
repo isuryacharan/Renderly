@@ -7,6 +7,7 @@
 import { z } from "./zod";
 import { componentSchema, registryVersion } from "./components";
 import { ID_PATTERN } from "./ids";
+import { shapeProblems, type GraphShape } from "./shape";
 import { textComponentProblems } from "./text";
 import { TEXT_ANIMATION_SLOTS } from "./text-schema";
 import { LoudnessNormalisation } from "./loudness-schema";
@@ -16,7 +17,7 @@ import { linkProblems } from "./links";
 import { referenceProblems } from "./references";
 import { remapProblem } from "./remap";
 
-export const CURRENT_VERSION = 34;
+export const CURRENT_VERSION = 37;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -491,8 +492,32 @@ function buildProjectSchema() {
                   message: `refers to ${sticker.pack}@${sticker.version}, which is not in the project's packs`,
                 });
             }
-            const sourceless =
+            // A generator clip (version 36): one `generator` component, its only source.
+            const generators = (clip.components as { type: string }[]).filter(
+              (c) => c.type === "generator",
+            ).length;
+            const bare =
               clip.media === undefined && clip.sequence === undefined && clip.sticker === undefined;
+            if (generators > 0) {
+              const problem =
+                track.kind !== "video"
+                  ? "is a generator clip: it goes on a video track"
+                  : !bare
+                    ? "is a generator clip: it has no other source"
+                    : generators > 1
+                      ? "has more than one generator: a clip has one"
+                      : null;
+              if (problem) ctx.addIssue({ code: "custom", path, message: problem });
+            }
+            const sourceless = bare && generators === 0;
+            // A shape clip (version 37): no source, on a video track.
+            const shape = (clip.components as { type: string }[]).some((c) => c.type === "shape");
+            if (shape && (!sourceless || track.kind !== "video"))
+              ctx.addIssue({
+                code: "custom",
+                path,
+                message: "has a shape: it goes on a video track, without a source",
+              });
             const captions = (clip.components as { type: string }[]).some(
               (c) => c.type === "captions",
             );
@@ -512,7 +537,7 @@ function buildProjectSchema() {
                   path,
                   message: "is on a text track: only text clips go there",
                 });
-            } else if (sourceless !== (track.kind === "effect")) {
+            } else if (!shape && sourceless !== (track.kind === "effect")) {
               ctx.addIssue({
                 code: "custom",
                 path,
@@ -584,6 +609,13 @@ function buildProjectSchema() {
                   path: [...path, "components", k, "type"],
                   message: "is a caption look: it goes on a caption clip",
                 });
+              if (type === "shape")
+                for (const problem of shapeProblems(component as unknown as GraphShape))
+                  ctx.addIssue({
+                    code: "custom",
+                    path: [...path, "components", k, ...problem.path],
+                    message: problem.message,
+                  });
               if (type === "text" || type === "textAnimation") {
                 for (const problem of textComponentProblems(component, track.kind))
                   ctx.addIssue({
@@ -618,7 +650,7 @@ function buildProjectSchema() {
                   });
                 effectIds.add(id);
               }
-              if (type === "effect") {
+              if (type === "effect" || type === "generator") {
                 const effect = component as { id: string; pack: string; version: string };
                 if (effectIds.has(effect.id))
                   ctx.addIssue({

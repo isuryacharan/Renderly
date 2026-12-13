@@ -1,0 +1,32 @@
+{
+  "id": "subject-colour",
+  "name": "People in colour",
+  "description": "Keeps people in colour and turns everything else black and white.",
+  "category": "people",
+  "tags": ["people", "person", "subject", "colour", "pop", "black-and-white"],
+  "slot": "grade",
+  "shader": "glsl300es",
+  "inputs": ["personMask"],
+  "params": [
+    {
+      "key": "backgroundColour",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "label": "Colour left in the rest"
+    },
+    { "key": "contrast", "type": "range", "min": 0.5, "max": 2, "default": 1.15 },
+    { "key": "brightness", "type": "range", "min": 0.2, "max": 1.5, "default": 0.9 },
+    {
+      "key": "boost",
+      "type": "range",
+      "min": 0.5,
+      "max": 2.5,
+      "default": 1.25,
+      "label": "People's colour boost"
+    },
+    { "key": "invert", "type": "toggle", "default": false }
+  ],
+  "passes": [{ "frag": "subject.frag", "inputs": ["source", "personMask"], "target": "out" }]
+}

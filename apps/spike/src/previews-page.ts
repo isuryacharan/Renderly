@@ -7,6 +7,7 @@
 // `previews.ts`.
 //
 // - Effects: 2.5 s of a clip with the item at its defaults, timed by the clip (they animate).
+// - Generators (S12.1): 2.5 s of the item drawn over a clip (one that covers the frame hides it).
 // - Transitions: 0.5 s of one clip, the item over 1.5 s into a second clip, 0.5 s of it. The
 //   app's scripted transitions (packs/scripted, R.5) too, run in QuickJS as the editor runs them;
 //   they are not in the catalogue until scripted packs are offered (M7).
@@ -28,10 +29,12 @@ import {
 } from "@renderly/core";
 import {
   effectDataKey,
+  itemLayers,
   loadEffectPack,
   loadTransitionPack,
   parseCube,
   type LutData,
+  standIn,
   StillRenderer,
   textItemsOf,
   toTransform,
@@ -127,7 +130,7 @@ const items = new Map<string, Entry>();
 
 type PackFileMap = Record<string, string | Uint8Array>;
 
-/** Loads one pack's items (effects, transitions, .cube filters); the keys it added. */
+/** Loads one pack's items (effects, generators, transitions, .cube filters); the keys it added. */
 async function addPack(files: PackFileMap, builtin: boolean): Promise<string[]> {
   const keys: string[] = [];
   const add = (list: EffectItemData[]) =>
@@ -329,6 +332,23 @@ const FILTER_LUT = "preview-lut";
 
 const plain = (image: Image): ReferenceLayer => ({ image, transform: toTransform({}) });
 
+/** For an effect that reads the person mask: frame `i` with a drawn figure in it, and its mask. */
+function personFor(entry: Entry, i: number): ReturnType<typeof standIn> | null {
+  const inputs = (entry.data.item as { inputs?: readonly string[] }).inputs ?? [];
+  if (!inputs.includes("personMask")) return null;
+  const a = footage[entry.index % footage.length] as Image[];
+  return standIn(a[i] as Image, 0.12 * Math.sin((i / FRAMES) * 2 * Math.PI));
+}
+
+/** Frame `i` of an item's preview. */
+function drawFrame(still: StillRenderer, entry: Entry, i: number): Uint8Array {
+  const person = personFor(entry, i);
+  still.compositor.setPersons(
+    person ? new Map([[0, { mask: person.mask, crop: [1, 1] as const }]]) : new Map(),
+  );
+  return still.render(frameLayers(entry, i));
+}
+
 /** The layers of frame `i` of an item's preview. */
 function frameLayers(entry: Entry, i: number): ReferenceLayer[] {
   const { data, index } = entry;
@@ -358,6 +378,7 @@ function frameLayers(entry: Entry, i: number): ReferenceLayer[] {
     return [clip, { ...plain(a[i] as Image), text: { text, time, scene: null } }];
   }
   if (data.kind !== "transition") {
+    const picture = personFor(entry, i)?.image ?? (a[i] as Image);
     const use: EffectUse = {
       id: "preview".padEnd(16, "0"),
       pack: data.pack,
@@ -368,9 +389,7 @@ function frameLayers(entry: Entry, i: number): ReferenceLayer[] {
       seed: 0x5eed,
       rate: RATE,
     };
-    return [
-      { image: a[i] as Image, transform: toTransform({ effects: [use] }), clipTime: i * FRAME },
-    ];
+    return itemLayers(picture, data, use, i * FRAME);
   }
   const b = footage[(index + 2) % footage.length] as Image[];
   if (i < LEAD) return [plain(a[i] as Image)];
@@ -447,7 +466,7 @@ async function encode(
   try {
     await readyFor(still, entry);
     for (let i = 0; i < FRAMES; i++) {
-      paint(canvas, still.render(frameLayers(entry, i)));
+      paint(canvas, drawFrame(still, entry, i));
       await source.add(i / FPS, 1 / FPS);
       if (i === middle) {
         const small = new OffscreenCanvas(STILL_WIDTH, STILL_HEIGHT);
@@ -542,7 +561,7 @@ async function checkItem(key: string, timeFrames = true): Promise<ItemCheck> {
   let alone: Uint8Array;
   try {
     await readyFor(cold, entry);
-    alone = cold.render(frameLayers(entry, n));
+    alone = drawFrame(cold, entry, n);
   } finally {
     cold.dispose();
   }
@@ -552,7 +571,7 @@ async function checkItem(key: string, timeFrames = true): Promise<ItemCheck> {
   let end: Uint8Array | null = null;
   try {
     await readyFor(played, entry);
-    for (let i = 0; i <= n; i++) last = played.render(frameLayers(entry, i));
+    for (let i = 0; i <= n; i++) last = drawFrame(played, entry, i);
     if (transition) {
       start = played.render(frameLayers(entry, LEAD));
       end = played.render(frameLayers(entry, LEAD + WINDOW));
@@ -604,7 +623,10 @@ async function checkItem(key: string, timeFrames = true): Promise<ItemCheck> {
       return median(samples);
     };
     const base = time(without);
-    const withItem = time(() => frameLayers(entry, at));
+    const person = personFor(entry, at);
+    if (person) big.compositor.setPersons(new Map([[0, { mask: person.mask, crop: [1, 1] }]]));
+    const layers = frameLayers(entry, at);
+    const withItem = time(() => layers);
     result.frameTime = { ms: Math.max(0, withItem - base), renderer: name };
   } finally {
     big.dispose();

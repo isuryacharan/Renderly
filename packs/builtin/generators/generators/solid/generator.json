@@ -1,0 +1,10 @@
+{
+  "id": "solid",
+  "name": "Solid",
+  "description": "One colour over the whole frame, as see-through as you like.",
+  "category": "background",
+  "tags": ["solid", "colour", "plain", "background"],
+  "shader": "glsl300es",
+  "params": [{ "key": "color", "type": "color", "default": "#e8a33d", "alpha": true }],
+  "passes": [{ "frag": "solid.frag", "target": "out" }]
+}

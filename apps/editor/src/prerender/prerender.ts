@@ -10,6 +10,7 @@
 // Only playback reads these files. A resting picture, scrubbing, scopes, the eyedropper and every
 // export draw from the footage.
 
+import { PERSON_MODEL } from "@renderly/ai";
 import { flicksPerFrame, type Jobs, type ProjectStore, type ViewStore } from "@renderly/core";
 import {
   cacheEncoding,
@@ -32,6 +33,7 @@ import {
 } from "@renderly/engine";
 import { budgets } from "@renderly/media";
 import type { RangeStore } from "@renderly/storage";
+import { speech } from "../ai/speech";
 import type { MediaStatus } from "../editor/media-status";
 import { frameSettings, type Exports } from "../export/exports";
 import type { ExportSnapshot } from "../export/snapshot";
@@ -361,7 +363,12 @@ export class Prerender {
       const state = this.status.get(item.id);
       if (state?.status === "online") names.set(state.file, JSON.stringify(item.fingerprint));
     }
-    const { content, stamp } = contentOf(snap, this.bytes, (file) => names.get(file) ?? null);
+    const { content, stamp } = contentOf(
+      snap,
+      this.bytes,
+      (file) => names.get(file) ?? null,
+      speech.state(PERSON_MODEL) === "installed" ? PERSON_MODEL : null,
+    );
     const timeline = toTimeline(snap.cuts);
     const size = `${snap.width}x${snap.height}`;
     if (this.encoding?.size !== size) this.encoding = null;

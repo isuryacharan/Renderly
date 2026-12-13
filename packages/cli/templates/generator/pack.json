@@ -1,0 +1,12 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "local.my-generator",
+  "version": "0.1.0",
+  "name": "My generator",
+  "description": "A starting point: soft stripes that move across the frame.",
+  "author": { "name": "Your name" },
+  "license": "MIT",
+  "requires": { "renderly": ">=1.0", "inputs": [] },
+  "items": [{ "type": "generator", "path": "generators/my-generator/generator.json" }]
+}

@@ -9,7 +9,10 @@ export {
   BLEND_MODES,
   CHANNEL_MAPS,
   FADE_CURVES,
+  CUTOUT_ANIMATABLE,
+  CUTOUT_BACKGROUNDS,
   KEY_ANIMATABLE,
+  type CutoutBackground,
   MASK_ANIMATABLE,
   MASK_MODES,
   MASK_SHAPES,
@@ -20,6 +23,7 @@ export {
   componentDefaults,
   componentSchema,
   EffectParamValue,
+  ITEM_COMPONENTS,
   REPEATABLE_COMPONENTS,
   componentTypes,
   drivableRange,
@@ -147,12 +151,14 @@ export {
   IMAGE_DURATION,
   imageOf,
   isAdjustment,
+  isShape,
   isCamera,
   isImage,
   isNull,
   isSourceless,
   isStill,
   shownSize,
+  isGenerator,
   isSticker,
   isText,
   STICKER_SPAN,
@@ -377,6 +383,7 @@ export {
   STICKER_SCALE,
   type AnimationPresetValue,
 } from "./item-commands";
+export { AddGenerator, SetGeneratorSeed } from "./generator-commands";
 export { ImportMedia, RemoveMedia } from "./media-commands";
 export { AddLut, RemoveLuts, SetCurve } from "./colour-commands";
 export * from "./colour-depth";
@@ -421,6 +428,7 @@ export {
   IDENTITY_TRANSFORM,
   NO_GRADE_VALUES,
   DEFAULT_MASK_VALUES,
+  effectUseAt,
   stableHash,
   transformAt,
   placementAt,
@@ -445,6 +453,7 @@ export {
   type GraphClip,
   type GraphLayer,
   type GraphTransition,
+  type CutoutValues,
   type KeyValues,
   type LayerTransform,
   type MaskValues,
@@ -531,6 +540,9 @@ export {
   type TextAnimationSlots,
   type TextUnits,
 } from "./text-animation";
+export * from "./shape-schema";
+export * from "./shape";
+export { AddShape, AddShapeNodes, MoveShapeNode, RemoveShapeNode } from "./shape-commands";
 export { AddText, SetTextAnimation, SetTextContent, SetTextStyle } from "./text-commands";
 export { ReplaceText } from "./text-edit-commands";
 export { TEXT_STYLE_PRESETS, type TextStylePreset } from "./text-presets";
@@ -658,6 +670,7 @@ export {
   RemoveGuides,
   SetClipMarker,
   clipBox,
+  type ContentShare,
   clipMarkerTimes,
   contentShare,
   type AlignEdge,

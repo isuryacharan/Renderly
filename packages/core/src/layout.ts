@@ -88,7 +88,7 @@ export function clipBox(
   sequence: Pick<Sequence, "tracks" | "width" | "height" | "fps">,
   clip: Clip,
   time: number,
-  share: readonly [number, number] = contentShare(project, sequence, clip),
+  share: ContentShare = contentShare(project, sequence, clip),
 ): Box {
   const local = Math.min(clip.duration, Math.max(0, time - clip.start));
   const field = (type: string, name: string) => fieldAt(clip, type, name, local);
@@ -99,13 +99,13 @@ export function clipBox(
   const flipX = field("transform", "flipX") === true;
   const flipY = field("transform", "flipY") === true;
   const crop = (edge: string) => (componentOf(clip, "crop") ? num(field("crop", edge), 0) : 0);
-  const [bw, bh] = share;
+  const [bw, bh, cx = 0, cy = 0] = share;
   // The picture less its crop, in layer fractions from the layer's centre; a mirrored picture
   // loses its left crop on the right.
-  let x0 = -bw / 2 + crop("left") * bw;
-  let x1 = bw / 2 - crop("right") * bw;
-  let y0 = -bh / 2 + crop("top") * bh;
-  let y1 = bh / 2 - crop("bottom") * bh;
+  let x0 = cx - bw / 2 + crop("left") * bw;
+  let x1 = cx + bw / 2 - crop("right") * bw;
+  let y0 = cy - bh / 2 + crop("top") * bh;
+  let y1 = cy + bh / 2 - crop("bottom") * bh;
   if (flipX) [x0, x1] = [-x1, -x0];
   if (flipY) [y0, y1] = [-y1, -y0];
   const { width: W, height: H } = sequence;
@@ -144,8 +144,19 @@ export type AlignEdge = (typeof ALIGN_EDGES)[number];
 
 type DProject = Draft<Project>;
 
-/** Measured shares of the frame for clips core cannot measure (a text's laid-out block). */
-const Shares = z.record(Id, z.tuple([z.number().positive(), z.number().positive()]));
+/**
+ * What a clip shows as shares of the frame, when core cannot measure it: its width and height
+ * (a text's laid-out block, centred on its layer), and where its centre is from the layer's when
+ * that is elsewhere (what a shape paints).
+ */
+export type ContentShare =
+  | readonly [width: number, height: number]
+  | readonly [width: number, height: number, x: number, y: number];
+const Share = z.number().positive();
+const Shares = z.record(
+  Id,
+  z.union([z.tuple([Share, Share]), z.tuple([Share, Share, z.number(), z.number()])]),
+);
 
 /** The listed clips of a sequence that have a place in the picture, refused otherwise. */
 function pictureClips(project: DProject, sequenceId: string, ids: readonly string[]) {
@@ -160,7 +171,7 @@ function pictureClips(project: DProject, sequenceId: string, ids: readonly strin
         if (track.kind === "audio" || track.kind === "effect" || track.captions)
           throw new CommandError(
             "rejected",
-            "Only pictures, texts and stickers have a place in the frame to line up",
+            "Only pictures, texts, shapes and stickers have a place in the frame to line up",
             "clips",
           );
         if (track.locked) throw new CommandError("rejected", "The track is locked", "clips");

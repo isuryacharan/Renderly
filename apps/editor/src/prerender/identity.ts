@@ -44,6 +44,8 @@ export function contentOf(
   snap: ExportSnapshot,
   bytes: ByteNames,
   mediaOf: (file: File) => string | null,
+  /** The model that finds people, or null while it is not here (S11.1). */
+  persons: string | null = null,
 ): { content: PictureContent; stamp: string } {
   const media = snap.files.map(mediaOf);
   const luts = new Map(
@@ -89,6 +91,8 @@ export function contentOf(
         return style;
       },
       fonts: () => fontNames,
+      persons: () => persons,
+      readsPersons: (key) => snap.effects[key]?.item.inputs.includes("personMask") ?? false,
       picture: (file) => pictures.get(file) ?? null,
     },
     stamp: stableHash([
@@ -96,6 +100,7 @@ export function contentOf(
       [...stickers],
       [...pictures],
       fontNames,
+      persons,
       Object.entries(snap.effects).map(([key, item]) => [key, item.hash]),
       Object.entries(snap.textItems).map(([key, item]) => [key, item.hash]),
     ]),

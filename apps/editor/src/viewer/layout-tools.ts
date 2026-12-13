@@ -12,6 +12,7 @@
 
 import {
   clipBox,
+  type ContentShare,
   drivenClip,
   createId,
   evaluateSequence,
@@ -175,8 +176,8 @@ export interface LayoutHost {
   sequence(): Sequence | undefined;
   /** The picture's rectangle in CSS pixels. */
   picture(): Rect | null;
-  /** Measured shares of the frame for clips core cannot measure (texts). */
-  share(clip: string): [number, number] | undefined;
+  /** Measured shares of the frame for clips core cannot measure (texts, shapes). */
+  share(clip: string): ContentShare | undefined;
   readOnly(): boolean;
   onError(message: string): void;
   pause(): void;

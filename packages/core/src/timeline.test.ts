@@ -16,6 +16,7 @@ import { evaluateSequence } from "./evaluate";
 import { isRemapped, remapOf } from "./remap";
 import "./transcript-commands";
 import { isDucked } from "./duck";
+import "./shape-commands";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
@@ -27,12 +28,15 @@ import {
   type Project,
   type Track,
 } from "./schema";
+import { shapeProblems, shapeRows, type ShapeComponent } from "./shape";
+import { ShapeTree } from "./shape-schema";
 import { ProjectStore } from "./store";
 import {
   checkTimeline,
   clipEnd,
   clipAt,
   clipsInRange,
+  isShape,
   sequenceDuration,
   snapTargets,
   snapTo,
@@ -941,6 +945,11 @@ const editArb = fc.tuple(
     "wordsBack",
     "duck",
     "unduck",
+    // Shapes (S10.3): added on video tracks, their trees changed.
+    "shape",
+    "shapeTree",
+    "shapeTree",
+    "shapeTree",
     "undo",
   ),
   pickArb,
@@ -1331,6 +1340,49 @@ function toCommand(
       // Nothing is ducked yet: duck something.
       return held ? { type: "audio.unduck", payload: { clips: [held.id] } } : duck();
     }
+    case "shape":
+    case "shapeTree": {
+      const name = (k: string) => id(`${k}${serial.toString(32).replace(/[ilou]/g, "x")}`);
+      const tree = ShapeTree.parse({
+        root: [name("g")],
+        nodes: {
+          [name("g")]: { kind: "group", children: [name("r"), name("f")] },
+          [name("r")]: { kind: "rectangle", size: [pick.a % 900, 80] },
+          [name("f")]: { kind: "fill" },
+        },
+      });
+      const held = clips.filter(isShape).map((c) => ({
+        clip: c.id,
+        shape: (c.components as { type: string }[]).find(
+          (k) => k.type === "shape",
+        ) as unknown as ShapeComponent,
+      }))[0];
+      const videos = sequence.tracks.filter((x) => x.kind === "video");
+      if (kind === "shape" || !held)
+        return {
+          type: "shape.add",
+          payload: {
+            track: videos[pick.a % videos.length]?.id,
+            mode: flag ? "insert" : "overwrite",
+            id: name("c"),
+            start: t,
+            duration: F * (1 + (pick.b % 90)),
+            shape: tree,
+          },
+        };
+      const rows = shapeRows(held.shape);
+      const node = rows[pick.b % Math.max(1, rows.length)]?.id ?? "";
+      const groups = [null, ...rows.filter((r) => r.node.kind === "group").map((r) => r.id)];
+      const parent = groups[pick.c % groups.length];
+      if (pick.a % 3 === 0 || rows.length === 0)
+        return { type: "shape.addNodes", payload: { clip: held.clip, parent, shape: tree } };
+      if (pick.a % 3 === 1)
+        return {
+          type: "shape.moveNode",
+          payload: { clip: held.clip, node, parent, index: pick.c % 4 },
+        };
+      return { type: "shape.removeNode", payload: { clip: held.clip, node } };
+    }
     case "reverse":
       return {
         type: "clip.reverse",
@@ -1450,6 +1502,17 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
         }
         const problems = checkTimeline(store.project);
         if (problems.length > 0) throw new Error(`${JSON.stringify(edit)}: ${problems.join("; ")}`);
+        for (const c of store.project.sequences.flatMap((q) => q.tracks.flatMap((x) => x.clips))) {
+          if (!isShape(c)) continue;
+          const parts = c.components as { type: string }[];
+          const shape = parts.find((k) => k.type === "shape") as unknown as ShapeComponent;
+          if (
+            shapeProblems(shape).length > 0 ||
+            c.speed !== 1 ||
+            parts.some((k) => k.type === "reverse")
+          )
+            throw new Error(`${JSON.stringify(edit)}: ${JSON.stringify(c)}`);
+        }
         const nesting = nestingProblem(store.project.sequences);
         if (nesting) throw new Error(`${JSON.stringify(edit)}: ${nesting.message}`);
         // No cycle, no link to nothing, no chain past its limit (S7.6).
@@ -1467,7 +1530,7 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
       expect(serialiseProject({ ...store.project, revision: 0 })).toBe(original);
     }),
     // FUZZ_SEED replays a failing run's seed.
-    { numRuns: 5000, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
+    { numRuns: 6000, ...(process.env.FUZZ_SEED ? { seed: Number(process.env.FUZZ_SEED) } : {}) },
   );
   // Most edits should succeed; a fuzz test that only exercises refusals proves little. Each type
   // must succeed often enough to matter (closing a gap is the rarest: about 25-60 per 3,000 runs
@@ -1509,8 +1572,12 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "keyframe.set",
     "audio.duck",
     "audio.unduck",
+    "shape.add",
+    "shape.addNodes",
+    "shape.moveNode",
+    "shape.removeNode",
   ])
     expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
-  // 5,000 runs take ~4 s alone and ~2.5 s beside the other test files; the default 5 s limit
+  // 6,000 runs take ~5 s alone and ~2.5 s beside the other test files; the default 5 s limit
   // was hit once on a busy machine (2026-11-30).
 }, 30_000);

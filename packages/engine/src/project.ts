@@ -114,8 +114,28 @@ export function cutsFromGraph(
         });
         continue;
       }
-      if (clip.sticker || clip.image) {
-        // A sticker (S3.10) or an image file (decision 0064): nothing to decode; the compositor draws it from its item.
+      if (clip.shape) {
+        // A shape clip (S10.3): nothing to decode; the compositor draws its shape.
+        cuts.push({
+          source: -1,
+          in: 0,
+          out: clip.duration,
+          start: clip.start,
+          layer: index,
+          transform: clip.transform,
+          muted: true,
+          shape: clip.shape,
+          ...(clip.keys ? { keys: clip.keys } : {}),
+          ...placed(clip),
+          ...refsOf(clip),
+          ...blur(clip),
+          ...nest(clip),
+        });
+        continue;
+      }
+      if (clip.sticker || clip.image || clip.generator) {
+        // A sticker (S3.10), an image file (decision 0064) or a generator (S12.1): nothing to
+        // decode; the compositor draws it.
         cuts.push({
           source: -1,
           in: clip.in,
@@ -124,7 +144,9 @@ export function cutsFromGraph(
           layer: index,
           transform: clip.transform,
           muted: true,
-          sticker: clip.sticker ?? mediaImageKey(clip.media),
+          ...(clip.generator
+            ? { generator: clip.generator }
+            : { sticker: clip.sticker ?? mediaImageKey(clip.media) }),
           ...(clip.keys ? { keys: clip.keys } : {}),
           ...placed(clip),
           ...refsOf(clip),
@@ -146,6 +168,7 @@ export function cutsFromGraph(
         transform: clip.transform,
         // A freeze frame is silent.
         muted: layer.muted || clip.freeze === true,
+        media: clip.media,
         ...footage(clip),
         ...(clip.keys ? { keys: clip.keys } : {}),
         ...placed(clip),
@@ -178,6 +201,7 @@ export function cutsFromGraph(
           layer: graph.layers.length + index,
           transform: clip.transform,
           muted: true,
+          media: clip.media,
           ...footage(clip),
           ...(clip.keys ? { keys: clip.keys } : {}),
           ...placed(clip),

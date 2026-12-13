@@ -11,11 +11,13 @@ import {
   flicksPerFrame,
   FLICKS_PER_SECOND,
   ADJUST_FIELDS,
+  ITEM_COMPONENTS,
   type ProjectStore,
   type ViewStore,
   type Clip,
 } from "@renderly/core";
 import { currentSequence } from "../effects/apply";
+import { effectLibrary } from "../effects/library";
 import { libraryPrefs } from "../effects/prefs";
 import { itemLibrary, type ItemEntry, type PresetEntry, type StickerEntry } from "./library";
 
@@ -124,7 +126,9 @@ function easeAtPlayhead(
         payload: {
           clips: [clip.id],
           component: component.type,
-          ...(component.type === "effect" && component.id ? { effect: component.id } : {}),
+          ...((ITEM_COMPONENTS as readonly string[]).includes(component.type) && component.id
+            ? { effect: component.id }
+            : {}),
           fields: [field],
           time: playhead,
           bezier,
@@ -137,19 +141,27 @@ function easeAtPlayhead(
   return failure ? fail(failure) : { ok: true };
 }
 
+/** A clip with no source a library item makes: what its command needs besides its place. */
+interface Made {
+  /** The undo step's name. */
+  label: string;
+  /** Seconds it lasts where there is room. */
+  seconds: number;
+  type: "sticker.add" | "generator.add";
+  payload: { pack: string; item: string; version: string; hash?: string };
+}
+
 /**
- * Adds a sticker at the playhead for its default length (to the next clip, at least a frame), on
- * the top unlocked video track with room there, else on a new video track above the others.
+ * Adds a sticker or a generator at the playhead for its length (to the next clip, at least a
+ * frame), on the top unlocked video track with room there, else on a new video track above the
+ * others; one undo step, and the new clip is selected.
  */
-export function addSticker(store: ProjectStore, view: ViewStore, entry: StickerEntry): ApplyResult {
+function addMade(store: ProjectStore, view: ViewStore, made: Made): ApplyResult {
   const sequence = currentSequence(store, view);
-  if (!sequence) return fail("There is no sequence to add the sticker to.");
+  if (!sequence) return fail("There is no sequence to add it to.");
   const frame = flicksPerFrame(sequence.fps);
   const start = Math.floor(view.get().playhead / frame) * frame;
-  const wanted = Math.max(
-    frame,
-    Math.round((entry.def.duration * FLICKS_PER_SECOND) / frame) * frame,
-  );
+  const wanted = Math.max(frame, Math.round((made.seconds * FLICKS_PER_SECOND) / frame) * frame);
   const room = (clips: readonly Clip[]) => {
     if (clips.some((c) => c.start <= start && start < c.start + c.duration)) return 0;
     const next = clips.find((c) => c.start > start)?.start ?? Infinity;
@@ -159,21 +171,8 @@ export function addSticker(store: ProjectStore, view: ViewStore, entry: StickerE
     .reverse()
     .find((t) => t.kind === "video" && !t.locked && !t.magnetic && room(t.clips) >= frame);
   const id = createId();
-  const payload = (trackId: string, duration: number) => ({
-    type: "sticker.add" as const,
-    payload: {
-      track: trackId,
-      id,
-      start,
-      duration,
-      pack: entry.pack,
-      item: entry.def.id,
-      version: entry.version,
-      ...(entry.builtin ? {} : { hash: entry.hash }),
-    },
-  });
   let failure: string | null = null;
-  const ok = store.transaction(`Add the ${entry.def.name} sticker`, () => {
+  const ok = store.transaction(made.label, () => {
     let trackId = track?.id;
     if (!trackId) {
       trackId = createId();
@@ -183,13 +182,61 @@ export function addSticker(store: ProjectStore, view: ViewStore, entry: StickerE
       });
       if (!added.ok) return ((failure = added.error.message), false);
     }
-    const result = store.dispatch(payload(trackId, track ? room(track.clips) : wanted));
+    const result = store.dispatch({
+      type: made.type,
+      payload: {
+        track: trackId,
+        id,
+        start,
+        duration: track ? room(track.clips) : wanted,
+        ...made.payload,
+      },
+    });
     if (!result.ok) failure = result.error.message;
     return result.ok;
   });
-  if (!ok) return fail(failure ?? "The sticker could not be added.");
+  if (!ok) return fail(failure ?? "It could not be added.");
   view.set({ selection: [id] });
   return { ok: true };
+}
+
+/** Adds a sticker at the playhead for its default length. */
+export const addSticker = (store: ProjectStore, view: ViewStore, entry: StickerEntry) =>
+  addMade(store, view, {
+    label: `Add the ${entry.def.name} sticker`,
+    seconds: entry.def.duration,
+    type: "sticker.add",
+    payload: {
+      pack: entry.pack,
+      item: entry.def.id,
+      version: entry.version,
+      ...(entry.builtin ? {} : { hash: entry.hash }),
+    },
+  });
+
+/** How long a new generator clip is (its edges drag to any length). */
+const GENERATOR_SECONDS = 5;
+
+/**
+ * Adds the generator `key` at the playhead (S12.1). The index says all its clip names, so it goes
+ * on before its pack is here: the project using it is what fetches the pack, as with effects.
+ */
+export function addGenerator(store: ProjectStore, view: ViewStore, key: string): ApplyResult {
+  const item = effectLibrary.info(key);
+  if (!item) return fail("That generator is not in the library.");
+  const result = addMade(store, view, {
+    label: `Add ${item.name}`,
+    seconds: GENERATOR_SECONDS,
+    type: "generator.add",
+    payload: {
+      pack: item.pack,
+      item: item.item,
+      version: item.version,
+      ...(item.pack.startsWith("builtin.") ? {} : { hash: item.hash }),
+    },
+  });
+  if (result.ok) libraryPrefs.used(key);
+  return result;
 }
 
 export type { ItemEntry };

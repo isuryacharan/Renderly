@@ -23,6 +23,7 @@ import { loudness } from "./loudness";
 import { prerender } from "./prerender";
 import { reverse } from "./reverse";
 import { scopes } from "./scopes";
+import { shape } from "./shape";
 import { soundKeys } from "./soundKeys";
 import { ducking, noise } from "./sound-tools";
 import { studio } from "./studio";
@@ -66,6 +67,7 @@ export const areas = {
   suggestion,
   noise,
   ducking,
+  shape,
 };
 
 export const en = {
@@ -101,4 +103,5 @@ export const en = {
   ...suggestion,
   ...noise,
   ...ducking,
+  ...shape,
 } as const;

@@ -4,6 +4,7 @@
 // picker (or, in a browser without one, downloaded when it is done: save.ts), then the export
 // runs as a job and the dialog closes: editing goes on meanwhile.
 
+import { usePersonModel } from "../ai/inputs";
 import {
   flicksToSeconds,
   formatTimecode,
@@ -70,6 +71,8 @@ export interface DialogSequence {
   selection: ExportRange | null;
   /** The sequence has captions (S4.8): a subtitle file can be written next to the video. */
   captions?: boolean;
+  /** Something in it reads the person mask (S11.1). */
+  persons?: boolean;
 }
 
 export type { Sidecar } from "./options";
@@ -125,6 +128,7 @@ export function ExportDialog({
   const [rangeMode, setRangeMode] = useState<RangeMode>("all");
   const [custom, setCustom] = useState<ExportRange>({ from: 0, to: 0 });
   const [busy, setBusy] = useState(false);
+  const person = usePersonModel();
   const record = useMemo(() => (open ? encoderRecord() : {}), [open]);
 
   // On opening: the kind asked for, and the range offered first.
@@ -662,6 +666,12 @@ export function ExportDialog({
         <p className="r-field-message export__note" role="note">
           <Icon name="warning" />
           {t("captions.export.offNoFile")}
+        </p>
+      )}
+      {(kind === "video" || kind === "gif") && person !== "installed" && sequence.persons && (
+        <p className="r-field-message export__note" role="note" data-person-note="">
+          <Icon name="warning" />
+          {t("ai.person.export")}
         </p>
       )}
       {kind === "gif" && seconds > LONG_GIF_SECONDS && (

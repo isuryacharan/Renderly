@@ -35,10 +35,15 @@ function unlocked(project: Draft<Project>, id: string): DClip {
 const effectsOfClip = (clip: Clip | DClip) =>
   (clip.components as Component[]).filter((c) => c["type"] === "effect");
 
+/** A generator is its clip's picture: it shares the parameter commands, not the list's. */
+function refuseGenerator(component: Component, why: string): void {
+  if (component["type"] === "generator") throw new CommandError("rejected", why, "id");
+}
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
- * Drops packs from the project's list that no effect or transition uses (the app's own packs never
+ * Drops packs from the project's list that no effect, transition or other item uses (the app's own packs never
  * list).
  */
 export function dropUnusedPack(project: Draft<Project>, pack: string, version: string): void {
@@ -50,6 +55,8 @@ export function dropUnusedPack(project: Draft<Project>, pack: string, version: s
           (c.components as Component[]).some(
             (e) =>
               ((e["type"] === "effect" ||
+                // A generator clip's item (version 36).
+                e["type"] === "generator" ||
                 e["type"] === "transitionOut" ||
                 // A caption clip's style (version 16).
                 e["type"] === "captionStyle") &&
@@ -135,6 +142,7 @@ export const RemoveEffect = defineCommand({
     for (const clipId of clips) {
       const clip = unlocked(project, clipId);
       const effect = effectOn(clip, id);
+      refuseGenerator(effect, "Delete the clip to remove its generator");
       packs.add(JSON.stringify([effect["pack"], effect["version"]]));
       const list = clip.components as Component[];
       list.splice(list.indexOf(effect), 1);
@@ -175,7 +183,10 @@ export const SetEffect = defineCommand({
     for (const clipId of clips) {
       const clip = unlocked(project, clipId);
       const effect = effectOn(clip, id);
-      if (enabled !== undefined) effect["enabled"] = enabled;
+      if (enabled !== undefined) {
+        refuseGenerator(effect, "Turn the clip off to hide its generator");
+        effect["enabled"] = enabled;
+      }
       if (param === undefined || value === undefined) continue;
       const params = (effect["params"] ??= {}) as Record<string, unknown>;
       let holder: Record<string, unknown> = params;
@@ -222,6 +233,7 @@ export const MoveEffect = defineCommand({
     const list = clip.components as Component[];
     const effects = effectsOfClip(clip);
     const effect = effectOn(clip, id);
+    refuseGenerator(effect, "A clip's generator has no place among its effects");
     if (to >= effects.length)
       throw new CommandError("rejected", `The clip has ${effects.length} effects`, "to");
     const from = effects.indexOf(effect);

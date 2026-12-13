@@ -58,6 +58,15 @@ the picture. Then adjust:
 **Show the selected clip's matte** (<kbd>Alt+M</kbd>) shows the clip's transparency as grey: white
 is kept, black is removed. Use it to check the key and the mask.
 
+## Cut out people
+
+Select a video clip and turn on **Cut-out** in the Video tab of the inspector. The first time,
+Renderly asks to download a model (26 MB) that finds people on your device; nothing is uploaded.
+Until then the clip is drawn unchanged. Choose no background, a colour or a blur, and adjust the
+edge and the outline. **Prepare cut-outs** finds the people in the whole clip ahead of time, so
+playback does not wait; an export always uses every frame's own mask. The **People** effects in the
+library use the same model.
+
 ## Effects
 
 The library's **Effects** tab lists the effects you have, by category, with a search field,
@@ -76,6 +85,17 @@ copy of the packs it uses in its folder, so it opens the same on another compute
 project uses is missing, its clips draw without it and the effect is marked **Missing**;
 **Download missing effects again** looks for it again. When a newer version of an effect is
 installed, clips keep the version they have until you choose **Update this clip**.
+
+## Generators
+
+A generator makes a picture instead of reading one from a file: the library's **Generators** tab
+has Solid, Gradient, Noise, Paper, Film and Light rays. Click one, or its **+**, to add five
+seconds of it at the playhead, on a video track above the main one; trim it to any length.
+
+Its settings are in the inspector's **Generator** tab, and can be keyframed. **Another variation**
+draws the same settings with another random pattern. A generator is placed, masked, blended and
+given effects like any other clip: Paper or Film over footage with the **Multiply** or **Screen**
+blend mode gives it a texture.
 
 ## Picture tools
 

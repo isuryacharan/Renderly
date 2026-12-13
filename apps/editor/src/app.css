@@ -226,6 +226,24 @@ body {
   text-align: center;
   pointer-events: none;
 }
+/* Person masks missing or late (S11.1): along the bottom of the picture. */
+.viewer__persons {
+  position: absolute;
+  bottom: var(--space-8);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  width: max-content;
+  max-width: calc(100% - 2 * var(--space-8));
+  padding: var(--space-4) var(--space-8);
+  transform: translateX(-50%);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  color: var(--text);
+}
 /* The GPU context's notices (decision record 0021): over the top of the picture. */
 .viewer__gpu {
   position: absolute;
@@ -789,6 +807,12 @@ body {
   margin: 0;
   color: var(--text-secondary);
 }
+/* The cut-out's model: what is missing or can be done, and its button (S11.1). */
+.inspector__model {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-8);
+}
 .inspector__size {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -1155,6 +1179,22 @@ body {
 }
 /* The mask the rows below edit. */
 .inspector__masks .r-button[aria-pressed="true"] {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}
+/* S10.3: a shape's parts, each a step in from the group it is in. */
+.inspector__shape-tree {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 0 var(--space-4);
+  list-style: none;
+}
+.inspector__shape-tree > li {
+  padding-left: calc(var(--depth) * var(--space-12));
+}
+.inspector__shape-tree .r-button[aria-pressed="true"] {
   background: var(--accent-subtle);
   color: var(--accent-text);
 }

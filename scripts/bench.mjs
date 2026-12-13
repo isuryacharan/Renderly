@@ -303,6 +303,167 @@ async function manyLayers(context, linked) {
   };
 }
 
+/**
+ * 300 shape layers over 1080p60 (S10.3), every one redrawn each frame: a star, a rounded rectangle,
+ * an ellipse or a dashed ring, filled and stroked, moving on position keys, with its own outline
+ * keyed too, so nothing of it can be kept from the frame before.
+ */
+async function shapeLayers(context) {
+  const page = await openPage(context, PREVIEW);
+  const seconds = quick ? 8 : 20;
+  const result = await page.evaluate(
+    async ({ seconds, F }) => {
+      const R = window.previewResults;
+      const SECOND = 705_600_000;
+      const duration = (seconds + 4) * F;
+      const common = { name: "", enabled: true };
+      const paint = {
+        ...common,
+        paint: "solid",
+        color: "#ffffff",
+        stops: [
+          { at: 0, color: "#ffffff" },
+          { at: 1, color: "#808080" },
+        ],
+        start: [-40, 0],
+        end: [40, 0],
+        highlight: 0,
+        highlightAngle: 0,
+        opacity: 1,
+      };
+      const colours = ["#ffb000", "#20c0ff", "#ff4080", "#60e080"];
+      const halves = 2 * (seconds + 4);
+      /** Keys every half second, going between two values. */
+      const swing = (a, b, i, ease = "auto") =>
+        Array.from({ length: halves + 1 }, (_, k) => ({
+          t: (k * SECOND) / 2,
+          v: (k + i) % 2 ? a : b,
+          ease,
+        }));
+      const position = [0, 0];
+      const shapes = [
+        [
+          {
+            kind: "polystar",
+            ...common,
+            shape: "star",
+            position,
+            points: 5,
+            rotation: 0,
+            outerRadius: 36,
+            innerRadius: 16,
+            outerRoundness: 0,
+            innerRoundness: 0,
+          },
+          "outerRadius",
+          [24, 38],
+        ],
+        [{ kind: "rectangle", ...common, position, size: [56, 56], radius: 8 }, "radius", [0, 28]],
+        [
+          { kind: "ellipse", ...common, position, size: [60, 60] },
+          "size",
+          [
+            [60, 30],
+            [30, 60],
+          ],
+        ],
+        [
+          {
+            kind: "polystar",
+            ...common,
+            shape: "polygon",
+            position,
+            points: 6,
+            rotation: 0,
+            outerRadius: 34,
+            innerRadius: 16,
+            outerRoundness: 0.4,
+            innerRoundness: 0,
+          },
+          "rotation",
+          [0, 60],
+        ],
+      ];
+      const cuts = [
+        { source: 0, in: 600 * (F / 60), out: 600 * (F / 60) + duration, start: 0, layer: 0 },
+      ];
+      for (let i = 0; i < 300; i++) {
+        const [x, y] = [((i % 20) + 0.5) / 20 - 0.5, (Math.floor(i / 20) + 0.5) / 15 - 0.5];
+        const [outline, field, [from, to]] = shapes[i % 4];
+        const id = (n) => `${String(i).padStart(4, "0")}00000000000${n}`;
+        cuts.push({
+          source: -1,
+          in: 0,
+          out: duration,
+          start: 0,
+          layer: 1 + i,
+          transform: { x, y, rotation: (i * 37) % 360 },
+          keys: {
+            position: Array.from({ length: halves + 1 }, (_, k) => {
+              const a = (k + i) * (Math.PI / 2);
+              return {
+                t: (k * SECOND) / 2,
+                v: [x + Math.cos(a) * 0.008, y + Math.sin(a) * 0.014],
+                ease: "linear",
+              };
+            }),
+          },
+          shape: {
+            root: [id(1), id(2), id(3)],
+            nodes: {
+              [id(1)]: outline,
+              [id(2)]: {
+                kind: "stroke",
+                ...paint,
+                width: 5,
+                cap: "round",
+                join: "round",
+                miterLimit: 4,
+                // Every fourth one is dashed.
+                dashes: i % 4 === 2 ? [10, 9] : [],
+                dashOffset: 0,
+              },
+              [id(3)]: { kind: "fill", ...paint, color: colours[i % 4], rule: "nonzero" },
+            },
+            keys: { [`nodes.${id(1)}.${field}`]: swing(from, to, i) },
+          },
+        });
+      }
+      await window.preview.load([{ url: "/__test-media/file/b_1080p60_h264_1min.mp4" }], cuts);
+      window.preview.setPreviewScale(1);
+      window.preview.seek(F);
+      await new Promise((r) => setTimeout(r, 1500));
+      R.history.length = 0;
+      window.preview.play(0);
+      await new Promise((r) => setTimeout(r, seconds * 1000));
+      const h = R.history;
+      const l = h.at(-1);
+      await R.pause();
+      const playing = h.slice(2).filter((x) => x.playing);
+      const ticks = playing.map((x) => x.tickMeanMs).sort((a, b) => a - b);
+      return {
+        layers: cuts.length,
+        presented: l.presented,
+        dropped: l.dropped,
+        late: l.late,
+        fpsMin: Math.min(...playing.map((x) => x.fps)),
+        outOfSync: l.sync.outOfSync,
+        tickMedianMs: ticks[Math.floor(ticks.length / 2)] ?? null,
+        tickMaxMs: Math.max(...playing.map((x) => x.tickMaxMs ?? 0)),
+        gpuPeakMB: l.memory.peakMB,
+        refused: l.memory.refused ?? null,
+      };
+    },
+    { seconds, F },
+  );
+  await page.close();
+  return {
+    seconds,
+    ...result,
+    droppedPercent: Math.round((result.dropped / Math.max(1, result.presented)) * 10000) / 100,
+  };
+}
+
 const scenarios = {
   /**
    * S4.7: speech recognition of a 10-minute talk (WebGPU and WebAssembly), Hindi and Arabic, per
@@ -1340,6 +1501,8 @@ const scenarios = {
 
   /** The same 300 layers, the opacity of each linked to another clip's keys (S7.6, decision 0044). */
   linkedLayers: (context) => manyLayers(context, true),
+  /** S10.3: 300 shape layers, all moving and changing, over 1080p60. */
+  shapeLayers,
 
   /** A 4-second drag with a seek request on every display frame, after a warm-up drag. */
   async scrub(context) {
@@ -2045,6 +2208,20 @@ function compare(r) {
               ({ live, cached }) =>
                 live.live.percent > 2 && cached.fpsMin >= 59 && cached.droppedPercent < 0.5,
             ),
+          ),
+        ]
+      : []),
+    ...(r.shapeLayers
+      ? [
+          row(
+            "300 animated shape layers over 1080p60",
+            "60 fps",
+            `${r.shapeLayers.fpsMin} fps min, ${r.shapeLayers.droppedPercent}% dropped, ` +
+              `render ${r.shapeLayers.tickMedianMs} ms median, ` +
+              `GPU ${r.shapeLayers.gpuPeakMB} MB peak, ${r.shapeLayers.refused} refused`,
+            r.shapeLayers.fpsMin >= 59 &&
+              r.shapeLayers.droppedPercent < 0.5 &&
+              r.shapeLayers.refused === 0,
           ),
         ]
       : []),

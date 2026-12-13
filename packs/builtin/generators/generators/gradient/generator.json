@@ -1,0 +1,35 @@
+{
+  "id": "gradient",
+  "name": "Gradient",
+  "description": "A straight, round or angular blend of colours.",
+  "category": "background",
+  "tags": ["gradient", "ramp", "blend", "background"],
+  "shader": "glsl300es",
+  "params": [
+    {
+      "key": "mode",
+      "type": "select",
+      "label": "Shape",
+      "default": "linear",
+      "options": [
+        { "value": "linear", "label": "Straight" },
+        { "value": "radial", "label": "Round" },
+        { "value": "angular", "label": "Angular" }
+      ]
+    },
+    {
+      "key": "gradient",
+      "type": "gradient",
+      "default": [
+        { "at": 0, "color": "#1d2b53" },
+        { "at": 0.55, "color": "#b8476b" },
+        { "at": 1, "color": "#ffc27a" }
+      ]
+    },
+    { "key": "angle", "type": "angle", "default": 90 },
+    { "key": "center", "type": "point", "default": [0.5, 0.5] },
+    { "key": "scale", "type": "range", "min": 0.1, "max": 4, "default": 1 },
+    { "key": "offset", "type": "range", "min": -1, "max": 1, "default": 0 }
+  ],
+  "passes": [{ "frag": "gradient.frag", "target": "out" }]
+}

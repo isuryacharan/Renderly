@@ -34,6 +34,7 @@ import {
   type HostValues,
   type UniformValue,
 } from "./effect-program";
+import { aiInputUniform } from "@renderly/packs";
 import { makeTarget, Pass, PASS_VERTEX } from "./gpu";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
 
@@ -45,6 +46,8 @@ export interface EffectStep {
   program: EffectProgram;
   params: Readonly<Record<string, unknown>>;
   host: HostValues;
+  /** The AI inputs its passes read, by uniform name (S11.2: `u_personMask`). */
+  pictures?: Readonly<Record<string, THREE.Texture>>;
   /** The app's own items: sets the uniforms the host works out for them. */
   bind?: (uniforms: Record<string, THREE.IUniform>) => void;
 }
@@ -331,7 +334,7 @@ export class EffectRuntime {
       if (!state?.passes) continue;
       const output = this.work[next] as THREE.WebGLRenderTarget;
       const started = this.begin(step.program.key);
-      const ok = this.runItem(state, step, { u_source: input }, output, size);
+      const ok = this.runItem(state, step, { ...step.pictures, u_source: input }, output, size);
       this.end(step.program.key, started);
       if (!ok) continue;
       this.used.add(step.program.key);
@@ -361,6 +364,24 @@ export class EffectRuntime {
     if (!ok) return null;
     this.used.add(step.program.key);
     return output.texture;
+  }
+
+  /**
+   * Runs a generator item (S12.1), which reads no picture, into `target` at the target's size.
+   * False when it cannot run.
+   */
+  runGenerator(step: EffectStep, target: THREE.WebGLRenderTarget): boolean {
+    const state = this.items.get(step.program.key);
+    if (!state?.passes) return false;
+    const r = this.renderer;
+    r.setRenderTarget(target);
+    r.setClearColor(0x000000, 0);
+    r.clear(true, false, false);
+    const started = this.begin(step.program.key);
+    const ok = this.runItem(state, step, {}, target, target);
+    this.end(step.program.key, started);
+    if (ok) this.used.add(step.program.key);
+    return ok;
   }
 
   private runItem(
@@ -671,6 +692,7 @@ function uniformNames(program: EffectProgram, pass: Readonly<Record<string, unkn
     "u_random",
     "u_targetSize",
     "u_layerScale",
+    ...(program.aiInputs ?? []).map(aiInputUniform),
     ...program.params.map((p) => `p_${p.key}`),
     ...program.targets.map((t) => `t_${t.name}`),
     ...Object.keys(program.uniforms),

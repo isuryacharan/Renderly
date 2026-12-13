@@ -22,7 +22,7 @@ import {
 } from "@renderly/engine";
 import type { PackIssue } from "@renderly/packs";
 import { access, recallRoot, rememberRoot } from "@renderly/storage";
-import { compileProblems, folderSignature, keptValues, readPack } from "./pack";
+import { compileProblems, folderSignature, keptValues, readPack, sampleOnly } from "./pack";
 
 declare global {
   interface Window {
@@ -408,8 +408,8 @@ export class Studio {
       this.set({ compile: compileProblems(result.message), checking: false });
       return;
     }
-    // Transitions show on the two sample pictures only.
-    if (item.kind === "transition" && this.state.target === "clip") this.setTarget("sample");
+    // Transitions show on the two sample pictures only, generators over the first.
+    if (sampleOnly(item) && this.state.target === "clip") this.setTarget("sample");
     this.set({
       shown: item,
       compile: null,

@@ -16,7 +16,9 @@ import {
   type BlendMode,
   isAdjustment,
   isCamera,
+  isGenerator,
   isNull,
+  isShape,
   captionsOf,
   isCaptionTrack,
   isText,
@@ -53,9 +55,13 @@ import { AnimationSection } from "./AnimationSection";
 import { itemLibrary } from "../items/library";
 import { ColourSection } from "./ColourSection";
 import { DuckingSection } from "./DuckingSection";
-import { EffectsSection } from "./EffectsSection";
+import { CutoutSection } from "./CutoutSection";
+import { EffectsSection, GeneratorSection } from "./EffectsSection";
+import { generatorName } from "../effects/generators";
 import { ChromaKeySection, MaskSection } from "./MaskSection";
 import { TransitionSection } from "./TransitionSection";
+import { ShapeSection } from "./ShapeSection";
+import { shapeLabel } from "../shapes/shape";
 import { CaptionLookSection, TextSection } from "./TextSection";
 import { TextAnimationSection } from "./TextAnimationSection";
 import { CameraSection } from "./CameraSection";
@@ -165,6 +171,7 @@ export function Inspector({
   const timed = [...all].filter(
     (clip) => (clip.media !== undefined && !isStill(project, clip)) || clip.sequence !== undefined,
   );
+  const generators = clips.filter(isGenerator);
   const compounds = clips.filter((clip) => clip.sequence !== undefined);
   // Footage that moves (S9.5): clips with a picture from a file that plays.
   const filmed = clips.filter(
@@ -182,7 +189,13 @@ export function Inspector({
   // Text clips (S4.3): their Text tab, and transform, blending, mask, animation and effects; the
   // crop, key, colour and transitions are for pictures with a source.
   const texts = pictures.filter(isText);
-  const sourced = drawnPictures.filter((clip) => !isText(clip));
+  // Shapes (S10.3): the same, with their Shape tab.
+  const shapes = pictures.filter(isShape);
+  const sourced = drawnPictures.filter((clip) => !isText(clip) && !isShape(clip));
+  // People are looked for in footage: not in a sticker or a compound (S11.1).
+  const footage = sourced.filter((clip) => clip.media);
+  // People are found in footage, not in image files (decisions 0059 and 0064).
+  const people = footage.filter((clip) => !imageOf(project, clip));
   const tabs = inspectorTabs({
     pictures: pictures.length,
     adjustments: adjustments.length,
@@ -190,9 +203,11 @@ export function Inspector({
     timed: timed.length,
     sounding: sounding.length,
     texts: texts.length,
+    shapes: shapes.length,
     captions: captions.length,
     nulls: nulls.length,
     compounds: compounds.length,
+    generators: generators.length,
     cameras: cameras.length,
   });
   // The last tab chosen stays chosen while the selection has it; otherwise the first one shows.
@@ -235,6 +250,10 @@ export function Inspector({
         {tab === "text" && (
           <TextSection store={store} project={project} clips={texts} readOnly={readOnly} />
         )}
+        {tab === "generator" && (
+          <GeneratorSection store={store} clips={generators} readOnly={readOnly} />
+        )}
+        {tab === "shape" && <ShapeSection store={store} clips={shapes} readOnly={readOnly} />}
         {tab === "video" && (
           <>
             {compounds.length === 1 && all.size === 1 && (
@@ -255,8 +274,11 @@ export function Inspector({
                 {sourced.length > 0 && (
                   <>
                     <CropSection store={store} clips={sourced} readOnly={readOnly} />
-                    {/* In the order the picture goes through them: key, then (after its colour
-                        and effects) the mask. */}
+                    {/* In the order the picture goes through them: the cut-out, the key, then
+                        (after its colour and effects) the mask. */}
+                    {people.length > 0 && (
+                      <CutoutSection store={store} clips={people} readOnly={readOnly} />
+                    )}
                     <ChromaKeySection store={store} clips={sourced} readOnly={readOnly} />
                   </>
                 )}
@@ -302,7 +324,7 @@ export function Inspector({
             store={store}
             project={project}
             sequence={sequence}
-            clips={drawn.filter((clip) => !isText(clip))}
+            clips={drawn.filter((clip) => !isText(clip) && !isShape(clip))}
             readOnly={readOnly}
             luts={luts}
           />
@@ -312,7 +334,7 @@ export function Inspector({
           <TransitionSection
             store={store}
             sequence={sequence}
-            clips={sourced.filter((clip) => clip.sequence === undefined)}
+            clips={sourced.filter((clip) => clip.sequence === undefined && !isGenerator(clip))}
             readOnly={readOnly}
           />
         )}
@@ -346,6 +368,8 @@ const TABS_ID = "inspector-tab";
 const TAB_LABELS: Record<InspectorTab, string> = {
   captions: t("inspector.tab.captions"),
   text: t("inspector.tab.text"),
+  generator: t("inspector.tab.generator"),
+  shape: t("inspector.tab.shape"),
   video: t("inspector.tab.video"),
   animation: t("inspector.tab.animation"),
   colour: t("inspector.tab.colour"),
@@ -448,6 +472,9 @@ export function clipName(project: Project, clip: Clip | undefined): string {
   if (isCamera(clip)) return t("inspector.camera");
   if (isAdjustment(clip)) return t("inspector.adjustmentLayer");
   if (isText(clip)) return textLabel(clip) || t("inspector.tab.text");
+  const generator = generatorName(clip);
+  if (generator !== null) return generator;
+  if (isShape(clip)) return shapeLabel(clip);
   if (clip.media !== undefined)
     return project.media.find((m) => m.id === clip.media)?.name ?? t("inspector.clip");
   return project.sequences.find((s) => s.id === clip.sequence)?.name ?? t("inspector.clip");

@@ -51,6 +51,15 @@ import { Retimer } from "./retime";
 import { drawRetimed, readOf, seekPair, seekRun } from "./retime-layer";
 import { LatestWins, SETTLE_MS } from "./scrub";
 import { MediaImages, type MediaImageData } from "./media-images";
+import { InputClient, type InputNeed } from "./input-client";
+import {
+  givePersons,
+  pictured,
+  personNeeds,
+  personNeedsAhead,
+  type PersonState,
+  type Pictured,
+} from "./person-input";
 import type { StickerData } from "./sticker-runtime";
 import type { BackgroundImageData } from "./background-image";
 import type { TextFontData, TextItemData } from "./text-layouts";
@@ -139,6 +148,8 @@ interface LayerState {
   currentRun: number;
   /** The frame in the layer's target, if any. */
   shown: { run: number; time: number; duration: number } | null;
+  /** What that picture is of, for its person mask (S11.1); null for a file that is no media. */
+  picture: Pictured | null;
   cutAt: number | null;
   presented: number;
   presentedSinceReport: number;
@@ -247,6 +258,7 @@ export function isResourceError(message: string): boolean {
 const newLayerState = (): LayerState => ({
   currentRun: -1,
   shown: null,
+  picture: null,
   cutAt: null,
   presented: 0,
   presentedSinceReport: 0,
@@ -289,6 +301,7 @@ export function serveRenderer(scope: RendererScope): void {
     adjustments: [],
     stickers: [],
     texts: [],
+    shapes: [],
     transitions: [],
     duration: 0,
   };
@@ -327,6 +340,16 @@ export function serveRenderer(scope: RendererScope): void {
   let textFonts: TextFontData[] = [];
   /** Text-related pack items (S4.5 text animations, S4.8 caption styles), kept likewise. */
   const textItems = new Map<string, TextItemData>();
+  /** AI inputs (S11.1, S11.2): null while there is no input service to ask. */
+  let inputs: InputClient | null = null;
+  /** The masks of the last composite, and how many were the frame's own since the last report. */
+  let persons: PersonState = { exact: 0, waiting: 0, unavailable: [] };
+  let personsExact = 0;
+  let personsWaiting = 0;
+  /** What the last composite needs: an exact frame waits for it. */
+  let personsNeeded: InputNeed[] = [];
+  /** What each layer's picture in the scrub compositor is of. */
+  const scrubPictures = new Map<number, Pictured>();
   /** An effect that cannot run is reported once (both compositors would report it). */
   const effectErrors = new Set<string>();
   const reportEffect = (key: string, message: string) => {
@@ -601,7 +624,7 @@ export function serveRenderer(scope: RendererScope): void {
     gpu?.scrubCompositor.resize(scrubSize(workingSize(sequence, scale)));
     dropRangeTarget();
     display = null;
-    for (const state of layers) state.shown = null;
+    for (const state of layers) state.shown = state.picture = null;
   }
 
   /** Redraws the pictures after the targets were lost or rebuilt. */
@@ -853,6 +876,7 @@ export function serveRenderer(scope: RendererScope): void {
       const target = gpu?.compositor.layerTarget(layer);
       if (!gpu || !info || !target || contextLost) return false;
       const fit = runInfo?.transform.fit ?? "fit";
+      state.picture = runInfo ? pictured(runInfo, decoded, info, target) : null;
       gpu.compositor.setPictureBox(
         layer,
         gpu.uploader.upload(decoded.frame, info.rotation, target, fit),
@@ -886,6 +910,8 @@ export function serveRenderer(scope: RendererScope): void {
     state.shown = { run: id, time: t, duration: run.retime.frame };
     if (!gpu || !info || contextLost) return false;
     budget.set("upload", mipmappedTextureBytes(a.frame.codedWidth, a.frame.codedHeight));
+    // A picture between two frames takes the mask of the first: the matte follows its edges.
+    state.picture = pictured(run, a, info, workingSize(sequence, scale));
     return drawRetimed({
       retimer: gpu.retimer,
       compositor: gpu.compositor,
@@ -933,7 +959,9 @@ export function serveRenderer(scope: RendererScope): void {
     // One place builds a frame (adjustment layers, transitions); a hovered item from the
     // library rides on it (S3.4), never reaching export or the project. Below full preview
     // quality motion blur takes fewer samples (`previewSamples`, decision 0039).
-    gpu.compositor.composite(withOverride(frameDraws(timeline, draws, at, scale), override, at));
+    const frame = withOverride(frameDraws(timeline, draws, at, scale), override, at);
+    askPersons(frame, at);
+    gpu.compositor.composite(frame);
     gpu.retimer.keepOnly(
       new Set(
         timeline.layers.flatMap(({ layer }, i) =>
@@ -944,6 +972,35 @@ export function serveRenderer(scope: RendererScope): void {
     composedAt = at;
     display = null;
     dirty = scopesDue = true;
+  }
+
+  /** About what half a second of masks takes to work out (0.35-0.4 s at 30 fps, 0.7 s at 60). */
+  const LATE_LEAD = FLICKS_PER_SECOND / 2;
+
+  /**
+   * Gives the compositor the person masks of the layers' pictures (S11.1), as far as they are
+   * here, and asks for the rest and for those of the next seconds. While one is late the nearest
+   * stands in, so a cut-out may trail the picture; the stats say so, and the frame is drawn
+   * again once it has its own.
+   */
+  function askPersons(frame: ReturnType<typeof frameDraws>, at: number): void {
+    if (!gpu) return;
+    const pictures = new Map<number, Pictured>();
+    timeline.layers.forEach(({ layer }, i) => {
+      const picture = layers[i]?.picture;
+      if (picture) pictures.set(layer, picture);
+    });
+    const needs = personNeeds(gpu.compositor, frame, pictures);
+    personsNeeded = [...needs.values()];
+    persons = givePersons(gpu.compositor, inputs, needs, pictures);
+    personsExact += persons.exact;
+    personsWaiting += persons.waiting;
+    const ahead = personNeedsAhead(gpu.compositor, timeline, at, new Set(needs.keys()));
+    // Playing on with masks late, the ones under the playhead would be late again: first the
+    // footage from LATE_LEAD on, which can still be in time.
+    const late = playing && persons.waiting > 0;
+    const soon = personNeedsAhead(gpu.compositor, timeline, at + LATE_LEAD, new Set(needs.keys()));
+    inputs?.want(late ? [...soon, ...personsNeeded, ...ahead] : [...personsNeeded, ...ahead]);
   }
 
   /** Shows the exact frames at timeline time `t`. Resolves with the bottom layer's frame time. */
@@ -1128,15 +1185,24 @@ export function serveRenderer(scope: RendererScope): void {
         layer,
         gpu.fastUploader.upload(decoded.frame, info.rotation, target, run.transform.fit),
       );
+      const picture = pictured(run, decoded, info, target);
+      if (picture) scrubPictures.set(layer, picture);
+      else scrubPictures.delete(layer);
       const draws = timeline.layers.flatMap(({ layer: l }, i) => {
         const current = runIdAt(timeline, i, scrubTarget);
         return current < 0 ? [] : [runDraw(l, runOf(current), scrubTarget, scale)];
       });
       // One place builds a frame (adjustment layers, transitions); a hovered item from the
       // library rides on it (S3.4), never reaching export or the project.
-      gpu.scrubCompositor.composite(
-        withOverride(frameDraws(timeline, draws, scrubTarget, scale), override, scrubTarget),
+      const frame = withOverride(
+        frameDraws(timeline, draws, scrubTarget, scale),
+        override,
+        scrubTarget,
       );
+      // Masks that are here already; the resting frame asks for its own.
+      const needs = personNeeds(gpu.scrubCompositor, frame, scrubPictures);
+      givePersons(gpu.scrubCompositor, inputs, needs, scrubPictures);
+      gpu.scrubCompositor.composite(frame);
       display = gpu.scrubCompositor.texture;
       dirty = scopesDue = true;
       return true;
@@ -1195,7 +1261,7 @@ export function serveRenderer(scope: RendererScope): void {
     layerExactAt[layerIndex] = t;
     if (layerExactAt.every((at) => at === scrubTarget)) {
       const texture = gpu?.compositor.texture;
-      if (texture) gpu?.cache.store(frameKey(scrubTarget), texture);
+      if (texture && persons.waiting === 0) gpu?.cache.store(frameKey(scrubTarget), texture);
       for (const resolve of settleWaiters.splice(0)) resolve();
     }
   }
@@ -1426,11 +1492,12 @@ export function serveRenderer(scope: RendererScope): void {
 
   function play(from: number, session: number): void {
     // Nothing to play: no pictures, and no sound past `from` (a timeline of sound alone plays on
-    // the audio clock with an empty picture). Texts, stickers and adjustment layers are pictures
+    // the audio clock with an empty picture). Texts, shapes, stickers and adjustment layers are pictures
     // with nothing to decode: they play on the display clock like a gap does.
     const pictures =
       timeline.runs.length > 0 ||
       timeline.texts.length > 0 ||
+      timeline.shapes.length > 0 ||
       timeline.stickers.length > 0 ||
       timeline.adjustments.length > 0;
     if (!pictures && !(session > 0 && soundEnd > from)) return;
@@ -1452,6 +1519,7 @@ export function serveRenderer(scope: RendererScope): void {
       const state = newLayerState();
       state.currentRun = runIdAt(timeline, i, from);
       state.shown = layers[i]?.shown ?? null;
+      state.picture = layers[i]?.picture ?? null;
       return state;
     });
     syncChecks = outOfSync = 0;
@@ -1955,6 +2023,12 @@ export function serveRenderer(scope: RendererScope): void {
           return play ? [{ ...play }] : [];
         }),
       },
+      persons: {
+        exact: personsExact,
+        waiting: personsWaiting,
+        now: persons.waiting,
+        unavailable: persons.unavailable,
+      },
       effects: gpu?.compositor.effectStatus() ?? [],
       text: textStats(gpu?.compositor.textStats() ?? { times: [], glyphs: 0, frames: 0 }),
       scopes: {
@@ -1974,6 +2048,7 @@ export function serveRenderer(scope: RendererScope): void {
     for (const state of layers) state.presentedSinceReport = 0;
     tickTotal = tickMax = ticks = refreshMax = 0;
     decodeTotal = decodes = 0;
+    personsExact = personsWaiting = 0;
   }
 
   // --- loading ---
@@ -2001,6 +2076,7 @@ export function serveRenderer(scope: RendererScope): void {
       adjustments: [],
       stickers: [],
       texts: [],
+      shapes: [],
       transitions: [],
       duration: 0,
     };
@@ -2067,7 +2143,9 @@ export function serveRenderer(scope: RendererScope): void {
       (cut) =>
         cut.adjustment ||
         cut.sticker !== undefined ||
+        cut.generator !== undefined ||
         cut.text !== undefined ||
+        cut.shape !== undefined ||
         sources[cut.source]?.info,
     );
     // A quick copy that cannot be opened is done without.
@@ -2097,6 +2175,7 @@ export function serveRenderer(scope: RendererScope): void {
         run.reverse ?? "",
         JSON.stringify(run.retime ?? null),
         JSON.stringify(run.quick ?? null),
+        run.media ?? "",
       ].join("|");
     const newIds = new Map(next.runs.map((run, id) => [key(run), id]));
     const remap = (id: number) => {
@@ -2192,6 +2271,15 @@ export function serveRenderer(scope: RendererScope): void {
         return;
       case "resize":
         resize(message.size);
+        return;
+      case "inputs":
+        inputs = new InputClient(message.port, () => {
+          // A picture at rest is drawn again with what came; playback takes it as it goes.
+          gpu?.cache.clear();
+          if (!playing && (persons.waiting > 0 || persons.unavailable.length > 0))
+            compositeDue = true;
+        });
+        if (!playing) compositeDue = true;
         return;
       case "lut":
         if (message.lut) luts.set(message.id, message.lut);
@@ -2357,6 +2445,11 @@ export function serveRenderer(scope: RendererScope): void {
         await gpu?.compositor.backgroundReady();
         await gpu?.compositor.textReady(timelineWords(timeline, sequence));
         await showExact(message.time);
+        // And its person masks: drawn again with every layer's own (S11.1).
+        if (persons.waiting > 0 && inputs) {
+          await inputs.ready(personsNeeded);
+          composite(message.time);
+        }
         const pixels = gpu?.compositor.readPixels();
         if (!pixels) throw new Error("No composite to read");
         const { width, height } = workingSize(sequence, scale);

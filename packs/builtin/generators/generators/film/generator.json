@@ -1,0 +1,24 @@
+{
+  "id": "film",
+  "name": "Film",
+  "description": "Grain, dust, scratches and flicker on clear film, to lay over other clips.",
+  "category": "texture",
+  "tags": ["film", "grain", "dust", "scratches", "overlay", "old"],
+  "shader": "glsl300es",
+  "params": [
+    { "key": "grain", "type": "range", "min": 0, "max": 1, "default": 0.4 },
+    { "key": "dust", "type": "range", "label": "Dust", "min": 0, "max": 1, "default": 0.5 },
+    {
+      "key": "scratches",
+      "type": "range",
+      "label": "Scratches",
+      "min": 0,
+      "max": 1,
+      "default": 0.4
+    },
+    { "key": "flicker", "type": "range", "label": "Flicker", "min": 0, "max": 1, "default": 0.3 },
+    { "key": "size", "type": "range", "min": 1, "max": 6, "default": 1 }
+  ],
+  "uniforms": { "u_tick": "floor(time * 24 + 0.01)" },
+  "passes": [{ "frag": "film.frag", "target": "out" }]
+}

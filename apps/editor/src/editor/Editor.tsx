@@ -33,6 +33,8 @@ import { ProjectPacks } from "../effects/project-packs";
 import { packStore } from "../store/store";
 import { useStoreRevision } from "../store/StoreBrowser";
 import { AttributionsDialog, StoreDialog } from "../store/StoreWindows";
+import { ProjectInputs } from "../ai/inputs";
+import { speech } from "../ai/speech";
 import { SpeechWindows } from "../ai/SpeechDialogs";
 import { ExportCentre } from "../export/ExportCentre";
 import { CoverKeeper } from "../export/cover";
@@ -308,6 +310,15 @@ function Frame({
       if (window.renderlyAutomation === automation) delete window.renderlyAutomation;
     };
   }, [automation]);
+  // Person masks for cut-outs and effects (S11.1, decision 0059): read by previews and exports.
+  useEffect(() => {
+    const inputs = new ProjectInputs(session, status, exports.jobs);
+    if (import.meta.env.DEV) window.renderlyInputs = inputs;
+    return () => {
+      inputs.dispose();
+      if (window.renderlyInputs === inputs) delete window.renderlyInputs;
+    };
+  }, [session, status, exports]);
   // Proxies (S9.1, decision 0048): made in the session's jobs list, read by the preview only.
   const proxies = useMemo(
     () =>
@@ -365,6 +376,7 @@ function Frame({
           (listener) => effectLibrary.subscribe(listener),
           (listener) => transitionLibrary.subscribe(listener),
           (listener) => itemLibrary.subscribe(listener),
+          (listener) => speech.subscribe(listener),
           (listener) => {
             let stop: (() => void) | undefined;
             const off = onTextFontFeed((feed) => {
@@ -487,6 +499,7 @@ function Frame({
   // Proxy states change what the proxy actions can do (made, being made, on or off).
   useEffect(() => proxies.subscribe(() => actions.changed()), [proxies, actions]);
   useEffect(() => prerenders.subscribe(() => actions.changed()), [prerenders, actions]);
+  useEffect(() => speech.subscribe(() => actions.changed()), [actions]);
   // A tab that becomes the writer copies the packs it found elsewhere into the project folder.
   useEffect(() => packs.sync(), [packs, role]);
   useEffect(() => {

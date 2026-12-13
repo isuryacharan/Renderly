@@ -1,0 +1,19 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "builtin.generators",
+  "version": "1.0.0",
+  "name": "Renderly generators",
+  "description": "The generators that ship with Renderly: solids, gradients, noise, paper, film and light rays.",
+  "author": { "name": "Renderly contributors" },
+  "license": "Apache-2.0",
+  "requires": { "renderly": ">=1.0", "inputs": [] },
+  "items": [
+    { "type": "generator", "path": "generators/solid/generator.json" },
+    { "type": "generator", "path": "generators/gradient/generator.json" },
+    { "type": "generator", "path": "generators/noise/generator.json" },
+    { "type": "generator", "path": "generators/paper/generator.json" },
+    { "type": "generator", "path": "generators/film/generator.json" },
+    { "type": "generator", "path": "generators/light-rays/generator.json" }
+  ]
+}

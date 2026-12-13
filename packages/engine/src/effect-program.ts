@@ -40,30 +40,33 @@ import {
   PRELUDE,
   random01,
   SLOTS,
+  type AiInput,
   type EffectItem,
+  type GeneratorItem,
   type Expr,
   type LoadedPack,
   type Param,
   type ParamValue,
+  type ShaderKind,
   type Slot,
   type Target,
   type TransitionItem,
 } from "@renderly/packs";
 
 /**
- * A pack effect or transition as the engine is given it: plain data, so it crosses to the render
- * and export workers. It comes from a pack the validator accepted (`LoadedItem` of type "effect",
- * or "transition" with `kind` "transition").
+ * A pack effect, transition or generator as the engine is given it: plain data, so it crosses to
+ * the render and export workers. It comes from a pack the validator accepted (`LoadedItem` of type
+ * "effect", or "transition" or "generator" with that `kind`).
  */
 export interface EffectItemData {
-  /** "transition" for a transition item (S3.3); an effect when left out. */
-  kind?: "effect" | "transition";
+  /** "transition" (S3.3) or "generator" (S12.1) for such an item; an effect when left out. */
+  kind?: ShaderKind;
   pack: string;
   version: string;
   /** The pack's content hash (what the project pins). */
   hash: string;
   /** The item file, as the validator parsed it (defaults filled in). */
-  item: EffectItem | TransitionItem;
+  item: EffectItem | TransitionItem | GeneratorItem;
   /** Each pass's shader file, from the pack root, in pass order. */
   passFiles: readonly string[];
   /** Shader sources by path from the pack root. */
@@ -96,8 +99,11 @@ export interface EffectProgram {
   key: string;
   /** The pack's content hash the program was built from (absent for the app's own items). */
   hash?: string;
-  /** "transition": its passes read `u_from`, `u_to` and `u_progress` instead of `u_source`. */
-  kind: "effect" | "transition";
+  /**
+   * "transition": its passes read `u_from`, `u_to` and `u_progress` instead of `u_source`;
+   * "generator": they read no picture.
+   */
+  kind: ShaderKind;
   name: string;
   slot: Slot;
   params: readonly Param[];
@@ -107,21 +113,22 @@ export interface EffectProgram {
   uniforms: Readonly<Record<string, Expr>>;
   /** Bloom over the result, 0 to 1 (0: none), or an expression for it. */
   bloom: number | Expr;
+  /** The AI inputs its passes read (S11.2): pictures the host binds as `u_<input>`. */
+  aiInputs?: readonly AiInput[];
   /** The app's own items only: their passes read uniforms the host works out (builtin-color.ts). */
   builtin?: true;
 }
 
 /** A shaped expression's variables: the parameters expressions can read, and the host values. */
-function variablesOf(item: EffectItem | TransitionItem, kind: "effect" | "transition"): string[] {
+function variablesOf(item: EffectItemData["item"], kind: ShaderKind): string[] {
   return [
     ...item.params.filter((p) => EXPRESSION_TYPES.includes(p.type)).map((p) => p.key),
     ...expressionHostVariables(kind),
   ];
 }
 
-/** An item's slot: an effect's own, "stylize" for a transition (which has none). */
-const slotOf = (item: EffectItem | TransitionItem): Slot =>
-  "slot" in item ? item.slot : "stylize";
+/** An item's slot: an effect's own, "stylize" for a transition or a generator (which have none). */
+const slotOf = (item: EffectItemData["item"]): Slot => ("slot" in item ? item.slot : "stylize");
 
 function parseAll(
   uniforms: Readonly<Record<string, string>> | undefined,
@@ -180,6 +187,7 @@ export function buildProgram(
         passes,
         uniforms: parseAll(item.uniforms, variables, "uniform"),
         bloom,
+        ...(item.inputs.length > 0 ? { aiInputs: item.inputs } : {}),
       },
     };
   } catch (error) {
@@ -270,6 +278,19 @@ export interface HostValues {
 export function hostValues(use: EffectUse, clipTime: number, width: number, height: number) {
   const { frame, time } = effectClock(clipTime, use.rate);
   return { frame, time, width, height, seed: use.seed >>> 0 };
+}
+
+/** The host values of a generator at its own time `time` (flicks), at an output size (S12.1). */
+export function generatorHostValues(use: EffectUse, time: number, width: number, height: number) {
+  return {
+    frame: effectClock(time, use.rate).frame,
+    // Its own time as it is: the caller gives the time of a whole frame of the timeline, so at
+    // another speed it moves in even steps.
+    time: Math.max(0, time) / FLICKS_PER_SECOND,
+    width,
+    height,
+    seed: use.seed >>> 0,
+  };
 }
 
 /**
@@ -508,7 +529,7 @@ export async function loadTransitionPack(
 const IMAGE_FILE = /\.(png|jpe?g|webp)$/i;
 
 /**
- * The effect items of a pack the validator accepted, as the engine is given them. With the pack's
+ * The effect and generator items of a pack the validator accepted, as the engine is given them. With the pack's
  * files, each item also carries the images in its folder (what image parameters choose from).
  */
 export function effectItemsOf(
@@ -517,7 +538,7 @@ export function effectItemsOf(
   files?: Readonly<Record<string, Uint8Array | string>>,
 ): EffectItemData[] {
   return pack.items.flatMap((item) => {
-    if (item.type !== "effect") return [];
+    if (item.type !== "effect" && item.type !== "generator") return [];
     const images: Record<string, Uint8Array> = {};
     const prefix = item.dir ? `${item.dir}/` : "";
     for (const [path, bytes] of Object.entries(files ?? {}))
@@ -525,6 +546,7 @@ export function effectItemsOf(
         images[path.slice(prefix.length)] = bytes;
     return [
       {
+        ...(item.type === "generator" ? { kind: "generator" as const } : {}),
         pack: pack.manifest.id,
         version: pack.manifest.version,
         hash,

@@ -5,7 +5,7 @@
 import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
-import { componentDefaults, LinkBinding, type Expression } from "./components";
+import { componentDefaults, ITEM_COMPONENTS, LinkBinding, type Expression } from "./components";
 import { componentOn, repeatableOn } from "./keyframe-commands";
 import { isLive, linkNameProblem, namedComponent, parseProperty, propertyOf } from "./links";
 import { maskOn } from "./mask-target";
@@ -63,8 +63,8 @@ export const SetExpression = defineCommand({
     if (!propertyOf(component, path))
       throw new CommandError(
         "rejected",
-        type === "effect" && path.startsWith("params.")
-          ? "The effect has no number stored there; set it first"
+        ITEM_COMPONENTS.includes(type) && path.startsWith("params.")
+          ? `The ${type} has no number stored there; set it first`
           : `${type}.${path} is not a number an expression can drive`,
         "path",
       );

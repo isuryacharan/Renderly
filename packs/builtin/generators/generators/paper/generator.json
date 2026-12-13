@@ -1,0 +1,14 @@
+{
+  "id": "paper",
+  "name": "Paper",
+  "description": "A sheet of paper with fibres and a slight unevenness.",
+  "category": "texture",
+  "tags": ["paper", "texture", "background", "grainy"],
+  "shader": "glsl300es",
+  "params": [
+    { "key": "color", "type": "color", "default": "#efe6d3" },
+    { "key": "amount", "type": "range", "min": 0, "max": 1, "default": 0.5 },
+    { "key": "scale", "type": "range", "min": 0.25, "max": 4, "default": 1 }
+  ],
+  "passes": [{ "frag": "paper.frag", "target": "out" }]
+}

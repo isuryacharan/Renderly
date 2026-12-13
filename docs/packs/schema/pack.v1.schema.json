@@ -117,7 +117,8 @@
               "sticker",
               "adjustment",
               "textAnimation",
-              "captionStyle"
+              "captionStyle",
+              "generator"
             ]
           },
           "path": {

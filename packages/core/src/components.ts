@@ -10,6 +10,7 @@ import { z } from "./zod";
 import { ID_PATTERN } from "./ids";
 import { FLICKS_PER_SECOND } from "./time";
 import { counterFields, textAnimationFields, textFields } from "./text-schema";
+import { shapeFields } from "./shape-schema";
 import { curveProblem } from "./timemap";
 import { loudnessFields } from "./loudness-schema";
 import { curvesFields, hslFields, wheelsFields } from "./colour-depth";
@@ -184,7 +185,17 @@ export function drivableRange(type: string, path: string): NumberRange | null {
     const def: Def | undefined = bare(node)?.def as unknown as Def | undefined;
     if (!def) return null;
     // An effect's parameter: what it stores says whether it is a number (its pack has its range).
-    if (def.type === "union") return i === parts.length - 1 && /^[xy]$/.test(part) ? {} : null;
+    if (def.type === "union") {
+      // A shape's node, of whatever kind: a field's range is the same in every kind that has it.
+      const holder: ComponentShape | undefined = def.options
+        ?.map((o) => (bare(o)?.def as unknown as Def | undefined)?.shape)
+        .find((shape) => shape && Object.hasOwn(shape, part));
+      if (holder) {
+        node = holder[part];
+        continue;
+      }
+      return i === parts.length - 1 && /^[xy]$/.test(part) ? {} : null;
+    }
     if (def.type === "object" && def.shape && Object.hasOwn(def.shape, part))
       node = def.shape[part];
     else if (def.type === "tuple" && def.items?.length === 2 && /^[xy]$/.test(part))
@@ -650,6 +661,42 @@ registerComponent("chromaKey", {
 /** The chroma key's keyframable fields. */
 export const KEY_ANIMATABLE = ["tolerance", "softness", "spill", "smoothing"] as const;
 
+/** What stands behind a cut-out person. */
+export const CUTOUT_BACKGROUNDS = ["none", "blur", "color"] as const;
+export type CutoutBackground = (typeof CUTOUT_BACKGROUNDS)[number];
+
+/**
+ * A cut-out of the people in a clip's footage (version 35, S11.1, decision 0059), made from the
+ * footage's person masks, which are worked out on the device and are not project data. It reads the
+ * source picture as decoded and runs before the chroma key, the grade and the masks. Without the
+ * masks (no model, or footage it cannot read) the clip is drawn unchanged. Off until `enabled`.
+ * - `background`: what stands behind the people: nothing (the clips below show), the clip's own
+ *   background out of focus, or one colour.
+ * - `color`: that colour, `#rrggbb`. `blur`: how far out of focus (0 to 1).
+ * - `edge`: moves the edge in (below 0) or out (above 0), -1 to 1.
+ * - `outlineWidth`: a line round the people, as a share of the picture's shorter side (0: none);
+ *   `outlineColor`: its colour.
+ * `blur`, `edge` and `outlineWidth` are keyframable.
+ */
+registerComponent("cutout", {
+  enabled: z.boolean().default(false),
+  background: z.enum(CUTOUT_BACKGROUNDS).default("none"),
+  color: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/, "must be a colour like #1a2b3c")
+    .default("#ffffff"),
+  blur: z.number().min(0).max(1).default(0.5),
+  edge: z.number().min(-1).max(1).default(0),
+  outlineWidth: z.number().min(0).max(0.05).default(0),
+  outlineColor: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/, "must be a colour like #1a2b3c")
+    .default("#ffffff"),
+});
+
+/** The cut-out's keyframable fields. */
+export const CUTOUT_ANIMATABLE = ["blur", "edge", "outlineWidth"] as const;
+
 /** What an effect parameter stores (version 9): what its control shows (packs' params.ts). */
 export const EffectParamValue = z.union([
   z.number(),
@@ -691,6 +738,29 @@ registerComponent("effect", {
   enabled: z.boolean().default(true),
   params: z.record(z.string(), EffectParamValue).default({}),
 });
+
+/**
+ * A generator clip's picture (version 36, S12.1, decision 0061): the item that makes it. The clip
+ * has no other source and sits on a video track; a clip holds one generator, and it never leaves
+ * its clip (`generator.add` makes both).
+ * - `id`: names it for the commands it shares with effects (`effect.set`, `effect.update`, the
+ *   keyframe and expression commands); made from the clip's id.
+ * - `pack`, `item`, `version`, `params` and the keys under `keys`: as an effect's.
+ * - `seed`: what its randomness starts from (`u_seed`). Kept here, not worked out from the clip's
+ *   id, so both halves of a split show the same picture and a person can ask for another one.
+ */
+registerComponent(
+  "generator",
+  {
+    id: z.string().regex(ID_PATTERN, "must be a 16-character id"),
+    pack: z.string().min(1).max(64),
+    item: z.string().min(1).max(64),
+    version: z.string().regex(/^\d+\.\d+\.\d+$/, "must be MAJOR.MINOR.PATCH"),
+    seed: z.int().min(0).max(0xffffffff).default(0),
+    params: z.record(z.string(), EffectParamValue).default({}),
+  },
+  { still: ["seed"] },
+);
 
 /** Named easings of a transition's progress (the pack format's, docs/packs/format.md). */
 export const TRANSITION_EASINGS = ["linear", "easeIn", "easeOut", "easeInOut"] as const;
@@ -738,6 +808,14 @@ registerComponent(
 registerComponent("text", textFields, { still: ["runs", "width"] });
 
 /**
+ * A shape clip's drawing (version 37, S10.3, decision 0058; shape-schema.ts): a tree of groups,
+ * sources (rectangle, ellipse, star or polygon, path) and paints, kept by node id so that keys
+ * and expressions name a node's field ("nodes.<id>.size"). A shape clip has no source and sits on
+ * a video track.
+ */
+registerComponent("shape", shapeFields, { still: ["root"] });
+
+/**
  * A text clip's counter (version 30, S7.6): its content is replaced by a number that keys or an
  * expression move (text-schema.ts; text.ts `counterText` writes it).
  */
@@ -760,8 +838,14 @@ registerComponent("audioCompressor", audioCompressorFields);
 registerComponent("audioLimiter", audioLimiterFields);
 registerComponent("audioNoise", audioNoiseFields, { still: ["profile"] });
 
-/** Component types a clip may hold more than one of; each names itself by an `id`. */
-export const REPEATABLE_COMPONENTS: readonly string[] = ["effect", ...AUDIO_EFFECT_TYPES];
+/** Component types whose fields are a pack item's parameters, under `params`. */
+export const ITEM_COMPONENTS: readonly string[] = ["effect", "generator"];
+
+/**
+ * Component types commands name by an `id`: the ones a clip may hold more than one of, and a
+ * generator, which shares the effects' commands.
+ */
+export const REPEATABLE_COMPONENTS: readonly string[] = [...ITEM_COMPONENTS, ...AUDIO_EFFECT_TYPES];
 
 /**
  * A clip's loudness normalisation (version 25, S8.1): a gain in decibels the mix applies on top of

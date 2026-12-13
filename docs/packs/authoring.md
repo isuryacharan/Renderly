@@ -36,17 +36,17 @@ my-glow/
 ```
 
 There is a template per item type: `new effect`, `new transition`, `new filter`, `new animation`,
-`new curve`, `new sticker`, `new adjustment`, `new textAnimation` and `new captionStyle`. Each one
-is a complete, working pack that passes the validator with no issues; the
+`new curve`, `new sticker`, `new adjustment`, `new textAnimation`, `new captionStyle` and
+`new generator`. Each one is a complete, working pack that passes the validator with no issues; the
 [tutorials](#tutorials) below take each type further. Pick an id that is yours:
 reverse-dotted lowercase words, such as `yourname.glow`. `builtin.` is reserved for the app.
 
-**2. Open it in the editor.** For an effect or a transition, open Pack Studio from the toolbar
+**2. Open it in the editor.** For an effect, a transition or a generator, open Pack Studio from the toolbar
 (or "Pack Studio" in the command palette) and choose the folder. Studio shows the item on a sample picture, or an effect on the
 clip you have selected, reloads it whenever you save a file, builds the parameter panel from the
 manifest, and runs the determinism and transition checks as you work. A pack open in Studio is
-for this session only: it is never saved into a project. Pack Studio shows effects and
-transitions only; for the other item types, and to use any pack in a project, install it: open
+for this session only: it is never saved into a project. Pack Studio shows effects,
+transitions and generators only; for the other item types, and to use any pack in a project, install it: open
 the **Pack store** from the toolbar and choose **Install a pack from a folder** (or **Install a
 pack from a file** for a built `.zip`). A pack installed this way is marked "Unreviewed". After a
 change, install it again with a new version number; see [Publishing](#publishing) for why a
@@ -190,7 +190,7 @@ Every tutorial follows the same steps:
    `path` in `pack.json` pointing at it.
 2. **Write the item** as shown.
 3. **Validate:** `pnpm pack:cli validate ../my-pack` must say `valid (0 errors, 0 warnings)`.
-4. **Try it in the editor:** effects and transitions in Pack Studio; everything else by
+4. **Try it in the editor:** effects, transitions and generators in Pack Studio; everything else by
    installing the folder from the Pack store (**Install a pack from a folder**) and finding the
    item where the tutorial says.
 
@@ -206,6 +206,7 @@ The tutorial packs are under CC0-1.0, so you may copy them freely; put your own 
 - [Adjustment preset: Morning](#adjustment-preset-morning)
 - [Text animation: Word drop](#text-animation-word-drop)
 - [Caption style: Marker](#caption-style-marker)
+- [Generator: Night sky](#generator-night-sky)
 
 ### Effect: Duotone
 
@@ -888,6 +889,100 @@ at most 80% of the frame wide:
 **Try it.** Install the folder, select a caption clip (or generate captions first; see the user
 guide's [captions page](../guide/text-and-captions.md)), open the library's **Captions** tab and
 choose Marker in its caption style list.
+
+### Generator: Night sky
+
+Folder: [`tutorials/night-sky/`](tutorials/night-sky/). A generator is shader passes with no source
+picture ([format.md, Generators](format.md#generators)): it makes one. It becomes a clip of its own
+on a video track. Night sky puts one star in each cell of a grid and lets it twinkle.
+
+<!-- tutorial-file: night-sky/pack.json -->
+```json
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.night-sky",
+  "version": "1.0.0",
+  "name": "Night sky",
+  "description": "Tutorial: a generator that draws twinkling stars.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "generator",
+      "path": "generators/night-sky/generator.json"
+    }
+  ]
+}
+```
+
+The item looks like an effect's, without a `slot` and without `inputs` on its pass, and with the
+`duration` a new clip lasts. The sky's colour has `"alpha": true`, so a person can make the sky
+see-through and lay the stars over footage:
+
+<!-- tutorial-file: night-sky/generators/night-sky/generator.json -->
+```json
+{
+  "id": "night-sky",
+  "name": "Night sky",
+  "description": "Twinkling stars on a night sky, or on nothing.",
+  "category": "background",
+  "tags": ["stars", "night", "sky"],
+  "shader": "glsl300es",
+  "duration": 5,
+  "params": [
+    { "key": "color", "type": "color", "default": "#0b1230", "alpha": true },
+    { "key": "density", "type": "range", "min": 2, "max": 40, "default": 16 },
+    { "key": "speed", "type": "range", "min": 0, "max": 4, "default": 1 }
+  ],
+  "uniforms": { "u_beat": "time * speed" },
+  "passes": [{ "frag": "night-sky.frag", "target": "out" }]
+}
+```
+
+Randomness comes from `rl_hash` with `u_seed`, so the stars stay put from frame to frame and in
+export, and every new clip gets a sky of its own. Only the brightness moves, with the shaped uniform
+`u_beat`. Write the result premultiplied:
+
+<!-- tutorial-file: night-sky/generators/night-sky/night-sky.frag -->
+```glsl
+// Night sky: one star in each cell of a grid, at a random place in it, that twinkles.
+
+void main() {
+  vec2 grid = v_uv * vec2(rl_aspect(), 1.0) * p_density;
+  uvec2 cell = uvec2(floor(grid));
+  // Three random numbers for this cell, the same on every frame.
+  float x = rl_unit(rl_hash(uvec4(cell, 1u, u_seed)));
+  float y = rl_unit(rl_hash(uvec4(cell, 2u, u_seed)));
+  float size = rl_unit(rl_hash(uvec4(cell, 3u, u_seed)));
+
+  // Kept away from the cell's edges, so no star is cut off.
+  vec2 place = mix(vec2(0.2), vec2(0.8), vec2(x, y));
+  float radius = mix(0.02, 0.12, size * size * size);
+  float star = 1.0 - smoothstep(0.0, radius, length(fract(grid) - place));
+
+  // Each star has its own phase; speed 0 stops the twinkling.
+  star *= 0.7 + 0.3 * sin(u_beat * 3.0 + x * rl_TAU);
+
+  // White stars over the sky's colour, premultiplied.
+  vec4 sky = rl_premultiply(p_color);
+  o_color = vec4(vec3(star), star) + sky * (1.0 - star);
+}
+```
+
+**Try it.** Open Pack Studio and choose the folder: the stars show by themselves, and the
+determinism check passes. Installed, it is in the **Generators** tab: click it and a 5-second clip
+goes onto a video track at the playhead, with its parameters in the inspector's **Generator** tab.
+
+**Next steps.** Keep sizes in shares of the frame's height (`v_uv * vec2(rl_aspect(), 1.0)`), as
+here, so a clip looks the same at every output size; the app's own generators are in
+`packs/builtin/generators/`.
 
 ## Publishing
 

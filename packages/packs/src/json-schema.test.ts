@@ -13,6 +13,7 @@ import {
   effectSchema,
   filterSchema,
   FORMAT_VERSION,
+  generatorSchema,
   packSchema,
   stickerSchema,
   textAnimationSchema,
@@ -32,6 +33,7 @@ const SCHEMAS = {
   adjustment: { schema: adjustmentSchema, title: "Renderly pack adjustment preset item" },
   textAnimation: { schema: textAnimationSchema, title: "Renderly pack text animation item" },
   captionStyle: { schema: captionStyleSchema, title: "Renderly pack caption style item" },
+  generator: { schema: generatorSchema, title: "Renderly pack generator item" },
 };
 
 function generate(name: keyof typeof SCHEMAS): string {

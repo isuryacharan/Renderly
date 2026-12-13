@@ -257,6 +257,11 @@ describe("layout.align", () => {
     });
     expect(clipBox(store.project, seq(), clip(a), 0, [0.4, 0.1]).left).toBeCloseTo(0, 9);
     expect(box(a).left).toBeCloseTo(-0.3, 9);
+    // What it shows may be off its layer's centre (a shape's paints).
+    const off = [0.4, 0.1, 0.2, -0.1] as const;
+    const centred = clipBox(store.project, seq(), clip(a), 0, [0.4, 0.1]);
+    expect(clipBox(store.project, seq(), clip(a), 0, off).left).toBeCloseTo(centred.left + 0.2, 9);
+    expect(clipBox(store.project, seq(), clip(a), 0, off).top).toBeCloseTo(centred.top - 0.1, 9);
   });
 
   it("refuses one clip against the selection, sound and locked tracks", () => {

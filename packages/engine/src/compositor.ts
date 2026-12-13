@@ -21,6 +21,12 @@
 // order source → chroma key → grade → mask → opacity → blend. The matte view draws one layer's
 // alpha (after its key and mask, before its opacity) as grey on black, and nothing else.
 //
+// Cut-outs (S11.1, person-matte.ts) come first of all: a clip with one is drawn from a picture of
+// its people made before the layers are drawn (`prepareCutOuts`), so its key, grade, masks and
+// effects all work on that. The mask comes from outside (`setPersons`); without it the clip is
+// drawn as it is. A pack effect that reads `u_personMask` (S11.2) gets the same matte placed in
+// the frame as the clip is.
+//
 // Pack effects (S3.2, effect-runtime.ts) on a clip run in the frame, between its colour and its
 // mask: source → chroma key → builtin.color (the LUT and adjust, fused into the sampling as
 // before) → the clip's pack effects in slot order (filter, adjust, grade, stylize; stylize in the
@@ -43,7 +49,8 @@
 // the item (a sandboxed script's description, executed by the host) over them, the result over
 // the composite. A scripted item that cannot draw (suspended, starting) is a plain cut too.
 
-import type { BackgroundSettings } from "@renderly/core";
+import type { BackgroundSettings, CutoutValues } from "@renderly/core";
+import type { FrameInput } from "@renderly/media";
 import * as THREE from "three";
 import {
   BLACK_BACKGROUND,
@@ -65,11 +72,14 @@ import {
 } from "./builtin-color";
 import {
   bySlot,
+  generatorHostValues,
   hostValues,
   transitionHostValues,
   usableProgram,
   type EffectItemData,
+  type EffectProgram,
 } from "./effect-program";
+import { PersonMattes, type MatteLayer, type PersonPicture } from "./person-matte";
 import { EffectRuntime, type EffectStatus, type EffectStep } from "./effect-runtime";
 import type { ScriptedRuntime, ScriptBackend } from "./scripted-runtime";
 import type { ScriptedItemData } from "@renderly/packs/scripted";
@@ -77,6 +87,7 @@ import {
   applyMatrix,
   effectItemKey,
   MAX_CLIP_PLANES,
+  type EffectUse,
   MAX_MOTION_SAMPLES,
   nestScale,
   outerScale,
@@ -99,8 +110,11 @@ import { MediaImages } from "./media-images";
 import { StickerRuntime, type StickerData } from "./sticker-runtime";
 import { BackgroundImages, coverScale, type BackgroundImageData } from "./background-image";
 import { textMaskDraw } from "./mask-text";
-import type { GraphText } from "@renderly/core";
+import type { GraphShape, GraphText } from "@renderly/core";
 import type { TextFontData, TextItemData } from "./text-layouts";
+import { shapeSceneAt } from "./shape-layout";
+import type { ShapeScene } from "./shape-scene";
+import { ShapeRuntime } from "./shape-runtime";
 import { TextRuntime, type TextDrawStats } from "./text-runtime";
 import { LruKeys } from "./scrub";
 import type { CutPair, FrameGroup, Transform } from "./timeline";
@@ -443,8 +457,15 @@ export interface LayerDraw {
    * and then through the clip's effects, mask, opacity and blend as a clip with effects is.
    */
   text?: { text: GraphText; time: number };
+  /**
+   * A shape clip (S10.3): its tree at clip time `time`, drawn placed in the frame
+   * (shape-layout.ts, shape-runtime.ts), then as a text is.
+   */
+  shape?: { shape: GraphShape; time: number };
   /** A sticker (S3.10): its picture at its own time is drawn into the layer's target first. */
   sticker?: { key: string; time: number };
+  /** A generator (S12.1): its item makes the layer's picture at its own time, drawn first. */
+  generator?: { use: EffectUse; time: number };
   /** A transition between two clips at timeline time `t` (timeline.ts `frameDraws`). */
   transition?: { from: LayerDraw; to: LayerDraw; pair: CutPair; t: number };
   /**
@@ -675,8 +696,14 @@ export class Compositor {
   /** Image files clips show (decision 0064). */
   readonly images: MediaImages;
   private readonly ownImages: MediaImages | null;
+  /** The generator picture each layer's target holds, so an unchanged one is not made again. */
+  private readonly generated = new Map<
+    number,
+    { target: THREE.WebGLRenderTarget; program: EffectProgram; key: string }
+  >();
   /** Text clips (S4.3). */
   private readonly texts: TextRuntime;
+  private readonly shapes: ShapeRuntime;
   /**
    * Scripted transitions (S3.9): loaded with the sandboxes the first time a scripted item is
    * given, so no bundle carries them before then. Null until loaded.
@@ -692,6 +719,17 @@ export class Compositor {
   private textBlur: THREE.WebGLRenderTarget | null = null;
   /** A transition's two clips, each drawn whole as it sits in the frame. */
   private sides: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null = null;
+  /** Person masks (S11.1): refined to the picture's edges, and the cut-outs made with them. */
+  private readonly persons: PersonMattes;
+  /** The mask of each layer's picture, given for the next composite (`setPersons`). */
+  private personOf: ReadonlyMap<number, PersonPicture> = new Map();
+  /** Layers drawn cut out in this composite: what stands for their own picture. */
+  private readonly cutOut = new Map<number, THREE.WebGLRenderTarget>();
+  /** Counts the pictures put into layers' targets: a matte is worked out once for each. */
+  private readonly serials = new Map<number, number>();
+  private pictures = 0;
+  /** A clip's person matte placed in the frame, for its pack effects (S11.2). */
+  private personPlaced: THREE.WebGLRenderTarget | null = null;
   /** Layers refused a target because of the memory ceiling, since the last reset. */
   refused = 0;
   /**
@@ -724,8 +762,10 @@ export class Compositor {
     this.images = images ?? (this.ownImages as MediaImages);
     this.effects = new EffectRuntime(renderer, budget, name, onEffectError, onEffectImages);
     this.stickers = new StickerRuntime(renderer, onEffectImages, this.images);
+    this.shapes = new ShapeRuntime(renderer, budget, name);
     this.texts = new TextRuntime(renderer, budget, name, onEffectImages, onEffectError);
     this.backgroundImages = new BackgroundImages(budget, name, onEffectImages);
+    this.persons = new PersonMattes(renderer, budget, name);
     this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
   }
 
@@ -867,9 +907,11 @@ export class Compositor {
     this.releaseTextBlur();
     this.releaseCovers();
     this.releaseGroups();
+    this.releasePersons();
     this.effects.releaseTargetsAll();
     this.scripted?.releaseTargetsAll();
     this.texts.releaseTargets();
+    this.shapes.releaseTargets();
     if (
       this.budget.reserve(`${this.name}composite`, halfFloatTargetBytes(size.width, size.height))
     ) {
@@ -904,6 +946,8 @@ export class Compositor {
   layerTarget(layer: number, share = 1): THREE.WebGLRenderTarget | null {
     const width = Math.max(1, Math.ceil(this.size.width * share));
     const height = Math.max(1, Math.ceil(this.size.height * share));
+    // Whoever asks is about to write it: a generator's picture there is no longer held.
+    this.generated.delete(layer);
     const existing = this.layers.get(layer);
     if (existing && existing.width === width && existing.height === height) return existing;
     if (existing) this.releaseLayer(layer, false);
@@ -920,6 +964,105 @@ export class Compositor {
   setPictureBox(layer: number, box: readonly [number, number]): void {
     this.boxes.set(layer, box);
     this.stickers.forget(layer);
+    this.serials.set(layer, ++this.pictures);
+  }
+
+  /**
+   * The AI inputs a clip's drawing reads (S11.2): its cut-out's, and those of its enabled pack
+   * effects that can run.
+   */
+  inputsOf(transform: Transform): FrameInput[] {
+    const inputs = new Set<FrameInput>(transform.cutout ? ["personMask"] : []);
+    for (const use of transform.effects ?? [])
+      for (const input of usableProgram(use, this.effects.program(effectItemKey(use)))?.aiInputs ??
+        [])
+        inputs.add(input);
+    return [...inputs];
+  }
+
+  /**
+   * The person masks of the pictures now in the layers' targets, by layer, for the composites
+   * that follow. A layer left out has none: its cut-out and the effects that read the mask are
+   * left out, and the clip is drawn without them.
+   */
+  setPersons(persons: ReadonlyMap<number, PersonPicture>): void {
+    this.personOf = persons;
+  }
+
+  /** What a layer draws: its cut-out when it has one, else its own picture. */
+  private pictureOf(layer: number): THREE.WebGLRenderTarget | undefined {
+    return this.cutOut.get(layer) ?? this.layers.get(layer);
+  }
+
+  private matteLayer(layer: number): MatteLayer | null {
+    const target = this.layers.get(layer);
+    if (!target) return null;
+    return {
+      layer,
+      target,
+      box: this.boxes.get(layer) ?? [1, 1],
+      serial: this.serials.get(layer) ?? 0,
+    };
+  }
+
+  /** Makes the cut-outs of this composite's layers (S11.1). */
+  private prepareCutOuts(draws: readonly LayerDraw[]): void {
+    this.cutOut.clear();
+    const used = new Set<number>();
+    for (const draw of everyDraw(draws)) {
+      const person = this.personOf.get(draw.layer);
+      if (!person || this.inputsOf(draw.transform).length === 0) continue;
+      used.add(draw.layer);
+      const of = draw.transform.cutout ? this.matteLayer(draw.layer) : null;
+      const cut = of && this.persons.cut(of, person, draw.transform.cutout as CutoutValues);
+      if (cut) this.cutOut.set(draw.layer, cut);
+    }
+    this.persons.keepOnly(used);
+    if (used.size === 0) this.releasePersonPlaced();
+  }
+
+  /**
+   * A clip's person matte as it sits in the frame, for `u_personMask`: the matte drawn through the
+   * clip's own placement, black everywhere else. Null without a mask or memory.
+   */
+  private placePerson(draw: LayerDraw): THREE.Texture | null {
+    const person = this.personOf.get(draw.layer);
+    const of = person && this.matteLayer(draw.layer);
+    const matte = of && this.persons.matte(of, person);
+    if (!matte) return null;
+    const { width, height } = this.size;
+    if (!this.personPlaced) {
+      if (!this.budget.reserve(`${this.name}person`, halfFloatTargetBytes(width, height) / 2)) {
+        this.refused++;
+        return null;
+      }
+      this.personPlaced = makeTarget(width, height, true);
+    }
+    const r = this.renderer;
+    r.setRenderTarget(this.personPlaced);
+    r.setClearColor(new THREE.Color(0, 0, 0), 0);
+    r.clear(true, false, false);
+    const pass = this.passesFor(null).normal;
+    const u = pass.uniforms;
+    this.setMapping(u, matte, draw);
+    applyMatte(u, null, null, null);
+    for (const name of ["uGradeOn", "uCoverOn", "uMatte", "uProcessed"])
+      (u[name] as THREE.IUniform).value = 0;
+    (u["uOpacity"] as THREE.IUniform).value = 1;
+    pass.run(r, this.personPlaced);
+    return this.personPlaced.texture;
+  }
+
+  private releasePersonPlaced(): void {
+    this.personPlaced?.dispose();
+    this.personPlaced = null;
+    this.budget.release(`${this.name}person`);
+  }
+
+  private releasePersons(): void {
+    this.persons.releaseAll();
+    this.cutOut.clear();
+    this.releasePersonPlaced();
   }
 
   releaseLayer(layer: number, forget = true): void {
@@ -934,9 +1077,11 @@ export class Compositor {
     if (!this.output) return;
     this.texts.beginFrame();
     const r = this.renderer;
-    // Stickers' pictures go into their layers' targets first, as decoded frames are uploaded.
-    const unready = new Set(sidesOf(draws).filter((d) => d.sticker && !this.drawSticker(d)));
+    // Stickers' and generators' pictures go into their layers' targets first, as decoded frames are
+    // uploaded.
+    const unready = new Set(sidesOf(draws).filter((d) => !this.drawMade(d)));
     if (unready.size > 0) draws = withoutDraws(draws, unready);
+    this.prepareCutOuts(draws);
     r.setRenderTarget(this.output);
     if (this.matte !== null) {
       this.drawMatte(flatDraws(draws).find((d) => d.layer === this.matte && !d.adjustment));
@@ -949,11 +1094,55 @@ export class Compositor {
     if (this.background.kind === "blur" && bottom) this.drawBlurredFill(bottom.layer);
     if (this.background.kind === "image") this.drawBackgroundImage();
     this.groupsUsed.clear();
-    for (const draw of draws) this.drawOne(draw);
+    this.drawAll(draws);
     // An intermediate no compound used in this frame is given back (S7.2).
     this.groupTargets.forEach((_, depth) => {
       if (!this.groupsUsed.has(depth)) this.releaseGroup(depth);
     });
+  }
+
+  /**
+   * Draws in order. Shapes that follow one another with nothing of their own to go through
+   * (`plainShape`) go straight over the composite together: what each would add through a picture
+   * of its own, without a picture, two clears and three draws a shape (decision 0057).
+   */
+  private drawAll(draws: readonly LayerDraw[]): void {
+    let run: ShapeScene[] = [];
+    const flush = () => {
+      if (run.length > 0 && this.output) this.shapes.drawOver(run, this.output);
+      run = [];
+    };
+    for (const draw of draws) {
+      const scene = this.plainShape(draw);
+      if (scene) run.push(scene);
+      else {
+        flush();
+        this.drawOne(draw);
+      }
+    }
+    flush();
+  }
+
+  /**
+   * A shape's scene when its paints can go over the composite as they are: no effects, mask,
+   * matte, blend mode, motion blur or compound's box, and no opacity over several paints (those
+   * would show through each other).
+   */
+  private plainShape(draw: LayerDraw): ShapeScene | null {
+    const { shape, transform: t } = draw;
+    if (!shape || draw.group || draw.adjustment || draw.transition || draw.motion) return null;
+    if (draw.matte || t.mask || t.masks?.length || t.opacity <= 0) return null;
+    if (blendIndex(t.blend) !== 0 || this.packSteps(draw).length > 0) return null;
+    const { width, height } = this.size;
+    if (layerPlanes(t, width, height, this.planeSkip).length > 0) return null;
+    const paints = Object.values(shape.shape.nodes).filter(
+      (node) => (node.kind === "fill" || node.kind === "stroke") && node.enabled,
+    );
+    if (t.opacity < 1 && paints.length > 1) return null;
+    const scene = shapeSceneAt(shape.shape, shape.time, t, this.size);
+    return t.opacity >= 1
+      ? scene
+      : { ...scene, paints: scene.paints.map((p) => ({ ...p, opacity: p.opacity * t.opacity })) };
   }
 
   /** One draw of a frame over the composite so far. */
@@ -961,7 +1150,7 @@ export class Compositor {
     if (draw.group) this.drawGroup(draw);
     else if (draw.adjustment) this.drawAdjustment(draw);
     else if (draw.transition) this.drawTransition(draw);
-    else if (draw.text) this.drawText(draw);
+    else if (draw.text || draw.shape) this.drawInk(draw);
     else this.drawLayer(draw);
   }
 
@@ -981,7 +1170,7 @@ export class Compositor {
     const target = this.groupTarget(depth);
     if (!target) {
       this.refusedGroups++;
-      for (const member of group.members) this.drawOne(member);
+      this.drawAll(group.members);
       return;
     }
     this.groupsUsed.add(depth);
@@ -996,7 +1185,7 @@ export class Compositor {
     this.groupDepth = depth;
     this.planeSkip = 12 * (depth + 1);
     try {
-      for (const member of group.members) this.drawOne(member);
+      this.drawAll(group.members);
     } finally {
       // Blend modes inside swap the pair: keep both, whichever holds the result.
       this.groupTargets[depth] = [this.output, this.spare];
@@ -1071,6 +1260,34 @@ export class Compositor {
     this.groupTargets.length = 0;
   }
 
+  /** A sticker's or a generator's picture into its target; true for any other draw. */
+  private drawMade(draw: LayerDraw): boolean {
+    if (draw.sticker) return this.drawSticker(draw);
+    return draw.generator ? this.drawGenerator(draw.layer, draw.generator) : true;
+  }
+
+  /**
+   * A generator's picture (S12.1) into its layer's target, at the frame's size, unless the target
+   * still holds it; false when it cannot be made: its pack is missing, is not the pinned copy or
+   * does not compile, or there is no memory. The clip then draws nothing.
+   */
+  private drawGenerator(layer: number, { use, time }: { use: EffectUse; time: number }): boolean {
+    const held = this.generated.get(layer);
+    const program = usableProgram(use, this.effects.program(effectItemKey(use)));
+    const target = program?.kind === "generator" ? this.layerTarget(layer) : null;
+    if (!program || !target) return false;
+    // The target no longer holds a sticker or an image drawn there before.
+    this.stickers.forget(layer);
+    this.boxes.set(layer, [1, 1]);
+    const host = generatorHostValues(use, time, target.width, target.height);
+    const key = JSON.stringify([program.key, use.params, host]);
+    if (held?.target !== target || held.key !== key || held.program !== program) {
+      if (!this.effects.runGenerator({ program, params: use.params, host }, target)) return false;
+    }
+    this.generated.set(layer, { target, program, key });
+    return true;
+  }
+
   /** A sticker's picture into its layer's target; false when it cannot be drawn (not ready). */
   private drawSticker(draw: LayerDraw): boolean {
     const sticker = draw.sticker;
@@ -1097,7 +1314,7 @@ export class Compositor {
 
   /** One clip over the composite so far, with its effects, mask, opacity and blend mode. */
   private drawLayer(draw: LayerDraw): void {
-    const target = this.layers.get(draw.layer);
+    const target = this.pictureOf(draw.layer);
     const t = draw.transform;
     if (!target || !this.output || t.opacity <= 0) return;
     this.bindCover(draw, 0);
@@ -1114,46 +1331,52 @@ export class Compositor {
   }
 
   /**
-   * A text clip: its text drawn placed in the frame, its pack effects over that picture, then the
+   * A text or a shape: drawn placed in the frame, its pack effects over that picture, then the
    * picture over the composite with its mask, opacity and blend mode (the "processed" path a clip
    * with effects takes). Nothing while its fonts load.
    */
-  private drawText(draw: LayerDraw): void {
-    const text = draw.text;
+  private drawInk(draw: LayerDraw): void {
     const t = draw.transform;
-    if (!text || !this.output || t.opacity <= 0) return;
+    if (!this.output || t.opacity <= 0) return;
     this.bindCover(draw, 0);
     // The mask's words first: the text runtime draws the clip's own text into the same picture.
     this.prepareMask(draw);
     const steps = this.packSteps(draw);
     const mode = blendIndex(t.blend);
-    // S7.1: with no effects, mask or blend mode, nothing reads the text's picture beyond its
+    // S7.1: with no effects, mask or blend mode, nothing reads the picture beyond its
     // ink, so only that part is drawn, and only that part of the composite.
     const bounded = steps.length === 0 && mode === 0 && !t.mask;
-    const picture = this.textPicture(draw, bounded);
+    const picture = this.inkPicture(draw, bounded);
     if (!picture) return;
     const processed =
       (steps.length > 0 ? this.effects.run(steps, picture.texture, this.size) : null) ??
       picture.texture;
-    const region = bounded ? this.textRegion : null;
+    const region = bounded ? this.inkRegion : null;
     this.drawPicture(picture, draw, processed, mode, true, region);
   }
 
   /**
-   * A text draw's words placed in the frame; with a camera's blur (S7.4) their mean over its
-   * samples, each clipped by its own compounds' boxes. Null while its fonts load. Without memory
-   * for the mean, the text is drawn once, where the frame has it. `textRegion` is the part of it
-   * that holds ink (null: take it all).
+   * A text's or a shape's picture placed in the frame; with motion blur (S5.6, S7.4) its mean
+   * over the samples, each clipped by its own compounds' boxes. Null while a text's fonts load,
+   * and for a shape out of the frame (`bounded` only). Without memory for the mean, it is drawn
+   * once, where the frame has it. `inkRegion` is the part of it that holds ink (null: take it
+   * all).
    */
-  private textPicture(draw: LayerDraw, bounded = false): THREE.WebGLRenderTarget | null {
-    const text = draw.text;
-    if (!text) return null;
+  private inkPicture(draw: LayerDraw, bounded = false): THREE.WebGLRenderTarget | null {
+    const { text, shape } = draw;
+    const runtime = text ? this.texts : this.shapes;
+    const ink = (at: Transform, part: boolean) =>
+      text
+        ? this.texts.draw(text.text, text.time, at, this.size, part)
+        : shape
+          ? this.shapes.draw(shapeSceneAt(shape.shape, shape.time, at, this.size), this.size, part)
+          : null;
     const t = draw.transform;
     const motion = draw.motion?.slice(0, MAX_MOTION_SAMPLES);
     const sum = motion ? this.textBlurTarget() : null;
     if (!motion || !sum) {
-      const picture = this.texts.draw(text.text, text.time, t, this.size, bounded);
-      this.textRegion = bounded ? this.texts.lastRegion() : null;
+      const picture = ink(t, bounded);
+      this.inkRegion = bounded ? runtime.lastRegion() : null;
       return picture;
     }
     const r = this.renderer;
@@ -1165,23 +1388,25 @@ export class Compositor {
     for (const p of motion) {
       const at = { ...t, ...p };
       // Only each sample's own ink is drawn and added: the mean is clear everywhere else.
-      const picture = this.texts.draw(text.text, text.time, at, this.size, true);
+      const picture = ink(at, true);
+      // A shape outside the frame at this sample adds nothing to the mean.
+      if (!picture && shape) continue;
       if (!picture) return null;
-      const ink = this.texts.lastRegion();
-      region = unionRect(region, ink);
+      const inked = runtime.lastRegion();
+      region = unionRect(region, inked);
       (u["tImage"] as THREE.IUniform).value = picture.texture;
       (u["uWeight"] as THREE.IUniform).value = 1 / motion.length;
       (u["uSize"]?.value as THREE.Vector2).set(this.size.width, this.size.height);
       setPlanes(u, layerPlanes(at, this.size.width, this.size.height, this.planeSkip));
-      withinRect(r, sum, ink, () => this.sum.run(r, sum));
+      withinRect(r, sum, inked, () => this.sum.run(r, sum));
     }
-    this.textRegion = region;
+    this.inkRegion = region;
     return sum;
   }
 
-  private textRegion: PixelRect | null = null;
+  private inkRegion: PixelRect | null = null;
 
-  /** The mean of a blurred text's samples; null past the memory ceiling. */
+  /** The mean of a blurred text's or shape's samples; null past the memory ceiling. */
   private textBlurTarget(): THREE.WebGLRenderTarget | null {
     if (this.textBlur) return this.textBlur;
     const { width, height } = this.size;
@@ -1283,7 +1508,10 @@ export class Compositor {
       return;
     }
     // A pinned transition, like an effect, runs only from a copy with the pinned hash (S3.5).
-    const program = usableProgram(tr.pair.use, this.effects.program(key));
+    const usable = usableProgram(tr.pair.use, this.effects.program(key));
+    // No AI inputs for transitions yet (S11.2): one that reads them is a plain cut.
+    if (usable?.aiInputs) this.reportInputs(usable);
+    const program = usable?.aiInputs ? null : usable;
     const sides = program?.kind === "transition" ? this.sideTargets() : null;
     const result =
       program &&
@@ -1316,7 +1544,7 @@ export class Compositor {
     opaque = false,
   ): boolean {
     const r = this.renderer;
-    const target = this.layers.get(draw.layer);
+    const target = this.pictureOf(draw.layer);
     this.bindCover(draw, level);
     this.prepareMask(draw);
     const processed = target ? this.runClipEffects(target, draw) : null;
@@ -1380,7 +1608,7 @@ export class Compositor {
     const r = this.renderer;
     r.setClearColor(new THREE.Color(0, 0, 0), 1);
     r.clear(true, false, false);
-    const target = draw && this.layers.get(draw.layer);
+    const target = draw && this.pictureOf(draw.layer);
     if (!draw || !target || !this.output) return;
     this.bindCover(draw, 0);
     this.prepareMask(draw);
@@ -1430,11 +1658,33 @@ export class Compositor {
   /** The pack effects of a draw that can run, in slot order (the user's order within a slot). */
   private packSteps(draw: LayerDraw): EffectStep[] {
     const t = draw.transform;
+    // Worked out for the first effect that reads it; the others share it.
+    let person: THREE.Texture | null | undefined;
     const steps: (EffectStep & { slot: EffectStep["program"]["slot"] })[] = [];
     for (const use of t.effects ?? []) {
       const program = usableProgram(use, this.effects.program(effectItemKey(use)));
-      if (!program) continue;
+      if (program?.kind !== "effect") continue;
+      let pictures: Record<string, THREE.Texture> | undefined;
+      if (program.aiInputs) {
+        // Only a clip's own footage has people in it here: a text, a sticker, an adjustment layer
+        // or a compound has no mask, and the effect is left out, as while a mask is not there.
+        if (program.aiInputs.some((input) => input !== "personMask")) {
+          this.reportInputs(program);
+          continue;
+        }
+        const own =
+          !draw.adjustment &&
+          !draw.group &&
+          !draw.text &&
+          !draw.sticker &&
+          !draw.generator &&
+          !draw.shape;
+        person ??= own ? this.placePerson(draw) : null;
+        if (!person) continue;
+        pictures = { u_personMask: person };
+      }
       steps.push({
+        ...(pictures ? { pictures } : {}),
         program,
         slot: program.slot,
         params: use.params,
@@ -1447,6 +1697,22 @@ export class Compositor {
     }
     return bySlot(steps);
   }
+
+  /** Says once that an effect reads an input no model here gives. */
+  private reportInputs(program: EffectProgram): void {
+    if (this.inputsReported.has(program.key)) return;
+    this.inputsReported.add(program.key);
+    const missing =
+      program.kind === "transition"
+        ? "an AI input"
+        : program.aiInputs?.filter((input) => input !== "personMask").join(", ");
+    this.onEffectError?.(
+      program.key,
+      `${program.name} (${program.key}) cannot run: it reads ${missing}, which is not available`,
+    );
+  }
+
+  private readonly inputsReported = new Set<string>();
 
   /**
    * Runs a clip's pack effects: draws the clip as it sits in the frame (keyed and graded) into the
@@ -1643,10 +1909,10 @@ export class Compositor {
    * picture is not there, or no memory): the clip it mattes is then unmatted.
    */
   private drawSource(source: LayerDraw, into: THREE.WebGLRenderTarget, level: number): boolean {
-    if (source.sticker && !this.drawSticker(source)) return false;
-    if (source.text) {
-      // A text source: its words placed in the frame (its own masks and effects are not applied).
-      const picture = this.textPicture(source);
+    if (!this.drawMade(source)) return false;
+    if (source.text || source.shape) {
+      // A text or shape source: its ink placed in the frame (its own masks and effects are not applied).
+      const picture = this.inkPicture(source);
       if (!picture) return false;
       (this.copy.uniforms["tImage"] as THREE.IUniform).value = picture.texture;
       this.copy.run(this.renderer, into);
@@ -1847,11 +2113,14 @@ export class Compositor {
     this.releaseTextBlur();
     this.releaseCovers();
     this.releaseGroups();
+    this.releasePersons();
+    this.persons.dispose();
     this.backgroundImages.dispose();
     this.effects.dispose();
     this.stickers.dispose();
     this.ownImages?.dispose();
     this.texts.dispose();
+    this.shapes.dispose();
     this.disposed = true;
     this.scripted?.dispose();
     this.grades.dispose();
@@ -1950,6 +2219,18 @@ function setPlanes(u: Record<string, THREE.IUniform>, all: readonly number[]): v
 }
 
 /** `draws` without the draws in `drop` (also inside compounds). */
+/** Every draw a composite makes: those of compounds, transitions' two clips and matte sources. */
+export function everyDraw(draws: readonly LayerDraw[]): LayerDraw[] {
+  return draws.flatMap((d) => [
+    d,
+    ...everyDraw([
+      ...(d.group?.members ?? []),
+      ...(d.transition ? [d.transition.from, d.transition.to] : []),
+      ...(d.matte ? [d.matte.source] : []),
+    ]),
+  ]);
+}
+
 function withoutDraws(draws: readonly LayerDraw[], drop: ReadonlySet<LayerDraw>): LayerDraw[] {
   return draws
     .flatMap((d) => {

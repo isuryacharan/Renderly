@@ -21,6 +21,7 @@ import {
   DEFAULT_SPEECH_MODEL,
   modelHash,
   SPEECH_MODELS,
+  VISION_MODELS,
   type SpeechModel,
 } from "./catalogue";
 import { modelMemoryMb } from "./memory";
@@ -100,7 +101,7 @@ export class SpeechService {
 
   constructor(options: SpeechServiceOptions = {}) {
     this.source = options.source ?? DEFAULT_MODEL_SOURCE;
-    this.catalogue = [...SPEECH_MODELS, ...(options.extraModels ?? [])];
+    this.catalogue = [...SPEECH_MODELS, ...VISION_MODELS, ...(options.extraModels ?? [])];
     this.runtime = options.runtime ?? { mjs: ortMjs, wasm: ortWasm };
     this.createWorker =
       options.createWorker ??
@@ -112,9 +113,18 @@ export class SpeechService {
     this.update();
   }
 
-  /** Every catalogue model and its state. The same array until something changes. */
+  /** Every speech model and its state. The same array until something changes. */
   models(): readonly ModelInfo[] {
     return this.snapshot;
+  }
+
+  /** One model's state, of any kind (S11.1: the person model is downloaded and kept here too). */
+  state(id: string): ModelState {
+    return this.downloading.has(id)
+      ? "downloading"
+      : this.installed.has(id)
+        ? "installed"
+        : "absent";
   }
 
   model(id: string): SpeechModel | undefined {
@@ -355,15 +365,13 @@ export class SpeechService {
   }
 
   private update(): void {
-    this.snapshot = this.catalogue.map((model) => ({
-      model,
-      state: this.downloading.has(model.id)
-        ? "downloading"
-        : this.installed.has(model.id)
-          ? "installed"
-          : "absent",
-      inUse: this.using.get(model.id) ?? 0,
-    }));
+    this.snapshot = this.catalogue
+      .filter((model) => !VISION_MODELS.includes(model))
+      .map((model) => ({
+        model,
+        state: this.state(model.id),
+        inUse: this.using.get(model.id) ?? 0,
+      }));
     for (const listener of this.listeners) listener();
   }
 }

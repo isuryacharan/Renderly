@@ -43,6 +43,7 @@ const NOT_ON_NULLS = [
   "effect",
   "mask",
   "chromaKey",
+  "cutout",
   "crop",
   "blend",
   "curves",

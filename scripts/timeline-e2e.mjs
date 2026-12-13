@@ -3178,7 +3178,10 @@ const scenarios = {
 
     // The tab sits beside Effects and lists every transition, by category, with thumbnails.
     const tabs = await tabNames(page, "Library contents");
-    check(tabs.indexOf("Transitions") === tabs.indexOf("Effects") + 1, `tabs: ${tabs.join(", ")}`);
+    check(
+      tabs.indexOf("Transitions") === tabs.indexOf("Generators") + 1,
+      `tabs: ${tabs.join(", ")}`,
+    );
     await chooseTab(page, "Library contents", "Transitions");
     await until(
       page,
@@ -3309,6 +3312,7 @@ const scenarios = {
       [...document.querySelectorAll('[data-library="effect"] .r-library__item')].every(
         (e) =>
           e.getAttribute("data-key").startsWith("builtin.effects/") ||
+          e.getAttribute("data-key").startsWith("builtin.people/") ||
           e.getAttribute("data-key").startsWith("example."),
       ),
     );

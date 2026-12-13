@@ -170,6 +170,7 @@ export function planPaste(
 /** Component types a copied clip can paste onto others, with their names in the chooser. */
 export const ATTRIBUTE_NAMES: Record<string, string> = {
   transform: "Transform",
+  shape: "Shape",
   crop: "Crop",
   blend: "Blend mode",
   adjust: "Colour adjustments",

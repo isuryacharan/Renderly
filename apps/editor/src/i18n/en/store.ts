@@ -13,6 +13,7 @@ export const store = {
   "store.kind": "Kind",
   "store.kind.all": "Everything",
   "store.kind.effect": "Effects",
+  "store.kind.generator": "Generators",
   "store.kind.transition": "Transitions",
   "store.kind.filter": "LUTs",
   "store.category": "Category",

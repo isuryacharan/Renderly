@@ -3,6 +3,7 @@
 // audio clock to the renderer. After that the main thread only forwards commands, receives a stats
 // message once a second, and lets the audio output refresh its timing mapping.
 
+import { connectInputs } from "./input-client";
 import type { LutData } from "./grade-shader";
 import type { PackItemData } from "./compositor";
 import type { MediaImageData } from "./media-images";
@@ -254,6 +255,11 @@ export async function createPreview(
     superviseWorker(decoder.worker, { name: "decode", onFailure: fail }),
   );
   watched.push(renderWatch, ...decodeWatches);
+  const inputLink = connectInputs();
+  if (inputLink)
+    render.postMessage({ type: "inputs", port: inputLink.port } satisfies ToRenderer, [
+      inputLink.port,
+    ]);
   const gpuListeners: ((gpu: GpuInfo) => void)[] = [];
   let gpuInfo: GpuInfo | null = null;
   const send = (message: ToRenderer, transfer: Transferable[] = []) =>
@@ -592,6 +598,7 @@ export async function createPreview(
       for (const watch of watched) watch.dispose();
       observer.disconnect();
       render.terminate();
+      inputLink?.end();
       for (const decoder of decoders) decoder.terminate();
       audio.dispose();
     },

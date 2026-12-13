@@ -16,6 +16,7 @@ import {
   ADJUST_POSITIVE,
   type AdjustField,
   type BlendMode,
+  type CutoutBackground,
   type EffectParamValue,
   type MaskMode,
   type MaskShape,
@@ -47,6 +48,7 @@ import {
   clipTiming,
   imageOf,
   isImage,
+  isShape,
   sequenceDuration,
   sourceDuration,
   sourceSpan,
@@ -83,6 +85,8 @@ import {
   type FrameCaption,
   type TextAnimationSlots,
 } from "./text-animation";
+import { shapeAt, type GraphShape, type ShapeComponent } from "./shape";
+import type { ShapeTree } from "./shape-schema";
 import type { TEXT_ALIGNS } from "./text-schema";
 import type { Rate } from "./time";
 import { clockAt, MAX_NESTING, nestAt, type ChainLink, type Clock, type Nest } from "./compound";
@@ -140,6 +144,11 @@ export interface LayerTransform {
   lutIntensity: number;
   /** The `chromaKey` component when it is on: applied to the source picture, before the grade. */
   key: KeyValues | null;
+  /**
+   * The `cutout` component when it is on (version 35, S11.1): applied to the source picture,
+   * before the key. Absent when it is off, and on clips without media.
+   */
+  cutout?: CutoutValues;
   /** The `mask` component when it has a shape: applied after the grade, before the blend. */
   mask: MaskValues | null;
   /**
@@ -250,6 +259,16 @@ export interface KeyValues {
   softness: number;
   spill: number;
   smoothing: number;
+}
+
+/** A cut-out (the `cutout` component's fields; components.ts says what each does). */
+export interface CutoutValues {
+  background: CutoutBackground;
+  color: string;
+  blur: number;
+  edge: number;
+  outlineWidth: number;
+  outlineColor: string;
 }
 
 /**
@@ -377,6 +396,9 @@ export type TransformKeys = Partial<
     | "keySoftness"
     | "keySpill"
     | "keySmoothing"
+    | "cutoutBlur"
+    | "cutoutEdge"
+    | "cutoutOutlineWidth"
     | "maskPosition"
     | "maskSize"
     | "maskRotation"
@@ -427,10 +449,17 @@ export interface GraphClip {
    * source time `in` onwards, an animated one looping.
    */
   image?: true;
+  /**
+   * A generator clip (version 36): `media` is "" and this is the item that makes its picture, its
+   * parameters' keys in clip time. Its source time is the generator's own time.
+   */
+  generator?: EffectUse;
   /** An adjustment layer's clip: no media (`media` is ""); its transform carries the grade. */
   adjustment?: true;
   /** A text clip (version 13): no media (`media` is ""); its text, resolved per frame. */
   text?: GraphText;
+  /** A shape clip (version 37): no media (`media` is ""); its tree and keys. */
+  shape?: GraphShape;
   /** The transform without animation (and where nothing is keyed). */
   transform: LayerTransform;
   /** Keyframes of the transform's fields, when it is animated. */
@@ -556,6 +585,12 @@ export function transformAt(
     spill: edge("keySpill", transform.key.spill),
     smoothing: edge("keySmoothing", transform.key.smoothing),
   };
+  const cutout = transform.cutout && {
+    ...transform.cutout,
+    blur: edge("cutoutBlur", transform.cutout.blur),
+    edge: edge("cutoutEdge", transform.cutout.edge, -1, 1),
+    outlineWidth: edge("cutoutOutlineWidth", transform.cutout.outlineWidth, 0, 0.05),
+  };
   const maskName = new Map<string, keyof TransformKeys>(MASK_KEYS);
   const mask =
     transform.mask &&
@@ -585,6 +620,7 @@ export function transformAt(
         ? Math.min(1, Math.max(0, lutIntensity))
         : transform.lutIntensity,
     key,
+    ...(cutout ? { cutout } : {}),
     mask,
     ...(masks ? { masks } : {}),
     effects: hasEffectKeys(transform) ? effectsAt(transform, t).effects : transform.effects,
@@ -703,21 +739,24 @@ export function placementAt(
 function effectsAt(transform: LayerTransform, t: number): LayerTransform {
   return {
     ...transform,
-    effects: transform.effects.map((effect) => {
-      if (!effect.keys) return effect;
-      const { keys, ...rest } = effect;
-      const params = { ...effect.params };
-      for (const [field, list] of Object.entries(keys))
-        if (list.length > 0) {
-          const value = valueAt(list, t);
-          // A colour's keys hold its components: back to "#rrggbb" (S3.4).
-          params[field] = (
-            isHexColour(effect.params[field]) && Array.isArray(value) ? keyToColour(value) : value
-          ) as EffectParamValue;
-        }
-      return { ...rest, params };
-    }),
+    effects: transform.effects.map((effect) => effectUseAt(effect, t)),
   };
+}
+
+/** One effect (or generator) with its keyed parameters at clip time `t`, and their keys gone. */
+export function effectUseAt(effect: EffectUse, t: number): EffectUse {
+  if (!effect.keys) return effect;
+  const { keys, ...rest } = effect;
+  const params = { ...effect.params };
+  for (const [field, list] of Object.entries(keys))
+    if (list.length > 0) {
+      const value = valueAt(list, t);
+      // A colour's keys hold its components: back to "#rrggbb" (S3.4).
+      params[field] = (
+        isHexColour(effect.params[field]) && Array.isArray(value) ? keyToColour(value) : value
+      ) as EffectParamValue;
+    }
+  return { ...rest, params };
 }
 
 /**
@@ -890,6 +929,10 @@ interface KeyComponent extends Partial<KeyValues> {
   enabled?: boolean;
 }
 
+interface CutoutComponent extends Partial<CutoutValues> {
+  enabled?: boolean;
+}
+
 interface MaskComponent {
   id?: string;
   mode?: MaskMode;
@@ -929,6 +972,24 @@ interface EffectComponent {
   enabled?: boolean;
   params?: Record<string, EffectParamValue>;
   keys?: Record<string, Key[]>;
+}
+
+/** A generator clip's item as the engine runs it (S12.1), its seed the one the clip keeps. */
+function generatorOf(clip: Clip, project: Project, rate: Rate): EffectUse | undefined {
+  const g = componentOf<EffectComponent & { seed?: number }>(clip, "generator");
+  if (!g) return undefined;
+  const ref = project.packs.find((p) => p.id === g.pack && p.version === g.version);
+  return {
+    id: g.id,
+    pack: g.pack,
+    item: g.item,
+    version: g.version,
+    hash: ref?.hash ?? "",
+    params: { ...g.params },
+    ...(g.keys && Object.keys(g.keys).length > 0 ? { keys: g.keys } : {}),
+    seed: g.seed ?? 0,
+    rate: [rate[0], rate[1]],
+  };
 }
 
 /** A clip's enabled effects, with what the engine needs to run them. */
@@ -1218,6 +1279,7 @@ function transformOf(clip: Clip, effects: EffectUse[], aspect: number): LayerTra
   const adjust = componentOf<Partial<GradeValues>>(clip, "adjust");
   const lut = componentOf<{ lut?: string; intensity?: number }>(clip, "lut");
   const key = componentOf<KeyComponent>(clip, "chromaKey");
+  const cutout = componentOf<CutoutComponent>(clip, "cutout");
   const masks = masksOf(clip);
   return {
     x: c?.position?.[0] ?? 0,
@@ -1263,6 +1325,18 @@ function transformOf(clip: Clip, effects: EffectUse[], aspect: number): LayerTra
           smoothing: key.smoothing ?? 0,
         }
       : null,
+    ...(cutout?.enabled && clip.media
+      ? {
+          cutout: {
+            background: cutout.background ?? "none",
+            color: cutout.color ?? "#ffffff",
+            blur: cutout.blur ?? 0.5,
+            edge: cutout.edge ?? 0,
+            outlineWidth: cutout.outlineWidth ?? 0,
+            outlineColor: cutout.outlineColor ?? "#ffffff",
+          },
+        }
+      : {}),
     mask: masks.multi ? null : maskValuesOf(masks.first),
     ...(masks.multi ? { masks: masks.multi } : {}),
     effects,
@@ -1283,6 +1357,11 @@ const KEY_KEYS = [
   ["softness", "keySoftness"],
   ["spill", "keySpill"],
   ["smoothing", "keySmoothing"],
+] as const;
+const CUTOUT_KEYS = [
+  ["blur", "cutoutBlur"],
+  ["edge", "cutoutEdge"],
+  ["outlineWidth", "cutoutOutlineWidth"],
 ] as const;
 const MASK_KEYS = [
   ["position", "maskPosition"],
@@ -1342,6 +1421,7 @@ function keysOf(clip: Clip): TransformKeys | undefined {
   const multi = masksOf(clip).multi !== null;
   for (const [type, fields] of [
     ["chromaKey", KEY_KEYS],
+    ["cutout", CUTOUT_KEYS],
     ["mask", MASK_KEYS],
   ] as const) {
     // Several masks keep their keys with them (`LayerTransform.masks`).
@@ -1623,7 +1703,7 @@ function nested(own: GraphClip, ctx: LowerContext, clip: Clip): GraphClip | null
     base: own.in,
   };
   // A text, an adjustment layer: no source. A freeze frame, or a compound frozen: one source time.
-  if (own.text || own.adjustment) return { ...out, in: 0, out: b - a };
+  if (own.text || own.shape || own.adjustment) return { ...out, in: 0, out: b - a };
   const sourceAt = (t: number) => sourceTimeOf(out, t);
   if (own.freeze || ctx.clock.rate === 0) {
     const s = own.freeze ? own.in : sourceAt(a);
@@ -1807,8 +1887,37 @@ function lowerSequence(
         );
         continue;
       }
+      const shape = componentOf<ShapeComponent>(clip, "shape");
+      if (shape && isShape(clip)) {
+        const keys = keysOf(clip);
+        const refs = refsOf(clip);
+        const graphShape: GraphShape = {
+          root: shape.root,
+          nodes: shape.nodes,
+          ...(shape.keys && Object.keys(shape.keys).length > 0 ? { keys: shape.keys } : {}),
+        };
+        push(
+          {
+            clip: clip.id,
+            media: "",
+            in: 0,
+            out: clip.duration,
+            start: clip.start,
+            duration: clip.duration,
+            shape: graphShape,
+            transform: transformOf(clip, effectsOf(clip, project, ctx.rate), aspect),
+            ...(keys ? { keys } : {}),
+            ...refs,
+            ...(cameras ? { cameras } : {}),
+            ...(blurs(clip, keys, refs.parents, seen) ? { motionBlur: true as const } : {}),
+          },
+          clip,
+        );
+        continue;
+      }
       const sticker = clip.sticker ? effectItemKey(clip.sticker) : undefined;
-      if (clip.media === undefined && sticker === undefined) {
+      const generator = generatorOf(clip, project, ctx.rate);
+      if (clip.media === undefined && sticker === undefined && !generator) {
         const refs = { ...refsOf(clip), ...(cameras ? { cameras } : {}) };
         inlined.push(...compoundLayers(project, sequence, clip, options, skipped, ctx, refs));
         continue;
@@ -1832,6 +1941,7 @@ function lowerSequence(
           media: clip.media ?? "",
           ...(sticker ? { sticker } : {}),
           ...(image ? { image: true as const } : {}),
+          ...(generator ? { generator } : {}),
           in: clip.in,
           out: clip.in + (clip.speed === 0 ? clip.duration : sourceSpan(clip)),
           start: clip.start,
@@ -1997,8 +2107,12 @@ export interface FrameLayer {
   motionBlur?: true;
   /** A sticker clip's item (`media` is ""): it shows the sticker at `sourceTime`. */
   sticker?: string;
+  /** A generator clip's item, its parameters at this time (`media` is ""). */
+  generator?: EffectUse;
   /** A text clip's text at this time (`media` is ""). */
   text?: FrameText;
+  /** A shape clip's tree at this time, keys applied (`media` is ""). */
+  shape?: ShapeTree;
   /** Source time shown; reversed source time when `reverse` is set (`GraphClip.reverse`). */
   sourceTime: number;
   reverse?: number;
@@ -2157,6 +2271,7 @@ export function frameAt(
         ? { motionBlur: true as const }
         : {}),
       ...(clip.sticker ? { sticker: clip.sticker } : {}),
+      ...(clip.generator ? { generator: effectUseAt(clip.generator, clipTimeOf(clip, t)) } : {}),
       ...(clip.text
         ? {
             text: frameTextAt(
@@ -2168,8 +2283,10 @@ export function frameAt(
             ),
           }
         : {}),
-      // A text has no source: its look at a time is in `text` (and the transform, effects).
-      sourceTime: clip.text ? 0 : sourceTimeOf(clip, t),
+      ...(clip.shape ? { shape: shapeAt(clip.shape, clipTimeOf(clip, t)) } : {}),
+      // A text or a shape has no source: its look at a time is in `text` or `shape` (and the
+      // transform, effects).
+      sourceTime: clip.text || clip.shape ? 0 : sourceTimeOf(clip, t),
       ...(clip.reverse !== undefined ? { reverse: clip.reverse } : {}),
       ...(clip.retime ? { retime: clip.retime } : {}),
       ...(clip.retime && clip.retime.shutter > 0
@@ -2211,7 +2328,9 @@ export function frameAt(
       l.layer,
       l.media,
       l.sticker ?? null,
+      l.generator ?? null,
       l.text ?? null,
+      ...(l.shape ? [l.shape] : []),
       l.sourceTime,
       l.reverse ?? null,
       l.retime ?? null,
@@ -2272,7 +2391,9 @@ export function graphHash(graph: SequenceGraph): string {
       l.clips.map((c) => [
         c.media,
         c.sticker ?? null,
+        c.generator ?? null,
         c.text ?? null,
+        ...(c.shape ? [c.shape] : []),
         c.in,
         c.out,
         c.start,

@@ -22,7 +22,7 @@ import { effectLibrary } from "../effects/library";
 import { t } from "../i18n";
 import { EffectParamControl } from "../inspector/EffectsSection";
 import type { ValueGesture } from "../inspector/ParamEditors";
-import { effectDataKey, issueLine } from "./pack";
+import { effectDataKey, issueLine, sampleOnly } from "./pack";
 import { studio, type StudioState } from "./studio";
 import "./studio.css";
 
@@ -69,7 +69,7 @@ export function PackStudio({ store, view }: { store: ProjectStore; view: ViewSto
   );
   const clip = state.target === "clip" ? previewTarget(store, view) : null;
   const link = actions.ctx.link;
-  const onClip = state.target === "clip" && state.shown?.kind !== "transition";
+  const onClip = state.target === "clip" && !sampleOnly(state.shown);
   useEffect(() => {
     if (!link || !onClip) return;
     link.studioPreview(
@@ -138,9 +138,16 @@ export function PackStudio({ store, view }: { store: ProjectStore; view: ViewSto
             value={state.selected ?? ""}
             options={state.items.map((i) => ({
               value: effectDataKey(i),
-              label: t(i.kind === "transition" ? "studio.item.transition" : "studio.item.effect", {
-                name: i.item.name,
-              }),
+              label: t(
+                i.kind === "transition"
+                  ? "studio.item.transition"
+                  : i.kind === "generator"
+                    ? "studio.item.generator"
+                    : "studio.item.effect",
+                {
+                  name: i.item.name,
+                },
+              ),
             }))}
             onChange={(key) => studio.select(key)}
           />

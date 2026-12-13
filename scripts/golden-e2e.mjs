@@ -6,7 +6,7 @@
 //
 //   pnpm test:golden                    installed Edge
 //   pnpm test:golden --browser chrome   installed Chrome (CI)
-//   pnpm test:golden --only camera      the cases whose name contains the text, nothing else
+//   pnpm test:golden --only camera      the cases and determinism checks whose name contains the text
 
 import { execSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -92,6 +92,28 @@ async function stop(server) {
 const saveImage = (path, dataUrl) =>
   writeFileSync(path, Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64"));
 
+/** The cut-out and the mask effects read (S11.1, S11.2), against a drawn person (decision 0059). */
+async function checkPerson(page) {
+  const r = await page.evaluate(() => window.golden.person());
+  const checks = {
+    "the matte follows the edge better than the mask": r.matteError < r.maskError / 2,
+    "whole person and no background away from the edge": r.flatError <= 8,
+    "the person is the clip's own picture": Object.values(r.keeps).every((d) => d <= 2),
+    "the colour fills the background": r.colorError <= 2,
+    "the blurred background has less detail": r.detail.blurred < r.detail.sharp / 4,
+    "the outline is there": r.outline > 0.9,
+    "the edge moves both ways": r.grown > 0.02 && r.shrunk > 0.02,
+    "an effect's mask sits where the clip does": r.effectError < 3 && r.effectOutside <= 1,
+    "without a mask nothing changes": r.unchanged,
+    "cold equals played": r.deterministic,
+  };
+  const wrong = Object.keys(checks).filter((name) => !checks[name]);
+  log(
+    `${wrong.length ? `FAIL person: not ${wrong.join("; not ")}` : "PASS person"} — ${JSON.stringify(r)}`,
+  );
+  return wrong.length === 0;
+}
+
 async function main() {
   log(`starting dev server; browser: ${channel}${software ? " (software GPU)" : ""}`);
   const server = await startServer();
@@ -132,6 +154,11 @@ async function main() {
         return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "unknown";
       }),
     );
+    if (arg("only") === "person") {
+      process.exitCode = (await checkPerson(page)) ? 0 : 1;
+      failed = process.exitCode;
+      return;
+    }
     // --only <text>: just the cases whose name contains it, without the other checks; --only
     // determinism: just the determinism checks.
     const only = arg("only");
@@ -162,29 +189,30 @@ async function main() {
         log(`  wrote the pictures to test-results/golden/${file}.*.png`);
       }
     }
-    if (only && only !== "determinism") {
-      log(failed === 0 ? `${cases.length} matching cases pass` : `${failed} case(s) failed`);
-      process.exitCode = failed === 0 && cases.length > 0 ? 0 : 1;
-      return;
-    }
     // The pack runtime (S3.2): determinism of every built-in item and both test packs, and a
     // shader that does not compile reported once against the author's file and line.
     await closePage(page);
     page = await openPage();
-    for (const result of await page.evaluate(() => window.golden.determinism())) {
-      // A text animation must also animate (an item the renderer was not given draws still).
+    const checked = await page.evaluate((o) => window.golden.determinism(12, o), only ?? "");
+    for (const result of checked) {
+      // A text animation or a moving generator must also animate (an item the renderer was not
+      // given draws still).
       const pass =
         result.identical &&
         result.changesPicture &&
-        (result.animates || !result.name.startsWith("builtin.text"));
+        (result.animates || !/^(builtin\.text|moving )/.test(result.name));
       log(
         `${pass ? "PASS" : "FAIL"} determinism: ${result.name} — frame 12 cold ${result.identical ? "equals" : "differs from"} frame 12 after 0-11; ${result.animates ? "animates" : "still"}; ${result.changesPicture ? "changes the picture" : "changes nothing"}${result.worst && !result.identical ? ` (largest difference ${result.worst.max} on ${result.worst.count} bytes)` : ""}`,
       );
       if (!pass) failed++;
     }
     if (only) {
-      log(failed === 0 ? "determinism checks pass" : `${failed} check(s) failed`);
-      process.exitCode = failed === 0 ? 0 : 1;
+      log(
+        failed === 0
+          ? `${cases.length + checked.length} matching checks pass`
+          : `${failed} case(s) failed`,
+      );
+      process.exitCode = failed === 0 && cases.length + checked.length > 0 ? 0 : 1;
       return;
     }
     // Transitions (S3.3): every built-in transition renders exactly the outgoing clip at progress
@@ -252,6 +280,7 @@ async function main() {
       );
       if (!pass) failed++;
     }
+    if (!(await checkPerson(page))) failed++;
     // Compounds' intermediates (S7.2): reserved while drawn, released after, refused past the
     // ceiling with the layers still drawn.
     const budget = await page.evaluate(() => window.golden.compoundBudget());

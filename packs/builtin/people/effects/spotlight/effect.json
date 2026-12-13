@@ -1,0 +1,37 @@
+{
+  "id": "spotlight",
+  "name": "Spotlight on people",
+  "description": "Darkens the scene and lights the people in it; the light goes where they go.",
+  "category": "people",
+  "tags": ["people", "person", "subject", "spotlight", "light", "stage", "follow"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "inputs": ["personMask"],
+  "params": [
+    { "key": "size", "type": "range", "min": 0.3, "max": 2.5, "default": 1 },
+    { "key": "softness", "type": "range", "min": 0.05, "max": 1, "default": 0.55 },
+    {
+      "key": "darkness",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0.85,
+      "label": "Darkness around"
+    },
+    {
+      "key": "lift",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0.25,
+      "label": "Light on people"
+    },
+    { "key": "color", "type": "color", "default": "#fff1d0" },
+    { "key": "beam", "type": "range", "min": 0, "max": 2, "default": 0.7, "label": "Beam" }
+  ],
+  "targets": [{ "name": "where", "scale": 0.25 }],
+  "passes": [
+    { "frag": "where.frag", "inputs": ["personMask"], "target": "where" },
+    { "frag": "light.frag", "inputs": ["source", "personMask", "where"], "target": "out" }
+  ]
+}

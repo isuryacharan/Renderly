@@ -1,6 +1,6 @@
 // Worker entry point of the library's thumbnails (S3.4). Created by `createThumbnailer()`:
 // renders one item at a time over the sample picture with the real compositor and pack runtime,
-// and answers with a WebP still. Effects run on the picture; transitions go from the picture into
+// and answers with a WebP still. Effects run on the picture; generators draw over it; transitions go from the picture into
 // its dusk twin; LUTs are the layer's own LUT stage, as on a clip.
 //
 // GPU contexts (decision record 0021): the worker's context is given back after IDLE_MS without a
@@ -12,6 +12,7 @@ import { serveHeartbeat } from "@renderly/media";
 import { flicksPerFrame, type EffectUse, type TransitionUse } from "@renderly/core";
 import { effectDataKey, type EffectItemData } from "./effect-program";
 import { StillRenderer } from "./golden";
+import { itemLayers } from "./item-layers";
 import type { ReferenceLayer } from "./reference";
 import { samplePicture, samplePictureTo } from "./sample-picture";
 import { toTransform } from "./timeline";
@@ -122,13 +123,7 @@ function layersFor(request: DrawRequest): ReferenceLayer[] {
     seed: 0x5eed,
     rate: RATE,
   };
-  return [
-    {
-      image: picture,
-      transform: toTransform({ effects: [use] }),
-      clipTime: Math.round(request.seconds * 30) * FRAME,
-    },
-  ];
+  return itemLayers(picture, item, use, Math.round(request.seconds * 30) * FRAME);
 }
 
 async function render(request: DrawRequest) {

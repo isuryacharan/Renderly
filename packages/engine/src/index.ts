@@ -5,6 +5,7 @@ export {
   IDENTITY,
   frameDraws,
   stickerDraws,
+  shapeDraws,
   textDraws,
   runDraw,
   runMotion,
@@ -30,6 +31,9 @@ export type { LayerStats, RenderStats } from "./protocol";
 export { fitUvScale, pictureBox, viewRect } from "./layout";
 export type { Fit, PreviewScale, Rect, Size, ViewerView } from "./layout";
 export { createExporter } from "./export";
+export { setInputHost, type InputHost, type InputMask } from "./input-client";
+export type { PersonPicture } from "./person-matte";
+export type { PersonStats } from "./protocol";
 export type { ExportJob, Exporter, ExportProgress } from "./export";
 export type {
   ExportStages,
@@ -119,6 +123,7 @@ export {
   decodeBackgroundImage,
   type BackgroundImageData,
 } from "./background-image";
+export { shapeBounds, shapeSceneAt, shapeView, sourceContour, treeScene } from "./shape-layout";
 export { textMaskDraw } from "./mask-text";
 // Text clips (S4.3, S4.5): fonts as data, layouts, scenes (shared by the GPU and the reference).
 export {
@@ -193,6 +198,7 @@ export {
   type ScopeComparison,
   type ScopePicture,
 } from "./scopes-golden";
+export { personTest, standIn, type PersonTest } from "./person-scenes";
 export { betweenCost, betweenTest, smearTest, type BetweenScene } from "./retime-scenes";
 // Prerendered ranges (S9.3, decision 0055).
 export type { Prerender } from "./export";
@@ -214,3 +220,4 @@ export {
   type RangeNeed,
   type RangePlay,
 } from "./prerender";
+export { itemLayers } from "./item-layers";

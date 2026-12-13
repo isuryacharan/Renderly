@@ -13,7 +13,14 @@ import type { Ducking } from "../audio/ducking";
 import type { NoiseReduction } from "../audio/noise";
 import type { Loudness } from "../audio/loudness";
 import type { VoiceOver } from "../audio/voice-over";
-import type { Jobs, ProjectStore, RunStyleValue, Suggestions, ViewStore } from "@renderly/core";
+import type {
+  ContentShare,
+  Jobs,
+  ProjectStore,
+  RunStyleValue,
+  Suggestions,
+  ViewStore,
+} from "@renderly/core";
 import type { FontProvider } from "@renderly/text";
 import type { IconName, ShownAs } from "@renderly/ui/react";
 import type { ExportKind, ExportRange } from "../export/options";
@@ -275,7 +282,7 @@ export interface LayoutToolsApi {
   toFrame: boolean;
   setToFrame(on: boolean): void;
   /** Shares of the frame for clips core cannot measure (texts' laid-out blocks), by clip. */
-  shares(clips: readonly string[]): Record<string, [number, number]>;
+  shares(clips: readonly string[]): Record<string, ContentShare>;
 }
 
 /**

@@ -129,6 +129,17 @@ export const transitionSchema = z.strictObject({
     .default("linear"),
 });
 
+/**
+ * A generator (S12.1): a picture made by shader passes alone, with no source (`source`, `from` and
+ * `to` do not exist), shown by a generator clip on a video track. What it draws depends only on
+ * its parameters, `u_time` and `u_seed`; it writes premultiplied colour, so it may be see-through.
+ */
+export const generatorSchema = z.strictObject({
+  ...shaderItem,
+  /** Seconds a new generator clip lasts (default 5). */
+  duration: z.number().min(0.05).max(600).default(5),
+});
+
 export const filterSchema = z.strictObject({
   ...itemCommon,
   /** The LUT: a 3D ".cube" file, or a ".png" laid out as `lutLayout` says. */
@@ -509,6 +520,7 @@ export const ITEM_TYPES = [
   "adjustment",
   "textAnimation",
   "captionStyle",
+  "generator",
 ] as const;
 export type ItemType = (typeof ITEM_TYPES)[number];
 
@@ -522,6 +534,7 @@ export const itemSchemas = {
   adjustment: adjustmentSchema,
   textAnimation: textAnimationSchema,
   captionStyle: captionStyleSchema,
+  generator: generatorSchema,
 } as const;
 
 export const packSchema = z.strictObject({
@@ -571,6 +584,7 @@ export type TextAnimationItem = z.output<typeof textAnimationSchema>;
 export type TextAnimatorDef = z.output<typeof textAnimatorSchema>;
 export type CaptionStyleItem = z.output<typeof captionStyleSchema>;
 export type CaptionStyleAnimatorDef = z.output<typeof captionStyleAnimatorSchema>;
-export type ShaderItem = EffectItem | TransitionItem;
+export type GeneratorItem = z.output<typeof generatorSchema>;
+export type ShaderItem = EffectItem | TransitionItem | GeneratorItem;
 export type Target = EffectItem["targets"][number];
 export type Pass = EffectItem["passes"][number];

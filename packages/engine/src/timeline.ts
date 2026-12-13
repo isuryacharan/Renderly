@@ -32,6 +32,8 @@ import {
   motionPlacements,
   previewSamples,
   type Placement,
+  effectUseAt,
+  flicksPerFrame,
   hasEffectKeys,
   sourceOffset,
   transformAt,
@@ -40,6 +42,7 @@ import {
   type ClipTiming,
   type EffectUse,
   type GraphMatte,
+  type GraphShape,
   type GraphText,
   type LayerTransform,
   type ParentLink,
@@ -105,10 +108,17 @@ export interface Cut {
    */
   sticker?: string;
   /**
+   * A generator clip (S12.1): no source to decode (`source` is ignored); the item that makes its
+   * picture, its parameters' keys in clip time, at source time [in, out).
+   */
+  generator?: EffectUse;
+  /**
    * A text clip (S4.3): no source to decode (`source` is ignored, `out - in` is its length); its
    * text as the graph keeps it, drawn at each time from its own clip time.
    */
   text?: GraphText;
+  /** A shape clip (S10.3): no source to decode, drawn at each time from its own clip time. */
+  shape?: GraphShape;
   /** Timeline time of the clip's own start, when the cut is a piece of it played elsewhere. */
   origin?: Flicks;
   /** A transition's piece: the layer it pairs with and the transition (see the top). */
@@ -125,6 +135,8 @@ export interface Cut {
   matte?: GraphMatte;
   /** Another clip's matte source: drawn into that matte (`frameDraws`), never composited. */
   matteSource?: true;
+  /** The media item the source is (a proxy of): what its person masks are named by (S11.1). */
+  media?: string;
   /** Played backwards (S9.5): `in`, `out` and every source time are `reverse` - file time. */
   reverse?: Flicks;
   /** Preview only: a quick copy of the footage to read while the picture moves (`quickRun`). */
@@ -213,7 +225,11 @@ export interface Run {
   /** See `Cut`. */
   sticker?: string;
   /** See `Cut`. */
+  generator?: EffectUse;
+  /** See `Cut`. */
   text?: GraphText;
+  /** See `Cut`. */
+  shape?: GraphShape;
   pair?: CutPair;
   /** FPS lag (fps-lag.ts): the picture holds frames; only on a run of one clip with effects. */
   hold?: Hold;
@@ -229,6 +245,8 @@ export interface Run {
   matte?: GraphMatte;
   /** See `Cut`. */
   matteSource?: true;
+  /** See `Cut`. */
+  media?: string;
   /** See `Cut`. */
   reverse?: Flicks;
   /** See `Cut`. */
@@ -306,6 +324,7 @@ export const runAnimates = (run: Run) =>
   run.pair !== undefined;
 
 const sameTransform = (a: Transform, b: Transform) =>
+  JSON.stringify(a.cutout) === JSON.stringify(b.cutout) &&
   (Object.keys(IDENTITY) as (keyof Transform)[]).every((key) =>
     typeof a[key] === "object"
       ? JSON.stringify(a[key]) === JSON.stringify(b[key])
@@ -350,9 +369,11 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       !transform.masks &&
       !last.pair &&
       !cut.pair &&
-      // Each text clip is a run of its own (its text and clip time are its own).
+      // Each text or shape clip is a run of its own (its text and clip time are its own).
       !last.text &&
       !cut.text &&
+      !last.shape &&
+      !cut.shape &&
       cut.origin === undefined &&
       // An inlined clip runs on its own clock, through its own chain.
       !last.chain &&
@@ -373,6 +394,9 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       !last.retime &&
       !cut.retime &&
       last.sticker === cut.sticker &&
+      // A generator's keys and seed are its clip's: each is a run of its own.
+      !last.generator &&
+      !cut.generator &&
       last.out === cut.in &&
       last.end === cut.start &&
       sameTransform(last.transform, transform)
@@ -395,7 +419,9 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(cut.timing ? { timing: cut.timing } : {}),
         ...(cut.origin !== undefined ? { origin: cut.origin } : {}),
         ...(cut.sticker ? { sticker: cut.sticker } : {}),
+        ...(cut.generator ? { generator: cut.generator } : {}),
         ...(cut.text ? { text: cut.text } : {}),
+        ...(cut.shape ? { shape: cut.shape } : {}),
         ...(cut.pair ? { pair: cut.pair } : {}),
         ...(hold ? { hold } : {}),
         ...(cut.motionBlur ? { motionBlur: cut.motionBlur } : {}),
@@ -404,6 +430,7 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(cut.clip ? { clip: cut.clip } : {}),
         ...(cut.matte ? { matte: cut.matte } : {}),
         ...(cut.matteSource ? { matteSource: true as const } : {}),
+        ...(cut.media ? { media: cut.media } : {}),
         ...(cut.reverse !== undefined ? { reverse: cut.reverse } : {}),
         ...(cut.quick ? { quick: cut.quick } : {}),
         ...(cut.retime ? { retime: cut.retime } : {}),
@@ -518,10 +545,12 @@ export interface Timeline {
   layers: { layer: number; ids: number[] }[];
   /** Adjustment layers: nothing to decode, drawn as passes over what is below. */
   adjustments: { layer: number; runs: Run[] }[];
-  /** Sticker layers (S3.10): nothing to decode, drawn from their sticker item at each time. */
+  /** Sticker and generator layers (S3.10, S12.1): nothing to decode, drawn from their items. */
   stickers: { layer: number; runs: Run[] }[];
   /** Text layers (S4.3): nothing to decode, drawn from their text at each time. */
   texts: { layer: number; runs: Run[] }[];
+  /** Shape layers (S10.3): nothing to decode, drawn from their shape at each time. */
+  shapes: { layer: number; runs: Run[] }[];
   /** Transitions, by their start (see the top). */
   transitions: TimelineTransition[];
   duration: Flicks;
@@ -558,7 +587,7 @@ export function adjustmentDraws(
   return draws;
 }
 
-/** The sticker layers' runs at `t`, as draws: each names its item and the sticker's own time. */
+/** The sticker and generator runs at `t`, as draws: each names its item and the item's own time. */
 export function stickerDraws(timeline: Timeline, t: Flicks, scale = 1): FrameDraw[] {
   const draws: FrameDraw[] = [];
   for (const { layer, runs } of timeline.stickers) {
@@ -568,6 +597,19 @@ export function stickerDraws(timeline: Timeline, t: Flicks, scale = 1): FrameDra
         ...runDraw(layer, run, t, scale),
         sticker: { key: run.sticker, time: sourceTime(run, t) },
       });
+    if (run?.generator) {
+      // The time of the sequence's frame, as effects count it: the preview refreshes between
+      // frames and must show what export renders.
+      const frame = flicksPerFrame(run.generator.rate);
+      const at = Math.max(run.start, Math.floor(t / frame) * frame);
+      draws.push({
+        ...runDraw(layer, run, t, scale),
+        generator: {
+          use: effectUseAt(run.generator, clipTimeOf(run, at)),
+          time: sourceTime(run, at),
+        },
+      });
+    }
   }
   return draws;
 }
@@ -590,7 +632,7 @@ export function imageUses(
   return { now, ahead };
 }
 
-/** True when a sticker layer has a clip at either time (stickers may animate: recomposite). */
+/** True when a sticker or a generator is on screen at either time (it may animate: recomposite). */
 export function stickersAt(timeline: Timeline, a: Flicks, b: Flicks): boolean {
   return timeline.stickers.some(({ runs }) => runAt(runs, a) >= 0 || runAt(runs, b) >= 0);
 }
@@ -608,12 +650,25 @@ export function textDraws(timeline: Timeline, t: Flicks, scale = 1): FrameDraw[]
   return draws;
 }
 
+/** The shape layers' runs at `t`, as draws: each carries its shape and its clip time. */
+export function shapeDraws(timeline: Timeline, t: Flicks, scale = 1): FrameDraw[] {
+  const draws: FrameDraw[] = [];
+  for (const { layer, runs } of timeline.shapes) {
+    const run = runs[runAt(runs, t)];
+    if (run?.shape) {
+      const draw = runDraw(layer, run, t, scale);
+      draws.push({ ...draw, shape: { shape: run.shape, time: draw.clipTime } });
+    }
+  }
+  return draws;
+}
+
 /**
- * True when a text layer has a clip at either time whose picture may change between them (its
+ * True when a text or shape layer has a clip at either time whose picture may change between them (its
  * clip is not the same, or it animates: keys or animations): recomposite.
  */
 export function textsChange(timeline: Timeline, a: Flicks, b: Flicks): boolean {
-  return timeline.texts.some(({ runs }) => {
+  return [...timeline.texts, ...timeline.shapes].some(({ runs }) => {
     const ra = runAt(runs, a);
     const rb = runAt(runs, b);
     if (ra !== rb) return true;
@@ -625,6 +680,7 @@ export function textsChange(timeline: Timeline, a: Flicks, b: Flicks): boolean {
         viewMoves(run, a, b) ||
         masksMove(run.transform) ||
         run.transform.effects.length > 0 ||
+        run.shape?.keys !== undefined ||
         run.text?.keys !== undefined ||
         run.text?.counter?.keys !== undefined ||
         run.text?.animation !== undefined ||
@@ -781,8 +837,12 @@ export interface FrameDraw {
   clipTime?: number;
   /** A sticker (S3.10): its item and its own time; the compositor draws its picture first. */
   sticker?: { key: string; time: Flicks };
+  /** A generator (S12.1): its item and values at its own time; drawn first, like a sticker. */
+  generator?: { use: EffectUse; time: Flicks };
   /** A text clip (S4.3): its text and clip time; the compositor draws it placed in the frame. */
   text?: { text: GraphText; time: Flicks };
+  /** A shape clip (S10.3): its shape, drawn at clip time `time`. */
+  shape?: { shape: GraphShape; time: Flicks };
   /** A transition: `from` and `to` drawn into it, at its progress (S3.3). */
   transition?: { from: FrameDraw; to: FrameDraw; pair: CutPair; t: Flicks };
   /** Motion blur (S5.6): the clip's placements at the frame's samples, averaged when drawn. */
@@ -901,6 +961,7 @@ export function frameDraws(
     ...draws,
     ...stickerDraws(timeline, t, scale),
     ...textDraws(timeline, t, scale),
+    ...shapeDraws(timeline, t, scale),
     ...adjustmentDraws(timeline, t),
   ].sort((a, b) => a.layer - b.layer);
   const all = withMattes(flat, t);
@@ -1030,15 +1091,18 @@ export function toTimeline(cuts: readonly Cut[]): Timeline {
   const adjusting = new Map<number, Cut[]>();
   const stickering = new Map<number, Cut[]>();
   const texting = new Map<number, Cut[]>();
+  const shaping = new Map<number, Cut[]>();
   for (const cut of cuts) {
     const layer = cut.layer ?? 0;
     const into = cut.adjustment
       ? adjusting
-      : cut.sticker
+      : cut.sticker || cut.generator
         ? stickering
         : cut.text
           ? texting
-          : byLayer;
+          : cut.shape
+            ? shaping
+            : byLayer;
     into.set(layer, [...(into.get(layer) ?? []), cut]);
   }
   const runs: Run[] = [];
@@ -1060,6 +1124,9 @@ export function toTimeline(cuts: readonly Cut[]): Timeline {
   const texts = [...texting.keys()]
     .sort((a, b) => a - b)
     .map((layer) => ({ layer, runs: toRuns(texting.get(layer) ?? []) }));
+  const shapes = [...shaping.keys()]
+    .sort((a, b) => a - b)
+    .map((layer) => ({ layer, runs: toRuns(shaping.get(layer) ?? []) }));
   const transitions: TimelineTransition[] = [];
   for (const cut of cuts) {
     const pair = cut.pair;
@@ -1073,8 +1140,9 @@ export function toTimeline(cuts: readonly Cut[]): Timeline {
     ...adjustments.flatMap((a) => a.runs),
     ...stickers.flatMap((a) => a.runs),
     ...texts.flatMap((a) => a.runs),
+    ...shapes.flatMap((a) => a.runs),
   ].reduce((end, run) => Math.max(end, run.end), 0);
-  return { runs, layers, adjustments, stickers, texts, transitions, duration };
+  return { runs, layers, adjustments, stickers, texts, shapes, transitions, duration };
 }
 
 function layerRuns(timeline: Timeline, ids: number[]): Run[] {

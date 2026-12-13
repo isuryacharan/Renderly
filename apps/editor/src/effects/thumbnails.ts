@@ -15,7 +15,9 @@ const pending = new Map<string, Promise<string | null>>();
 const listeners = new Set<() => void>();
 let version = 0;
 
-const still = (key: string) => effectLibrary.entries().find((e) => e.key === key)?.thumbnail;
+const still = (key: string) =>
+  [...effectLibrary.entries(), ...effectLibrary.entries("generator")].find((e) => e.key === key)
+    ?.thumbnail;
 
 /** A thumbnail's URL: the catalogue's still, or a rendered one once made; undefined before. */
 export function thumbnailUrl(key: string): string | undefined {

@@ -5,7 +5,8 @@ on your computer: nothing is uploaded.
 
 1. [Getting started](getting-started.md): what you need, the home screen, the editor's panels,
    importing media.
-2. [The timeline](timeline.md): tracks, clips, editing, markers, keyframes, speed and transitions.
+2. [The timeline](timeline.md): tracks, clips, editing, markers, shapes, keyframes, speed and
+   transitions.
 3. [Colour and effects](colour.md): the grade, LUTs, adjustment layers, masks, the chroma key and
    effects.
 4. [Audio](audio.md): volume, pan, fades, linked sound and the meters.

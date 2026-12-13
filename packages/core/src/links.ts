@@ -20,6 +20,7 @@ import {
   componentDefaults,
   componentTypes,
   drivableRange,
+  ITEM_COMPONENTS,
   REPEATABLE_COMPONENTS,
   type Expression,
   type LinkBinding,
@@ -91,9 +92,9 @@ interface Property {
   base: KeyValue;
 }
 
-/** Keys of an effect's parameter sit under the parameter's name, not its path. */
+/** Keys of an effect's (or a generator's) parameter sit under the parameter's name, not its path. */
 const listName = (component: Component, path: string) =>
-  component.type === "effect" ? path.replace(/^params\./, "") : path;
+  ITEM_COMPONENTS.includes(component.type) ? path.replace(/^params\./, "") : path;
 
 /** The number `path` names in a component, or null when it names none that can be driven. */
 export function propertyOf(component: Component, path: string): Property | null {

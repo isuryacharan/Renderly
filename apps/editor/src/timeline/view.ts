@@ -4,6 +4,7 @@
 //
 // Track headers and the toolbar are React (see Timeline.tsx); this class owns the canvas.
 
+import { generatorName } from "../effects/generators";
 import { itemLibrary } from "../items/library";
 import {
   hasPicture,
@@ -19,6 +20,7 @@ import {
   isAdjustment,
   isCamera,
   isNull,
+  isShape,
   isText,
   captionsOf,
   captionPageSpans,
@@ -26,6 +28,7 @@ import {
   pageText,
   visiblePages,
   effectItemKey,
+  isGenerator,
   sequenceDuration,
   snapTargets,
   sourceOffset,
@@ -53,6 +56,7 @@ import {
 import { budgets } from "@renderly/media";
 import { ICONS } from "@renderly/ui";
 import { cssZoom, localPoint, windowPoint } from "@renderly/ui/react";
+import { shapeLabel } from "../shapes/shape";
 import { colors, fonts, radius, spacing, textStyles, type ThemeId } from "@renderly/ui/tokens";
 import {
   CompoundContentsCache,
@@ -1520,7 +1524,11 @@ export class TimelineView {
     const clip = hit?.clip;
     if (clip) {
       const takes =
-        (row.track.kind === "video" && (clip.media !== undefined || clip.sticker !== undefined)) ||
+        (row.track.kind === "video" &&
+          (clip.media !== undefined ||
+            clip.sticker !== undefined ||
+            isGenerator(clip) ||
+            isShape(clip))) ||
         (row.track.kind === "effect" && clip.media === undefined && clip.sequence === undefined);
       if (!takes) return null;
       return {
@@ -2513,6 +2521,18 @@ export class TimelineView {
         drawIcon(ctx, "image", textX, y + 3, 12, c.onClip);
         textX += 15;
       }
+      const generator = generatorName(clip);
+      if (generator !== null && room > 24) {
+        // A generator (S12.1): its kind's icon, then its item's name.
+        drawIcon(ctx, "generator", textX, y + 3, 12, c.onClip);
+        textX += 15;
+      }
+      const shape = isShape(clip);
+      if (shape && room > 24) {
+        // A shape (S10.3): its icon, then what it draws.
+        drawIcon(ctx, "shape", textX, y + 3, 12, c.onClip);
+        textX += 15;
+      }
       const captions = captionsOf(clip);
       const base = captions
         ? `Captions · ${pagesOf(captions.words).length}`
@@ -2524,9 +2544,11 @@ export class TimelineView {
               ? "Camera"
               : isAdjustment(clip)
                 ? "Adjustment layer"
-                : clip.sticker
-                  ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
-                  : (media?.name ?? this.sequenceName(clip) ?? "");
+                : shape
+                  ? shapeLabel(clip)
+                  : clip.sticker
+                    ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
+                    : (generator ?? media?.name ?? this.sequenceName(clip) ?? "");
       // Clips at another speed say so after their name.
       const pace =
         clip.speed === 0

@@ -61,6 +61,13 @@ export interface PictureContent {
   captionStyle(key: string, hash: string): CaptionStyleValue | undefined;
   /** Every face given to texts: any of them may stand in for a character another lacks. */
   fonts(): string | null;
+  /**
+   * What finds people (S11.1, decision 0059), for a clip whose cut-out or effects read the person
+   * mask; null while there is none, so a frame without its masks is never kept.
+   */
+  persons(): string | null;
+  /** Whether a pack effect reads the person mask. */
+  readsPersons(key: string): boolean;
   /** The background picture's file. */
   picture(file: string): string | null;
 }
@@ -126,6 +133,12 @@ export function pictureAt(
           need(content.effect(effectItemKey(use), use.hash)),
         ]),
       },
+      ...(!draw.sticker &&
+      !draw.generator &&
+      !draw.shape &&
+      (transform.cutout || transform.effects.some((e) => content.readsPersons(effectItemKey(e))))
+        ? { persons: need(content.persons()) }
+        : {}),
       ...(transform.lut ? { lut: need(content.lut(transform.lut)) } : {}),
       ...(masks.some((m) => m?.shape === "text") ? { maskFonts: need(content.fonts()) } : {}),
       ...(transform.grade.grain > 0 ? { seed: draw.seed } : {}),
@@ -135,6 +148,16 @@ export function pictureAt(
       ...(draw.text ? { text: textOf(draw.text.text, draw.text.time) } : {}),
       ...(draw.sticker
         ? { sticker: [need(content.sticker(draw.sticker.key)), draw.sticker.time] }
+        : {}),
+      ...(draw.shape ? { shape: [draw.shape.shape, draw.shape.time] } : {}),
+      ...(draw.generator
+        ? {
+            generator: [
+              { ...draw.generator.use, id: undefined },
+              need(content.effect(effectItemKey(draw.generator.use), draw.generator.use.hash)),
+              draw.generator.time,
+            ],
+          }
         : {}),
       ...(draw.matte
         ? { matte: [draw.matte.channel, draw.matte.invert, drawOf(draw.matte.source)] }
@@ -159,7 +182,7 @@ export function pictureAt(
               drawOf(draw.transition.to),
             ],
           }
-        : draw.adjustment || draw.text || draw.sticker || draw.group
+        : draw.adjustment || draw.text || draw.shape || draw.sticker || draw.generator || draw.group
           ? {}
           : { picture: (decoded.get(draw.layer) as (() => unknown) | undefined)?.() ?? null }),
     };
@@ -234,6 +257,7 @@ export class RangeKeys {
       ...timeline.adjustments.map((l) => ({ ...l, adjustment: true })),
       ...timeline.stickers,
       ...timeline.texts,
+      ...timeline.shapes,
     ].sort((a, b) => a.layer - b.layer);
     layers.forEach(({ runs, ...layer }, order) => {
       for (const run of runs)
@@ -356,7 +380,9 @@ export function rangeLoads(timeline: Timeline, fps: Rate): RangeLoad[] {
     // One clip after another on a layer does not draw twice at once.
     const byLayer = [
       ...timeline.layers.map(({ ids }) => ids.map((id) => timeline.runs[id] as Run)),
-      ...[...timeline.adjustments, ...timeline.stickers, ...timeline.texts].map((l) => l.runs),
+      ...[...timeline.adjustments, ...timeline.stickers, ...timeline.texts, ...timeline.shapes].map(
+        (l) => l.runs,
+      ),
     ];
     for (const runs of byLayer) {
       const keys = new Set<string>();
