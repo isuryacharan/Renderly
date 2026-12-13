@@ -33,6 +33,7 @@ import { ShapeTree } from "./shape-schema";
 import { ProjectStore } from "./store";
 import {
   checkTimeline,
+  clipEnd,
   clipAt,
   clipsInRange,
   isShape,
@@ -1440,6 +1441,44 @@ function toCommand(
       return "undo";
   }
 }
+
+// Found by the test below (seed -324636609): the cut where the space opens cut the clip again, a
+// flick later, for the link that reads it late, and that piece stayed behind under its neighbour.
+it("bringing words back moves every piece of a clip a delayed link reads", () => {
+  const store = new ProjectStore(project());
+  const run = (type: string, payload: unknown) => {
+    const result = store.dispatch({ type, payload } as Command);
+    expect(result.ok ? "ok" : result.error.message).toBe("ok");
+  };
+  const read = id("cf");
+  run("clip.add", {
+    track: A1,
+    mode: "overwrite",
+    clips: [{ id: read, media: AV, start: 44 * F, duration: 76 * F, in: 5 * F }],
+  });
+  run("audio.duck", {
+    clips: [read],
+    speech: [{ from: 50 * F, to: 51 * F }],
+    amount: 1,
+    fadeDown: 0,
+    fadeUp: 0,
+    hold: 0,
+  });
+  run("expr.set", {
+    clip: id("ce"),
+    component: "transform",
+    path: "opacity",
+    source: "src",
+    links: { src: { clip: read, component: "transform", path: "opacity", delay: 1 } },
+  });
+  run("words.restore", {
+    sequence: SEQ,
+    restore: [{ clip: id("ca"), side: "after", from: 60 * F, to: 61 * F }],
+  });
+  expect(checkTimeline(store.project)).toEqual([]);
+  const sound = store.project.sequences[0]?.tracks.find((x) => x.id === A1)?.clips ?? [];
+  expect(clipEnd(sound.at(-1) as Clip)).toBe(121 * F);
+});
 
 it("no random sequence of edits breaks a timeline rule, and undo restores the start", () => {
   const counts = new Map<string, number>();

@@ -149,6 +149,20 @@ describe("compound.make and compound.expand", () => {
     expect(checkTimeline(store.project)).toEqual([]);
   });
 
+  // Found by the timeline fuzz test (seed -1096548287).
+  it("expand refuses a clip that shows the main sequence, which would be deleted", () => {
+    const store = new ProjectStore(
+      make([
+        sequence(SEQ, [track("v", "video", [clip("a", 0, 1)])]),
+        sequence(NEST, [
+          track("w", "video", [clip("m", 0, 1, { media: undefined, sequence: SEQ })]),
+        ]),
+      ]),
+    );
+    const result = store.dispatch({ type: "compound.expand", payload: { clip: id("cm") } });
+    expect(result.ok ? "ok" : result.error.message).toContain("main sequence");
+  });
+
   it("expand onto a magnetic track that has room later keeps it packed", () => {
     const store = new ProjectStore(
       make([
