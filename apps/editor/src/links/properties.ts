@@ -3,6 +3,7 @@
 // from core's component registry, so a new component's fields turn up here by themselves.
 
 import {
+  hasPicture,
   componentDefaults,
   componentTypes,
   drivablePaths,
@@ -67,7 +68,7 @@ export function linkableProperties(project: Project, clip: Clip): LinkableProper
   const media = project.media.find((m) => m.id === clip.media);
   // The components every such clip has, held or not (one it does not hold reads as its defaults).
   const implied = [
-    ...(clip.media === undefined || media?.video ? ["transform"] : []),
+    ...(clip.media === undefined || (media && hasPicture(media)) ? ["transform"] : []),
     ...(media?.audio ? ["audio"] : []),
   ].filter((type) => componentTypes().includes(type) && !held.some((c) => c.type === type));
   const all = [...implied.map((type) => componentDefaults(type) as Component), ...held];

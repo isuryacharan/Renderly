@@ -2,7 +2,7 @@
 // adjustment and Record or Stop; the count-in and the recording sign over the viewer's picture;
 // and RecordingCentre, which owns the services behind them and the beats actions.
 
-import type { Jobs, ViewStore } from "@renderly/core";
+import type { Jobs, Project, ViewStore } from "@renderly/core";
 import { Icon, IconButton, NumericField, Select, useToast } from "@renderly/ui/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ProjectSession } from "@renderly/storage";
@@ -13,6 +13,7 @@ import { t } from "../i18n";
 import { resolvedTheme } from "../theme";
 import { attachMeter, MeterState } from "../viewer/meters";
 import { Beats } from "./beats";
+import { SoundKeysCentre } from "./SoundKeysWindow";
 import { COUNT_INS, MAX_TRIM_MS, recoverTakes, VoiceOver } from "./voice-over";
 
 declare global {
@@ -26,12 +27,14 @@ declare global {
 /** Makes the services, attaches them to the actions, and puts back takes a crash cut short. */
 export function RecordingCentre({
   session,
+  project,
   view,
   status,
   jobs,
   writer,
 }: {
   session: ProjectSession;
+  project: Project;
   view: ViewStore;
   status: MediaStatus;
   jobs: Jobs;
@@ -105,7 +108,16 @@ export function RecordingCentre({
       (error: unknown) => console.warn("Takes could not be put back:", error),
     );
   }, [session, writer, toast, voiceOver]);
-  return null;
+  return (
+    <SoundKeysCentre
+      session={session}
+      project={project}
+      view={view}
+      status={status}
+      jobs={jobs}
+      beats={beats}
+    />
+  );
 }
 
 /** The voice-over service, re-rendering on its changes; null until the editor attached it. */

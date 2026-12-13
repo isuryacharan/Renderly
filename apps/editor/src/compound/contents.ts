@@ -7,11 +7,13 @@
 // at their files' level as for other clips.
 
 import {
+  hasPicture,
   clipEnd,
   clipTiming,
   MAX_NESTING,
   reversedFrom,
   sourceOffset,
+  timingSpans,
   type Clip,
   type MediaItem,
   type Project,
@@ -50,22 +52,23 @@ interface Found {
   sounds: Piece[];
 }
 
-/** An inner piece as clip `clip` of the sequence around it shows it; null when trimmed away. */
-function through(piece: Piece, clip: Clip): Piece | null {
+/**
+ * An inner piece as clip `clip` of the sequence around it shows it: none when trimmed away, several
+ * when a time remap (S9.6) passes it more than once.
+ */
+function through(piece: Piece, clip: Clip): Piece[] {
   if (clip.speed === 0) {
-    if (clip.in < piece.start || clip.in >= piece.end) return null;
+    if (clip.in < piece.start || clip.in >= piece.end) return [];
     const still = piece.source(clip.in);
-    return { ...piece, start: clip.start, end: clipEnd(clip), source: () => still };
+    return [{ ...piece, start: clip.start, end: clipEnd(clip), source: () => still }];
   }
-  const start = Math.max(clip.start, clip.start + (piece.start - clip.in) / clip.speed);
-  const end = Math.min(clipEnd(clip), clip.start + (piece.end - clip.in) / clip.speed);
-  if (start >= end) return null;
-  return {
-    ...piece,
-    start,
-    end,
-    source: (t) => piece.source(clip.in + (t - clip.start) * clip.speed),
-  };
+  const timing = clipTiming(clip);
+  const source = (t: number) => piece.source(clip.in + sourceOffset(timing, t - clip.start));
+  return timingSpans(timing, piece.start - clip.in, piece.end - clip.in).flatMap(([a, b]) => {
+    const start = clip.start + Math.max(0, a);
+    const end = clip.start + Math.min(clip.duration, b);
+    return start < end ? [{ ...piece, start, end, source }] : [];
+  });
 }
 
 function flatten(project: Project, sequence: Sequence, visited: Set<Sequence>, depth: number) {
@@ -86,8 +89,7 @@ function flatten(project: Project, sequence: Sequence, visited: Set<Sequence>, d
         const nested = project.sequences.find((s) => s.id === clip.sequence);
         if (!nested || depth >= MAX_NESTING) continue;
         const inside = flatten(project, nested, visited, depth + 1);
-        const placed = (pieces: Piece[]) =>
-          pieces.map((p) => through(p, clip)).filter((p) => p !== null);
+        const placed = (pieces: Piece[]) => pieces.flatMap((p) => through(p, clip));
         if (shows) found.pictures.push(...placed(inside.pictures));
         if (heard) found.sounds.push(...placed(inside.sounds));
         continue;
@@ -107,7 +109,7 @@ function flatten(project: Project, sequence: Sequence, visited: Set<Sequence>, d
           return reversed === undefined ? s : reversed - s;
         },
       };
-      if (shows && media.video) found.pictures.push(piece);
+      if (shows && hasPicture(media)) found.pictures.push(piece);
       if (heard && media.audio) found.sounds.push(piece);
     }
   }

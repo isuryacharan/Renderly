@@ -10,6 +10,7 @@ export const SCOPE_WORDS: Readonly<Record<string, string>> = {
   "[data-media-id]": "on a focused library item",
   [TEXT_EDITOR]: "while typing a text in the viewer",
   ".captions__list": "in the caption list",
+  ".transcript__list": "in the transcript",
 };
 
 const KEY_NAMES: Record<string, string> = {

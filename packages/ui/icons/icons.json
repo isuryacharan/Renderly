@@ -270,6 +270,11 @@
       "usage": "Speech recognition: the speech models and transcribing a media item's speech (S4.7)"
     },
     {
+      "name": "transcript",
+      "tabler": "file-text",
+      "usage": "The transcript: the words spoken in the sequence, and editing by them (S11.5)"
+    },
+    {
       "name": "media",
       "tabler": "photo-video",
       "usage": "The media library: imported video, audio and pictures"
@@ -333,10 +338,16 @@
       "usage": "Find the beats of a clip's sound and mark them on the clip"
     },
     {
+      "name": "duck",
+      "tabler": "ear",
+      "usage": "Turn music down while somebody speaks"
+    },
+    {
       "name": "clip-marker",
       "tabler": "bookmark-plus",
       "usage": "Add a marker on a clip (it moves with the clip)"
     },
+    { "name": "time-remap", "tabler": "clock-edit", "usage": "Key a clip's source time (S9.6)" },
     {
       "name": "graph-editor",
       "tabler": "vector-spline",
@@ -381,6 +392,11 @@
       "usage": "Proxies: small copies of large footage that the preview plays instead"
     },
     {
+      "name": "render",
+      "tabler": "progress-check",
+      "usage": "Parts of the timeline rendered ahead so they play smoothly"
+    },
+    {
       "name": "compound",
       "tabler": "stack-2",
       "usage": "A compound clip: clips grouped into one, on the timeline and to make one"
@@ -409,6 +425,11 @@
       "name": "stagger",
       "tabler": "stairs-down",
       "usage": "Start the selected clips one after another"
+    },
+    {
+      "name": "automation",
+      "tabler": "robot",
+      "usage": "Automation: a script or agent working on the project"
     }
   ]
 }

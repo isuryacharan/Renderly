@@ -191,6 +191,8 @@ export const EDITING_ACTIONS: Action[] = [
     group: "Edit",
     icon: "paste",
     keys: ["Mod+V"],
+    // With no clips copied, the browser's own paste may bring a picture (the media bin takes it).
+    passThrough: true,
     enabled: (ctx) => writable(ctx) && ownClipboard(ctx) !== null,
     run: (ctx) => {
       const data = ownClipboard(ctx);

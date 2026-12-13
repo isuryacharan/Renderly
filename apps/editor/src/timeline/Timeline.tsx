@@ -306,6 +306,21 @@ export function Timeline({
         <ActionButton id="voiceOver.open" />
         <ActionButton id="graph.lane" />
         <span className="r-toolbar__spacer" />
+        <MenuButton
+          label={<Icon name="render" />}
+          aria-label={t("prerender.menu")}
+          tooltip={t("prerender.menu")}
+          className="r-button r-button--icon r-button--sm"
+          items={[
+            actionItem(actions, "prerender.render"),
+            {
+              ...actionItem(actions, "prerender.auto"),
+              checked: actions.isPressed("prerender.auto") ?? false,
+            },
+            "separator",
+            actionItem(actions, "prerender.clear"),
+          ]}
+        />
         <ActionButton id="graph.toggle" />
         <ActionButton id="timeline.zoomOut" />
         <ActionButton id="timeline.zoomIn" />

@@ -16,6 +16,7 @@ import {
   type Sequence,
 } from "@renderly/core";
 import type { IconName } from "@renderly/ui/react";
+import { elsewhere } from "../viewer/elsewhere";
 import type { Action, ActionContext } from "./registry";
 
 function sequenceOf(ctx: ActionContext): Sequence | undefined {
@@ -27,7 +28,7 @@ function sequenceOf(ctx: ActionContext): Sequence | undefined {
 /** The selected clips with a place in the picture, in track order. */
 export function pictureSelection(ctx: ActionContext): string[] {
   const sequence = sequenceOf(ctx);
-  if (!sequence || ctx.view.get().source) return [];
+  if (!sequence || elsewhere(ctx.view)) return [];
   const selected = new Set(ctx.view.get().selection);
   const out: string[] = [];
   for (const track of sequence.tracks) {
@@ -37,7 +38,7 @@ export function pictureSelection(ctx: ActionContext): string[] {
   return out;
 }
 
-const canEdit = (ctx: ActionContext) => !ctx.readOnly && ctx.view.get().source === null;
+const canEdit = (ctx: ActionContext) => !ctx.readOnly && !elsewhere(ctx.view);
 
 function layoutCommand(
   ctx: ActionContext,

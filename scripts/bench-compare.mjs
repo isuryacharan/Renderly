@@ -104,6 +104,22 @@ export const MEASURES = [
     amount: 0.5,
   },
   {
+    key: "prerender.effects.cached.fpsMin",
+    label: "Rendered ranges (4K60), lowest fps",
+    unit: "fps",
+    better: "higher",
+    share: 0,
+    amount: 1,
+  },
+  {
+    key: "prerender.effects.cached.droppedPercent",
+    label: "Rendered ranges (4K60), dropped",
+    unit: "%",
+    better: "lower",
+    share: 0,
+    amount: 0.5,
+  },
+  {
     key: "scopes.gpuMeanMs",
     label: "Four scopes per frame (4K60), GPU mean",
     unit: "ms",

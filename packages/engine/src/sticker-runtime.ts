@@ -16,7 +16,12 @@
 import { lottieFrameAt, lottieInfo, lottieScene, type LottieInfo } from "@renderly/packs";
 import * as THREE from "three";
 import { Pass } from "./gpu";
-import { fitUvScale, pictureBox } from "./layout";
+import { openAnimation } from "@renderly/media";
+import { frameIndexAt, isMediaImageKey, stickerMicros } from "./image-frames";
+import { fitUvScale, pictureBox, type Fit } from "./layout";
+import type { MediaImages } from "./media-images";
+
+export { frameIndexAt, stickerMicros } from "./image-frames";
 
 /** A sticker item as the engine is given it (by the editor, the export snapshot, a test page). */
 export interface StickerData {
@@ -31,8 +36,6 @@ export interface StickerData {
   loop: boolean;
 }
 
-/** Flicks per microsecond. */
-const FLICKS_PER_US = 705.6;
 /** The largest side a sticker canvas gets (larger Lottie canvases are drawn scaled down). */
 const MAX_SIDE = 2048;
 
@@ -64,6 +67,7 @@ interface Entry {
 const FRAGMENT = /* glsl */ `
 uniform sampler2D tSticker;
 uniform vec2 uScale;     // the fit, about the centre
+uniform float uTopFirst; // 1: the texture's first row is the picture's top (an image file's)
 in vec2 vUv;
 out vec4 fragColor;
 
@@ -74,44 +78,34 @@ void main() {
     return;
   }
   // Premultiplied, as the canvas holds it (the texture is uploaded without conversion).
-  fragColor = texture(tSticker, vec2(d.x, 1.0 - d.y));
+  fragColor = texture(tSticker, vec2(d.x, uTopFirst > 0.5 ? d.y : 1.0 - d.y));
 }`;
-
-/** The frame of an animated picture shown at `us` microseconds (looping, or held at the end). */
-export function frameIndexAt(ends: readonly number[], us: number, loop: boolean): number {
-  const total = ends[ends.length - 1] ?? 0;
-  if (ends.length <= 1 || total <= 0) return 0;
-  const t = loop ? ((us % total) + total) % total : Math.min(Math.max(0, us), total - 1);
-  let lo = 0;
-  let hi = ends.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (t < (ends[mid] as number)) hi = mid;
-    else lo = mid + 1;
-  }
-  return lo;
-}
-
-/** A sticker's time (flicks) in microseconds, rounded down: the same integer everywhere. */
-export const stickerMicros = (time: number) => Math.floor(time / FLICKS_PER_US);
 
 export class StickerRuntime {
   private readonly entries = new Map<string, Entry>();
   private readonly pass = new Pass(FRAGMENT, {
     tSticker: { value: null },
     uScale: { value: new THREE.Vector2(1, 1) },
+    uTopFirst: { value: 0 },
   });
   /** Per layer: what its target last received, so an unchanged sticker is not drawn again. */
   private readonly drawn = new Map<
     number,
-    { target: THREE.WebGLRenderTarget; key: string; shown: number }
+    { target: THREE.WebGLRenderTarget; key: string; shown: string }
   >();
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
     /** Called when a sticker has been decoded: the picture may change. */
     private readonly onReady?: () => void,
+    /** The project's image files (decision 0064), drawn by the same pass under their own keys. */
+    private readonly images?: MediaImages,
   ) {}
+
+  /** Something else was drawn into `layer`'s target (a decoded frame): draw its sticker again. */
+  forget(layer: number): void {
+    this.drawn.delete(layer);
+  }
 
   /** Gives the runtime a sticker clips name by `key`, or takes it away (null). */
   set(key: string, data: StickerData | null): void {
@@ -156,25 +150,55 @@ export class StickerRuntime {
   /**
    * Draws sticker `key` at its time `time` (flicks) into `target`, fitted, with its transparency.
    * Returns the share of the target its picture covers, or null when the sticker is not ready.
+   * An image file takes the clip's `fit`; a sticker is always shown whole.
    */
   draw(
     layer: number,
     key: string,
     time: number,
     target: THREE.WebGLRenderTarget,
+    fit: Fit = "fit",
   ): [number, number] | null {
+    if (isMediaImageKey(key)) {
+      const picture = this.images?.at(key, time);
+      if (!picture) return null;
+      const { texture, size, frame } = picture;
+      return this.paintInto(
+        layer,
+        key,
+        `${texture.id}:${frame}:${fit}`,
+        target,
+        texture,
+        size,
+        fit,
+      );
+    }
     const entry = this.entries.get(key);
     const loaded = entry?.loaded;
     if (!entry || !loaded) return null;
     const shown = this.paint(entry, loaded, time);
-    const scale = fitUvScale(loaded, { width: target.width, height: target.height }, "fit");
+    const texture = entry.texture as THREE.CanvasTexture<OffscreenCanvas>;
+    return this.paintInto(layer, key, String(shown), target, texture, loaded, "fit");
+  }
+
+  /** Draws a picture into a layer's target, unless that is what the target holds already. */
+  private paintInto(
+    layer: number,
+    key: string,
+    shown: string,
+    target: THREE.WebGLRenderTarget,
+    texture: THREE.Texture,
+    size: { width: number; height: number },
+    fit: Fit,
+  ): [number, number] {
+    const scale = fitUvScale(size, { width: target.width, height: target.height }, fit);
     const last = this.drawn.get(layer);
     if (last && last.target === target && last.key === key && last.shown === shown)
       return pictureBox(scale);
-    const texture = entry.texture as THREE.CanvasTexture<OffscreenCanvas>;
     const u = this.pass.uniforms;
     (u["tSticker"] as THREE.IUniform).value = texture;
     (u["uScale"]?.value as THREE.Vector2).set(scale[0], scale[1]);
+    (u["uTopFirst"] as THREE.IUniform).value = isMediaImageKey(key) ? 1 : 0;
     this.pass.run(this.renderer, target);
     this.drawn.set(layer, { target, key, shown });
     return pictureBox(scale);
@@ -271,17 +295,6 @@ export function drawLottie(
   g.setTransform(1, 0, 0, 1, 0, 0);
 }
 
-interface DecodedImage {
-  image: VideoFrame;
-}
-interface ImageDecoderLike {
-  tracks: { ready: Promise<void>; selectedTrack: { frameCount: number } | null };
-  completed: Promise<void>;
-  decode(options: { frameIndex: number }): Promise<DecodedImage>;
-  close(): void;
-}
-type ImageDecoderClass = new (init: { data: Uint8Array; type: string }) => ImageDecoderLike;
-
 /** Decodes a sticker's picture: every frame of an animated one, or the Lottie file. */
 async function decode(data: StickerData): Promise<Loaded> {
   if (data.kind === "lottie") {
@@ -294,12 +307,12 @@ async function decode(data: StickerData): Promise<Loaded> {
       lottie: { json, info, scale },
     };
   }
-  const Decoder = (globalThis as { ImageDecoder?: ImageDecoderClass }).ImageDecoder;
-  if (data.kind === "animated" && Decoder) {
-    const decoder = new Decoder({ data: data.bytes, type: data.mime });
+  const decoder =
+    data.kind === "animated"
+      ? await openAnimation(new Blob([data.bytes as BlobPart]), data.mime)
+      : null;
+  if (decoder) {
     try {
-      await decoder.tracks.ready;
-      await decoder.completed;
       const count = decoder.tracks.selectedTrack?.frameCount ?? 1;
       const frames: Frame[] = [];
       let end = 0;

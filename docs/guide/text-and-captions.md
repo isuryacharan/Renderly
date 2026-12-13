@@ -101,3 +101,24 @@ the selected captions to their style** removes your changes.
 **Import subtitles** reads SRT, WebVTT and ASS files onto a caption track. **Export subtitles**
 writes the captions as SRT, WebVTT or ASS, optionally with word timing. The export dialog can also
 write a subtitle file next to the video; see [Export](export.md#captions).
+
+## Editing by the transcript
+
+The library's **Transcript** tab shows the words spoken in the open sequence. If a recording has
+no transcript yet, **Transcribe** makes one on your computer.
+
+- **Click** a word to go to it. The word being spoken is underlined while playing.
+- **Drag** or <kbd>Shift</kbd>+click to select more; **double-click** selects the sentence.
+- <kbd>Delete</kbd> cuts the selected words out of the picture and the sound, and closes the space
+  on every unlocked track, so captions and other cameras stay in step. A title or a music bed plays
+  on through the cut.
+- Deleted words stay in the list, struck through. Select them and choose **Restore the selected
+  removed words** to bring them back.
+
+**Clean up** lists filler words and silences. Tick the ones to go, choose how long a silence must
+be and how much of it to leave, then **Remove**. Nothing is removed before that, and one undo
+brings everything back. Recognition often leaves "um" and "uh" out of its text, so some will not
+be listed.
+
+Reversed clips and compound clips are left out; open a compound clip to edit the words inside it.
+Words on a locked track cannot be deleted.

@@ -21,6 +21,7 @@
 // - interface scale (decision 0025): at 90 % and 150 % clips are hit where drawn, drags and a
 //   viewer handle move by the pointer, canvases keep one backing pixel per device pixel, the
 //   setting survives a reload, and the accessibility check passes at 150 %;
+// - images (decision 0064): every format imported, shown, exported, reopened and relinked;
 // - offline: a production build served by `vite preview`, loaded once, then with the network off
 //   it reloads (still cross-origin isolated), every built file comes from the service worker, and
 //   a project is created and edited and the edit survives another offline reload.
@@ -36,7 +37,17 @@
 /* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
 
 import { execSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, firefox, webkit } from "playwright-core";
@@ -117,6 +128,9 @@ async function stop(server) {
   while (Date.now() < deadline && (await up()))
     await new Promise((resolve) => setTimeout(resolve, 200));
 }
+
+/** The core package, as the dev server serves it: the checks work out what they expect with it. */
+const CORE = `/@fs/${fileURLToPath(new URL("packages/core/src/index.ts", root)).replaceAll("\\", "/")}`;
 
 /** Waits for `fn` to be true in the page, checking every 100 ms; says what it waited for. */
 function until(target, fn, arg, options = {}) {
@@ -227,6 +241,114 @@ async function projectWith(context, name, clips) {
   );
   await lab.close();
   return folder;
+}
+
+/**
+ * A folder on disk for automation (decision 0062). A headless browser cannot be given a disk
+ * folder with leave to write (the prompt has no answer), so the page's folder picker gives one in
+ * browser storage and this mirrors the two: everything but the browser's own disk handle is real,
+ * the script's process and files included.
+ */
+async function automationFolder(page) {
+  const path = mkdtempSync(join(tmpdir(), "renderly-automation-"));
+  const channel = join(path, "renderly-automation");
+  await page.evaluate(() => {
+    window.showDirectoryPicker = async () =>
+      (await navigator.storage.getDirectory()).getDirectoryHandle("automation", { create: true });
+  });
+  let open = true;
+  const sent = new Set();
+  let before = new Map();
+  const mirror = (async () => {
+    while (open) {
+      const requests = existsSync(join(channel, "requests"))
+        ? readdirSync(join(channel, "requests")).filter((n) => !n.endsWith(".part") && !sent.has(n))
+        : [];
+      const given = requests.map((name) => {
+        sent.add(name);
+        return [name, readFileSync(join(channel, "requests", name), "utf8")];
+      });
+      const files = await page
+        .evaluate(
+          async ({ given, known }) => {
+            const root = await (
+              await navigator.storage.getDirectory()
+            ).getDirectoryHandle("automation", { create: true });
+            const dir = await root.getDirectoryHandle("renderly-automation").catch(() => null);
+            if (!dir) return [];
+            for (const [name, text] of given) {
+              const to = await dir.getDirectoryHandle("requests", { create: true });
+              const w = await (await to.getFileHandle(name, { create: true })).createWritable();
+              await w.write(text);
+              await w.close();
+            }
+            const found = [];
+            const walk = async (at, prefix) => {
+              for await (const entry of at.values()) {
+                if (entry.name === "requests" || entry.name.endsWith(".crswap")) continue;
+                if (entry.kind === "directory") {
+                  await walk(entry, `${prefix}${entry.name}/`);
+                  continue;
+                }
+                const file = await entry.getFile();
+                const stamp = `${file.lastModified}:${file.size}`;
+                const name = prefix + entry.name;
+                let data = null;
+                if (file.size > 0 && known[name] !== stamp) {
+                  const bytes = new Uint8Array(await file.arrayBuffer());
+                  let text = "";
+                  for (let i = 0; i < bytes.length; i += 0x8000)
+                    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+                  data = btoa(text);
+                }
+                found.push([name, stamp, data]);
+              }
+            };
+            await walk(dir, "");
+            return found;
+          },
+          { given, known: Object.fromEntries(before) },
+        )
+        .catch(() => null);
+      if (files) {
+        mkdirSync(join(channel, "requests"), { recursive: true });
+        // Pictures before the replies that name them.
+        for (const [name, , data] of files.sort((a, b) => a[0].localeCompare(b[0])))
+          if (data !== null) {
+            mkdirSync(join(channel, name, ".."), { recursive: true });
+            writeFileSync(join(channel, name), Buffer.from(data, "base64"));
+          }
+        const now = new Map(files.map(([name, stamp]) => [name, stamp]));
+        for (const name of before.keys())
+          if (!now.has(name)) rmSync(join(channel, name), { force: true });
+        before = now;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  })();
+  return {
+    path,
+    /** Runs a script of this repository as its own process, given the folder; its output. */
+    run: (script, ...args) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [script, path, ...args], { cwd: root });
+        let text = "";
+        let errors = "";
+        child.stdout.on("data", (d) => (text += d));
+        child.stderr.on("data", (d) => (errors += d));
+        child.on("close", (code) => (code === 0 ? resolve(text) : reject(new Error(errors))));
+      }),
+    async until(condition, timeout = 15_000) {
+      for (const end = Date.now() + timeout; !condition();) {
+        if (Date.now() > end) throw new Error(`waited ${timeout} ms for ${condition}`);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    },
+    close() {
+      open = false;
+      void mirror.then(() => rmSync(path, { recursive: true, force: true }));
+    },
+  };
 }
 
 /** Decodes outside/<path> in a media lab page. */
@@ -870,6 +992,95 @@ function readWav(bytes) {
   throw new Error("not a WAV file with sound");
 }
 
+/**
+ * Plays from `from` for `seconds` and keeps what the viewer shows, at most one picture a frame,
+ * then rests on each of those frames and compares: the picture drawn live against the one played.
+ * The frame is told by the picture itself, the nearest of the playhead's and its neighbours.
+ */
+const CAPTURE = async ({ from, seconds, every = 1 }) => {
+  const link = window.renderlyViewer;
+  const view = window.renderlyTimeline["options"].view;
+  const { fps } = window.renderlyTimeline.sequence;
+  const F = (705_600_000 * fps[1]) / fps[0];
+  const canvas = document.querySelector(".viewer__canvas");
+  const [w, h] = [canvas.width, canvas.height];
+  const scratch = new OffscreenCanvas(w, h);
+  const ctx = scratch.getContext("2d", { willReadFrequently: true });
+  const grab = () => {
+    ctx.drawImage(canvas, 0, 0);
+    return ctx.getImageData(0, 0, w, h).data;
+  };
+  const refresh = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const rest = async (k) => {
+    view.set({ playhead: Math.round(k * F) });
+    await link.settled();
+    await link.preview.seek(Math.round(k * F));
+    for (let i = 0; i < 4; i++) await refresh();
+    return grab();
+  };
+  const difference = (a, b) => {
+    let sum = 0;
+    let max = 0;
+    let far = 0;
+    for (let i = 0; i < a.length; i += 4)
+      for (let c = 0; c < 3; c++) {
+        const d = Math.abs(a[i + c] - b[i + c]);
+        sum += d;
+        if (d > max) max = d;
+        if (d > 8) far++;
+      }
+    const n = (a.length / 4) * 3;
+    return { mean: sum / n, max, far: far / n };
+  };
+  await rest(Math.round(from / F));
+  await link.play();
+  const taken = [];
+  const started = performance.now();
+  let last = -1;
+  while (performance.now() - started < seconds * 1000 + 3000) {
+    await refresh();
+    const at = link.preview.readPlayhead().time;
+    const k = Math.floor(at / F);
+    if (at >= from + seconds * 705_600_000) break;
+    if (!link.preview.readPlayhead().playing || k === last || k % every !== 0) continue;
+    last = k;
+    taken.push({ k, data: grab() });
+  }
+  const stats = link.stats;
+  await link.pause();
+  const frames = [];
+  let shown = null;
+  let best = null;
+  for (const { k, data } of taken.filter((_, i) => i % Math.ceil(taken.length / 60) === 0)) {
+    best = null;
+    for (const at of [k, k - 1, k + 1, k - 2]) {
+      if (at < 0) continue;
+      const live = await rest(at);
+      const d = { at, ...difference(data, live) };
+      if (!best || d.mean < best.mean) best = { ...d, live, data };
+      if (d.mean < 1.5) break;
+    }
+    frames.push([k, best.at - k, +best.mean.toFixed(3), best.max, +best.far.toFixed(5)]);
+    if (k >= 30 && !shown) shown = best;
+  }
+  const png = async (data) => {
+    ctx.putImageData(new ImageData(data, w, h), 0, 0);
+    const blob = await scratch.convertToBlob();
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.readAsDataURL(blob);
+    });
+  };
+  return {
+    frames,
+    taken: taken.length,
+    stats: { w, h, ranges: stats?.ranges, dropped: stats?.dropped },
+    cached: await png((shown ?? best).data),
+    live: await png((shown ?? best).live),
+  };
+};
+
 /** A mono 16-bit WAV of `samples`. */
 function writeWav(samples, rate) {
   const bytes = Buffer.alloc(44 + samples.length * 2);
@@ -889,6 +1100,99 @@ function writeWav(samples, rate) {
     bytes.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), 44 + i * 2),
   );
   return bytes;
+}
+
+/** What undo has to bring back: the project without its revision. */
+const projectBytes = (page) =>
+  page.evaluate(() =>
+    JSON.stringify({ ...window.renderlyTimeline["options"].store.project, revision: 0 }),
+  );
+const undoCount = (page) =>
+  page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+
+/** Waits until no toast is on screen (they would be in a screenshot). */
+const settleToasts = (page) =>
+  until(page, () => document.querySelectorAll(".r-toast").length === 0, null, { timeout: 15_000 });
+
+/**
+ * A project with a generated voice (phrases at known times, over hiss) on one audio track, 0.5 s
+ * in and from 1 s into its file, and a tone as music on another (S8.3).
+ */
+async function soundToolsProject(context, name, { hiss }) {
+  const { speechLike } = await import("../packages/audio/src/speech-signals.ts");
+  const said = speechLike(
+    16,
+    [
+      [2, 3.4],
+      [4, 5.2],
+      [8, 8.6],
+      [10, 13],
+    ],
+    { rate: 44_100, seed: 12, hiss },
+  );
+  const wav = writeWav(said.samples, said.rate).toString("base64");
+  const tone = writeWav(
+    Float32Array.from(
+      { length: 16 * 48_000 },
+      (_, i) => 0.2 * Math.sin((2 * Math.PI * 220 * i) / 48_000),
+    ),
+    48_000,
+  ).toString("base64");
+  const lab = await openLab(context);
+  const folder = await lab.evaluate(
+    async ({ name, files }) => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle("outside", { create: true });
+      for (const [file, data] of Object.entries(files)) {
+        const out = await (await dir.getFileHandle(file, { create: true })).createWritable();
+        await out.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+        await out.close();
+      }
+      const folder = await mediaLab.createProject(name);
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(Object.keys(files));
+      await mediaLab.close();
+      return folder;
+    },
+    { name, files: { "voice.wav": wav, "music.wav": tone } },
+  );
+  await lab.close();
+  const page = await openEditor(context, folder);
+  await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+  const ids = await page.evaluate((s) => {
+    const t = window.renderlyTimeline;
+    const { store } = t["options"];
+    const media = (name) => t["project"].media.find((m) => m.name === name).id;
+    const ids = { voice: "c".repeat(16), music: "d".repeat(16) };
+    for (const [type, payload] of [
+      ["track.add", { sequence: t.sequence.id, id: "a".repeat(16), kind: "audio", name: "Voice" }],
+      ["track.add", { sequence: t.sequence.id, id: "b".repeat(16), kind: "audio", name: "Music" }],
+      [
+        "clip.add",
+        {
+          track: "a".repeat(16),
+          clips: [
+            { id: ids.voice, media: media("voice.wav"), start: 0.5 * s, duration: 14 * s, in: s },
+          ],
+        },
+      ],
+      [
+        "clip.add",
+        {
+          track: "b".repeat(16),
+          clips: [{ id: ids.music, media: media("music.wav"), start: 0, duration: 16 * s }],
+        },
+      ],
+    ]) {
+      const result = store.dispatch({ type, payload });
+      if (!result.ok) throw new Error(`${type}: ${result.error.message}`);
+    }
+    return ids;
+  }, SECOND);
+  await until(page, () =>
+    window.renderlyExports.readable(window.renderlyTimeline["project"].media[0].id),
+  );
+  return { page, ...ids, phrases: said.phrases };
 }
 
 /**
@@ -1449,6 +1753,664 @@ const scenarios = {
       `a cancelled detection: ${JSON.stringify(cancelled).slice(0, 300)}`,
     );
     return `${wanted.length} beats, 0 missed, 0 extra, mean ${(errors.reduce((a, b) => a + b, 0) / errors.length).toFixed(2)} ms, worst ${Math.max(...errors).toFixed(2)} ms off; found in ${first} ms, again in ${second.ms.toFixed(1)} ms, after reopening ${reopened.ms.toFixed(1)} ms; said ${JSON.stringify(message)}`;
+  },
+
+  async "prerender: a rendered range plays in place of live drawing, frame for frame; edits, undo, export and broken files"({
+    context,
+  }) {
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      // MP4: its frame times are exact, so a frame at rest is the frame that played.
+      await mediaLab.makeLongGop("cards.mp4", {
+        seconds: 10,
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        gop: 1,
+      });
+      const folder = await mediaLab.createProject("Prerender");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["cards.mp4"]);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    let page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    // Ten seconds of footage under a graded, turned copy of itself and a text: five ranges.
+    const ids = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const run = (type, payload) => {
+        const result = store.dispatch({ type, payload });
+        if (!result.ok) throw new Error(result.error.message);
+      };
+      t.addMedia(t["project"].media[0], 0, null);
+      const [track, top] = ["v100000000000000", "v200000000000000"];
+      run("track.add", { sequence: t.sequence.id, id: track, kind: "video" });
+      const base = t.sequence.tracks.flatMap((x) => x.clips)[0];
+      run("clip.add", {
+        track,
+        clips: [{ id: top, media: base.media, start: 0, duration: base.duration }],
+      });
+      const set = (component, field, value) =>
+        run("component.setMany", { clips: [top], component, field, value });
+      set("transform", "scale", [0.5, 0.5]);
+      set("transform", "rotation", 12);
+      set("transform", "position", [0.15, 0.1]);
+      set("adjust", "contrast", 0.4);
+      set("adjust", "saturation", 0.3);
+      return { base: base.id, top };
+    });
+    await page.evaluate(() => window.renderlyActions.run("text.add"));
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const S = SECOND;
+    const marks = () =>
+      page.evaluate(
+        (S) =>
+          window.renderlyPrerender
+            .marks()
+            .map(({ start, end, state }) => [
+              state,
+              +(start / S).toFixed(3),
+              +(end / S).toFixed(3),
+            ]),
+        S,
+      );
+    const idle = () => page.evaluate(() => window.renderlyPrerender.idle());
+    const jobs = () =>
+      page.evaluate(() =>
+        window.renderlyExports.jobs
+          .list()
+          .filter((j) => j.kind === "prerender")
+          .map((j) => ({ state: j.state, result: j.result })),
+      );
+    const expectMarks = async (wanted, what) => {
+      let found;
+      for (const limit = Date.now() + 5000; ;) {
+        await idle();
+        found = JSON.stringify(await marks());
+        if (found === JSON.stringify(wanted) || Date.now() > limit) break;
+        await page.waitForTimeout(50);
+      }
+      check(found === JSON.stringify(wanted), `${what}: ${found}`);
+    };
+    const reopen = async (target = null) => {
+      page = await openEditor(context, folder, target);
+      await until(page, () => window.renderlyViewer.updates > 0);
+      await page.evaluate(() => window.renderlyViewer.settled());
+      await page.evaluate(async () => {
+        while (!window.renderlyPrerender) await new Promise((r) => setTimeout(r, 20));
+      });
+      await idle();
+    };
+    await expectMarks([], "marks before anything was rendered");
+
+    // "Render the selection" from the timeline's menu, for the marked first four seconds.
+    await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      const { store, view } = t["options"];
+      store.dispatch({
+        type: "sequence.mark",
+        payload: { sequence: t.sequence.id, in: 0, out: 4 * S },
+      });
+      view.set({ selection: [] });
+    }, S);
+    const menu = page.getByRole("button", { name: "Rendered parts" });
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Render the selection for playback" }).click();
+    await page.getByText("Rendering 2 parts").waitFor({ timeout: 5000 });
+    await expectMarks([["cached", 0, 4]], "marks after rendering four seconds");
+
+    // Played: the rendered parts, then live drawing, every picture the one drawn at rest.
+    const seen = await page.evaluate(CAPTURE, { from: 0, seconds: 5 });
+    const inside = seen.frames.filter(([k, off]) => k + off > 0 && k + off < 120);
+    const beyond = seen.frames.filter(([k, off]) => k + off >= 121);
+    const worst = Math.max(...inside.map(([, , mean]) => mean));
+    const far = Math.max(...inside.map(([, , , , far]) => far));
+    log(`  ${JSON.stringify(seen.stats.ranges)} ${inside.length} + ${beyond.length} pictures`);
+    check(
+      seen.stats.ranges.entered === 2 && seen.stats.ranges.presented >= 115,
+      `the rendered parts were not played: ${JSON.stringify(seen.stats)}`,
+    );
+    check(seen.stats.ranges.dropped === 0, `${seen.stats.ranges.dropped} rendered frames dropped`);
+    // The picture is the playhead's frame, or the one before it where the page read it just ahead
+    // of the screen, exactly as while drawing live.
+    check(
+      inside.length >= 30 && inside.every(([, off]) => off === 0 || off === -1),
+      `a rendered part showed another frame: ${JSON.stringify(inside)}`,
+    );
+    check(
+      worst < 0.6 && far < 0.01,
+      `rendered pictures are ${worst} steps off, ${far} of them far`,
+    );
+    check(
+      beyond.length >= 5 && beyond.every(([, , mean]) => mean < 0.01),
+      `live drawing after a rendered part differs: ${JSON.stringify(beyond)}`,
+    );
+
+    // Only the moving picture: at rest, while scrubbing, for scopes and for the eyedropper the
+    // frame is drawn live.
+    const showing = (wanted) =>
+      until(page, (w) => window.renderlyViewer.stats?.ranges.showing === w, wanted, {
+        timeout: 5000,
+      });
+    const playFrom = (t) =>
+      page.evaluate(async (t) => {
+        window.renderlyTimeline["options"].view.set({ playhead: t });
+        await window.renderlyViewer.preview.seek(t);
+        await window.renderlyViewer.play();
+      }, t);
+    await playFrom(0);
+    await showing(true);
+    const rested = await page.evaluate(async () => {
+      const link = window.renderlyViewer;
+      const canvas = document.querySelector(".viewer__canvas");
+      const grab = async () => {
+        for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+        const c = new OffscreenCanvas(canvas.width, canvas.height).getContext("2d");
+        c.drawImage(canvas, 0, 0);
+        return c.getImageData(0, 0, canvas.width, canvas.height).data;
+      };
+      await link.pause();
+      const t = window.renderlyTimeline["options"].view.get().playhead;
+      // The exact frame is decoded first; until then the part's own picture stays.
+      const first = await grab();
+      let paused = first;
+      const limit = performance.now() + 5000;
+      while (paused.every((v, i) => v === first[i]) && performance.now() < limit)
+        paused = await grab();
+      await link.preview.seek(0);
+      await link.preview.seek(t);
+      const sought = await grab();
+      return paused.reduce((n, v, i) => n + (v !== sought[i] ? 1 : 0), 0);
+    });
+    check(rested === 0, `${rested} bytes of the paused picture are not the live one`);
+    await playFrom(0);
+    await showing(true);
+    await page.evaluate(() => window.renderlyActions.run("layout.scopes"));
+    await showing(false);
+    await page.evaluate(() => window.renderlyActions.run("layout.scopes"));
+    await page.evaluate(() => window.renderlyViewer.pause());
+    await playFrom(0);
+    await showing(true);
+    const picked = await page.evaluate(
+      (clip) => window.renderlyViewer.pickKeyColour(clip, 0.06, 0.9),
+      ids.base,
+    );
+    check(picked.ok, `the eyedropper found no colour: ${JSON.stringify(picked)}`);
+    await page.evaluate(() => window.renderlyViewer.pause());
+
+    // All of it; then an edit inside one part makes that one old and no other, undo brings it back.
+    const renderAll = async () => {
+      await page.evaluate(() => window.renderlyPrerender.render(0, 1e12));
+      await idle();
+    };
+    await renderAll();
+    await expectMarks([["cached", 0, 10]], "marks with everything rendered");
+    const before = (await jobs()).length;
+    await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      const result = t["options"].store.dispatch({
+        type: "text.add",
+        payload: {
+          track: t.sequence.tracks.find((x) => x.kind === "text").id,
+          id: "t100000000000000",
+          start: 6.5 * S,
+          duration: S,
+          content: "Only here",
+        },
+      });
+      if (!result.ok) throw new Error(result.error.message);
+    }, S);
+    await expectMarks(
+      [
+        ["cached", 0, 6],
+        ["cached", 8, 10],
+      ],
+      "marks after an edit between 6.5 and 7.5 s",
+    );
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    await expectMarks([["cached", 0, 10]], "marks after undoing it");
+    check((await jobs()).length === before, "undoing an edit rendered something again");
+
+    // Exports: the same file with everything rendered and with nothing.
+    const exportTo = (name) =>
+      page.evaluate(async (name) => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("outside", { create: true });
+        const handle = await dir.getFileHandle(name, { create: true });
+        const result = await window.renderlyExports.start(
+          {
+            kind: "video",
+            preset: "hd",
+            container: "mp4",
+            videoCodec: "avc",
+            size: 720,
+            rate: "sequence",
+            quality: "high",
+            videoMbps: 8,
+            audioCodec: "aac",
+            audioKbps: 192,
+            audioFormat: "wav",
+            gifWidth: 480,
+            gifFps: 15,
+            captions: "burn",
+            sidecar: "none",
+          },
+          null,
+          handle,
+        ).done;
+        if (!result.ok) throw new Error(JSON.stringify(result));
+        const bytes = new Uint8Array(await (await handle.getFile()).arrayBuffer());
+        // The creation and modification times every MP4 export stamps (mvhd, tkhd, mdhd).
+        const tag = (i, t) => [...t].every((c, k) => bytes[i + k] === c.charCodeAt(0));
+        for (let i = 4; i < bytes.length - 24; i++)
+          if (tag(i, "mvhd") || tag(i, "tkhd") || tag(i, "mdhd"))
+            bytes.fill(0, i + 8, i + (bytes[i + 4] === 1 ? 24 : 16));
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        return `${bytes.length} ${[...digest].map((b) => b.toString(16)).join("")}`;
+      }, name);
+    const withRendered = await exportTo("with.mp4");
+
+    // The line on the ruler says it in words; pictures of it for the record.
+    const ruler = await page.evaluate(() => {
+      const box = window.renderlyTimeline.canvas.getBoundingClientRect();
+      return { x: box.x, y: box.y };
+    });
+    await page.mouse.move(ruler.x + 60, ruler.y + 8);
+    await until(page, () => window.renderlyTimeline.canvas.title.startsWith("Rendered:"));
+
+    // Broken files. One cut short is not whole: deleted, and drawn live. One damaged inside fails
+    // while it plays: dropped, and the play goes on live.
+    const damage = (how) =>
+      page.evaluate(
+        async ({ folder, how }) => {
+          const key = window.renderlyPrerender.ranges().ranges[how === "cut" ? 1 : 0].key;
+          let dir = await navigator.storage.getDirectory();
+          for (const part of ["projects", folder, "cache", "prerender"])
+            dir = await dir.getDirectoryHandle(part);
+          const handle = await dir.getFileHandle(`${key}.mp4`);
+          const size = (await handle.getFile()).size;
+          const writable = await handle.createWritable({ keepExistingData: true });
+          if (how === "cut") await writable.truncate(Math.floor(size / 2));
+          else
+            await writable.write({ type: "write", position: 0, data: new Uint8Array(size - 16) });
+          await writable.close();
+          return key;
+        },
+        { folder, how },
+      );
+    await damage("cut");
+    await damage("inside");
+    await page.close();
+    await reopen();
+    await expectMarks(
+      [
+        ["cached", 0, 2],
+        ["cached", 4, 10],
+      ],
+      "marks after a file was cut short",
+    );
+    await playFrom(0);
+    await until(page, (S) => window.renderlyViewer.preview.readPlayhead().time > 1.5 * S, S, {
+      timeout: 15_000,
+    });
+    await page.evaluate(() => window.renderlyViewer.pause());
+    await expectMarks([["cached", 4, 10]], "marks after a damaged file was played");
+    const wrong = await page.evaluate(() =>
+      [...document.querySelectorAll(".r-toast--danger")].map((x) => x.textContent),
+    );
+    check(wrong.length === 0, `a broken rendered file showed ${JSON.stringify(wrong)}`);
+
+    // Deleted from the menu, the export is the same; then the tab is killed while rendering.
+    await page.evaluate(() => window.renderlyActions.run("prerender.clear"));
+    await expectMarks([], "marks after deleting the rendered parts");
+    const without = await exportTo("without.mp4");
+    check(withRendered === without, `exports differ: ${withRendered} and ${without}`);
+    await page.evaluate(() => void window.renderlyPrerender.render(0, 1e12));
+    await until(page, () => window.renderlyPrerender.marks().some((m) => m.state === "cached"));
+    const cdp = await context.newCDPSession(page);
+    const died = page.waitForEvent("crash", { timeout: 10_000 });
+    cdp.send("Page.crash").catch(() => undefined);
+    await died;
+    await reopen(watch(await context.newPage()));
+    const left = await marks();
+    check(
+      left.length > 0 && left.every(([state]) => state === "cached"),
+      `marks after the tab was killed: ${JSON.stringify(left)}`,
+    );
+    const whole = await page.evaluate(CAPTURE, { from: 0, seconds: 3 });
+    check(
+      whole.frames.every(([, off, mean]) => (off === 0 || off === -1) && mean < 0.6),
+      `pictures after the tab was killed: ${JSON.stringify(whole.frames)}`,
+    );
+
+    // The limit: no more than it is kept, what is on the timeline now last to go, and said.
+    await renderAll();
+    await expectMarks([["cached", 0, 10]], "marks with everything rendered again");
+    const kept = await page.evaluate(async () => {
+      const p = window.renderlyPrerender;
+      const used = (await p.usage()).bytes;
+      p["store"]["options"].limitBytes = Math.round(used * 1.1);
+      const t = window.renderlyTimeline;
+      t["options"].store.dispatch({
+        type: "component.setMany",
+        payload: {
+          clips: ["v200000000000000"],
+          component: "transform",
+          field: "rotation",
+          value: 30,
+        },
+      });
+      await p.render(0, 1e12);
+      await p.idle();
+      return { limit: p["store"]["options"].limitBytes, ...(await p.usage()) };
+    });
+    check(kept.bytes <= kept.limit, `kept ${kept.bytes} bytes, the limit is ${kept.limit}`);
+    await expectMarks([["cached", 0, 10]], "marks with a limit for one version");
+
+    // By itself: five more layers for a second are more than this machine's decoders.
+    await page.evaluate((S) => {
+      const p = window.renderlyPrerender;
+      p["store"]["options"].limitBytes = undefined;
+      const t = window.renderlyTimeline;
+      const { store } = t["options"];
+      const media = t["project"].media[0].id;
+      for (let i = 0; i < 5; i++) {
+        const track = `w${i}00000000000000`;
+        for (const [type, payload] of [
+          ["track.add", { sequence: t.sequence.id, id: track, kind: "video" }],
+          [
+            "clip.add",
+            { track, clips: [{ id: `x${i}00000000000000`, media, start: 4 * S, duration: S }] },
+          ],
+          [
+            "component.setMany",
+            {
+              clips: [`x${i}00000000000000`],
+              component: "transform",
+              field: "scale",
+              value: [0.2, 0.2],
+            },
+          ],
+        ]) {
+          const result = store.dispatch({ type, payload });
+          if (!result.ok) throw new Error(result.error.message);
+        }
+      }
+    }, S);
+    await expectMarks(
+      [
+        ["cached", 0, 4],
+        ["needed", 4, 6],
+        ["cached", 6, 10],
+      ],
+      "marks with a part over budget",
+    );
+    const bar = {
+      clip: { x: ruler.x - 160, y: ruler.y - 44, width: 1200, height: 200 },
+    };
+    const picture = async (name) => {
+      for (const theme of ["dark", "light"]) {
+        await setTheme(page, theme);
+        await page.evaluate(
+          () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+        );
+        await page.screenshot({ path: out(`prerender-${name}-${theme}.png`), ...bar });
+      }
+      await setTheme(page, "dark");
+    };
+    await picture("ruler");
+    await page.getByRole("button", { name: "Rendered parts" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Render slow parts automatically" }).waitFor();
+    await shots(page, page, "prerender-menu");
+    await page.getByRole("menuitemcheckbox", { name: "Render slow parts automatically" }).click();
+    // Paused as it begins: no frame more until it goes on.
+    const job = await page.evaluate(async () => {
+      const { jobs } = window.renderlyExports;
+      const p = window.renderlyPrerender;
+      while (!p.marks().some((m) => m.state === "rendering"))
+        await new Promise((resolve) => p.subscribe(resolve));
+      const { id } = jobs.list().find((j) => j.kind === "prerender" && j.state === "running");
+      jobs.pause(id);
+      return id;
+    });
+    await picture("rendering");
+    check(
+      (await marks()).some(([state]) => state === "rendering"),
+      `a paused job went on: ${JSON.stringify(await marks())}`,
+    );
+    await page.evaluate((id) => window.renderlyExports.jobs.resume(id), job);
+    await expectMarks([["cached", 0, 10]], "marks after automatic rendering");
+    check(
+      (await jobs()).every((job) => job.state !== "failed"),
+      `a job failed: ${JSON.stringify(await jobs())}`,
+    );
+    return `${inside.length} rendered pictures at most ${worst} steps of 255 off on average, ${(far * 100).toFixed(2)}% of values more than 8; ${kept.bytes} of ${kept.limit} bytes kept; killed tab kept ${JSON.stringify(left)}`;
+  },
+
+  async "noise reduction: learns the noise and takes it out of the pauses, in one undo step; preview and export mix the same samples"({
+    context,
+  }) {
+    const { page, voice } = await soundToolsProject(context, "Noise", { hiss: 0.02 });
+    const select = (id) =>
+      page.evaluate((id) => window.renderlyTimeline["options"].view.set({ selection: [id] }), id);
+    const bytes = () => projectBytes(page);
+    // The voice alone: the music would hide the pauses.
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const track = t.sequence.tracks.find((x) => x.name === "Music").id;
+      const payload = { tracks: [track], muted: true };
+      const result = t["options"].store.dispatch({ type: "track.set", payload });
+      if (!result.ok) throw new Error(result.error.message);
+    });
+    await until(page, () => window.renderlyViewer.updates > 0);
+    const mixed = (from, seconds) =>
+      page.evaluate(([f, s]) => window.renderlyViewer.compareMix(f, s), [from * SECOND, seconds]);
+    const pause = [8.2, 0.6];
+    const before = await mixed(...pause);
+    await select(voice);
+    await inspectorTab(page, "Audio");
+    const section = page.getByRole("region", { name: "Clip effects" });
+    const original = await bytes();
+    const steps = await undoCount(page);
+    const node = () =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === id)
+            .components.find((c) => c.type === "audioNoise") ?? null,
+        voice,
+      );
+    const started = Date.now();
+    await section.getByRole("button", { name: "Noise", exact: true }).click();
+    await section.getByRole("group", { name: "Noise reduction" }).waitFor({ timeout: 30_000 });
+    const took = Date.now() - started;
+    check((await undoCount(page)) === steps + 1, "adding noise reduction is not one undo step");
+    const added = await node();
+    check(added.profile?.length === 77, "the noise was not learned");
+    await section.getByText("It takes out the steady noise").waitFor();
+
+    const whole = await mixed(0.7, 4);
+    check(whole.peak > 0.05, `the voice is gone: peak ${whole.peak}`);
+    check(
+      whole.maxDifference <= 1e-6,
+      `preview and export differ by ${whole.maxDifference} with noise reduction on`,
+    );
+    const after = await mixed(...pause);
+    check(after.maxDifference <= 1e-6, `the pause differs by ${after.maxDifference}`);
+    const down = 20 * Math.log10(before.peak / after.peak);
+    check(down > 8, `the pause's peak fell by only ${down.toFixed(1)} dB`);
+
+    await section.scrollIntoViewIfNeeded();
+    await settleToasts(page);
+    await shots(page, section, "noise-reduction");
+    // Learned again: one step more, with the same noise.
+    await section.getByRole("button", { name: "Learn the noise again" }).click();
+    await until(
+      page,
+      (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+      steps + 2,
+      { timeout: 30_000 },
+    );
+    check(
+      JSON.stringify((await node()).profile) === JSON.stringify(added.profile),
+      "learning the same noise again gave another profile",
+    );
+    await page.evaluate(() => {
+      const { store } = window.renderlyTimeline["options"];
+      store.undo();
+      store.undo();
+    });
+    check((await bytes()) === original, "undo did not restore the project");
+
+    // Cancelled from the jobs list: nothing changes and nothing is said.
+    const cancelled = await page.evaluate(async () => {
+      const { jobs } = window.renderlyExports;
+      const learning = window.renderlyNoise.add({
+        clips: window.renderlyTimeline["options"].view.get().selection,
+      });
+      const job = jobs.list().find((j) => j.kind === "noise" && j.state === "running");
+      jobs.cancel(job.id);
+      return { outcome: await learning };
+    });
+    check(
+      cancelled.outcome.ok === false && cancelled.outcome.message === "",
+      `a cancelled learning: ${JSON.stringify(cancelled)}`,
+    );
+    check((await bytes()) === original, "a cancelled learning changed the project");
+    return `learned in ${took} ms; a pause's peak ${down.toFixed(1)} dB lower; preview against export ${whole.maxDifference} over ${whole.frames} samples`;
+  },
+
+  async "ducking: the music goes down under detected speech with volume keys that can be edited; again replaces it, undo restores the bytes"({
+    context,
+  }) {
+    const { page, voice, music, phrases } = await soundToolsProject(context, "Ducking", {
+      hiss: 0.002,
+    });
+    const keys = () =>
+      page.evaluate((id) => {
+        const clip = window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === id);
+        return (clip.components.find((c) => c.type === "audio")?.keys?.gain ?? []).map((k) => ({
+          t: k.t + clip.start,
+          v: k.v,
+        }));
+      }, music);
+    const dispatch = (type, payload) =>
+      page.evaluate(
+        ([type, payload]) => {
+          const r = window.renderlyTimeline["options"].store.dispatch({ type, payload });
+          if (!r.ok) throw new Error(`${type}: ${r.error.message}`);
+        },
+        [type, payload],
+      );
+    const speechJobs = () =>
+      page.evaluate(
+        () => window.renderlyExports.jobs.list().filter((j) => j.kind === "speech-activity").length,
+      );
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id] }),
+      music,
+    );
+    await inspectorTab(page, "Audio");
+    const section = page.getByRole("region", { name: "Ducking" });
+    const original = await projectBytes(page);
+    const steps = await undoCount(page);
+    const started = Date.now();
+    await section.getByRole("button", { name: "Duck under speech" }).click();
+    await section.getByRole("button", { name: "Duck again" }).waitFor({ timeout: 30_000 });
+    const took = Date.now() - started;
+    check((await undoCount(page)) === steps + 1, "ducking is not one undo step");
+    const ducked = await keys();
+    // The voice starts 1 s into its file and 0.5 s along the timeline. Phrases closer than the
+    // hold (1 s) are one; each other one starts where the fade down ends.
+    const spoken = [];
+    for (const p of phrases) {
+      const span = { from: p.from - 0.5, to: p.to - 0.5 };
+      const last = spoken.at(-1);
+      if (last && span.from - last.to <= 1) last.to = span.to;
+      else spoken.push(span);
+    }
+    check(ducked.length === spoken.length * 4, `keys: ${JSON.stringify(ducked)}`);
+    const errors = spoken.flatMap((s, i) => [
+      ducked[i * 4 + 1].t / SECOND - s.from,
+      ducked[i * 4 + 2].t / SECOND - s.to,
+    ]);
+    const worst = Math.max(...errors.map(Math.abs));
+    check(worst < 0.05, `the ducking is ${worst} s off the speech`);
+    check(
+      ducked.every((k, i) => Math.abs(k.v - ([1, 2].includes(i % 4) ? -12 : 0)) < 1e-9),
+      `levels: ${ducked.map((k) => k.v)}`,
+    );
+    const once = await projectBytes(page);
+
+    await settleToasts(page);
+    await shots(page, section, "ducking-inspector");
+    await shots(page, page.locator(".timeline"), "ducking-timeline");
+    await shots(page, page, "ducking-editor");
+
+    // The keys are ordinary ones: one moves and takes a value like any other.
+    const second = ducked[1].t;
+    await dispatch("keyframe.move", {
+      clip: music,
+      component: "audio",
+      fields: ["gain"],
+      from: second,
+      to: second + SECOND / 10,
+    });
+    await dispatch("component.setMany", {
+      clips: [music],
+      component: "audio",
+      field: "gain",
+      value: -20,
+      time: second + SECOND / 10,
+    });
+    const edited = await keys();
+    check(
+      edited[1].t === second + SECOND / 10 && edited[1].v === -20,
+      `the edited key: ${JSON.stringify(edited[1])}`,
+    );
+    // Again: the edit is replaced, the speech comes from the cache.
+    await section.getByRole("button", { name: "Duck again" }).click();
+    await until(
+      page,
+      (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+      steps + 4,
+    );
+    check(JSON.stringify(await keys()) === JSON.stringify(ducked), "ducking again differs");
+    check((await speechJobs()) === 1, "the speech was looked for again");
+
+    // Preview and export play the keys alike; removed, the clip is as it was.
+    const mix = await page.evaluate((s) => window.renderlyViewer.compareMix(0.2 * s, 2), SECOND);
+    check(mix.maxDifference <= 1e-6, `preview and export differ by ${mix.maxDifference}`);
+    await section.getByRole("button", { name: "Remove ducking" }).click();
+    await until(page, () => !document.body.textContent.includes("Duck again"));
+    check((await keys()).length === 0, "removing the ducking left keys");
+    for (let i = 0; i < 4; i++)
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    check((await projectBytes(page)) === once, "undo did not restore the first ducking");
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    check((await projectBytes(page)) === original, "undo did not restore the project");
+
+    // The music as its own voice has nothing to say; a clip without speech says so.
+    const none = await page.evaluate(
+      async ([voice, music]) => {
+        const { view } = window.renderlyTimeline["options"];
+        view.set({ selection: [voice] });
+        window.renderlyDucking.setVoice({ clips: [music] });
+        const outcome = await window.renderlyDucking.run();
+        window.renderlyDucking.setVoice({ others: true });
+        return outcome;
+      },
+      [voice, music],
+    );
+    check(none.message === "No speech was found in the voice.", JSON.stringify(none));
+    return `${spoken.length} stretches of speech, worst corner ${(worst * 1000).toFixed(1)} ms off; found and ducked in ${took} ms`;
   },
 
   async "proxies: a proxied 4K long-GOP scrub is frame-exact at display rate; export is the same with proxies on or off; removal and a missing proxy fall back"({
@@ -2606,6 +3568,586 @@ const scenarios = {
     return `reversed frames within ${Math.max(...reversed)} step of the source's, export equal (max 0), reversed tone ${pitch.join(", ")} Hz, sound equal (${mix.maxDifference}); at 0.25x: nearest ${say(motion.nearest)}, blend ${say(motion.blend)}, flow ${say(motion.flow)}; preview equals export; the cut holds`;
   },
 
+  async "time remap: footage shows and sounds the moment its keyframes say, in the preview and the export"({
+    context,
+  }) {
+    const FPS = 30;
+    const FRAME = SECOND / FPS;
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async (fps) => {
+      await mediaLab.makeLongGop("numbers.mp4", {
+        seconds: 8,
+        width: 1280,
+        height: 720,
+        fps,
+        gop: 1,
+        sweep: true,
+      });
+      const folder = await mediaLab.createProject("Remap");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["numbers.mp4"]);
+      await mediaLab.close();
+      return folder;
+    }, FPS);
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    const id = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      const clip = t.sequence.tracks[0].clips[0];
+      t["options"].view.set({ selection: [clip.id], playhead: 0 });
+      return clip.id;
+    });
+    await until(page, () => window.renderlyViewer.updates > 0);
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const oneMore = async (before, what) => {
+      const now = await steps();
+      check(now === before + 1, `${what} made ${now - before} undo steps, not 1`);
+    };
+    const dispatch = (command) =>
+      page.evaluate((command) => {
+        const result = window.renderlyTimeline["options"].store.dispatch(command);
+        if (!result.ok) throw new Error(JSON.stringify(result));
+      }, command);
+    const keysNow = () =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === id)
+            .components.find((c) => c.type === "remap")?.keys?.time ?? null,
+        id,
+      );
+    /** The number drawn on the preview's frame at each of `frames` (rows come bottom first). */
+    const numbers = (frames) =>
+      page.evaluate(
+        async ({ frames, FRAME }) => {
+          await window.renderlyViewer.settled();
+          const out = [];
+          for (const n of frames) {
+            const p = await window.renderlyViewer.preview.readFrame(n * FRAME);
+            const w = 1280 * Math.sqrt(p.length / 4 / (1280 * 720));
+            const h = p.length / 4 / w;
+            let code = 0;
+            for (let bit = 0; bit < 12; bit++) {
+              const x = Math.floor(((bit + 0.5) * w) / 12);
+              if (p[(Math.floor((h * 7) / 8) * w + x) * 4] > 128) code |= 1 << bit;
+            }
+            out.push(code);
+          }
+          return out;
+        },
+        { frames, FRAME },
+      );
+    /** The source time and frame the keys give at each of `frames`, by core's own curves. */
+    const wanted = (keys, frames) =>
+      page.evaluate(
+        async ({ core, keys, frames, FRAME }) => {
+          const { keyedTime } = await import(core);
+          return frames.map((n) =>
+            Math.floor(keyedTime(keys, n * FRAME, 8 * 705_600_000 - 1) / FRAME),
+          );
+        },
+        {
+          core: CORE,
+          keys,
+          frames,
+          FRAME,
+        },
+      );
+    const wrong = (a, b) => a.flatMap((v, i) => (v === b[i] ? [] : [`${i}: ${v} not ${b[i]}`]));
+
+    // On from the Speed tab: one undo step, and every frame as it was.
+    const some = [0, 1, 37, 88, 150, 239];
+    check((await numbers(some)).join() === some.join(), "the footage does not show its numbers");
+    let before = await steps();
+    await inspectorTab(page, "Speed");
+    const mode = page.getByRole("group", { name: "Speed mode" });
+    await mode.getByRole("button", { name: "Remap" }).click();
+    await oneMore(before, "turning the remap on");
+    check((await numbers(some)).join() === some.join(), "turning the remap on changed a frame");
+
+    // A source time typed at 3 s makes a key there.
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ playhead: t }),
+      3 * SECOND,
+    );
+    before = await steps();
+    const field = page.getByRole("textbox", { name: "Source time value", exact: true });
+    await field.fill("6");
+    await field.press("Enter");
+    await oneMore(before, "typing a source time");
+    let keys = await keysNow();
+    check(
+      keys.length === 3 && keys[1].t === 3 * SECOND && keys[1].v === 6 * SECOND,
+      `keys after typing: ${JSON.stringify(keys)}`,
+    );
+    check((await numbers([90]))[0] === 180, "3 s does not show 6 s of the source");
+    await shots(page, page.locator("body"), "remap-speed-tab");
+
+    // The graph editor, opened on it: a key dragged down, then Escape in a second drag.
+    await page.getByRole("button", { name: "Edit in the graph" }).click();
+    await page.evaluate(() => window.renderlyActions.run("graph.valueGraph"));
+    await until(page, () => window.renderlyGraph?.pointAt(1) != null);
+    const dragKey = async (index, dx, dy, side, end = "up") => {
+      const from = await page.evaluate(
+        ([i, side]) => window.renderlyGraph.pointAt(i, side),
+        [index, side],
+      );
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      for (let i = 1; i <= 8; i++)
+        await page.mouse.move(from.x + (dx * i) / 8, from.y + (dy * i) / 8);
+      if (end === "escape") await page.keyboard.press("Escape");
+      await page.mouse.up();
+    };
+    before = await steps();
+    await dragKey(1, 30, 60);
+    await oneMore(before, "dragging a key");
+    const dragged = await keysNow();
+    check(
+      dragged[1].t > keys[1].t && dragged[1].v < keys[1].v && dragged[1].v % FRAME === 0,
+      `the drag moved the key to ${JSON.stringify(dragged[1])}`,
+    );
+    before = await steps();
+    await dragKey(1, -40, -40, undefined, "escape");
+    check((await steps()) === before, "a cancelled drag made an undo step");
+    check(JSON.stringify(await keysNow()) === JSON.stringify(dragged), "Escape kept a change");
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    check(
+      JSON.stringify(await keysNow()) === JSON.stringify(keys),
+      "undo did not restore the keys",
+    );
+
+    // A whole ride: eased forwards, held, back by a curve, a fast stretch, a slow one to the end.
+    const ride = [
+      [0, 1, "bezier"],
+      [2, 4, "hold"],
+      [2.5, 4, "bezier"],
+      [4.5, 1.5, "linear"],
+      [5.5, 7, "linear"],
+      [8, 6, "linear"],
+    ];
+    for (const t of [3 * SECOND, 8 * SECOND])
+      await dispatch({
+        type: "keyframe.remove",
+        payload: { clips: [id], component: "remap", fields: ["time"], time: t },
+      });
+    for (const [t, v, ease] of ride) {
+      const at = { clips: [id], component: "remap", fields: ["time"], time: t * SECOND };
+      if (t > 0) await dispatch({ type: "keyframe.add", payload: at });
+      await dispatch({
+        type: "keyframe.set",
+        payload: {
+          clip: id,
+          component: "remap",
+          field: "time",
+          time: t * SECOND,
+          value: v * SECOND,
+          ease,
+        },
+      });
+    }
+    keys = await keysNow();
+    check(keys.length === ride.length, `the ride has ${keys.length} keys`);
+
+    // The speed graph: the out handle of the key at 2.5 s, one undo step.
+    await page.evaluate(() => window.renderlyActions.run("graph.speedGraph"));
+    await until(page, () => window.renderlyGraph?.pointAt(2, "out") != null);
+    before = await steps();
+    await dragKey(2, 20, 25, "out");
+    await oneMore(before, "dragging a speed handle");
+    check(JSON.stringify(await keysNow()) !== JSON.stringify(keys), "the handle did nothing");
+    await shots(page, page.locator("body"), "remap-speed-graph");
+    await page.evaluate(() => window.renderlyActions.run("graph.valueGraph"));
+    await shots(page, page.locator("body"), "remap-value-graph");
+    await page.evaluate(() => window.renderlyActions.run("graph.toggle"));
+    await until(page, () => {
+      const { cached, pending } = window.renderlyTimeline.thumbnailStats;
+      return cached > 0 && pending === 0;
+    });
+    await shots(page, page.locator("body"), "remap-timeline");
+    keys = await keysNow();
+
+    // Every one of the 240 frames, at rest.
+    const all = Array.from({ length: 240 }, (_, n) => n);
+    const want = await wanted(keys, all);
+    const shownWrong = wrong(await numbers(all), want);
+    check(shownWrong.length === 0, `frames off: ${shownWrong.slice(0, 12).join("; ")}`);
+    const backwards = want.filter((v, i) => i > 0 && v < want[i - 1]).length;
+    const held = want.filter((v, i) => i > 0 && v === want[i - 1]).length;
+
+    // The same frames in an exported file, and the pixels of some.
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle("outside", { create: true });
+      const handle = await dir.getFileHandle("remap.mp4", { create: true });
+      const exports = window.renderlyExports;
+      const { done } = exports.start(
+        {
+          kind: "video",
+          preset: "hd",
+          container: "mp4",
+          videoCodec: "avc",
+          size: 1080,
+          rate: "sequence",
+          quality: "high",
+          videoMbps: 16,
+          audioCodec: "aac",
+          audioKbps: 192,
+          audioFormat: "wav",
+          gifWidth: 480,
+          gifFps: 15,
+          captions: "burn",
+          sidecar: "none",
+        },
+        null,
+        handle,
+      );
+      const result = await done;
+      if (!result.ok) throw new Error(JSON.stringify(result));
+    });
+    const lab2 = await openLab(context);
+    const written = await lab2.evaluate(() => mediaLab.readNumbers("remap.mp4"));
+    await lab2.close();
+    check(written.length === 240, `the export has ${written.length} frames`);
+    const exportWrong = wrong(written, want);
+    check(exportWrong.length === 0, `exported frames off: ${exportWrong.slice(0, 12).join("; ")}`);
+    await page.bringToFront();
+    const pixels = await page.evaluate(async (FRAME) => {
+      const worst = [];
+      for (const n of [10, 70, 100, 130, 150, 200]) {
+        const shown = await window.renderlyViewer.preview.readFrame(n * FRAME);
+        const exported = await window.renderlyExports.exportPixels(n * FRAME);
+        worst.push(shown.reduce((m, v, i) => Math.max(m, Math.abs(v - exported[i])), 0));
+      }
+      return worst;
+    }, FRAME);
+    check(
+      pixels.every((m) => m === 0),
+      `the export differs from the preview by ${pixels}`,
+    );
+
+    // Sound: the tone is the source's at the keyed moment (pitch kept), silent while held, and
+    // the preview's samples are the export's.
+    const mix = await page.evaluate(() => window.renderlyViewer.compareMix(0, 7.5));
+    check(
+      mix.peak > 0.1 && mix.maxDifference <= 1e-6,
+      `sound: peak ${mix.peak}, preview against export ${mix.maxDifference}`,
+    );
+    const heard = await page.evaluate(
+      async ({ core, keys }) => {
+        const { keyedTime } = await import(core);
+        const S = 705_600_000;
+        const { left, first } = await window.renderlyViewer.captureMix(0, 7.5);
+        return [0.5, 1, 1.5, 2.25, 3, 3.5, 4, 5, 6, 7].map((t) => {
+          // The tone over 100 ms around t, by its upward zero crossings (interpolated).
+          const from = Math.round((t - 0.05) * 48_000) - first;
+          const crossings = [];
+          let peak = 0;
+          for (let i = from; i < from + 4800; i++) {
+            peak = Math.max(peak, Math.abs(left[i]));
+            if (left[i] <= 0 && left[i + 1] > 0)
+              crossings.push(i + left[i] / (left[i] - left[i + 1]));
+          }
+          const hz =
+            ((crossings.length - 1) * 48_000) / (crossings[crossings.length - 1] - crossings[0]);
+          return { t, peak, at: (hz - 400) / 200, want: keyedTime(keys, t * S) / S };
+        });
+      },
+      {
+        core: CORE,
+        keys,
+      },
+    );
+    log(
+      `  heard: ${heard.map((h) => `${h.t}s ${h.peak < 0.01 ? "silent" : h.at.toFixed(3)}/${h.want.toFixed(3)}`).join(", ")}`,
+    );
+    for (const h of heard)
+      if (h.t === 2.25) check(h.peak < 0.001, `held, the sound peaks at ${h.peak}`);
+      else
+        check(
+          h.peak > 0.05 && Math.abs(h.at - h.want) < 0.06,
+          `at ${h.t} s the sound is the source's at ${h.at.toFixed(3)} s, not ${h.want.toFixed(3)}`,
+        );
+
+    // Playing, what is on screen is the frame for the playhead.
+    const played = await page.evaluate(
+      async ({ core, keys, FRAME }) => {
+        const { keyedTime } = await import(core);
+        const view = window.renderlyTimeline["options"].view;
+        view.set({ playhead: 0 });
+        await window.renderlyViewer.settled();
+        const screen = document.querySelector(".viewer__stage canvas");
+        const small = new OffscreenCanvas(960, 540);
+        const g = small.getContext("2d", { willReadFrequently: true });
+        const seen = [];
+        window.renderlyActions.run("playback.toggle");
+        const S = 705_600_000;
+        while (view.get().playhead < 7.5 * S) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const { playhead, playing } = view.get();
+          if (!playing && playhead > 0) break;
+          g.drawImage(screen, 0, 0, 960, 540);
+          const row = g.getImageData(0, 67, 960, 1).data;
+          let code = 0;
+          for (let bit = 0; bit < 12; bit++) if (row[(bit * 80 + 40) * 4] > 128) code |= 1 << bit;
+          // Right when it is the frame of the playhead or of up to 3 timeline frames beside it.
+          const n = Math.floor(playhead / FRAME);
+          const near = [-3, -2, -1, 0, 1, 2, 3].map((d) =>
+            Math.floor(keyedTime(keys, Math.max(0, n + d) * FRAME, 8 * S - 1) / FRAME),
+          );
+          seen.push([n, code, code >= Math.min(...near) && code <= Math.max(...near)]);
+        }
+        const { dropped } = window.renderlyViewer.stats;
+        window.renderlyActions.run("playback.toggle");
+        return { refreshes: seen.length, off: seen.filter((s) => !s[2] && s[0] > 10), dropped };
+      },
+      {
+        core: CORE,
+        keys,
+        FRAME,
+      },
+    );
+    log(
+      `  played: ${played.refreshes} refreshes, ${played.off.length} off, ${played.dropped} dropped`,
+    );
+    check(
+      played.refreshes > 100 && played.off.length <= played.refreshes / 50,
+      `playing, ${played.off.length} of ${played.refreshes} refreshes showed another frame: ${JSON.stringify(played.off.slice(0, 10))}`,
+    );
+
+    // Off again: one undo step, and undoing everything restores what was there.
+    await inspectorTab(page, "Speed");
+    before = await steps();
+    await mode.getByRole("button", { name: "Constant" }).click();
+    await oneMore(before, "removing the remap");
+    check((await keysNow()) === null, "the remap is still there");
+    const ends = await numbers([0, 239]);
+    check(
+      Math.abs(ends[0] - 30) <= 1 && Math.abs(ends[1] - 180) <= 1,
+      `after removing it the ends show ${ends}`,
+    );
+    await page.evaluate(() => {
+      const store = window.renderlyTimeline["options"].store;
+      while (store.undoLabels.length > 1) store.undo();
+    });
+    check((await numbers(some)).join() === some.join(), "undo did not restore the footage");
+    return `240 of 240 frames right at rest and in the exported file (${held} held, ${backwards} backwards), pixels equal (max 0); sound within ${Math.max(...heard.filter((h) => h.peak > 0.01).map((h) => Math.abs(h.at - h.want) * 1000)).toFixed(0)} ms of the source's moment, silent held, preview equals export (${mix.maxDifference}); played ${played.refreshes} refreshes, ${played.off.length} off; each edit one undo step`;
+  },
+
+  async "time remap: a compound shows its frames at the mapped times, forwards, held, backwards and nested"({
+    context,
+  }) {
+    const FRAME = SECOND / 30;
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      await mediaLab.makeLongGop("numbers.mp4", {
+        seconds: 8,
+        width: 1280,
+        height: 720,
+        fps: 30,
+        gop: 1,
+        sweep: true,
+      });
+      const folder = await mediaLab.createProject("Remapped compound");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["numbers.mp4"]);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    // Inside: numbered footage, turning by keys under an effect that moves with time, cut to the
+    // same footage backwards; above it a text fading in, and footage moving across in a compound of
+    // its own, which is remapped too.
+    const clip = await page.evaluate(
+      async ({ core, S }) => {
+        const { createId } = await import(core);
+        const { store, view } = window.renderlyTimeline["options"];
+        const run = (type, payload) => {
+          const result = store.dispatch({ type, payload });
+          if (!result.ok) throw new Error(`${type}: ${JSON.stringify(result.error)}`);
+        };
+        const sequence = store.project.sequences[0].id;
+        const media = store.project.media[0].id;
+        const id = () => createId();
+        const [v1, v2, words, a, b, small, text] = Array.from({ length: 7 }, id);
+        run("track.add", { sequence, kind: "video", id: v1 });
+        run("track.add", { sequence, kind: "video", id: v2 });
+        run("track.add", { sequence, kind: "text", id: words });
+        const made = (id, start, duration, from) => ({
+          id,
+          media,
+          start: start * S,
+          duration: duration * S,
+          in: from * S,
+        });
+        run("clip.add", { track: v1, clips: [made(a, 0, 3, 1), made(b, 3, 3, 2)] });
+        run("clip.reverse", { clips: [b], reversed: true });
+        run("clip.add", { track: v2, clips: [made(small, 1, 4, 4)] });
+        const key = (clip, field, value, time) =>
+          run("component.setMany", {
+            clips: [clip],
+            component: "transform",
+            field,
+            value,
+            time: time * S,
+            record: true,
+          });
+        key(a, "rotation", 0, 0);
+        key(a, "rotation", 30, 3);
+        key(small, "scale", [0.3, 0.3], 1);
+        key(small, "position", [-0.3, 0.3], 1);
+        key(small, "position", [0.3, 0.3], 5);
+        run("effect.add", {
+          clips: [a],
+          id: id(),
+          pack: "builtin.effects",
+          item: "vhs-tape",
+          version: "1.0.0",
+        });
+        run("text.add", {
+          track: words,
+          id: text,
+          start: 0,
+          duration: 6 * S,
+          content: "Remap",
+          position: [0, -0.2],
+        });
+        key(text, "opacity", 0, 0);
+        key(text, "opacity", 1, 6);
+        const inner = id();
+        run("compound.make", { clips: [small], sequence: id(), clip: inner });
+        const ride = (clip, start, keys) => {
+          run("clip.remap", { clips: [clip], on: true });
+          const at = { component: "remap", field: "time" };
+          for (const [t, value, ease] of keys) {
+            const time = (start + t) * S;
+            run("keyframe.add", { clips: [clip], component: "remap", fields: ["time"], time });
+            run("keyframe.set", { clip, ...at, time, value: value * S, ease });
+          }
+        };
+        ride(inner, 1, [
+          [0, 0.5, "bezier"],
+          [2, 3.5, "linear"],
+          [4, 0.5, "linear"],
+        ]);
+        const clips = store.project.sequences
+          .find((s) => s.id === sequence)
+          .tracks.flatMap((track) => track.clips.map((c) => c.id));
+        const outer = id();
+        run("compound.make", { clips, sequence: id(), clip: outer });
+        window.remapCompound = () =>
+          ride(outer, 0, [
+            [0, 0.2, "bezier"],
+            [1.5, 4.2, "hold"],
+            [2, 4.2, "bezier"],
+            [4, 0.5, "linear"],
+            [5, 5.5, "linear"],
+            [6, 3, "linear"],
+          ]);
+        view.set({ selection: [outer], playhead: 0 });
+        return outer;
+      },
+      { core: CORE, S: SECOND },
+    );
+    await until(page, () =>
+      window.renderlyEffects.runnable().has("builtin.effects/vhs-tape@1.0.0"),
+    );
+    await page.evaluate(() => window.renderlyViewer.settled());
+
+    const frames = Array.from({ length: 60 }, (_, i) => i * 3);
+    const result = await page.evaluate(
+      async ({ core, frames, FRAME, clip }) => {
+        const { keyedTime } = await import(core);
+        const { store } = window.renderlyTimeline["options"];
+        const read = async (t) => {
+          await window.renderlyViewer.settled();
+          return window.renderlyViewer.preview.readFrame(t);
+        };
+        const steps = store.undoLabels.length;
+        window.remapCompound();
+        const made = store.undoLabels.length - steps;
+        const keys = store.project.sequences
+          .flatMap((s) => s.tracks.flatMap((t) => t.clips))
+          .find((c) => c.id === clip)
+          .components.find((c) => c.type === "remap").keys.time;
+        const times = frames.map((n) => keyedTime(keys, n * FRAME));
+        const worst = (a, b) => {
+          let max = 0;
+          let off = 0;
+          let one = 0;
+          for (let i = 0; i < a.length; i++) {
+            const d = Math.abs(a[i] - b[i]);
+            if (d > 1) off++;
+            else if (d === 1) one++;
+            max = Math.max(max, d);
+          }
+          return { max, off: off / a.length, one, length: a.length };
+        };
+        const exported = [];
+        // Played once first: the first play can drop out for a moment where the sound runs fast and
+        // turns round before its file has been read (seen in a 32-bit browser, 2026-12-13).
+        await window.renderlyViewer.compareMix(0, 5.5);
+        const mix = await window.renderlyViewer.compareMix(0, 5.5);
+        const off = [];
+        let changes = 0;
+        let last = null;
+        // Ten frames at a time: all of them at once are 500 MB, past a 32-bit browser's page.
+        for (let from = 0; from < frames.length; from += 10) {
+          const kept = [];
+          for (const n of frames.slice(from, from + 10)) {
+            const shown = await read(n * FRAME);
+            if (kept.push(shown) === 5)
+              exported.push(worst(shown, await window.renderlyExports.exportPixels(n * FRAME)));
+            if (last && worst(shown, last).max > 20) changes++;
+            last = shown;
+          }
+          // Without the remap, the compound's own frames at those times.
+          for (let i = 0; i < made; i++) store.undo();
+          for (const [k, shown] of kept.entries()) {
+            const t = times[from + k];
+            const d = worst(shown, await read(t));
+            // Golden frames' tolerance: within a step on all but 0.01% of pixels.
+            if (d.off > 0.0001) off.push({ frame: frames[from + k], at: t / 705_600_000, ...d });
+          }
+          for (let i = 0; i < made; i++) store.redo();
+        }
+        return { off, exported, mix, changes, times: times.map((t) => t / 705_600_000) };
+      },
+      { core: CORE, frames, FRAME, clip },
+    );
+    check(
+      result.off.length === 0,
+      `frames differ from the compound's at the mapped time: ${JSON.stringify(result.off.slice(0, 6))} of ${result.off.length}`,
+    );
+    check(result.changes > 30, `only ${result.changes} of the frames changed: nothing to compare`);
+    check(
+      // Golden frames' tolerance, as on Direct3D 11 a few values can be a step off (decision 0028).
+      result.exported.every((d) => d.max <= 1 && d.one <= d.length * 0.0001),
+      `the export differs from the preview: ${JSON.stringify(result.exported)}`,
+    );
+    check(
+      result.mix.peak > 0.05 && result.mix.maxDifference <= 1e-6,
+      `sound: peak ${result.mix.peak}, preview against export ${result.mix.maxDifference}`,
+    );
+    await page.evaluate(() =>
+      window.renderlyTimeline["options"].view.set({ playhead: 705_600_000 }),
+    );
+    await page.evaluate(() => window.renderlyViewer.settled());
+    await inspectorTab(page, "Speed");
+    await until(page, () => {
+      const { cached, pending } = window.renderlyTimeline.thumbnailStats;
+      return cached > 0 && pending === 0;
+    });
+    await shots(page, page.locator("body"), "remap-compound");
+    return `${frames.length} frames equal the compound's at the mapped times (footage, backwards footage, an effect, a text, a remapped compound inside), ${result.changes} of them new pictures; export equals preview (at most ${Math.max(...result.exported.map((d) => d.one))} values a step off), sound equal (${result.mix.maxDifference}, ${result.mix.lanes} lanes)`;
+  },
+
   async "reverse copies: 4K footage played backwards is copied in the background, played from the copy, and exported from the original"({
     context,
   }) {
@@ -3562,6 +5104,478 @@ const scenarios = {
       `mix ${master.measured.toFixed(2)} LUFS + ${master.gain.toFixed(2)} dB → export ${mixExport.integrated.toFixed(2)} LUFS ` +
       `(TP ${mixExport.truePeak.toFixed(2)}, LRA ${mixExport.range.toFixed(2)}); undone ${undone.integrated.toFixed(2)}`
     );
+  },
+
+  async "automation: an external script edits the project through the folder; stale writes are refused"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Automation", [["shot.webm", 3, "shot", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+    });
+    const state = () =>
+      page.evaluate(() => {
+        const store = window.renderlyTimeline["options"].store;
+        return {
+          revision: store.revision,
+          undo: store.undoLabels,
+          content: JSON.stringify({ ...store.project, revision: 0 }),
+        };
+      });
+    const before = await state();
+
+    // Off by default: nothing on screen, no folder.
+    check((await page.locator("[data-automation]").count()) === 0, "automation is on by itself");
+
+    // Turned on from the palette's action; the window explains it and asks for the folder.
+    const disk = await automationFolder(page);
+    try {
+      await page.evaluate(() => window.renderlyActions.run("automation.open"));
+      const dialog = page.getByRole("dialog", { name: "Let a script work on this project" });
+      await dialog.waitFor();
+      await shots(page, dialog, "automation-dialog");
+      // Suggestions are the default; editing has to be chosen.
+      await dialog.getByRole("combobox", { name: "It may" }).click();
+      await page.getByRole("option", { name: "Look at and edit the project" }).click();
+      await dialog.getByRole("button", { name: "Choose a folder…" }).click();
+      await page.locator('[data-automation="on"]').waitFor();
+      await shots(page, page, "automation-on");
+
+      // The published example, in a process of its own, knowing only the folder.
+      const ran = await disk.run("docs/automation/example.mjs", "From a script");
+      const output = JSON.parse(ran);
+      const after = await state();
+      check(after.undo.length === before.undo.length + 1, `the edit made ${after.undo} undo steps`);
+      check(after.undo[0] === "Add a title", `the undo step is called ${after.undo[0]}`);
+      check(after.content.includes("From a script"), "the title is not in the project");
+      check(
+        existsSync(join(disk.path, "renderly-automation", output.frame.file)),
+        "no picture of the frame was written",
+      );
+      check(output.frame.width === 640 && output.frame.height === 360, JSON.stringify(output));
+
+      // A write against the revision before that edit.
+      const { connect } = await import("../docs/automation/client.mjs");
+      const renderly = await connect(disk.path);
+      const stale = await renderly.call("write", {
+        expectedRevision: before.revision,
+        commands: [{ type: "project.rename", payload: { name: "Stale" } }],
+      });
+      check(!stale.ok && stale.error.code === "conflict", JSON.stringify(stale));
+      check((await state()).content === after.content, "the stale write changed the project");
+      const strip = await renderly.call("strip", { count: 4, width: 160 });
+      check(strip.ok && strip.result.columns === 2 && strip.result.rows === 2, "no strip");
+      writeFileSync(
+        out("automation-strip.jpg"),
+        readFileSync(join(renderly.folder, strip.result.file)),
+      );
+      const words = await renderly.call("transcript");
+      check(words.result.texts[0]?.text === "From a script", JSON.stringify(words));
+      writeFileSync(join(renderly.folder, "requests", "broken.json"), "{ not json");
+      await disk.until(() => existsSync(join(renderly.folder, "replies", "broken.json")));
+
+      // One undo takes the script's edit back, byte for byte.
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+      check((await state()).content === before.content, "undo did not restore the project");
+
+      // Stop: the banner goes, the folder says so, a request is not answered.
+      await page.getByRole("button", { name: "Stop automation" }).click();
+      await page.locator("[data-automation]").waitFor({ state: "detached" });
+      await disk.until(() => !existsSync(join(renderly.folder, "session.json")));
+      writeFileSync(
+        join(renderly.folder, "requests", "late.json"),
+        JSON.stringify({
+          session: renderly.session.session,
+          method: "write",
+          params: {
+            expectedRevision: (await state()).revision,
+            commands: [{ type: "project.rename", payload: { name: "Late" } }],
+          },
+        }),
+      );
+      await page.waitForTimeout(1500);
+      check((await state()).content === before.content, "a request was taken after the stop");
+      return `one undo step, undone byte for byte; stale write: ${stale.error.message}`;
+    } finally {
+      disk.close();
+    }
+  },
+
+  async "project file: a project saved as one file opens in a fresh profile with its media, fonts and packs, the same frame"({
+    context,
+  }) {
+    const T = 0.5 * SECOND;
+    const NAME = "Trip to the coast";
+    // --- 1. Linked media (one file then lost), a pack no app file has, a LUT and a local font. ---
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async (name) => {
+      await mediaLab.makeClip("shot.webm", 3, "shot");
+      await mediaLab.makeClip("lost.webm", 1, "lost");
+      const folder = await mediaLab.createProject(name);
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["shot.webm", "lost.webm"], false);
+      await mediaLab.close();
+      const opfs = await navigator.storage.getDirectory();
+      await (await opfs.getDirectoryHandle("outside")).removeEntry("lost.webm");
+      return folder;
+    }, NAME);
+    await lab.close();
+    let page = await openWithFonts(context, folder, "mirror");
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(
+        t["project"].media.find((m) => m.name === "shot.webm"),
+        0,
+        null,
+      );
+    });
+    const problems = await page.evaluate((files) => window.renderlyEffects.add(files), {
+      "pack.json": JSON.stringify({
+        format: "renderly-pack",
+        formatVersion: 1,
+        id: "test.carried",
+        version: "1.0.0",
+        name: "Carried",
+        author: { name: "Tests" },
+        license: "MIT",
+        items: [{ type: "effect", path: "fx/effect.json" }],
+      }),
+      "fx/effect.json": JSON.stringify({
+        id: "swap",
+        name: "Carried swap",
+        shader: "glsl300es",
+        params: [],
+        passes: [{ frag: "swap.frag", inputs: ["source"], target: "out" }],
+      }),
+      "fx/swap.frag": "void main() {\n  o_color = texture(u_source, v_uv).brga;\n}\n",
+    });
+    check(problems.length === 0, `the test pack is valid: ${problems}`);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t["options"].view.set({ selection: [t.sequence.tracks[0].clips[0].id], playhead: 0 });
+    });
+    await inspectorTab(page, "Effects");
+    await choose(page, page.locator("#inspector-effect-add"), "Carried swap");
+    await until(page, () => window.renderlyFonts["store"].project.packs.length === 1);
+    await inspectorTab(page, "Colour");
+    const cube = ['TITLE "Dim red"', "LUT_3D_SIZE 2"];
+    for (const b of [0, 1])
+      for (const g of [0, 1]) for (const r of [0, 1]) cube.push(`${r * 0.4} ${g} ${b}`);
+    await page.setInputFiles('input[aria-label="Import a .cube LUT"]', {
+      name: "dim.cube",
+      mimeType: "text/plain",
+      buffer: Buffer.from(cube.join("\n")),
+    });
+    await until(page, () => window.renderlyFonts["store"].project.luts.length === 1);
+    const chooser = page.waitForEvent("filechooser");
+    await page.evaluate(() => window.renderlyActions.run("fonts.addLocal"));
+    await (await chooser).setFiles(fileURLToPath(GEIST_MONO_FILE));
+    await until(page, () => window.renderlyFonts["store"].project.fonts.length === 1);
+    await page.evaluate((SECOND) => {
+      const store = window.renderlyFonts["store"];
+      const sequence = window.renderlyTimeline.sequence.id;
+      const family = store.project.fonts[0].family;
+      for (const command of [
+        { type: "track.add", payload: { sequence, id: "t100000000000000", kind: "text" } },
+        {
+          type: "text.add",
+          payload: {
+            track: "t100000000000000",
+            id: "t200000000000000",
+            start: 0,
+            duration: 2 * SECOND,
+            content: "Carried along",
+            style: { size: 160, font: { family } },
+          },
+        },
+      ]) {
+        const result = store.dispatch(command);
+        if (!result.ok) throw new Error(result.error.message);
+      }
+    }, SECOND);
+    const settled = async (page) => {
+      await page.evaluate(() => window.renderlyProjectPacks.settled());
+      return settledTextFrame(page, T);
+    };
+    const original = await settled(page);
+    await until(page, () => document.querySelector(".r-status")?.textContent === "Saved");
+    // The pack is copied into the project's folder a moment after it is first used.
+    const inFolder = async () =>
+      page.evaluate(async (folder) => {
+        const opfs = await navigator.storage.getDirectory();
+        try {
+          const dir = await (await opfs.getDirectoryHandle("projects")).getDirectoryHandle(folder);
+          const pack = await (
+            await dir.getDirectoryHandle("packs")
+          ).getDirectoryHandle("test.carried@1.0.0");
+          await (await pack.getDirectoryHandle("fx")).getFileHandle("swap.frag");
+          return true;
+        } catch {
+          return false;
+        }
+      }, folder);
+    const deadline = Date.now() + 15_000;
+    while (!(await inFolder())) {
+      check(Date.now() < deadline, "the pack never reached the project's folder");
+      await page.waitForTimeout(100);
+    }
+    await page.close();
+
+    // --- 2. Home: save it as one file. Without a save picker the browser downloads it. ---
+    const shots = async (page, name) => {
+      for (const theme of ["dark", "light"]) {
+        await page.evaluate((v) => document.documentElement.setAttribute("data-theme", v), theme);
+        await page.waitForTimeout(300); // the theme's colour transitions, for the picture only
+        await page.screenshot({ path: fileURLToPath(new URL(`${name}-${theme}.png`, OUT)) });
+      }
+      await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    };
+    page = watch(await context.newPage());
+    await page.addInitScript(() => delete window.showSaveFilePicker);
+    await page.goto(`${BASE}/#/`);
+    await page.getByRole("button", { name: `More actions for ${NAME}` }).click();
+    await page.getByRole("menuitem", { name: "Save as one file…" }).click();
+    const saving = page.getByRole("dialog", { name: `Save ${NAME} as one file` });
+    await saving.getByText("lost.webm").waitFor();
+    await shots(page, "archive-save");
+    const downloading = page.waitForEvent("download", { timeout: 60_000 });
+    await saving.getByRole("button", { name: "Save…" }).click();
+    const download = await downloading;
+    check(
+      download.suggestedFilename() === `${NAME}.renderly.zip`,
+      `the file is called ${download.suggestedFilename()}`,
+    );
+    const path = fileURLToPath(new URL("moved.renderly.zip", OUT));
+    await download.saveAs(path);
+    await page.getByText(`Saved ${NAME}.renderly.zip`).waitFor();
+    await page.close();
+    const bytes = readFileSync(path);
+
+    // --- 3. A fresh profile with no network: damaged files refused, a cancel, then the file. ---
+    const blocked = [];
+    const fresh = await cleanProfile(context, blocked);
+    try {
+      page = watch(await fresh.newPage());
+      await page.addInitScript(() => {
+        // Lets the check hold the import between two writes.
+        const write = FileSystemWritableFileStream.prototype.write;
+        FileSystemWritableFileStream.prototype.write = async function (...args) {
+          await window.holdWrites;
+          return write.apply(this, args);
+        };
+      });
+      await page.goto(`${BASE}/#/`);
+      const choose = async (name, buffer) =>
+        page.setInputFiles('input[type="file"][accept=".zip"]', {
+          name,
+          mimeType: "application/zip",
+          buffer,
+        });
+      const folders = () =>
+        page.evaluate(async () => {
+          const opfs = await navigator.storage.getDirectory();
+          const names = [];
+          for await (const name of (await opfs.getDirectoryHandle("projects")).keys())
+            if (!name.startsWith(".")) names.push(name);
+          return names;
+        });
+      const changed = Buffer.from(bytes);
+      changed[Math.floor(bytes.length / 3)] ^= 1;
+      const refused = [];
+      for (const [name, buffer, why] of [
+        ["cut.renderly.zip", bytes.subarray(0, bytes.length >> 1), "cut short"],
+        ["changed.renderly.zip", changed, "does not match its checksum"],
+        ["notes.zip", Buffer.from("just some words"), "not a project file"],
+      ]) {
+        await choose(name, buffer);
+        const alert = page.getByRole("dialog").getByRole("alert");
+        await alert.waitFor();
+        const said = await alert.textContent();
+        check(said.includes(why), `${name}: ${said}`);
+        refused.push(said);
+        if (name.startsWith("changed")) await shots(page, "archive-refused");
+        await page.getByRole("button", { name: "Close", exact: true }).click();
+        check((await folders()).length === 0, `${name} left something behind`);
+      }
+      await page.evaluate(() => {
+        window.holdWrites = new Promise((resolve) => (window.letGo = resolve));
+      });
+      await choose("moved.renderly.zip", bytes);
+      await page.getByRole("dialog").getByRole("progressbar").waitFor();
+      await shots(page, "archive-progress");
+      await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+      await page.evaluate(() => {
+        window.holdWrites = undefined;
+        window.letGo();
+      });
+      await until(page, () => document.querySelector("dialog[open]") === null);
+      check((await folders()).length === 0, "the cancelled import left something behind");
+
+      await choose("moved.renderly.zip", bytes);
+      const opened = page.getByRole("dialog", { name: `${NAME} is here` });
+      await opened.waitFor({ timeout: 30_000 });
+      await opened.getByText("lost.webm").waitFor();
+      await shots(page, "archive-opened");
+      await opened.getByRole("button", { name: "Open the project" }).click();
+      await until(page, () => window.renderlyViewer !== undefined, null, { timeout: 30_000 });
+      await until(page, () => window.renderlyProjectPacks !== undefined);
+      const here = await settled(page);
+      check(here.lit === original.lit && here.hash === original.hash, "another frame than before");
+      const state = await page.evaluate(() => ({
+        pack: window.renderlyProjectPacks.stateOf("test.carried", "1.0.0"),
+        media: window.renderlyFonts["store"].project.media.map((m) => [m.name, m.link, m.path]),
+        offline: document.querySelectorAll(".r-bin__item").length,
+      }));
+      check(
+        state.pack?.state === "ok" && state.pack.from === "project",
+        `the pack: ${JSON.stringify(state.pack)}`,
+      );
+      check(
+        JSON.stringify(state.media[0]) === '["shot.webm","copy","media/shot.webm"]',
+        `the media: ${JSON.stringify(state.media)}`,
+      );
+      const same = await page.evaluate(async (T) => {
+        const exported = await window.renderlyExports.exportPixels(T);
+        let max = 0;
+        for (let i = 0; i < exported.length; i++)
+          max = Math.max(max, Math.abs(window.textFrame[i] - exported[i]));
+        return max;
+      }, T);
+      check(same === 0, `export differs from the preview by up to ${same} steps`);
+      check(blocked.length === 0, `requests outside the app: ${blocked.join(", ")}`);
+      return `${NAME} (a linked clip with a pack's effect and a LUT, a text in a local font) saved as one file of ${bytes.length} bytes; in a fresh profile with the network blocked a cut, a changed and a foreign file were refused and a cancel left nothing; the file opened and drew the same frame (SHA-256 ${here.hash.slice(0, 12)}…, ${here.lit} lit pixels), export equal (max 0), the lost file named on both sides`;
+    } finally {
+      await fresh.close();
+    }
+  },
+
+  async "suggestion: a script's change is previewed, discarded, used or inserted; no trace until then"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Suggestion", [["shot.webm", 3, "shot", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      t["options"].view.set({ playhead: 0 });
+    });
+    const state = () =>
+      page.evaluate(() => {
+        const store = window.renderlyTimeline["options"].store;
+        return {
+          undo: store.undoLabels.length,
+          content: JSON.stringify({ ...store.project, revision: 0 }),
+          sequences: store.project.sequences.length,
+          clips: store.project.sequences[0].tracks.map((t) => t.clips.length),
+        };
+      });
+    const hash = (kind) =>
+      page.evaluate(async (kind) => {
+        await window.renderlyViewer.settled();
+        const bytes =
+          kind === "preview"
+            ? await window.renderlyViewer.preview.readFrame(0)
+            : await window.renderlyExports.exportPixels(0);
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      }, kind);
+    const before = await state();
+    const original = await hash("preview");
+    const exported = await hash("export");
+    const banner = page.locator("[data-suggestion]");
+    const press = (name) => page.getByRole("button", { name }).click();
+
+    const disk = await automationFolder(page);
+    try {
+      await page.evaluate(() => window.renderlyActions.run("automation.open"));
+      const dialog = page.getByRole("dialog", { name: "Let a script work on this project" });
+      // The default: a script may suggest, not edit.
+      await dialog.getByRole("button", { name: "Choose a folder…" }).click();
+      await page.locator('[data-automation="on"]').waitFor();
+      const { connect } = await import("../docs/automation/client.mjs");
+      const renderly = await connect(disk.path);
+      const direct = await renderly.call("write", {
+        expectedRevision: (await renderly.call("summary")).revision,
+        commands: [{ type: "project.rename", payload: { name: "Taken over" } }],
+      });
+      check(!direct.ok && direct.error.code === "not-allowed", JSON.stringify(direct));
+
+      const suggest = async () => {
+        const made = JSON.parse(await disk.run("docs/automation/suggest.mjs", "Suggested"));
+        await page.locator('[data-suggestion="proposed"]').waitFor();
+        return made;
+      };
+      // Proposed, shown, and discarded: nothing of it was ever in the project.
+      const made = await suggest();
+      check(made.changes.changed === 1 && made.changes.added === 1, JSON.stringify(made.changes));
+      const same = async (when) => {
+        const now = await state();
+        check(now.content === before.content, `${when}: the project changed`);
+        check(now.undo === before.undo, `${when}: the undo history changed`);
+      };
+      await same("a suggestion waiting");
+      check((await hash("preview")) === original, "the viewer shows the suggestion unasked");
+      await press("Show the suggestion");
+      const suggested = await hash("preview");
+      check(suggested !== original, "the viewer does not show the suggestion");
+      check((await hash("export")) === exported, "an export has the suggestion in it");
+      await same("a suggestion shown");
+      await shots(page, page, "suggestion-shown");
+      await press("Show the suggestion");
+      check((await hash("preview")) === original, "the viewer did not go back to the project");
+      await press("Discard the suggestion");
+      await banner.waitFor({ state: "detached" });
+      await same("a suggestion discarded");
+      const told = await renderly.call("summary");
+      check(told.result.lastSuggestion === "discarded", JSON.stringify(told.result));
+
+      // Used in place of the sequence: one undo step, the picture that was shown, undone to bytes.
+      await suggest();
+      await press("Show the suggestion");
+      await press("Use the suggestion");
+      await banner.waitFor({ state: "detached" });
+      const used = await state();
+      check(used.undo === before.undo + 1, `using it made ${used.undo - before.undo} undo steps`);
+      check(used.sequences === before.sequences, "using it left a sequence behind");
+      check((await hash("preview")) === suggested, "what was used is not what was shown");
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+      await same("using it undone");
+
+      // The sequence edited meanwhile: it cannot take its place, but it can be inserted.
+      await suggest();
+      await page.evaluate(() => {
+        const { store } = window.renderlyTimeline["options"];
+        const sequence = store.project.sequences[0];
+        store.dispatch({
+          type: "marker.add",
+          payload: { sequence: sequence.id, id: "k000000000000000", t: 0 },
+        });
+      });
+      const use = page.getByRole("button", { name: "Use the suggestion" });
+      await until(page, () =>
+        [...document.querySelectorAll("[data-suggestion] button")].some(
+          (b) => b.textContent.includes("Use the suggestion") && b.disabled,
+        ),
+      );
+      check(await use.isDisabled(), "an outdated suggestion can still replace the sequence");
+      const edited = await state();
+      await press("Insert the suggestion at the playhead");
+      await banner.waitFor({ state: "detached" });
+      const inserted = await state();
+      check(inserted.undo === edited.undo + 1, "inserting it is not one undo step");
+      check(inserted.sequences === edited.sequences + 1, "no compound was made");
+      check((await hash("preview")) === suggested, "the inserted suggestion looks different");
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+      check((await state()).content === edited.content, "undoing the insert left something");
+      return `shown, discarded, used and inserted; preview ${original.slice(0, 8)} → ${suggested.slice(0, 8)}`;
+    } finally {
+      disk.close();
+    }
   },
 
   async "M2 exit: clips, picture in picture, colour, music under speech, speed, exported and decoded"({
@@ -6404,6 +8418,730 @@ const scenarios = {
     results.push("preview equals export (max 0); undo restores the frame byte for byte");
     return results.join("; ");
   },
+  async "keyframes from a sound: the level onto scale and the beats onto opacity, from the dialog; each equals the sound at every frame, one step each; preview equals export; undo"({
+    context,
+  }) {
+    const { BEAT_SIGNALS } = await import("../packages/audio/src/beat-signals.ts");
+    const signal = BEAT_SIGNALS["drums 128"]({ seconds: 20, rate: 44_100 });
+    const wav = writeWav(signal.samples, signal.rate).toString("base64");
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async (wav) => {
+      await mediaLab.makeClip("a.webm", 6, "a", false);
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle("outside", { create: true });
+      const file = await (await dir.getFileHandle("song.wav", { create: true })).createWritable();
+      await file.write(Uint8Array.from(atob(wav), (c) => c.charCodeAt(0)));
+      await file.close();
+      const folder = await mediaLab.createProject("Sound keys");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["a.webm", "song.wav"]);
+      await mediaLab.close();
+      return folder;
+    }, wav);
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => window.renderlyTimeline["project"].media.length === 2);
+    await until(page, () => window.renderlyViewer.updates > 0);
+    // The song from its third second, at one and a half times its speed, from 1 s on the timeline.
+    const [IN, SPEED, START] = [2, 1.5, 1];
+    const { a, fps } = await page.evaluate(
+      ({ SECOND, IN, SPEED, START }) => {
+        const t = window.renderlyTimeline;
+        const { store, view } = t["options"];
+        const run = (type, payload) => {
+          const result = store.dispatch({ type, payload });
+          if (!result.ok) throw new Error(`${type}: ${result.error.message}`);
+        };
+        const media = (name) => t["project"].media.find((m) => m.name === name);
+        t.addMedia(media("a.webm"), 0, null);
+        const a = t.sequence.tracks.flatMap((x) => x.clips)[0].id;
+        const [track, song] = ["a".repeat(16), "b".repeat(16)];
+        run("track.add", { sequence: t.sequence.id, id: track, kind: "audio" });
+        const clip = {
+          id: song,
+          media: media("song.wav").id,
+          start: START * SECOND,
+          in: IN * SECOND,
+        };
+        run("clip.add", { track, clips: [{ ...clip, duration: 6 * SECOND }] });
+        run("clip.speed", { clips: [song], speed: SPEED });
+        view.set({ selection: [a], playhead: 2 * SECOND });
+        return { a, fps: t.sequence.fps[0] / t.sequence.fps[1] };
+      },
+      { SECOND, IN, SPEED, START },
+    );
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const content = () =>
+      page.evaluate(() =>
+        JSON.stringify({ ...window.renderlyTimeline["options"].store.committed, revision: 0 }),
+      );
+    const keysOf = (name) =>
+      page.evaluate(
+        ({ a, name }) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((x) => x.clips)
+            .find((c) => c.id === a)
+            .components.find((c) => c.type === "transform")?.keys?.[name] ?? [],
+        { a, name },
+      );
+    /** The value of plain linear keys at every frame of the 6 s clip. */
+    const onFrames = (keys) =>
+      Array.from({ length: Math.round(6 * fps) }, (_, n) => {
+        const time = (n * SECOND) / fps;
+        const i = keys.findIndex((k) => k.t >= time);
+        if (i === 0) return keys[0].v;
+        if (i < 0) return keys[keys.length - 1].v;
+        const [p, q] = [keys[i - 1], keys[i]];
+        const u = (time - p.t) / (q.t - p.t);
+        const at = (x, y) => x + (y - x) * u;
+        return Array.isArray(p.v) ? p.v.map((x, axis) => at(x, q.v[axis])) : at(p.v, q.v);
+      });
+    const frame = (name, time) =>
+      page.evaluate(
+        async ({ name, time }) => {
+          let last = null;
+          const started = performance.now();
+          while (performance.now() - started < 30_000) {
+            await window.renderlyViewer.settled();
+            const bytes = await window.renderlyViewer.preview.readFrame(time);
+            if (last && last.length === bytes.length && last.every((v, i) => v === bytes[i])) {
+              window[name] = bytes;
+              return;
+            }
+            last = bytes;
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          throw new Error("the preview never settled");
+        },
+        { name, time },
+      );
+    const differs = (a, b) =>
+      page.evaluate(
+        ({ a, b }) => {
+          const [x, y] = [window[a], window[b]];
+          if (x.length !== y.length) return 255;
+          let max = 0;
+          for (let i = 0; i < x.length; i++) max = Math.max(max, Math.abs(x[i] - y[i]));
+          return max;
+        },
+        { a, b },
+      );
+
+    const original = await content();
+    const before = await steps();
+    const T = Math.round(2.5 * fps) * (SECOND / fps);
+    await frame("plain", T);
+    await inspectorTab(page, "Video");
+    const dialog = page.locator("dialog[open]");
+    const field = async (name, value) => {
+      const box = dialog.getByRole("textbox", { name, exact: true });
+      await box.fill(String(value));
+      await box.press("Tab");
+    };
+    /** The dialog has faded in. */
+    const shownWhole = async () => {
+      await dialog.waitFor();
+      await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    };
+    const open = async (label) => {
+      await page
+        .getByRole("button", { name: new RegExp(`^(Add a|Remove the) ${label} keyframe`) })
+        .click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Keyframes from a sound…" }).click();
+      await shownWhole();
+    };
+    const make = async () => {
+      await dialog.getByRole("button", { name: "Make keyframes" }).click();
+      await dialog.waitFor({ state: "detached", timeout: 60_000 });
+    };
+
+    // The level onto the linked scale, 100% to 150%, unsmoothed.
+    await open("Scale");
+    check(
+      (await dialog.getByRole("combobox", { name: "Sound" }).textContent()).includes("song.wav"),
+      "the song is not the sound offered first",
+    );
+    await field("At its loudest", 150);
+    await field("Smoothing", 0);
+    await shots(page, page, "sound-keys-level");
+    await make();
+    check((await steps()) === before + 1, "the level is not one undo step");
+    const scaleKeys = await keysOf("scale");
+    const scale = onFrames(scaleKeys);
+    // Against the samples themselves: peaks are 5 ms long, so a frame's loudest sample lies
+    // between those of its stretch less and plus a peak at either end (and a peak is 1/255 fine).
+    const loudest = (from, to) => {
+      let max = 0;
+      const last = Math.min(signal.samples.length, Math.ceil(to * signal.rate));
+      for (let i = Math.max(0, Math.floor(from * signal.rate)); i < last; i++)
+        max = Math.max(max, Math.abs(signal.samples[i]));
+      return max;
+    };
+    const sourceAt = (n) => IN + (n / fps - START) * SPEED;
+    const frames = Array.from({ length: Math.round(4 * fps) }, (_, i) => i); // of the song
+    const whole = frames.map((i) => [
+      loudest(IN + (i * SPEED) / fps + 0.006, IN + ((i + 1) * SPEED) / fps - 0.006),
+      loudest(IN + (i * SPEED) / fps - 0.006, IN + ((i + 1) * SPEED) / fps + 0.006),
+    ]);
+    const [quietLow, quietHigh] = [0, 1].map((k) => Math.min(...whole.map((w) => w[k])));
+    const [loudLow, loudHigh] = [0, 1].map((k) => Math.max(...whole.map((w) => w[k])));
+    let spread = [Infinity, -Infinity];
+    for (const [n, value] of scale.entries()) {
+      check(value[0] === value[1], "the two axes of the scale differ");
+      spread = [Math.min(spread[0], value[0]), Math.max(spread[1], value[0])];
+      const at = sourceAt(n);
+      if (at < IN || n >= (START + 4) * fps) continue;
+      const least = loudest(at + 0.006, at + SPEED / fps - 0.006) - 1 / 128;
+      const most = loudest(at - 0.006, at + SPEED / fps + 0.006) + 1 / 128;
+      const share = (value[0] - 1) / 0.5;
+      check(
+        share >= (least - quietHigh) / (loudHigh - quietHigh) - 0.01 &&
+          share <= (most - quietLow) / (loudLow - quietLow) + 0.01,
+        `frame ${n}: ${share.toFixed(3)} for a level of ${least.toFixed(3)} to ${most.toFixed(3)}`,
+      );
+    }
+    for (let n = 0; n < START * fps; n++)
+      check(scale[n][0] === 1, `frame ${n}, before the song, is scaled ${scale[n][0]}`);
+    check(spread[0] >= 1 && spread[1] <= 1.5 && spread[1] > 1.3, `the scale goes ${spread}`);
+
+    // The beats onto the opacity, from the palette's window this time.
+    await page.evaluate(() => window.renderlyActions.run("keyframes.fromSound"));
+    await shownWhole();
+    await dialog.getByRole("combobox", { name: "Property" }).click();
+    await page.getByRole("option", { name: "Transform: opacity", exact: true }).click();
+    await dialog.getByRole("combobox", { name: "Follow" }).click();
+    await page.getByRole("option", { name: "Its beats" }).click();
+    await field("Between beats", 30);
+    await field("On a beat", 100);
+    await shots(page, page, "sound-keys-beats");
+    await make();
+    check((await steps()) === before + 2, "the beats are not one undo step");
+    const opacityKeys = await keysOf("opacity");
+    const opacity = onFrames(opacityKeys);
+    const beats = signal.beats
+      .map((b) => ({ b, n: ((b - IN) / SPEED + START) * fps }))
+      .filter(({ b, n }) => b >= IN + 0.01 && n < (START + 4) * fps - 1);
+    check(beats.length >= 10, `only ${beats.length} beats to follow`);
+    for (const { b, n } of beats) {
+      const near = [Math.floor(n) - 1, Math.floor(n), Math.ceil(n), Math.ceil(n) + 1];
+      check(
+        near.some((i) => Math.abs(opacity[i] - 1) < 1e-9),
+        `no pulse at the beat at ${b.toFixed(3)} s (frame ${n.toFixed(1)}): ${near.map((i) => opacity[i])}`,
+      );
+    }
+    // Nothing else pulses while the song plays (outside it, the opacity stays at its own 100%).
+    const peaks = opacity.slice(START * fps, (START + 4) * fps).filter((v) => v > 1 - 1e-9).length;
+    check(peaks === beats.length, `${peaks} pulses for ${beats.length} beats`);
+    check(Math.min(...opacity) >= 0.3 - 1e-9, `the opacity falls to ${Math.min(...opacity)}`);
+    await shots(page, page, "sound-keys-timeline");
+
+    // The film exports with a file that has sound and no picture on its timeline.
+    const film = await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle("outside", { create: true });
+      const { done } = window.renderlyExports.start(
+        {
+          kind: "video",
+          preset: "hd",
+          container: "mp4",
+          videoCodec: "avc",
+          size: 360,
+          rate: "sequence",
+          quality: "high",
+          videoMbps: 4,
+          audioCodec: "aac",
+          audioKbps: 192,
+          audioFormat: "wav",
+          gifWidth: 480,
+          gifFps: 15,
+          captions: "burn",
+          sidecar: "none",
+        },
+        null,
+        await dir.getFileHandle("sound-keys.mp4", { create: true }),
+      );
+      return done;
+    });
+    check(film.ok, `the film does not export: ${JSON.stringify(film)}`);
+    check(film.value.frames === 6 * fps, `the film has ${film.value.frames} frames`);
+
+    // What is seen is what is exported, on a pulse and between two.
+    const pulse = Math.round(beats[3].n);
+    for (const n of [pulse, pulse + Math.round(fps / 10)]) {
+      const time = n * (SECOND / fps);
+      await frame("baked", time);
+      await page.evaluate(async (time) => {
+        window.exported = await window.renderlyExports.exportPixels(time);
+      }, time);
+      const off = await differs("baked", "exported");
+      check(off === 0, `frame ${n}: the export is up to ${off} steps off the preview`);
+    }
+    await frame("baked", T);
+    check((await differs("plain", "baked")) > 20, "the keyframes change nothing in the picture");
+
+    await page.evaluate(() => {
+      const { store } = window.renderlyTimeline["options"];
+      store.undo();
+      store.undo();
+    });
+    check((await content()) === original, "undo did not restore the project");
+    await frame("undone", T);
+    check((await differs("plain", "undone")) === 0, "undo did not restore the picture");
+    return `${scaleKeys.length} scale and ${opacityKeys.length} opacity keys over ${4 * fps} frames of sound; ${beats.length} beats, each with its pulse; scale ${spread.map((v) => v.toFixed(3)).join(" to ")}; preview equals export (max 0)`;
+  },
+
+  async "images: every format imports, shows and exports as previewed; transparency, animation, orientation, SVG, paste; reopened and relinked"({
+    context,
+  }) {
+    // Files made outside: canvas pictures here, the rest from scripts/fixtures (made by us).
+    const lab = await openLab(context);
+    for (const file of ["frames.gif", "frames.webp", "still.avif"])
+      await lab.evaluate(
+        ([name, data]) => mediaLab.writeBase64(name, data),
+        [file, readFileSync(new URL(`fixtures/${file}`, import.meta.url)).toString("base64")],
+      );
+    const folder = await lab.evaluate(async () => {
+      const write = async (name, blob) => {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let text = "";
+        for (const b of bytes) text += String.fromCharCode(b);
+        await mediaLab.writeBase64(name, btoa(text));
+      };
+      const draw = (width, height, rects, type) => {
+        const canvas = new OffscreenCanvas(width, height);
+        const g = canvas.getContext("2d");
+        for (const [colour, ...rect] of rects) {
+          g.fillStyle = colour;
+          g.fillRect(...rect);
+        }
+        return canvas.convertToBlob({ type, quality: 0.95 });
+      };
+      // Left half red, the rest clear.
+      await write("clear.png", await draw(640, 360, [["#ff0000", 0, 0, 320, 360]], "image/png"));
+      const still = [
+        ["#20c060", 0, 0, 320, 180],
+        ["#e0e0e0", 0, 0, 80, 180],
+      ];
+      await write("still.webp", await draw(320, 180, still, "image/webp"));
+      // A phone photo: stored on its side, blue along the stored left edge, which the EXIF
+      // orientation (6: turn it clockwise to show it) makes the top.
+      const photo = [
+        ["#d0a020", 0, 0, 320, 180],
+        ["#2040e0", 0, 0, 80, 180],
+      ];
+      const jpeg = new Uint8Array(await (await draw(320, 180, photo, "image/jpeg")).arrayBuffer());
+      const tiff = [0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0];
+      const exif = [0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff, 0, 0, 0, 0];
+      const app1 = [0xff, 0xe1, 0, exif.length + 2, ...exif];
+      await write("photo.jpg", new Blob([jpeg.slice(0, 2), new Uint8Array(app1), jpeg.slice(2)]));
+      const folder = await mediaLab.createProject("Pictures");
+      await mediaLab.open(folder);
+      const result = await mediaLab.importOutside([
+        "clear.png",
+        "photo.jpg",
+        "still.webp",
+        "still.avif",
+        "frames.gif",
+        "frames.webp",
+      ]);
+      await mediaLab.close();
+      if (result.failed.length > 0) throw new Error(JSON.stringify(result.failed));
+      return folder;
+    });
+    await lab.close();
+
+    const fetched = [];
+    let page = watch(await context.newPage());
+    page.on("request", (request) => fetched.push(request.url()));
+    page = await openEditor(context, folder, page);
+    const items = () =>
+      page.evaluate(() =>
+        window.renderlyTimeline["project"].media.map((m) => ({
+          name: m.name,
+          link: m.link,
+          duration: m.duration / 705_600_000,
+          ...m.image,
+        })),
+      );
+    const named = async (name) => (await items()).find((m) => m.name === name);
+    const results = [];
+    // 1. What the import says of each.
+    const imported = await items();
+    check(
+      imported.every((m) => m.link === "handle" && m.format && m.duration === 5),
+      `imported ${JSON.stringify(imported)}`,
+    );
+    const photo = await named("photo.jpg");
+    check(photo.width === 180 && photo.height === 320, `the photo is ${JSON.stringify(photo)}`);
+    for (const name of ["frames.gif", "frames.webp"]) {
+      const { animation } = await named(name);
+      check(
+        animation?.frames === 4 && animation.loop === SECOND,
+        `${name}: ${JSON.stringify(animation)}`,
+      );
+    }
+    results.push(
+      "PNG, JPEG, WebP, AVIF and GIF linked; a 320 × 180 JPEG turned by EXIF is 180 × 320",
+    );
+
+    // 2. An SVG through the file field: drawn, never run or followed; a HEIC is refused.
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+      <script>window.top.svgRan = true; fetch("${BASE}/svg-script")</script>
+      <image href="${BASE}/svg-image.png" width="10" height="10"/>
+      <style>@import url("${BASE}/svg-style.css");</style>
+      <rect x="50" width="50" height="50" fill="#00ff00"/></svg>`;
+    await page.locator('.r-bin input[type="file"]').setInputFiles([
+      { name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from(svg) },
+      {
+        name: "phone.heic",
+        mimeType: "image/heic",
+        buffer: Buffer.from("\0\0\0\x18ftypheic\0\0\0\0mif1heic", "latin1"),
+      },
+    ]);
+    await page.getByText(/cannot read HEIC photos/).waitFor({ timeout: 10_000 });
+    const logo = await named("logo.svg");
+    check(
+      logo?.link === "copy" && logo.format === "png" && logo.width === 4096 && logo.height === 2048,
+      `the SVG became ${JSON.stringify(logo)}`,
+    );
+    check(
+      !fetched.some((url) => url.includes("/svg-")) && !(await page.evaluate(() => window.svgRan)),
+      "the SVG ran a script or fetched a file",
+    );
+    results.push("SVG kept as the picture it draws, nothing run or fetched; HEIC refused in words");
+
+    // 3. A pasted picture: the paste key reaches the browser when no clips are copied.
+    const pass = await page.evaluate(() => {
+      const event = new KeyboardEvent("keydown", {
+        key: "v",
+        code: "KeyV",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      return document.body.dispatchEvent(event);
+    });
+    check(pass, "Ctrl+V with no clips copied never reaches the browser");
+    await page.evaluate(async () => {
+      const canvas = new OffscreenCanvas(64, 64);
+      canvas.getContext("2d").fillRect(0, 0, 64, 64);
+      const data = new DataTransfer();
+      data.items.add(new File([await canvas.convertToBlob()], "pasted.png", { type: "image/png" }));
+      document.body.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    await until(page, () =>
+      window.renderlyTimeline["project"].media.some((m) => m.name === "pasted.png"),
+    );
+    const thumbs = () =>
+      page.evaluate(
+        () =>
+          [...document.querySelectorAll(".r-bin__thumb img")].filter((i) => i.naturalWidth > 0)
+            .length,
+      );
+    await until(page, () => document.querySelectorAll(".r-bin__thumb img").length === 8);
+    await until(page, () =>
+      [...document.querySelectorAll(".r-bin__thumb img")].every((i) => i.naturalWidth > 0),
+    );
+    check((await thumbs()) === 8, `${await thumbs()} of 8 thumbnails`);
+
+    // 4. One after the other on V1, 5 s each, the transparent PNG over all of them on V2.
+    const below = [
+      "still.avif",
+      "photo.jpg",
+      "still.webp",
+      "logo.svg",
+      "frames.gif",
+      "frames.webp",
+    ];
+    const clips = await page.evaluate((below) => {
+      const t = window.renderlyTimeline;
+      const media = t["project"].media;
+      below.forEach((name, i) =>
+        t.addMedia(
+          media.find((m) => m.name === name),
+          i * 5 * 705_600_000,
+          t.sequence.tracks[0]?.id ?? null,
+        ),
+      );
+      const clear = media.find((m) => m.name === "clear.png");
+      t.addMedia(clear, 0, null);
+      return t.sequence.tracks.map((track) =>
+        track.clips.map((c) => ({ id: c.id, duration: c.duration / 705_600_000 })),
+      );
+    }, below);
+    check(
+      clips[0].length === 6 && clips.flat().every((c) => c.duration === 5),
+      `clips ${JSON.stringify(clips)}`,
+    );
+    // The PNG's end dragged to 30 s: a still has no end of its own.
+    const over = clips[1][0].id;
+    await page.evaluate(
+      (id) =>
+        window.renderlyTimeline["options"].store.dispatch({
+          type: "clip.trim",
+          payload: { clips: [id], edge: "end", delta: 25 * 705_600_000 },
+        }),
+      over,
+    );
+    const long = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks[1].clips[0].duration / 705_600_000,
+    );
+    check(long === 30, `the still's clip is ${long} s after a 25 s trim`);
+
+    // The preview's frame at `time` as bytes (bottom row first), and colours at points of it.
+    const shown = (time, points) =>
+      page.evaluate(
+        async ({ time, points }) => {
+          await window.renderlyViewer.settled();
+          const bytes = await window.renderlyViewer.preview.readFrame(time);
+          const exported = await window.renderlyExports.exportPixels(time);
+          let max = 0;
+          for (let i = 0; i < bytes.length; i++)
+            max = Math.max(max, Math.abs(bytes[i] - exported[i]));
+          const { width, height } = window.renderlyTimeline.sequence;
+          return {
+            max: bytes.length === exported.length ? max : -1,
+            colours: points.map(([x, y]) => {
+              const at =
+                ((height - 1 - Math.floor(y * height)) * width + Math.floor(x * width)) * 4;
+              return [...bytes.slice(at, at + 3)];
+            }),
+          };
+        },
+        { time: Math.round(time * SECOND), points },
+      );
+    const near = (a, b, by = 12) => a.every((v, i) => Math.abs(v - b[i]) <= by);
+    const red = [255, 0, 0];
+    // At each format's time: the left of the frame is the PNG's red, the right shows what is below.
+    const expected = [
+      ["AVIF", 1, [[0.75, 0.5, [32, 96, 192]]]],
+      // Upright, 180 × 320 fitted into the middle: blue at the top, ochre below, black beside it.
+      [
+        "JPEG",
+        6,
+        [
+          [0.55, 0.1, [32, 64, 224]],
+          [0.55, 0.7, [208, 160, 32]],
+          [0.8, 0.5, [0, 0, 0]],
+        ],
+      ],
+      ["WebP", 11, [[0.75, 0.5, [32, 192, 96]]]],
+      ["SVG", 16, [[0.75, 0.5, [0, 255, 0]]]],
+    ];
+    for (const [name, time, want] of expected) {
+      const r = await shown(time, [[0.25, 0.5], ...want.map(([x, y]) => [x, y])]);
+      check(r.max === 0, `${name}: export differs from the preview by ${r.max}`);
+      check(near(r.colours[0], red, 2), `${name}: the PNG over it is ${r.colours[0]}`);
+      want.forEach(([x, y, colour], i) =>
+        check(
+          near(r.colours[i + 1], colour),
+          `${name} at ${x}, ${y} shows ${r.colours[i + 1]}, want ${colour}`,
+        ),
+      );
+    }
+    // The SVG alone: where its outside picture would be there is nothing, not a broken-picture icon.
+    const bin = await page
+      .locator(".r-bin__item", { hasText: "logo.svg" })
+      .locator(".r-bin__thumb img")
+      .evaluate((img) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const g = canvas.getContext("2d");
+        g.drawImage(img, 0, 0);
+        const { data } = g.getImageData(0, 0, canvas.width >> 2, canvas.height);
+        const first = [...data.slice(0, 4)];
+        return data.every((v, i) => Math.abs(v - first[i % 4]) <= 2);
+      });
+    check(bin, "the SVG's missing outside picture left a mark");
+    results.push("the transparent PNG shows each clip below it; preview equals export (max 0)");
+
+    // 5. The animations, on every frame of one loop and into the next: 0.1, 0.2, 0.3 and 0.4 s.
+    const at = (t) => (t % 1 < 0.1 ? 0 : t % 1 < 0.3 ? 1 : t % 1 < 0.6 ? 2 : 3);
+    const frames = [
+      [255, 0, 0],
+      [0, 255, 0],
+      [0, 0, 255],
+      [255, 255, 0],
+    ];
+    for (const [name, start] of [
+      ["GIF", 20],
+      ["WebP", 25],
+    ])
+      for (let n = 0; n <= 33; n++) {
+        const r = await page.evaluate(
+          async (time) => {
+            const bytes = await window.renderlyViewer.preview.readFrame(time);
+            const { width, height } = window.renderlyTimeline.sequence;
+            const i = ((height >> 1) * width + Math.floor(width * 0.6)) * 4;
+            return [...bytes.slice(i, i + 3)];
+          },
+          start * SECOND + (n * SECOND) / 30,
+        );
+        check(
+          near(r, frames[at((n + 0.001) / 30)], 3),
+          `${name} at frame ${n} shows ${r}, want ${frames[at((n + 0.001) / 30)]}`,
+        );
+      }
+    for (const time of [20.15, 21.7, 25.45]) {
+      const r = await shown(time, []);
+      check(r.max === 0, `animation at ${time}: export differs by ${r.max}`);
+    }
+    results.push("GIF and animated WebP show the right frame on all 34 frames of a loop and after");
+
+    // 6. The inspector: no Speed tab for a still, no Direction for an animation.
+    const select = (id) =>
+      page.evaluate((id) => window.renderlyTimeline["options"].view.set({ selection: [id] }), id);
+    await select(clips[0][0].id);
+    await inspectorTab(page, "Video");
+    check(!(await inspectorTabs(page)).includes("Speed"), "a still has a Speed tab");
+    await select(clips[0][4].id);
+    await inspectorTab(page, "Speed");
+    check(
+      (await page.getByRole("group", { name: "Direction" }).count()) === 0,
+      "an animated image offers to play backwards",
+    );
+    check(
+      (await page.getByRole("group", { name: "Pitch" }).count()) === 0,
+      "an animated image, which has no sound, offers a pitch",
+    );
+    await page.evaluate(() =>
+      window.renderlyTimeline["options"].view.set({ playhead: 6 * 705_600_000 }),
+    );
+    await inspectorTab(page, "Speed");
+    // The filmstrips' pictures are all here.
+    await until(page, () => window.renderlyTimeline.thumbnailStats.pending === 0);
+    await page
+      .getByRole("button", { name: "Zoom to fit" })
+      .click({ timeout: 2000 })
+      .catch(() => {});
+    await page.waitForTimeout(300);
+    await shots(page, page, "images-editor");
+
+    // 7. A video file of it, played and decoded.
+    await page.evaluate(async () => {
+      await window.renderlyViewer.settled();
+      window.renderlyTimeline["options"].view.set({ playhead: 0 });
+    });
+    await page.keyboard.press("Control+E");
+    const dialog = page.getByRole("dialog", { name: "Export" });
+    await dialog.waitFor({ timeout: 5000 });
+    await page.evaluate(() => (window.saveAs = "pictures.mp4"));
+    await choose(page, dialog.getByLabel("Preset", { exact: true }), "Full HD 1080p (H.264)");
+    await choose(page, dialog.getByLabel("Resolution", { exact: true }), "640 × 360");
+    await until(page, () => {
+      const b = [...document.querySelectorAll("dialog[open] button")].find((x) =>
+        x.textContent?.includes("Export…"),
+      );
+      return b && !b.disabled;
+    });
+    await dialog.getByRole("button", { name: "Export…" }).click();
+    await until(
+      page,
+      () => ["done", "failed", "cancelled"].includes(window.renderlyExports.jobs.list()[0]?.state),
+      null,
+      { timeout: 90_000 },
+    );
+    const job = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.renderlyExports.jobs.list()[0])),
+    );
+    check(job.state === "done", `export ended ${job.state}: ${JSON.stringify(job.result)}`);
+    const file = await inspect(context, "pictures.mp4");
+    check(file.video.frames === 900, `${file.video.frames} frames, want 900`);
+    const pixel = (time, x, y) =>
+      file.video.thumbs[Math.round(time * 30)].slice((y * 16 + x) * 3, (y * 16 + x) * 3 + 3);
+    for (const [time, colour] of [
+      [1, [32, 96, 192]],
+      [16, [0, 255, 0]],
+    ])
+      check(
+        near(pixel(time, 12, 4), colour, 30) && near(pixel(time, 3, 4), red, 30),
+        `the file at ${time} s: ${pixel(time, 3, 4)} and ${pixel(time, 12, 4)}`,
+      );
+    for (let n = 0; n < 30; n += 2)
+      check(
+        near(pixel(20 + n / 30, 9, 4), frames[at((n + 0.001) / 30)], 60),
+        `the file's GIF at frame ${n}: ${pixel(20 + n / 30, 9, 4)}`,
+      );
+    results.push("a 30 s MP4 has 900 frames with the same pictures");
+
+    // 8. Playback shows them too (images are decoded before their clips start).
+    await page.evaluate(() =>
+      window.renderlyTimeline["options"].view.set({ playhead: 4.5 * 705_600_000 }),
+    );
+    await page.evaluate(() => window.renderlyViewer.play());
+    await until(
+      page,
+      () => window.renderlyTimeline["options"].view.get().playhead > 5.5 * 705_600_000,
+      null,
+      { timeout: 10_000 },
+    );
+    await page.evaluate(() => window.renderlyViewer.pause());
+    const errors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(errors.length === 0, `engine errors: ${errors.join("; ")}`);
+
+    // 9. Reopened after a reload: the same frames, byte for byte.
+    const digest = () =>
+      page.evaluate(async () => {
+        await window.renderlyViewer.settled();
+        const sums = [];
+        for (const t of [1, 6, 11, 16, 20.15]) {
+          const bytes = await window.renderlyViewer.preview.readFrame(Math.round(t * 705_600_000));
+          const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+          sums.push([...hash.slice(0, 8)].join("."));
+        }
+        return sums;
+      });
+    const before = await digest();
+    await until(page, () => document.querySelector(".r-status")?.textContent === "Saved");
+    await page.reload();
+    await openEditor(context, folder, page);
+    const online = (count) =>
+      until(
+        page,
+        (count) =>
+          window.renderlyTimeline["project"].media.filter(
+            (m) => window.renderlyTimeline["options"].status.get(m.id)?.status === "online",
+          ).length === count,
+        count,
+        { timeout: 20_000 },
+      );
+    await online(8);
+    const again = await digest();
+    check(String(again) === String(before), "a reopened project draws other frames");
+
+    // 10. The photo moved away: offline, its clip empty; found again in its new folder.
+    await page.close();
+    const mover = await openLab(context);
+    await mover.evaluate(() => mediaLab.moveOutside("photo.jpg", "Archive/holiday.jpg"));
+    page = await openEditor(context, folder);
+    await online(7);
+    const gone = await shown(6, [[0.55, 0.1]]);
+    check(near(gone.colours[0], [0, 0, 0], 2), `the offline photo shows ${gone.colours[0]}`);
+    check(
+      (await page.getByText("1 file is offline").count()) > 0,
+      "the bin does not say the photo is offline",
+    );
+    await page.close();
+    const relinked = await mover.evaluate(async (folder) => {
+      await mediaLab.open(folder);
+      const ids = await mediaLab.relinkFromOutside("Archive");
+      await mediaLab.close();
+      return ids.length;
+    }, folder);
+    check(relinked === 1, `${relinked} files relinked`);
+    await mover.close();
+    page = await openEditor(context, folder);
+    await online(8);
+    const back = await digest();
+    check(String(back) === String(before), "the relinked photo draws another frame");
+    results.push("reopened and relinked: the same frames byte for byte");
+    return results.join("; ");
+  },
+
   async "property links: an expression and a link from the property row, errors, a counter and stagger; one step each; preview equals export"({
     context,
   }) {
@@ -7083,7 +9821,14 @@ async function runAll(browser, list) {
     const started = Date.now();
     pageErrors.length = 0;
     try {
-      const detail = await run({ context });
+      // A page that crashed never answers, and the check would wait for it without end. Some checks
+      // crash one on purpose and go on: they get two minutes.
+      const crash = new Promise((_, reject) => {
+        const watch = (page) =>
+          page.on("crash", () => setTimeout(() => reject(new Error("the page crashed")), 120_000));
+        context.on("page", watch);
+      });
+      const detail = await Promise.race([run({ context }), crash]);
       check(pageErrors.length === 0, `uncaught page errors: ${pageErrors.join("; ")}`);
       log(`PASS ${name} (${Date.now() - started} ms)${detail ? ` — ${detail}` : ""}`);
     } catch (error) {

@@ -196,7 +196,7 @@ Tests that prove it:
 Costs: the layer count of a track is now the deepest compound on it, so S7.1's direct drawing and
 pooling carry the load. Isolation is decided per frame, so a compound whose opacity is keyed can
 switch between inlined and isolated pictures; both are the same picture, so nothing jumps. Speed
-curves on compounds wait for S9.6.
+curves on compounds waited for S9.6, which gives them a time remap instead (decision 0056).
 
 ## As built (S7.2)
 

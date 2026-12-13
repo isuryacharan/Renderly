@@ -1,25 +1,29 @@
-// Actions for recording and beats (S8.4): the voice-over bar, its microphone and its take, and
-// marking the beats of the selected clips' sound as clip markers. No default keys: the record
-// button sits in the bar, and people can give any of these a key in the keymap editor.
+// Actions for recording and beats (S8.4): the voice-over bar, its microphone and its take,
+// marking the beats of the selected clips' sound as clip markers, and keyframes from a sound
+// (S8.5). No default keys: the record button sits in the bar, and people can give any of these a
+// key in the keymap editor.
 
 import { isBeatMarker, type Clip } from "@renderly/core";
-import type { Action, ActionContext } from "./registry";
+import type { ShownAs } from "@renderly/ui/react";
+import type { Action, ActionContext, ExpressionEditTarget } from "./registry";
 
 const voice = (ctx: ActionContext) => ctx.voiceOver?.service ?? null;
 
-/** Selected clips on unlocked tracks that have beat markers. */
-function markedSelection(ctx: ActionContext): Clip[] {
+/** Selected clips on unlocked tracks. */
+function unlockedSelection(ctx: ActionContext): Clip[] {
   const { selection, sequence } = ctx.view.get();
   const selected = new Set(selection);
   return (
     ctx.store.project.sequences
       .find((s) => s.id === sequence)
       ?.tracks.filter((track) => !track.locked)
-      .flatMap((track) =>
-        track.clips.filter((c) => selected.has(c.id) && c.markers?.some(isBeatMarker)),
-      ) ?? []
+      .flatMap((track) => track.clips.filter((c) => selected.has(c.id))) ?? []
   );
 }
+
+/** Those that have beat markers. */
+const markedSelection = (ctx: ActionContext): Clip[] =>
+  unlockedSelection(ctx).filter((c) => c.markers?.some(isBeatMarker));
 
 export const RECORDING_ACTIONS: Action[] = [
   {
@@ -80,5 +84,19 @@ export const RECORDING_ACTIONS: Action[] = [
       const result = ctx.store.dispatch({ type: "clipMarker.setBeats", payload: { clips } });
       if (!result.ok) ctx.notify?.(result.error.message);
     },
+  },
+  {
+    id: "keyframes.fromSound",
+    label: "Make keyframes from a sound…",
+    group: "Edit",
+    icon: "beats",
+    enabled: (ctx) => !ctx.readOnly && ctx.soundKeys != null && unlockedSelection(ctx).length > 0,
+    reason: () => "Select the clips that should move with a sound",
+    // From a property's row the target comes along; from the palette the window asks for one.
+    run: (ctx, args) =>
+      ctx.soundKeys?.open(
+        args?.["target"] as ExpressionEditTarget | undefined,
+        args?.["row"] as ShownAs | undefined,
+      ),
   },
 ];

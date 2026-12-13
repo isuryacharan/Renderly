@@ -7,12 +7,15 @@
 // being typed on the viewer (its field is `[data-text-editor]`), only the text tool's own
 // actions, scoped to that field, run.
 
+import type { Automation } from "../automation/automation";
 import type { Beats } from "../audio/beats";
+import type { Ducking } from "../audio/ducking";
+import type { NoiseReduction } from "../audio/noise";
 import type { Loudness } from "../audio/loudness";
 import type { VoiceOver } from "../audio/voice-over";
-import type { Jobs, ProjectStore, RunStyleValue, ViewStore } from "@renderly/core";
+import type { Jobs, ProjectStore, RunStyleValue, Suggestions, ViewStore } from "@renderly/core";
 import type { FontProvider } from "@renderly/text";
-import type { IconName } from "@renderly/ui/react";
+import type { IconName, ShownAs } from "@renderly/ui/react";
 import type { ExportKind, ExportRange } from "../export/options";
 import { actionLabel } from "../i18n";
 import type { TimelineView } from "../timeline/view";
@@ -187,10 +190,49 @@ export interface ActionContext {
   loudness?: LoudnessUiApi | null;
   /** Beat detection (S8.4); attached by the editor frame. */
   beats?: Beats | null;
+  /** Noise reduction and ducking (S8.3); attached by the editor frame. */
+  noise?: NoiseReduction | null;
+  ducking?: Ducking | null;
   /** Recording a voice-over (S8.4); attached by the editor frame. */
   voiceOver?: VoiceOverUiApi | null;
   /** The windows of property links (S7.6); attached by the editor frame. */
   links?: LinksUiApi | null;
+  /** The window that makes keyframes from a sound (S8.5); attached by the editor frame. */
+  soundKeys?: SoundKeysUiApi | null;
+  /** The transcript (S11.5); attached by the library's Transcript tab while it shows. */
+  transcript?: TranscriptApi | null;
+  /** The automation interface (S16.1); attached by the editor frame. */
+  automation?: AutomationUiApi | null;
+  /** A script's suggestion (S16.2), waiting for the person; attached by the editor frame. */
+  suggestions?: Suggestions | null;
+}
+
+/** The transcript panel (S11.5): what is chosen in it, and the edits made of that. */
+export interface TranscriptApi {
+  /** How many of the selected words play, and how many are removed ones. */
+  selected(): { playing: number; removed: number };
+  remove(): void;
+  restore(): void;
+  reviewing: boolean;
+  setReviewing(on: boolean): void;
+  /** There are words to review. */
+  hasWords: boolean;
+  /** How many listed filler words and silences are ticked. */
+  ticked(): number;
+  removeTicked(): void;
+  /** The first recording of the sequence with no transcript, or only a part of one. */
+  missing(): string | null;
+}
+
+/** The automation interface (S16.1, decision 0062): its window and the work behind it. */
+export interface AutomationUiApi {
+  open(): void;
+  readonly service: Automation;
+}
+
+/** Keyframes from a sound (S8.5): for one property, shown as its row does, or one to choose. */
+export interface SoundKeysUiApi {
+  open(target?: ExpressionEditTarget, row?: ShownAs): void;
 }
 
 /** Recording a voice-over (S8.4): its bar and the work behind it. */
@@ -371,6 +413,8 @@ export interface Action {
   keys?: readonly string[];
   /** Only when focus is inside an element matching this selector. */
   scope?: string;
+  /** While the action cannot run its key is left to the browser (paste). */
+  passThrough?: boolean;
   /** A key held down repeats the action. */
   repeat?: boolean;
   /**
@@ -610,6 +654,7 @@ export class Actions {
     const scoped = candidates.find((a) => a.scope && target?.closest(a.scope));
     const action = scoped ?? candidates.find((a) => !a.scope);
     if (!action) return false;
+    if (action.passThrough && !this.isEnabled(action.id)) return false;
     if (event.repeat && !action.repeat) {
       event.preventDefault();
       return true;

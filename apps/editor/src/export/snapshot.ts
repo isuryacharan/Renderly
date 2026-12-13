@@ -12,11 +12,13 @@ import {
 } from "@renderly/core";
 import {
   cutsFromGraph,
+  mediaImageKey,
   OUTPUT_SAMPLE_RATE,
   planMix,
   type Cut,
   type EffectItemData,
   type LutData,
+  type MediaImageData,
   type MixPlan,
   type StickerData,
   type TextFontData,
@@ -24,6 +26,7 @@ import {
   type ExportSettings,
   type BackgroundImageData,
 } from "@renderly/engine";
+import { imageData } from "./images";
 import { toSettings, type ExportChoice, type ExportRange } from "./options";
 
 export interface ExportSnapshot {
@@ -40,6 +43,8 @@ export interface ExportSnapshot {
   effects: Record<string, EffectItemData>;
   /** The sticker items the sticker clips show, by pack/item@version (S3.10). */
   stickers: Record<string, StickerData>;
+  /** The image files image clips show (decision 0064), by their key. */
+  images: Record<string, MediaImageData>;
   /** The fonts text clips are drawn with (S4.3), as their files. */
   fonts: TextFontData[];
   /** Text-related pack items texts name (S4.5 text animations, S4.8 caption styles), by key. */
@@ -119,6 +124,12 @@ export function snapshotForExport(
     const data = cut.sticker ? stickers[cut.sticker] : undefined;
     if (cut.sticker && data) shown[cut.sticker] = data;
   }
+  const images: Record<string, MediaImageData> = {};
+  for (const { id, image } of project.media) {
+    const key = mediaImageKey(id);
+    const file = image && cuts.some((cut) => cut.sticker === key) ? fileOf(id) : null;
+    if (file) images[key] = imageData(project, key, file);
+  }
   return {
     files,
     cuts,
@@ -130,6 +141,7 @@ export function snapshotForExport(
     luts: named,
     effects,
     stickers: shown,
+    images,
     // Only when some clip is a text: the files are copied by the worker message.
     fonts: cuts.some(drawsWords) ? [...fonts] : [],
     // Text-related pack items (small JSON): all of them when some clip is a text.

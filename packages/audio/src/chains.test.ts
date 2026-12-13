@@ -8,6 +8,7 @@ import type { AudioEffectSpec } from "./effects";
 import { LIMITER_LOOKAHEAD } from "./effects";
 import { LANE_CHANNELS, LaneMix, mixStart } from "./lane-mix";
 import { leadsOf, Mixer, planMix, sameSources, type MixPlan } from "./mix";
+import { NOISE_BANDS, NOISE_LOOKAHEAD } from "./noise";
 import { AudioRing } from "./ring";
 
 const RATE = 48_000;
@@ -48,6 +49,14 @@ const limiter = (id: string, ceiling = -1, enabled = true): AudioEffectSpec => (
   id,
   enabled,
   values: { ceiling, release: 40 },
+});
+
+const noise = (id: string): AudioEffectSpec => ({
+  type: "audioNoise",
+  id,
+  enabled: true,
+  values: { reduction: 12, sensitivity: 2 },
+  profile: Array.from({ length: NOISE_BANDS }, () => -30),
 });
 
 const graph = (
@@ -315,6 +324,32 @@ describe("audio effect chains in the mix", () => {
     const direct = mixDirect(plan, 0, 70_000, [1024]);
     expect(worklet[0]).toEqual(direct[0]?.subarray(first, first + 40_000));
     expect(worklet[1]).toEqual(direct[1]?.subarray(first, first + 40_000));
+  });
+
+  it("noise reduction on a clip, a track and the master: any chunking, both hosts, any start", () => {
+    const plan = planMix(
+      graph(
+        [
+          voice({ clip: "a", end: sec(1.8), effects: [noise("n1"), comp("c1")] }),
+          voice({ clip: "b", track: 1, start: sec(0.2), end: sec(1.2), effects: [limiter("l1")] }),
+        ],
+        [undefined, [noise("n2")]],
+        [noise("n3"), limiter("l3", -1)],
+      ),
+      () => 0,
+      RATE,
+    );
+    expect(leadsOf(plan).lookahead).toBe(2 * (NOISE_LOOKAHEAD + LIMITER_LOOKAHEAD));
+    const direct = mixDirect(plan, 0, 60_000, [1024]);
+    expect(mixDirect(plan, 0, 60_000, [128])).toEqual(direct);
+    expect(mixDirect(plan, 0, 60_000, [1, 777, 4096])).toEqual(direct);
+    const worklet = mixLanes(plan, 30_000, 20_000, 128, 700);
+    expect(mixLanes(plan, 30_000, 20_000, 1024, 4096)).toEqual(worklet);
+    expect(worklet[0]).toEqual(direct[0]?.subarray(30_000, 50_000));
+    // Started late, only the compressor and limiters still settle; the reduction itself is exact.
+    const late = mixLanes(plan, 56_000, 4_000, 1024, 4096);
+    for (let i = 0; i < 4_000; i++)
+      expect(Math.abs((late[0]?.[i] ?? 0) - (direct[0]?.[56_000 + i] ?? 0))).toBeLessThan(1e-4);
   });
 
   it("a later start converges on the state a start from 0 reaches (the declared history)", () => {

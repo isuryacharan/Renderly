@@ -6,6 +6,9 @@
 
 import { itemLibrary } from "../items/library";
 import {
+  hasPicture,
+  isImage,
+  shownSize,
   clipEnd,
   clipMarkerTimes,
   isBeatMarker,
@@ -18,7 +21,7 @@ import {
   isNull,
   isText,
   captionsOf,
-  captionTimeOf,
+  captionPageSpans,
   pagesOf,
   pageText,
   visiblePages,
@@ -26,6 +29,10 @@ import {
   sequenceDuration,
   snapTargets,
   sourceOffset,
+  isRemapped,
+  remapOf,
+  FASTEST,
+  type ClipTiming,
   isReversed,
   reversedFrom,
   speedCurveOf,
@@ -58,6 +65,8 @@ import { t } from "../i18n";
 import { onScaleChange } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { draggedEffect, draggedMedia } from "./drag";
+import { t as say } from "../i18n";
+import { onPrerender, prerender, type RangeMark } from "../prerender/prerender";
 import { clipEffects, clipKeyTimes, moveKeysPayload, type EffectState } from "./marks";
 import { stepTracks } from "./track-order";
 import { drawLane } from "../graph/draw";
@@ -120,6 +129,9 @@ const DRAG_THRESHOLD = 3;
 const MARKER_HALF = 5;
 const MARKER_HEIGHT = 11;
 const MARKER_GRAB = 6;
+/** The line along the top of the ruler over rendered parts (S9.3): its height, and its dashes. */
+const RENDERED_HEIGHT = 3;
+const RENDERED_DASHES = { cached: null, rendering: [6, 4], needed: [2, 3] } as const;
 /** A transition's badge on its cut (S3.3): its height, least width, and the grab zone at its ends. */
 const BADGE_HEIGHT = 14;
 const BADGE_MIN = 12;
@@ -252,6 +264,10 @@ type TransitionGhost =
 
 export class TimelineView {
   readonly canvas = document.createElement("canvas");
+  /** The sound peaks the timeline draws, for other readers of how loud a file is (S11.5). */
+  get waveforms(): Waveforms | undefined {
+    return this.options.waveforms;
+  }
   private readonly ctx: CanvasRenderingContext2D;
   private width = 0;
   private height = 0;
@@ -371,6 +387,17 @@ export class TimelineView {
           options.onChange();
         },
       ),
+    );
+
+    // Parts rendered for playback, for the line on the ruler.
+    let unsubscribeRendered: (() => void) | null = null;
+    this.cleanup.push(
+      onPrerender((value) => {
+        unsubscribeRendered?.();
+        unsubscribeRendered = value?.subscribe(() => this.invalidate()) ?? null;
+        this.invalidate();
+      }),
+      () => unsubscribeRendered?.(),
     );
 
     this.cleanup.push(onThemeChange(() => this.retheme()));
@@ -681,6 +708,8 @@ export class TimelineView {
     // Working on the timeline ends a source preview: the viewer goes back to the sequence.
     const source = this.options.view.get().source;
     if (source) this.options.view.set({ source: null, playhead: source.resume });
+    // So does it end a look at a suggestion, whose clips are not the timeline's (S16.2).
+    this.options.view.set({ suggestion: null });
 
     if (e.button === 1 || y >= this.height - SCROLLBAR) {
       this.capture(e);
@@ -1090,6 +1119,8 @@ export class TimelineView {
 
   private hover(x: number, y: number): void {
     if (y < RULER_HEIGHT || y >= this.height - SCROLLBAR) {
+      const words = y < RULER_HEIGHT ? this.renderedAt(x) : "";
+      if (this.canvas.title !== words) this.canvas.title = words;
       this.canvas.style.cursor =
         y < RULER_HEIGHT ? (this.markerAt(x) ? "pointer" : "text") : "default";
       if (this.bladeAt !== null) {
@@ -1294,7 +1325,7 @@ export class TimelineView {
   appendMedia(mediaId: string): boolean {
     const media = this.project.media.find((m) => m.id === mediaId);
     if (!media) return false;
-    const kind = media.video ? "video" : "audio";
+    const kind = hasPicture(media) ? "video" : "audio";
     const track = this.rows.find((row) => row.track.kind === kind && !row.track.locked);
     return this.addMedia(
       media,
@@ -1447,7 +1478,7 @@ export class TimelineView {
     const media = id ? this.project.media.find((m) => m.id === id) : undefined;
     const sequence = this.sequence;
     if (!media || !sequence || this.options.readOnly()) return null;
-    const kind: Track["kind"] = media.video ? "video" : "audio";
+    const kind: Track["kind"] = hasPicture(media) ? "video" : "audio";
     const { x, y } = this.local(e);
     const rows = this.rows;
     const cy = this.contentY(y);
@@ -1614,7 +1645,7 @@ export class TimelineView {
       let track = trackId;
       if (track === null) {
         track = createId();
-        const kind = media.video ? "video" : "audio";
+        const kind = hasPicture(media) ? "video" : "audio";
         const added = this.options.store.dispatch({
           type: "track.add",
           payload: {
@@ -1891,8 +1922,43 @@ export class TimelineView {
       const t = i * major;
       ctx.fillText(rulerLabel(t, sequence, withFrames), Math.round(timeToX(view, t)) + 4, 3);
     }
+    this.drawRendered(view);
     this.drawRange(sequence, view);
     this.drawMarkers(sequence, view);
+  }
+
+  /**
+   * Parts rendered for playback (S9.3), along the top of the ruler: a solid line where rendered,
+   * dashes where being rendered, dots where still to render.
+   */
+  private drawRendered(view: View): void {
+    const { ctx, width } = this;
+    const c = colors[this.theme];
+    for (const { start, end, state } of prerender?.marks() ?? []) {
+      const x0 = Math.max(0, Math.round(timeToX(view, start)));
+      const x1 = Math.min(width, Math.round(timeToX(view, end)) - 1);
+      if (x1 <= x0) continue;
+      ctx.fillStyle = state === "needed" ? c.textTertiary : c.rendered;
+      const dashes = RENDERED_DASHES[state];
+      if (!dashes) {
+        ctx.fillRect(x0, 0, x1 - x0, RENDERED_HEIGHT);
+        continue;
+      }
+      const [on, off] = dashes;
+      for (let x = x0; x < x1; x += on + off)
+        ctx.fillRect(x, 0, Math.min(on, x1 - x), RENDERED_HEIGHT);
+    }
+  }
+
+  /** What the line on the ruler says about the part at ruler x, in words. */
+  private renderedAt(x: number): string {
+    const t = xToTime(this.viewport, x);
+    const mark: RangeMark | undefined = prerender
+      ?.marks()
+      .find(({ start, end }) => start <= t && t < end);
+    if (!mark) return "";
+    if (mark.state === "needed" && !prerender?.willRender) return say("prerender.neededOff");
+    return say(`prerender.${mark.state}`);
   }
 
   /** The in and out marks: a band along the bottom of the ruler with a bracket at each mark. */
@@ -1991,7 +2057,7 @@ export class TimelineView {
   private drawGhost(ghost: Ghost, rows: Row[], view: View): void {
     const { ctx } = this;
     const c = colors[this.theme];
-    const kind = ghost.media.video ? "video" : "audio";
+    const kind = hasPicture(ghost.media) ? "video" : "audio";
     const y =
       RULER_HEIGHT + (ghost.row ? ghost.row.y : rowsHeight(rows)) - this.scrollY + CLIP_INSET;
     const h = (ghost.row?.height ?? (kind === "video" ? 72 : 48)) - CLIP_INSET * 2;
@@ -2194,6 +2260,7 @@ export class TimelineView {
     if (!media || !peaks) return null;
     const timing = clipTiming(clip);
     const reversed = reversedFrom(this.project, clip);
+    const remapped = isRemapped(clip);
     return {
       key: [
         media.id,
@@ -2201,16 +2268,15 @@ export class TimelineView {
         clip.in,
         reversed === undefined ? "" : "reversed",
         clip.speed,
-        JSON.stringify(speedCurveOf(clip) ?? null),
+        JSON.stringify(remapOf(clip) ?? speedCurveOf(clip) ?? null),
         peaks.filled,
       ].join(":"),
-      between: (t0, t1) =>
-        peakOver(
-          peaks,
-          clip.in + sourceOffset(timing, t0),
-          clip.in + sourceOffset(timing, t1),
-          reversed,
-        ),
+      between: (t0, t1) => {
+        const s0 = clip.in + sourceOffset(timing, t0);
+        const s1 = clip.in + sourceOffset(timing, t1);
+        if (remapped) return heard(s0, s1, t1 - t0) ? peakOver(peaks, s0, s1, reversed) : 0;
+        return peakOver(peaks, s0, s1, reversed);
+      },
     };
   }
 
@@ -2221,20 +2287,26 @@ export class TimelineView {
     );
     if (peaks.every((p) => p === null)) return null;
     const of = new Map(inside.sounds.map((piece, i) => [piece, peaks[i] ?? null]));
+    const timing = clipTiming(clip);
+    const remapped = isRemapped(clip);
     return {
       key: [
         "compound",
         inside.version,
         clip.in,
         clip.speed,
+        JSON.stringify(remapOf(clip) ?? null),
         peaks.reduce((n, p) => n + (p?.filled ?? 0), 0),
       ].join(":"),
       between: (t0, t1) => {
         let loudest = 0;
+        const n0 = clip.in + sourceOffset(timing, t0);
+        const n1 = clip.in + sourceOffset(timing, t1);
+        if (remapped && !heard(n0, n1, t1 - t0)) return 0;
         for (const { piece, from, to } of soundsBetween(
           inside,
-          clip.in + t0 * clip.speed,
-          clip.in + t1 * clip.speed,
+          Math.min(n0, n1),
+          Math.max(n0, n1),
         )) {
           // Footage played backwards (S9.5) runs from later to earlier in its file.
           const s0 = Math.min(from, to);
@@ -2305,10 +2377,17 @@ export class TimelineView {
     const font = this.font("caption");
     ctx.save();
     ctx.textBaseline = "middle";
-    for (const page of visiblePages(clip)) {
-      const px0 = Math.max(x0, timeToX(view, captionTimeOf(clip, page.start)));
-      if (px0 > width) break;
-      const px1 = Math.min(x1, timeToX(view, captionTimeOf(clip, page.end)));
+    // A remapped clip (S9.6) may show its pages out of order and more than once.
+    const remapped = isRemapped(clip);
+    const spans = function* () {
+      for (const page of visiblePages(clip))
+        for (const span of captionPageSpans(clip, page)) yield { page, ...span };
+    };
+    for (const { page, start, end } of spans()) {
+      const px0 = Math.max(x0, timeToX(view, start));
+      if (px0 > width && !remapped) break;
+      if (px0 > width) continue;
+      const px1 = Math.min(x1, timeToX(view, end));
       if (px1 < 0) continue;
       const w = Math.max(1, px1 - px0 - 1);
       ctx.globalAlpha = 0.22;
@@ -2377,7 +2456,7 @@ export class TimelineView {
     const stripBottom = y + h - (hasAudioStrip ? AUDIO_STRIP : 0);
 
     // Filmstrip, pinned to source time.
-    if (kind === "video" && media?.video && !offline && stripBottom - stripTop > 8) {
+    if (kind === "video" && media && hasPicture(media) && !offline && stripBottom - stripTop > 8) {
       this.drawFilmstrip(clip, media, x0, Math.min(x1, width), stripTop, stripBottom, view, wants);
     }
     if (inside && stripBottom - stripTop > 8)
@@ -2452,11 +2531,13 @@ export class TimelineView {
       const pace =
         clip.speed === 0
           ? "Freeze"
-          : clip.components.length > 0 && speedCurveOf(clip)
-            ? "Curve"
-            : clip.speed !== 1
-              ? `${Number(clip.speed.toFixed(2))}×`
-              : "";
+          : isRemapped(clip)
+            ? t("timeline.remapped")
+            : clip.components.length > 0 && speedCurveOf(clip)
+              ? "Curve"
+              : clip.speed !== 1
+                ? `${Number(clip.speed.toFixed(2))}×`
+                : "";
       const name = [base, isReversed(clip) ? t("timeline.reversed") : "", pace]
         .filter(Boolean)
         .join(" · ");
@@ -2533,10 +2614,14 @@ export class TimelineView {
       ctx.beginPath();
       ctx.rect(x0, y, w, h);
       ctx.clip();
+      // Keys baked from a sound (S8.5) come one a frame: those nearly on top of another are left
+      // out until the view is close enough to tell them apart.
+      let lastKey = -Infinity;
       for (const t of clipKeyTimes(clip).keys()) {
         const kx = Math.round(timeToX(view, clip.start + t)) + 0.5;
         if (kx > width + KEY_SIZE) break; // times are in order
-        if (kx < -KEY_SIZE) continue;
+        if (kx < -KEY_SIZE || kx - lastKey < KEY_SIZE / 2) continue;
+        lastKey = kx;
         ctx.beginPath();
         ctx.moveTo(kx, mid - KEY_SIZE / 2);
         ctx.lineTo(kx + KEY_SIZE / 2, mid);
@@ -2669,13 +2754,11 @@ export class TimelineView {
     view: View,
     wants: ThumbRequest[],
   ): void {
-    const video = media.video;
-    if (!video) return;
+    const shape = shownSize(media);
+    if (!shape) return;
     const { ctx, dpr } = this;
     const stripH = bottom - top;
-    const sideways = video.rotation === 90 || video.rotation === 270;
-    const aspect = sideways ? video.height / video.width : video.width / video.height;
-    const tileW = stripH * aspect;
+    const tileW = stripH * (shape.width / shape.height);
     // Source flicks per screen pixel.
     const perPx = view.zoom * clip.speed;
     // Tiles sit on a grid of source time (one tile = `span` source flicks), so trimming reveals or
@@ -2694,13 +2777,21 @@ export class TimelineView {
     const width = Math.max(2, Math.round(tileW * dpr));
     const height = Math.max(2, Math.round(stripH * dpr));
     const backwards = isReversed(clip);
-    const tile = (tx: number, k: number) => {
+    const tile = (tx: number, k: number, at = level) => {
       const priority = Math.abs(tx + tileW / 2 - centre);
-      const bitmap = this.thumbnail(media, level, k, priority, width, height, wants, backwards);
+      const bitmap = this.thumbnail(media, at, k, priority, width, height, wants, backwards);
       // The clip's own shape cuts the first and last tiles; tiles are never squeezed, and a 1px
       // gap in the clip colour separates them.
       if (bitmap) ctx.drawImage(bitmap, tx, top, tileW - 1, stripH);
     };
+    if (isRemapped(clip)) {
+      // Remapped (S9.6): the same grid of the clip's time, each tile's slot as fine as its speed
+      // asks for, so a held or slow stretch shows its own frame.
+      const timing = clipTiming(clip);
+      for (const { x, middle, level: at } of mappedTiles(timing, x0, tileW, view.zoom, left, right))
+        tile(x, Math.floor(middle / 2 ** at), at);
+      return;
+    }
     // On a speed curve source time is not a straight line along the clip: tiles sit on a grid of
     // the clip's own time instead, each showing the slot under its middle.
     const curve = clip.components.length > 0 && speedCurveOf(clip) ? clipTiming(clip) : null;
@@ -2728,6 +2819,23 @@ export class TimelineView {
     wants: ThumbRequest[],
     backwards = false,
   ) {
+    // An image file (decision 0064) has one picture for every tile: its first frame.
+    if (isImage(media)) {
+      const key = thumbKey(media.id, 0, 0);
+      const bitmap = this.thumbs.get(key);
+      if (!bitmap)
+        wants.push({
+          key,
+          media: media.id,
+          time: 0,
+          priority,
+          width,
+          height,
+          rotation: 0,
+          image: true,
+        });
+      return bitmap;
+    }
     // A clip played backwards counts its source from the end (S9.5): its slots are its own.
     const strip = backwards ? `${media.id}<` : media.id;
     const key = thumbKey(strip, level, k);
@@ -2773,31 +2881,36 @@ export class TimelineView {
     const { zoom } = this.viewport;
     const stripH = bottom - top;
     const tileW = (stripH * nested.width) / nested.height;
+    const show = (x: number, time: number, at: number) => {
+      const piece = pictureAt(inside, time);
+      const shape = piece && shownSize(piece.media);
+      if (!piece || !shape) return;
+      const aspect = shape.width / shape.height;
+      const w = Math.min(tileW, stripH * aspect);
+      const h = w / aspect;
+      const bitmap = this.thumbnail(
+        piece.media,
+        at,
+        Math.floor(piece.source(time) / 2 ** at),
+        Math.abs(x + tileW / 2 - this.width / 2),
+        Math.max(2, Math.round(w * dpr)),
+        Math.max(2, Math.round(h * dpr)),
+        wants,
+      );
+      if (bitmap) ctx.drawImage(bitmap, x + (tileW - w) / 2, top + (stripH - h) / 2, w - 1, h);
+    };
+    if (isRemapped(clip)) {
+      for (const tile of mappedTiles(clipTiming(clip), x0, tileW, zoom, left, right))
+        show(tile.x, tile.middle, tile.level);
+      return;
+    }
     // Nested time moves along the clip at its speed; a still (speed 0) repeats its one picture.
     const span = tileW * zoom * (clip.speed || 1);
     const level = Math.floor(Math.log2(Math.max(1, span)));
     const origin = clip.speed === 0 ? 0 : clip.in;
     const xAt = (m: number) => x0 - 1 + (m * tileW - (origin / span) * tileW);
-    for (let m = Math.floor((left - xAt(0)) / tileW); xAt(m) < right; m++) {
-      const piece = pictureAt(inside, clip.speed === 0 ? clip.in : (m + 0.5) * span);
-      const video = piece?.media.video;
-      if (!piece || !video) continue;
-      const sideways = video.rotation === 90 || video.rotation === 270;
-      const aspect = sideways ? video.height / video.width : video.width / video.height;
-      const w = Math.min(tileW, stripH * aspect);
-      const h = w / aspect;
-      const source = piece.source(clip.speed === 0 ? clip.in : (m + 0.5) * span);
-      const bitmap = this.thumbnail(
-        piece.media,
-        level,
-        Math.floor(source / 2 ** level),
-        Math.abs(xAt(m) + tileW / 2 - this.width / 2),
-        Math.max(2, Math.round(w * dpr)),
-        Math.max(2, Math.round(h * dpr)),
-        wants,
-      );
-      if (bitmap) ctx.drawImage(bitmap, xAt(m) + (tileW - w) / 2, top + (stripH - h) / 2, w - 1, h);
-    }
+    for (let m = Math.floor((left - xAt(0)) / tileW); xAt(m) < right; m++)
+      show(xAt(m), clip.speed === 0 ? clip.in : (m + 0.5) * span, level);
   }
 
   private measure(text: string, font: string): number {
@@ -2825,6 +2938,34 @@ export class TimelineView {
     return lo === 0 ? "" : `${text.slice(0, lo)}…`;
   }
 }
+
+/**
+ * The tiles of a remapped clip's filmstrip on screen: where each is, the source time under its
+ * middle, and the thumbnail level its own speed asks for (at most 16 times finer than at 1×).
+ */
+function* mappedTiles(
+  timing: ClipTiming,
+  x0: number,
+  tileW: number,
+  zoom: number,
+  left: number,
+  right: number,
+): Generator<{ x: number; middle: number; level: number }> {
+  const span = tileW * zoom;
+  const at = (t: number) => Math.max(0, sourceOffset(timing, Math.min(t, timing.duration)));
+  for (let n = Math.max(0, Math.floor((left - x0) / tileW)); x0 + n * tileW < right; n++) {
+    const moved = Math.abs(at((n + 1) * span) - at(n * span));
+    yield {
+      x: x0 - 1 + n * tileW,
+      middle: at((n + 0.5) * span),
+      level: Math.floor(Math.log2(Math.max(1, span / 16, moved))),
+    };
+  }
+}
+
+/** Whether a remapped clip sounds over a stretch: not held, nor faster than sound is played. */
+const heard = (s0: number, s1: number, time: number) =>
+  s1 !== s0 && Math.abs(s1 - s0) <= FASTEST * time;
 
 /**
  * The first video track a sequence gets is its main track: magnetic, so clips on it always sit
@@ -2891,6 +3032,8 @@ function drawIcon(
  * back from `reversed` (S9.5), and the peaks are the file's own.
  */
 function peakOver(peaks: Peaks, s0: number, s1: number, reversed: number | undefined): number {
+  // A remapped clip (S9.6) can run from later to earlier.
+  if (s1 < s0) [s0, s1] = [s1, s0];
   const end = Math.max(s1, s0 + 1);
   const [from, to] = reversed === undefined ? [s0, end] : [reversed - end, reversed - s0];
   return peaks.peakBetween(from / FLICKS, to / FLICKS);

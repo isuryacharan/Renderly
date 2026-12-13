@@ -5,7 +5,11 @@
 
 import {
   clipEnd,
+  clipTiming,
   flicksPerFrame,
+  remapOf,
+  remapTimes,
+  sourceOffset,
   type Clip,
   type NestLevel,
   type Project,
@@ -36,15 +40,29 @@ const clamp = (t: number, from: number, to: number) => Math.min(Math.max(t, from
 export function timeInside(clip: Clip, nested: Sequence, t: number): number {
   const frame = flicksPerFrame(nested.fps);
   const last = Math.max(clip.start, clipEnd(clip) - 1);
-  const inside = clip.in + (clamp(t, clip.start, last) - clip.start) * clip.speed;
+  const inside = clip.in + sourceOffset(clipTiming(clip), clamp(t, clip.start, last) - clip.start);
   return Math.max(0, Math.round(inside / frame) * frame);
 }
 
-/** The parent's time at which a compound clip shows `n`, inside the clip; null for a still. */
-export function timeOutside(clip: Clip, parent: Sequence, n: number): number | null {
+/**
+ * The parent's time at which a compound clip shows `n`, inside the clip; null for a still. A
+ * remapped one (S9.6) can show it several times, or never (null): the time nearest to `near`.
+ */
+export function timeOutside(
+  clip: Clip,
+  parent: Sequence,
+  n: number,
+  near = clip.start,
+): number | null {
   if (clip.speed === 0) return null;
   const frame = flicksPerFrame(parent.fps);
-  const t = Math.round((clip.start + (n - clip.in) / clip.speed) / frame) * frame;
+  const remap = remapOf(clip);
+  const away = (t: number) => Math.abs(clip.start + t - near);
+  const local = remap
+    ? remapTimes(remap, clip.duration, n).sort((a, b) => away(a) - away(b))[0]
+    : (n - clip.in) / clip.speed;
+  if (local === undefined) return null;
+  const t = Math.round((clip.start + local) / frame) * frame;
   return clamp(t, clip.start, Math.max(clip.start, clipEnd(clip) - frame));
 }
 
@@ -82,7 +100,8 @@ export function playheadAt(project: Project, view: View, depth: number): number 
     const level = view.nest[i] as NestLevel;
     const parent = sequenceById(project, level.sequence);
     const clip = findClip(parent, level.clip);
-    const out = parent && clip && t !== level.entered ? timeOutside(clip, parent, t) : null;
+    const out =
+      parent && clip && t !== level.entered ? timeOutside(clip, parent, t, level.playhead) : null;
     t = out ?? level.playhead;
   }
   return t;

@@ -18,6 +18,7 @@ import {
   cameraMoves,
   camerasOver,
   clockAt,
+  whenClock,
   filmsAt,
   groupDraws,
   isGroup,
@@ -50,6 +51,7 @@ import {
 } from "@renderly/core";
 import type { Flicks } from "@renderly/media";
 import { heldTime, holdOf, type Hold } from "./fps-lag";
+import { isMediaImageKey, type ImageUse } from "./image-frames";
 
 /**
  * How a layer is drawn: core's `LayerTransform`. `x` and `y` place the anchor as a fraction of the
@@ -139,6 +141,12 @@ export interface Cut {
   clock?: Clock;
   base?: Flicks;
   length?: Flicks;
+  /**
+   * A stretch of a remapped clip (S9.6, decision 0056): its source time at a timeline time, which
+   * never runs backwards over the cut. It stands for `timing` and `base`; `clock` and `length` are
+   * given too, with or without a chain.
+   */
+  sourceClock?: Clock;
 }
 
 /**
@@ -231,6 +239,8 @@ export interface Run {
   chain?: ChainLink[];
   clock?: Clock;
   base?: Flicks;
+  /** See `Cut`. */
+  sourceClock?: Clock;
 }
 
 /** True when a transform's own masks are keyed (S7.5: several masks keep their keys). */
@@ -347,6 +357,8 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       // An inlined clip runs on its own clock, through its own chain.
       !last.chain &&
       !cut.chain &&
+      !last.clock &&
+      !cut.clock &&
       // Effects count time from their clip's start: each clip with effects is a run of its own.
       transform.effects.length === 0 &&
       !last.freeze &&
@@ -398,6 +410,7 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(cut.chain ? { chain: cut.chain } : {}),
         ...(cut.clock ? { clock: cut.clock } : {}),
         ...(cut.base !== undefined ? { base: cut.base } : {}),
+        ...(cut.sourceClock ? { sourceClock: cut.sourceClock } : {}),
       });
     }
   }
@@ -457,6 +470,9 @@ export function plan(runs: readonly Run[], t: Flicks, options: PlanOptions): num
  * the start of its hold under FPS lag.
  */
 export function shownTime(run: Run, t: Flicks): Flicks {
+  // A remapped clip is several runs: its holds count from its own start, and stay in the run.
+  if (run.hold && run.sourceClock)
+    return Math.max(run.start, heldTime(run.hold, run.origin ?? run.start, t));
   return run.hold ? heldTime(run.hold, run.start, t) : t;
 }
 
@@ -464,6 +480,7 @@ export function shownTime(run: Run, t: Flicks): Flicks {
 export function sourceTime(run: Run, t: Flicks): Flicks {
   if (run.freeze) return run.in;
   t = shownTime(run, t);
+  if (run.sourceClock) return clockAt(run.sourceClock, t);
   if (run.clock) {
     const own = clockAt(run.clock, t);
     const base = run.base ?? run.in;
@@ -475,6 +492,7 @@ export function sourceTime(run: Run, t: Flicks): Flicks {
 
 /** Timeline time of source time `s` within `run`. */
 export function timelineTime(run: Run, s: Flicks): Flicks {
+  if (run.sourceClock && !run.freeze) return whenClock(run.sourceClock, run.start, run.end, s);
   const clock = run.clock;
   if (clock && clock.rate > 0) {
     const d = s - (run.base ?? run.in);
@@ -488,7 +506,7 @@ export function timelineTime(run: Run, s: Flicks): Flicks {
 
 /** How long a source frame at `s` lasting `duration` shows on the timeline within `run`. */
 export function timelineDuration(run: Run, s: Flicks, duration: Flicks): Flicks {
-  if (run.clock && run.clock.rate > 0)
+  if ((run.clock && run.clock.rate > 0) || run.sourceClock)
     return Math.max(1, timelineTime(run, s + duration) - timelineTime(run, s));
   return run.timing ? timelineTime(run, s + duration) - timelineTime(run, s) : duration;
 }
@@ -552,6 +570,24 @@ export function stickerDraws(timeline: Timeline, t: Flicks, scale = 1): FrameDra
       });
   }
   return draws;
+}
+
+/** The image files on screen at `t`, and those whose clips start within `lookahead` after it. */
+export function imageUses(
+  timeline: Timeline,
+  t: Flicks,
+  lookahead: Flicks,
+): { now: ImageUse[]; ahead: ImageUse[] } {
+  const now: ImageUse[] = [];
+  const ahead: ImageUse[] = [];
+  for (const { runs } of timeline.stickers)
+    for (const run of runs) {
+      if (!run.sticker || !isMediaImageKey(run.sticker) || run.end <= t) continue;
+      if (run.start > t + lookahead) break;
+      const on = run.start <= t;
+      (on ? now : ahead).push({ key: run.sticker, time: sourceTime(run, on ? t : run.start) });
+    }
+  return { now, ahead };
 }
 
 /** True when a sticker layer has a clip at either time (stickers may animate: recomposite). */

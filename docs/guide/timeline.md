@@ -7,7 +7,7 @@ timeline shows it, and the viewer shows the frame under the playhead.
 
 | Track | Name | Holds |
 |---|---|---|
-| Video | V1, V2, … | Video clips and stickers. Higher tracks are drawn over lower ones. |
+| Video | V1, V2, … | Video clips, pictures and stickers. Higher tracks are drawn over lower ones. |
 | Audio | A1, A2, … | Sound. |
 | Effect | E1, … | Adjustment layers, which change everything below them ([Colour](colour.md#adjustment-layers)). |
 | Text | T1, … | Text clips; a caption track is a text track for captions ([Text and captions](text-and-captions.md)). |
@@ -53,7 +53,7 @@ clips under the playhead, <kbd>Ctrl+Shift+→</kbd> everything from the playhead
   does the other one; a badge beside the clip says which. Dropping below the last track makes a
   new track.
 - **Trim** a clip by dragging its start or end. A trim stops at the end of the source footage, at
-  the neighbouring clip and at one frame. <kbd>[</kbd> and <kbd>]</kbd> trim the selected clips'
+  the neighbouring clip and at one frame. A picture has no end, so it can be any length. <kbd>[</kbd> and <kbd>]</kbd> trim the selected clips'
   start or end to the playhead.
 - **Split** at the playhead with <kbd>S</kbd>, or click with the **Blade tool** (<kbd>B</kbd>;
   <kbd>V</kbd> returns to the selection tool). **Rejoin the cut at the playhead** puts a split
@@ -89,6 +89,23 @@ one to go back or forward to it. <kbd>Esc</kbd> during a drag cancels it.
   the same moment of the clip's picture when you move, trim, split or speed up the clip, shows on
   the clip as a small flag, and is a snap point while dragging.
 
+## Parts that do not play smoothly
+
+Many layers or heavy effects can be more than your computer draws in time. Renderly then renders
+those parts in the background, in two-second pieces, and plays them from a file. A thin line along
+the top of the ruler shows it: solid where a part is rendered, dashed while it is being rendered,
+dotted where it is still to be done. Point at the line to read it in words.
+
+- The **Rendered parts** menu, at the right of the timeline toolbar, renders the selected clips (or
+  the marked range, or the part at the playhead) when you ask, turns automatic rendering off or on,
+  and deletes what was rendered.
+- Automatic rendering starts a few seconds after your last change and waits while you play or drag.
+  You can pause or cancel it in the jobs list.
+- Change something and only the parts it changes are rendered again. Undo brings the earlier ones
+  back at once.
+- Rendered parts are only for playback. A paused picture, scrubbing, scopes and every export are
+  drawn from your footage.
+
 ## Compound clips
 
 A compound clip is several clips grouped into one. You can move, trim, scale, fade or add effects
@@ -118,8 +135,8 @@ Good to know:
   compound: its background, in and out marks, track and master audio effects, and loudness.
 - Undo is for the whole project. If you undo the making of the compound you are in, the timeline
   goes back to the sequence around it.
-- A compound clip can play at another constant speed, but takes no speed curve, transition or audio
-  effects of its own. Add those inside.
+- A compound clip can play at another constant speed or with a [time remap](#time-remap), but takes
+  no speed curve, transition or audio effects of its own. Add those inside.
 
 ## The inspector's Video tab
 
@@ -158,7 +175,7 @@ The diamond beside a property adds a keyframe at the playhead; change the value 
 to add the next one. The arrows beside it go to the previous and next keyframe. Right-click a
 keyframe's diamond to choose its easing: **Linear**, **Ease in**, **Ease out**, **Ease in and
 out**, **Auto (smooth)** or **Hold**. Keyframes show as diamonds on the clip in the timeline; drag
-one to move every keyframe at that time.
+one to move every keyframe at that time. Zoom in to see each of many close together.
 
 The **Animation presets** in the library's **Presets** tab (and the inspector's Animation tab for
 text) add ready-made keyframes, which you can then edit.
@@ -199,6 +216,33 @@ clips backwards** in the command palette does the same. Large footage is hard to
 straight from its file, so a smaller copy is made in the background (see the jobs list). Until it
 is ready the clip may stutter while playing. A paused picture and every export always use your
 original file.
+
+### Time remap
+
+A time remap sets which moment of the footage shows at which moment of the clip, with keyframes. A
+clip can then speed up, slow down, stop and run backwards, as often as you like. It works on video,
+sound and compound clips.
+
+1. Select the clip and choose **Remap** in the Speed tab. Nothing changes yet: the clip gets
+   keyframes that say what it already does.
+2. Put the playhead where something should change and set **Source time** to the moment of the
+   footage you want to see there. That adds a keyframe.
+3. Press **Edit in the graph** to shape it. In the value graph a steep line is fast, a flat line
+   holds the picture, and a line going down plays backwards. The speed graph shows the same as a
+   speed. Drag keyframes and their handles.
+
+**Speed here** shows how fast the clip plays at the playhead. To hold a picture, give two keyframes
+the same source time, or choose **Hold** as the first one's easing.
+
+- The clip keeps its length. Trim it as usual: what you trim away comes back when you pull the edge
+  out again.
+- Sound follows the picture, and linked sound goes along. It is silent while the picture is held and
+  where it would play faster than 16 times normal speed.
+- A compound clip runs everything inside it at the remapped time. Transitions inside it show as
+  cuts.
+- A transition next to a remapped clip holds that clip's first or last frame.
+- Choose **Constant** to take the remap away. The clip then plays at one speed between the moments
+  it began and ended on.
 
 **Footage motion**, in the same tab, is for footage that moves:
 

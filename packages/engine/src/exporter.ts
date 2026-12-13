@@ -17,6 +17,7 @@
 // Jobs follow the shared job protocol (core `jobs.ts`): progress, pause, cancel, typed result.
 
 import type { LutData } from "./grade-shader";
+import type { MediaImageData } from "./media-images";
 import type { StickerData } from "./sticker-runtime";
 import type { BackgroundImageData } from "./background-image";
 import { textMaskDraw } from "./mask-text";
@@ -27,6 +28,7 @@ import {
   laneRings,
   mixStart,
   LoudnessMeter,
+  NoiseProfiler,
   type LoudnessResult,
   OUTPUT_SAMPLE_RATE,
   padTo,
@@ -86,6 +88,7 @@ import { GifWriter, gifDelays } from "./gif";
 import { containRect } from "./layout";
 import { BASE_DECODERS, framesEach } from "./export-plan";
 import { MemoryBudget, decodedFrameBytes } from "./memory";
+import { CACHE_KEY_EVERY, type CacheEncoding } from "./prerender";
 import { Presenter } from "./present";
 import { Retimer } from "./retime";
 import { drawRetimed, readOf, seekRun } from "./retime-layer";
@@ -102,6 +105,7 @@ import {
   type Timeline,
   runDraw,
   frameDraws,
+  stickerDraws,
   toTransform,
 } from "./timeline";
 
@@ -150,6 +154,8 @@ export interface ExportSettings {
   effects?: Record<string, PackItemData>;
   /** Sticker items the sticker clips name, by pack/item@version (S3.10). */
   stickers?: Record<string, StickerData>;
+  /** The image files image clips show, by their key (`mediaImageKey`, decision 0064). */
+  images?: Record<string, MediaImageData>;
   /** The picture of a picture background (version 18), by its file. */
   backgroundImages?: Record<string, BackgroundImageData>;
   /** Fonts text clips use (S4.3), carried in the export's snapshot. */
@@ -232,6 +238,27 @@ export type ToExporter =
   | { type: "lose-context"; id: number; atFrame?: number }
   /** Holds an export where it is (`paused`), or lets it go on. */
   | { type: "pause"; id: number; paused: boolean }
+  /**
+   * Prerendering (S9.3, decision 0055): opens a timeline whose ranges are then asked for one by one,
+   * each drawn as an export of it would be and written to a file of its own, pictures only.
+   */
+  | {
+      type: "prerender-open";
+      id: number;
+      sources: MediaInput[];
+      cuts: Cut[];
+      settings: ExportSettings;
+      encoding: CacheEncoding;
+    }
+  /** The range's frames from timeline time `from`; answered by "prerendered". */
+  | {
+      type: "prerender-range";
+      id: number;
+      from: number;
+      frames: number;
+      file: FileSystemFileHandle;
+    }
+  | { type: "prerender-close"; id: number }
   /** Null test: mixes `frames` samples from timeline time `from` exactly as export would. */
   | {
       type: "render-audio";
@@ -247,6 +274,15 @@ export type ToExporter =
    */
   | {
       type: "measure-loudness";
+      id: number;
+      sources: MediaInput[];
+      mix: MixPlan;
+      from: number;
+      to: number;
+    }
+  /** Noise reduction (S8.3): what the noise of that mix is like; as `measure-loudness` otherwise. */
+  | {
+      type: "measure-noise";
       id: number;
       sources: MediaInput[];
       mix: MixPlan;
@@ -277,8 +313,12 @@ export type FromExporter =
   | { type: "done"; id: number; result: ExportResult }
   | { type: "frame"; id: number; pixels: Uint8Array; width: number; height: number }
   | { type: "audio"; id: number; left: Float32Array; right: Float32Array }
+  /** A prerendered range's end: the file's bytes, or why there is none (null: it was closed). */
+  | { type: "prerendered"; id: number; bytes: number; error?: string | null }
   /** A loudness measurement's end: null when it was cancelled. */
   | { type: "loudness"; id: number; result: LoudnessResult | null }
+  /** A noise profile, or null when there was too little sound to tell; `cancelled` when it was. */
+  | { type: "noise"; id: number; profile: number[] | null; cancelled: boolean }
   | { type: "error"; id: number; message: string };
 
 const PROGRESS_INTERVAL_MS = 500;
@@ -395,6 +435,33 @@ function heapMB(): number | null {
   return memory ? Math.round((memory.usedJSHeapSize / 1048576) * 10) / 10 : null;
 }
 
+/**
+ * The stream a range file is written through: on closing, its last box (an ignored `free` box)
+ * takes the file's own length, so a file cut short later is told from a whole one (storage
+ * ranges.ts `wholeRange` reads it).
+ */
+function withLength(writable: FileSystemWritableFileStream) {
+  let end = 0;
+  const stream = new WritableStream<{ data: Uint8Array<ArrayBuffer>; position: number }>({
+    write: ({ data, position }) => {
+      end = Math.max(end, position + data.byteLength);
+      return writable.write({ type: "write", data, position });
+    },
+    close: async () => {
+      const tail = new Uint8Array(16);
+      const view = new DataView(tail.buffer);
+      view.setUint32(0, tail.length);
+      tail.set([0x66, 0x72, 0x65, 0x65], 4);
+      view.setBigUint64(8, BigInt(end + tail.length));
+      await writable.write({ type: "write", data: tail, position: end });
+      end += tail.length;
+      await writable.close();
+    },
+    abort: (reason) => writable.abort(reason),
+  });
+  return { stream, bytes: () => end };
+}
+
 export function serveExporter(endpoint: Endpoint): void {
   const slots: Slot[] = [];
   const cancelled = new Set<number>();
@@ -474,6 +541,8 @@ export function serveExporter(endpoint: Endpoint): void {
         this.compositor.setEffectItem(key, item);
       for (const [key, item] of Object.entries(settings.stickers ?? {}))
         this.compositor.setSticker(key, item);
+      for (const [key, image] of Object.entries(settings.images ?? {}))
+        this.compositor.images.set(key, image);
       for (const [file, image] of Object.entries(settings.backgroundImages ?? {}))
         this.compositor.setBackgroundImage(file, image);
       this.compositor.setTextFonts(settings.fonts ?? []);
@@ -780,6 +849,8 @@ export function serveExporter(endpoint: Endpoint): void {
         if (!shown || id < 0) return [];
         return [runDraw(layer, this.timeline.runs[id] as Run, t)];
       });
+      // Image files are decoded as they are needed, and this frame waits for its own.
+      await this.compositor.images.prepare(stickerDraws(this.timeline, t), true);
       this.compositor.composite(frameDraws(this.timeline, draws, t));
       const texture = this.compositor.texture;
       const { width, height } = this.settings;
@@ -1467,17 +1538,17 @@ export function serveExporter(endpoint: Endpoint): void {
   }
 
   /**
-   * Loudness of the mix of timeline [from, to), mixed exactly as export mixes it (the same lanes,
-   * decoders and chunks), through an R128 meter. Null when cancelled.
+   * Plays the mix of timeline [from, to), mixed exactly as export mixes it (the same lanes,
+   * decoders and chunks), to `meter` (an R128 meter, a noise profiler). False when cancelled.
    */
-  async function measureLoudness(
+  async function measureMix(
     id: number,
+    meter: { push(planes: Float32Array[], frames: number): void },
     sources: MediaInput[],
     plan: MixPlan,
     from: number,
     to: number,
-  ): Promise<LoudnessResult | null> {
-    const meter = new LoudnessMeter(OUTPUT_SAMPLE_RATE, 2);
+  ): Promise<boolean> {
     const total = Math.max(
       0,
       toFrames(to, OUTPUT_SAMPLE_RATE) - toFrames(from, OUTPUT_SAMPLE_RATE),
@@ -1510,12 +1581,127 @@ export function serveExporter(endpoint: Endpoint): void {
           });
         }
       }
-      if (stop()) return null;
+      if (stop()) return false;
       post({ type: "progress", id, frames: seconds, total: seconds, heapMB: heapMB(), gpuMB: 0 });
-      return meter.result();
+      return true;
     } finally {
       cancelled.delete(id);
       sound.close();
+    }
+  }
+
+  /** Timelines open for prerendering, by id. */
+  interface Prerender {
+    job: Promise<Job>;
+    encoding: CacheEncoding;
+    /** Where the last whole range ended: one that follows it goes on with the same decoders. */
+    reached: number;
+    /** Settles once the range being drawn has let go of everything. */
+    working: Promise<unknown>;
+  }
+  const prerenders = new Map<number, Prerender>();
+
+  /** Draws and writes one range; null bytes when it was closed meanwhile. */
+  async function prerenderRange(
+    id: number,
+    from: number,
+    frames: number,
+    file: FileSystemFileHandle,
+  ): Promise<number | null> {
+    const open = prerenders.get(id);
+    if (!open) return null;
+    const job = await open.job;
+    const { encoding } = open;
+    const [num, den] = rateOf(job.settings);
+    const frameFlicks = (FLICKS_PER_SECOND * den) / num;
+    const writable = await file.createWritable();
+    let failure: unknown = null;
+    let writing: Promise<void> = Promise.resolve();
+    let output: Output | null = null;
+    let encoder: VideoEncoder | null = null;
+    const closed = () => !prerenders.has(id);
+    const stages = emptyStages();
+    try {
+      if (open.reached !== from) await job.restart();
+      open.reached = -1;
+      const counted = withLength(writable);
+      output = new Output({
+        format: new Mp4OutputFormat({ fastStart: false }),
+        target: new StreamTarget(counted.stream, { chunked: true }),
+      });
+      const source = new EncodedVideoPacketSource(encoding.codec);
+      output.addVideoTrack(source, { frameRate: num / den });
+      await output.start();
+      let written = 0;
+      let told = performance.now();
+      encoder = new VideoEncoder({
+        output: (chunk, meta) => {
+          const packet = EncodedPacket.fromEncodedChunk(chunk).clone({
+            timestamp: (written * den) / num,
+            duration: den / num,
+          });
+          written++;
+          writing = writing
+            .then(() => source.add(packet, meta))
+            .catch((error: unknown) => void (failure ??= error));
+        },
+        error: (error) => void (failure ??= error),
+      });
+      encoder.configure(encoding.config);
+      const field = encoding.codec === "avc" ? "avc" : "vp9";
+      for (let k = 0; k < frames && !closed(); k++) {
+        if (paused.has(id)) {
+          post({
+            type: "progress",
+            id,
+            frames: k,
+            total: frames,
+            heapMB: null,
+            gpuMB: 0,
+            held: true,
+          });
+          while (paused.has(id) && !closed()) await new Promise((r) => setTimeout(r, 30));
+          if (closed()) break;
+        }
+        await job.encode(k, from + k * frameFlicks, null, stages);
+        if (job.trouble) throw new Error(job.trouble);
+        const frame = new VideoFrame(job.canvas, { timestamp: Math.round((k * 1e6 * den) / num) });
+        encoder.encode(frame, {
+          keyFrame: k % CACHE_KEY_EVERY === 0,
+          [field]: { quantizer: encoding.quantizer },
+        });
+        frame.close();
+        while (encoder.encodeQueueSize > 3 && !failure) await new Promise((r) => setTimeout(r, 1));
+        if (failure) throw failure as Error;
+        // Not every frame: the page redraws what shows progress each time.
+        if (performance.now() - told > PROGRESS_INTERVAL_MS) {
+          told = performance.now();
+          post({
+            type: "progress",
+            id,
+            frames: k + 1,
+            total: frames,
+            heapMB: null,
+            gpuMB: Math.round(job.budget.used / 1048576),
+          });
+        }
+      }
+      if (closed()) {
+        await abandon(output, writable);
+        return null;
+      }
+      await encoder.flush();
+      await writing;
+      if (failure) throw failure as Error;
+      if (written !== frames) throw new Error(`${written} of ${frames} frames were encoded`);
+      await output.finalize();
+      open.reached = from + frames * frameFlicks;
+      return counted.bytes();
+    } catch (error) {
+      await abandon(output, writable);
+      throw error;
+    } finally {
+      if (encoder && encoder.state !== "closed") encoder.close();
     }
   }
 
@@ -1594,6 +1780,61 @@ export function serveExporter(endpoint: Endpoint): void {
         else paused.delete(message.id);
         running.get(message.id)?.pause(message.paused);
         return;
+      case "prerender-open": {
+        const job = (async () => {
+          const opened = new Job(message.sources, message.cuts, message.settings);
+          try {
+            await opened.openSources();
+          } catch (error) {
+            opened.dispose();
+            throw error;
+          }
+          return opened;
+        })();
+        // Said when a range is asked for.
+        job.catch(() => undefined);
+        prerenders.set(message.id, {
+          job,
+          encoding: message.encoding,
+          reached: -1,
+          working: Promise.resolve(),
+        });
+        return;
+      }
+      case "prerender-range": {
+        const range = prerenderRange(message.id, message.from, message.frames, message.file);
+        const open = prerenders.get(message.id);
+        if (open) open.working = range.catch(() => undefined);
+        range.then(
+          (bytes) =>
+            post({
+              type: "prerendered",
+              id: message.id,
+              bytes: bytes ?? 0,
+              ...(bytes === null ? { error: null } : {}),
+            }),
+          (error: unknown) =>
+            post({
+              type: "prerendered",
+              id: message.id,
+              bytes: 0,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+        );
+        return;
+      }
+      case "prerender-close": {
+        const open = prerenders.get(message.id);
+        prerenders.delete(message.id);
+        paused.delete(message.id);
+        void open?.working
+          .then(() => open.job)
+          .then(
+            (job) => job.dispose(),
+            () => undefined,
+          );
+        return;
+      }
       case "render-audio":
         renderAudio(message.sources, message.mix, message.from, message.frames).then(
           ({ left, right }) =>
@@ -1602,11 +1843,27 @@ export function serveExporter(endpoint: Endpoint): void {
         );
         return;
       case "measure-loudness":
-        measureLoudness(message.id, message.sources, message.mix, message.from, message.to).then(
-          (result) => post({ type: "loudness", id: message.id, result }),
-          (error: unknown) => post({ type: "error", id: message.id, message: String(error) }),
+      case "measure-noise": {
+        const { type, id, sources, mix, from, to } = message;
+        const loudness =
+          type === "measure-loudness" ? new LoudnessMeter(OUTPUT_SAMPLE_RATE, 2) : null;
+        const noise = loudness ? null : new NoiseProfiler();
+        const meter = (loudness ?? noise) as LoudnessMeter | NoiseProfiler;
+        measureMix(id, meter, sources, mix, from, to).then(
+          (done) => {
+            if (loudness) post({ type: "loudness", id, result: done ? loudness.result() : null });
+            else
+              post({
+                type: "noise",
+                id,
+                profile: done ? (noise as NoiseProfiler).finish() : null,
+                cancelled: !done,
+              });
+          },
+          (error: unknown) => post({ type: "error", id, message: String(error) }),
         );
         return;
+      }
       case "render-frame":
         renderFrame(message.sources, message.cuts, message.settings, message.time).then(
           (pixels) =>

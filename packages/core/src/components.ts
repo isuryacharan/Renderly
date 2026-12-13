@@ -18,6 +18,7 @@ import {
   audioCompressorFields,
   audioEqFields,
   audioLimiterFields,
+  audioNoiseFields,
 } from "./audio-effects-schema";
 
 export const Ease = z.enum(["linear", "auto", "bezier", "hold"]);
@@ -196,16 +197,19 @@ export function drivableRange(type: string, path: string): NumberRange | null {
   const kind = (end?.def as unknown as Def | undefined)?.type;
   if (kind === "union") return {};
   if (!end || kind !== "number") return null;
-  const bag = end._zod.bag as {
-    format?: string;
-    minimum?: number;
-    maximum?: number;
-    exclusiveMinimum?: number;
-    exclusiveMaximum?: number;
-  };
-  if (bag.format !== undefined && /int/.test(bag.format)) return null;
-  const min = bag.exclusiveMinimum !== undefined ? bag.exclusiveMinimum + ABOVE : bag.minimum;
-  const max = bag.exclusiveMaximum !== undefined ? bag.exclusiveMaximum - ABOVE : bag.maximum;
+  // Read from the checks themselves: Zod 4.6 no longer gathers them on the schema's `bag`.
+  type Check = { check: string; value?: number; inclusive?: boolean; format?: string };
+  const def = end.def as unknown as { format?: string; checks?: { _zod: { def: Check } }[] };
+  const checks = (def.checks ?? []).map((c) => c._zod.def);
+  if ([def, ...checks].some((c) => c.format !== undefined && /int/.test(c.format))) return null;
+  let min: number | undefined;
+  let max: number | undefined;
+  for (const { check, value, inclusive } of checks) {
+    if (value === undefined) continue;
+    if (check === "greater_than")
+      min = Math.max(min ?? -Infinity, inclusive ? value : value + ABOVE);
+    if (check === "less_than") max = Math.min(max ?? Infinity, inclusive ? value : value - ABOVE);
+  }
   return {
     ...(min !== undefined && Number.isFinite(min) ? { min } : {}),
     ...(max !== undefined && Number.isFinite(max) ? { max } : {}),
@@ -346,14 +350,23 @@ export type ChannelMap = (typeof CHANNEL_MAPS)[number];
  * - `pan`: -1 (left) to 1 (right), keyframable; equal power, so the centre is unchanged.
  * - `channels`: stereo as is, left or right only on both sides, mono (the two averaged), or swap.
  * - `stream`: which audio stream of a file with several.
+ * - `unducked` (version 34, S8.3, decision 0053): on a ducked clip, the volume from before its
+ *   ducking, with that volume's keys (if any) under `keys.unducked`, so ducking again starts from
+ *   it and removing the ducking brings it back. Only `audio.duck` and `audio.unduck` use it; the
+ *   mix never reads it.
  */
-registerComponent("audio", {
-  enabled: z.boolean().default(true),
-  gain: z.number().min(-60).max(24).default(0),
-  pan: z.number().min(-1).max(1).default(0),
-  channels: z.enum(CHANNEL_MAPS).default("stereo"),
-  stream: z.int().min(0).default(0),
-});
+registerComponent(
+  "audio",
+  {
+    enabled: z.boolean().default(true),
+    gain: z.number().min(-60).max(24).default(0),
+    pan: z.number().min(-1).max(1).default(0),
+    channels: z.enum(CHANNEL_MAPS).default("stereo"),
+    stream: z.int().min(0).default(0),
+    unducked: z.number().min(-60).max(24).optional(),
+  },
+  { still: ["unducked"] },
+);
 
 /** Shapes of a fade, from silent (0) to full (1). */
 export const FADE_CURVES = ["linear", "equalPower", "slow", "fast", "sCurve"] as const;
@@ -745,6 +758,7 @@ registerComponent("textAnimation", textAnimationFields, { still: true });
 registerComponent("audioEq", audioEqFields);
 registerComponent("audioCompressor", audioCompressorFields);
 registerComponent("audioLimiter", audioLimiterFields);
+registerComponent("audioNoise", audioNoiseFields, { still: ["profile"] });
 
 /** Component types a clip may hold more than one of; each names itself by an `id`. */
 export const REPEATABLE_COMPONENTS: readonly string[] = ["effect", ...AUDIO_EFFECT_TYPES];
@@ -775,8 +789,17 @@ registerComponent("retime", {
   shutter: z.number().min(0).max(720).default(0),
 });
 
+/**
+ * Time remap (version 32, S9.6, decision 0056; remap.ts): the source time shown, in flicks, keyed
+ * over the clip's time. It is then the clip's only timing: the clip has `in` 0, speed 1, no speed
+ * curve and no `reverse`. Only `clip.remap` adds or removes it; the keyframe commands edit its
+ * keys. No expression drives it: core has to know where its time turns.
+ */
+registerComponent("remap", { time: z.int().min(0).default(0) }, { still: true });
+
 /** Component types only their own commands add, change or remove, each with why. */
 export const OWN_COMMAND_COMPONENTS: Readonly<Record<string, string>> = {
   loudness: "Loudness changes through the loudness commands",
   reverse: "A clip is reversed through the reverse command",
+  remap: "A clip's time is remapped through the time remap command",
 };

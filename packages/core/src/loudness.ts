@@ -186,9 +186,12 @@ export function clipSubject(
     everyTrack: true,
     loudness: "none",
   });
-  const voice = graph.voices.find((v) => v.clip === clipId);
-  if (!voice) return null;
-  const alone = {
+  // One voice, or one for every stretch of a remapped clip (S9.6).
+  const voices = graph.voices.filter((v) => v.clip === clipId && v.id === undefined);
+  const from = Math.min(...voices.map((v) => v.start));
+  const to = Math.max(...voices.map((v) => v.end));
+  if (voices.length === 0) return null;
+  const alone = voices.map((voice) => ({
     clip: voice.clip,
     track: 0,
     media: voice.media,
@@ -207,7 +210,8 @@ export function clipSubject(
     fadeOutCurve: "linear" as const,
     // Its own audio effects stay on (decision 0047): normalisation is a gain after them.
     ...(voice.effects ? { effects: voice.effects } : {}),
-  };
+    ...(voice.keyStart !== undefined ? { keyStart: voice.keyStart } : {}),
+  }));
   return {
     graph: {
       sequence: graph.sequence,
@@ -217,11 +221,11 @@ export function clipSubject(
         delete copy.effects;
         return copy;
       }),
-      voices: [alone],
-      duration: voice.end,
+      voices: alone,
+      duration: to,
     },
-    from: voice.start,
-    to: voice.end,
+    from,
+    to,
   };
 }
 

@@ -42,7 +42,15 @@ import {
 } from "./colour-depth";
 import { drivenSequence } from "./links";
 import { pathDirection } from "./motion-path";
-import { clipEnd, clipTiming, sequenceDuration, sourceSpan } from "./timeline";
+import {
+  clipEnd,
+  clipTiming,
+  imageOf,
+  isImage,
+  sequenceDuration,
+  sourceDuration,
+  sourceSpan,
+} from "./timeline";
 import { retimeOf, reversedFrom, type Retime } from "./reverse";
 import { sourceOffset, type ClipTiming } from "./timemap";
 import { FLICKS_PER_SECOND, flicksPerFrame } from "./time";
@@ -78,6 +86,17 @@ import {
 import type { TEXT_ALIGNS } from "./text-schema";
 import type { Rate } from "./time";
 import { clockAt, MAX_NESTING, nestAt, type ChainLink, type Clock, type Nest } from "./compound";
+import { thenLine, thenStep, whenClock } from "./clock";
+import {
+  remapKeys,
+  remapOf,
+  remapPieces,
+  remapStep,
+  REVERSE_SLACK,
+  turnedLead,
+  type RemapComponent,
+  type RemapPiece,
+} from "./remap";
 import {
   cameraMoves,
   cameraOf,
@@ -403,6 +422,11 @@ export interface GraphClip {
    * source time (`in` onwards) is the sticker's own time.
    */
   sticker?: string;
+  /**
+   * The media is an image (version 33): nothing to decode frame by frame; the clip shows it at
+   * source time `in` onwards, an animated one looping.
+   */
+  image?: true;
   /** An adjustment layer's clip: no media (`media` is ""); its transform carries the grade. */
   adjustment?: true;
   /** A text clip (version 13): no media (`media` is ""); its text, resolved per frame. */
@@ -450,6 +474,13 @@ export interface GraphClip {
   clock?: Clock;
   /** With `clock`: the source time at the clip's own time 0 (the stored clip's `in`). */
   base?: number;
+  /**
+   * The source time at a timeline time, said outright (S9.6, decision 0056): the clip, or a
+   * compound clip it is in, is remapped. It then stands for `timing` and `base`, and never runs
+   * backwards over this clip: a remapped clip is one graph clip for every stretch that runs one
+   * way, and a stretch that plays its media backwards counts in reversed source time (`reverse`).
+   */
+  source?: Clock;
 }
 
 /** A track matte as the graph keeps it (S7.5, decision 0042). */
@@ -939,15 +970,21 @@ function piece(
 ): GraphClip {
   const before = to <= clip.start;
   const length = to - from;
-  const media = project.media.find((m) => m.id === clip.media);
-  const plain = own.timing === undefined && !own.freeze && clip.speed === 1;
-  const sourceIn = before ? clip.in - (clip.start - from) : own.out + (from - clipEnd(clip));
-  const fits = plain && sourceIn >= 0 && sourceIn + length <= (media?.duration ?? 0);
+  const loop = imageOf(project, clip)?.animation?.loop;
+  // A remapped clip (S9.6) holds its edge frame, like any clip at another speed.
+  const mapped = own.source !== undefined || remapOf(clip) !== undefined;
+  const plain = own.timing === undefined && !own.freeze && clip.speed === 1 && !mapped;
+  const asked = before ? clip.in - (clip.start - from) : own.out + (from - clipEnd(clip));
+  // An animated image loops: before its time 0 it shows the loop before (version 33).
+  const sourceIn = loop && asked < 0 ? asked + Math.ceil(-asked / loop) * loop : asked;
+  const fits = plain && sourceIn >= 0 && sourceIn + length <= sourceDuration(project, clip);
   // The edge frame: the clip's first, or the one showing on its last frame of the timeline.
-  const edge = before ? clip.in : sourceTimeOf(own, clipEnd(clip) - flicksPerFrame(sequence.fps));
+  const first = mapped ? sourceTimeOf(own, clip.start) : clip.in;
+  const edge = before ? first : sourceTimeOf(own, clipEnd(clip) - flicksPerFrame(sequence.fps));
   return {
     clip: clip.id,
     media: own.media,
+    ...(own.image ? { image: true as const } : {}),
     in: fits ? sourceIn : edge,
     out: fits ? sourceIn + length : edge + length,
     start: from,
@@ -975,7 +1012,8 @@ function transitionsOf(
   for (const window of trackTransitions(sequence, track)) {
     const a = track.clips.find((c) => c.id === window.from) as Clip;
     const b = track.clips.find((c) => c.id === window.to) as Clip;
-    const ownA = clips.find((c) => c.clip === a.id);
+    // A remapped clip is several graph clips: the last stretch of one, the first of the other.
+    const ownA = clips.filter((c) => c.clip === a.id).pop();
     const ownB = clips.find((c) => c.clip === b.id);
     if (!ownA || !ownB) continue;
     const t = window.transition;
@@ -1421,7 +1459,7 @@ const linksFrom = (links: ParentLink[], start: number): ParentLink[] =>
  */
 export function camerasByTrack(
   sequence: Pick<Sequence, "tracks" | "width" | "height" | "fps">,
-  ctx: Pick<LowerContext, "clock" | "window"> = PLAYED,
+  ctx: Pick<LowerContext, "clock" | "window" | "direction"> = PLAYED,
   byId: ReadonlyMap<string, Clip> = clipsById(sequence),
 ): (readonly CameraLink[] | undefined)[] {
   const out: (readonly CameraLink[] | undefined)[] = [];
@@ -1502,6 +1540,8 @@ interface LowerContext {
   seen: ReadonlySet<string>;
   /** The played sequence's frame rate: what effects count frames by. */
   rate: Rate;
+  /** Which way this sequence's time runs over the window (S9.6): -1 in a backwards stretch. */
+  direction: 1 | -1;
 }
 
 const PLAYED: Omit<LowerContext, "rate"> = {
@@ -1510,6 +1550,7 @@ const PLAYED: Omit<LowerContext, "rate"> = {
   window: [-Infinity, Infinity],
   path: "",
   seen: new Set(),
+  direction: 1,
 };
 
 /**
@@ -1517,24 +1558,28 @@ const PLAYED: Omit<LowerContext, "rate"> = {
  * sequence's own timeline, shows, cut to the context's window; null when it does not show.
  */
 function windowOf(
-  ctx: Pick<LowerContext, "clock" | "window">,
+  ctx: Pick<LowerContext, "clock" | "window" | "direction">,
   start: number,
   end: number,
 ): [number, number] | null {
   const { from, at, rate } = ctx.clock;
   const [lo, hi] = ctx.window;
   if (rate === 0) return start <= at && at < end && lo < hi ? [lo, hi] : null;
+  if (ctx.clock.map) {
+    // A remapped compound (S9.6): the context covers one stretch, which runs one way.
+    const turned = ctx.direction < 0;
+    const x = whenClock(ctx.clock, lo, hi, turned ? end : start, ctx.direction);
+    const y = whenClock(ctx.clock, lo, hi, turned ? start : end, ctx.direction);
+    return x < y ? [x, y] : null;
+  }
   const a = Math.max(lo, from + Math.round((start - at) / rate));
   const b = Math.min(hi, from + Math.round((end - at) / rate));
   return a < b ? [a, b] : null;
 }
 
 /** A clock giving a nested clip's own time (it starts at `start` of its sequence's timeline). */
-const clockFrom = (ctx: Pick<LowerContext, "clock">, start: number): Clock => ({
-  from: ctx.clock.from,
-  at: ctx.clock.at - start,
-  rate: ctx.clock.rate,
-});
+const clockFrom = (ctx: Pick<LowerContext, "clock">, start: number): Clock =>
+  thenLine(ctx.clock, 1, -start);
 
 export function evaluateSequence(
   project: Project,
@@ -1592,6 +1637,72 @@ function nested(own: GraphClip, ctx: LowerContext, clip: Clip): GraphClip | null
   return { ...out, in: first, out: last };
 }
 
+/** The stretches a clip is lowered in: a remapped one's own, else its whole length. */
+function stretchesOf(clip: Clip, length: number): { remap?: RemapComponent; pieces: RemapPiece[] } {
+  const remap = remapOf(clip);
+  return remap
+    ? { remap, pieces: remapPieces(remapKeys(remap), clip.duration, length) }
+    : { pieces: [{ from: 0, to: clip.duration, direction: 1 }] };
+}
+
+/**
+ * A clip of media (or a sticker) whose source time is remapped, its own or a compound's around it
+ * (S9.6, decision 0056): a graph clip for every stretch that runs one way. A stretch that plays
+ * the file against the way it is read is read in reversed source time (a reversed clip's in real
+ * time), led by what shows the same frames (`turnedLead`).
+ */
+function stretches(own: GraphClip, ctx: LowerContext, clip: Clip, project: Project): GraphClip[] {
+  const media = project.media.find((m) => m.id === clip.media);
+  const length = media?.duration ?? Infinity;
+  const { remap, pieces } = stretchesOf(clip, length);
+  const clock = clockFrom(ctx, clip.start);
+  const source = remap
+    ? thenStep(clock, remapStep(remap, length))
+    : own.timing
+      ? thenStep(clock, { timing: own.timing, at: clip.in, rate: 1 })
+      : thenLine(clock, 1, clip.in);
+  const frame = media?.video ? flicksPerFrame(media.video.fps) : 0;
+  const out: GraphClip[] = [];
+  for (const { from, to, direction } of pieces) {
+    const span = windowOf(ctx, clip.start + from, clip.start + to);
+    if (!span) continue;
+    const [a, b] = span;
+    const one: GraphClip = {
+      ...own,
+      start: a,
+      duration: b - a,
+      clock,
+      // Its effects that hold frames count them from the clip's start, not the stretch's.
+      ...(ctx.chain.length > 0 ? { chain: ctx.chain } : { origin: clip.start }),
+    };
+    delete one.timing;
+    if (direction === 0 || ctx.clock.rate === 0 || own.freeze) {
+      const s = own.freeze ? own.in : clockAt(source, a);
+      delete one.retime;
+      out.push({ ...one, in: s, out: s + (b - a), freeze: true });
+      continue;
+    }
+    if (direction * ctx.direction > 0 || !media) {
+      const first = clockAt(source, a);
+      const last = clockAt(source, b - 1);
+      out.push({ ...one, source, in: first, out: Math.max(first, last) + 1 });
+      continue;
+    }
+    const turned = thenLine(source, -1, length - turnedLead(own.retime?.interpolation, frame));
+    const first = clockAt(turned, a);
+    if (own.reverse === undefined) one.reverse = length;
+    else delete one.reverse;
+    out.push({
+      ...one,
+      source: turned,
+      in: first,
+      // Past the last moment by the slack of reading backwards, so its frame is read.
+      out: clockAt(turned, b - 1) + 1 + (own.reverse === undefined ? 3 * REVERSE_SLACK : 0),
+    });
+  }
+  return out;
+}
+
 /** A sequence's drawing layers, bottom first (see `evaluateSequence`). */
 function lowerSequence(
   project: Project,
@@ -1644,6 +1755,10 @@ function lowerSequence(
     // Layers of the compound clips on this track, by compound (S7.2).
     const inlined: GraphLayer[][] = [];
     const push = (own: GraphClip, clip: Clip) => {
+      if (!own.text && !own.adjustment && (ctx.clock.map || remapOf(clip))) {
+        clips.push(...stretches(own, ctx, clip, project));
+        return;
+      }
       const placed = nested(own, ctx, clip);
       if (placed) clips.push(placed);
     };
@@ -1695,8 +1810,7 @@ function lowerSequence(
       const sticker = clip.sticker ? effectItemKey(clip.sticker) : undefined;
       if (clip.media === undefined && sticker === undefined) {
         const refs = { ...refsOf(clip), ...(cameras ? { cameras } : {}) };
-        const layers = compoundLayers(project, sequence, clip, options, skipped, ctx, refs);
-        if (layers) inlined.push(layers);
+        inlined.push(...compoundLayers(project, sequence, clip, options, skipped, ctx, refs));
         continue;
       }
       if (clip.media !== undefined && !available(clip.media)) {
@@ -1705,15 +1819,19 @@ function lowerSequence(
       }
       const keys = keysOf(clip);
       const timing = clipTiming(clip);
-      const timed = clip.speed > 0 && (timing.curve || timing.span !== clip.duration);
+      const timed =
+        clip.speed > 0 && !timing.map && (timing.curve || timing.span !== clip.duration);
       const refs = refsOf(clip);
       const reverse = reversedFrom(project, clip);
-      const retime = clip.media !== undefined && clip.speed > 0 ? retimeOf(clip) : undefined;
+      const image = isImage(project.media.find((m) => m.id === clip.media));
+      const retime =
+        clip.media !== undefined && !image && clip.speed > 0 ? retimeOf(clip) : undefined;
       push(
         {
           clip: clip.id,
           media: clip.media ?? "",
           ...(sticker ? { sticker } : {}),
+          ...(image ? { image: true as const } : {}),
           in: clip.in,
           out: clip.in + (clip.speed === 0 ? clip.duration : sourceSpan(clip)),
           start: clip.start,
@@ -1731,9 +1849,10 @@ function lowerSequence(
         clip,
       );
     }
-    // Transitions inside a compound are kept where it plays at speed 1 (their times shift).
+    // Transitions inside a compound are kept where it plays at speed 1 (their times shift); in a
+    // remapped one (S9.6) the clips meet with a cut.
     const transitions =
-      track.kind === "video" && (ctx.chain.length === 0 || ctx.clock.rate === 1)
+      track.kind === "video" && (ctx.chain.length === 0 || (ctx.clock.rate === 1 && !ctx.clock.map))
         ? shiftTransitions(transitionsOf(project, sequence, track, clips), ctx)
         : [];
     const kind = track.kind === "effect" ? "adjustment" : track.kind === "text" ? "text" : "video";
@@ -1794,8 +1913,9 @@ function shiftTransitions(list: GraphTransition[], ctx: LowerContext): GraphTran
 }
 
 /**
- * A compound clip's nested layers on the played timeline (S7.2), or null when it draws nothing:
- * nested too deep, part of a cycle, or a missing sequence.
+ * A compound clip's nested layers on the played timeline (S7.2), once for every stretch of its
+ * time that runs one way (S9.6: one, unless it is remapped); none when it draws nothing: nested
+ * too deep, part of a cycle, or a missing sequence.
  */
 function compoundLayers(
   project: Project,
@@ -1806,23 +1926,25 @@ function compoundLayers(
   ctx: LowerContext,
   /** The compound clip's own parents, matte and cameras, as `lowerSequence` resolves them. */
   refs: Pick<GraphClip, "parents" | "matte" | "cameras">,
-): GraphLayer[] | null {
+): GraphLayer[][] {
   const inner = project.sequences.find((s) => s.id === clip.sequence);
   if (!inner || ctx.seen.has(inner.id) || ctx.chain.length >= MAX_NESTING) {
     skipped.push({ clip: clip.id, reason: "compound" });
-    return null;
+    return [];
   }
   const span = windowOf(ctx, clip.start, clipEnd(clip));
-  if (!span) return null;
+  if (!span) return [];
   const keys = keysOf(clip);
   const own = clockFrom(ctx, clip.start);
   // The nested sequence's time: the compound's `in` plus its own time at its constant speed (a
-  // freeze shows `in` throughout). Speed curves on compounds wait for time remap (S9.6).
+  // freeze shows `in` throughout), or what its remap says (S9.6; past its end it is empty).
   const speed = clip.speed;
-  const clock: Clock =
-    speed === 0 || own.rate === 0
+  const { remap, pieces } = stretchesOf(clip, Infinity);
+  const clock: Clock = remap
+    ? thenStep(own, remapStep(remap))
+    : speed === 0 || own.rate === 0
       ? { from: 0, at: speed === 0 ? clip.in : clip.in + Math.round(speed * own.at), rate: 0 }
-      : { from: own.from, at: clip.in + speed * own.at, rate: own.rate * speed };
+      : thenLine(own, speed, clip.in);
   const link: ChainLink = {
     id: `${ctx.path}/${clip.id}`,
     transform: transformOf(
@@ -1845,13 +1967,23 @@ function compoundLayers(
     start: span[0],
     end: span[1],
   };
-  return lowerSequence(project, inner as Sequence, options, skipped, {
-    chain: [link, ...ctx.chain],
-    clock,
-    window: span,
-    path: link.id,
-    seen: new Set([...ctx.seen, inner.id]),
-    rate: ctx.rate,
+  const chain = [link, ...ctx.chain];
+  const entered = new Set([...ctx.seen, inner.id]);
+  return pieces.flatMap(({ from, to, direction }) => {
+    const window = remap ? windowOf(ctx, clip.start + from, clip.start + to) : span;
+    if (!window) return [];
+    const held = remap && (direction === 0 || own.rate === 0);
+    return [
+      lowerSequence(project, inner as Sequence, options, skipped, {
+        chain,
+        clock: held ? { from: 0, at: clockAt(clock, window[0]), rate: 0 } : clock,
+        window,
+        path: link.id,
+        seen: entered,
+        rate: ctx.rate,
+        direction: direction < 0 ? (ctx.direction > 0 ? -1 : 1) : ctx.direction,
+      }),
+    ];
   });
 }
 
@@ -1872,6 +2004,8 @@ export interface FrameLayer {
   reverse?: number;
   /** Frame interpolation and footage blur (`GraphClip.retime`). */
   retime?: Retime;
+  /** With footage blur: the source times half a frame before and after, which its length takes. */
+  sourceAround?: [number, number];
   transform: LayerTransform;
   /** Time since the clip started, in flicks: what its effects animate with. */
   clipTime: number;
@@ -1914,6 +2048,7 @@ export interface FrameGraph {
 /** Source time a graph clip shows at timeline time `t`. */
 export function sourceTimeOf(clip: GraphClip, t: number): number {
   if (clip.freeze) return clip.in;
+  if (clip.source) return clockAt(clip.source, t);
   if (clip.clock) {
     const own = clockAt(clip.clock, t);
     const base = clip.base ?? clip.in;
@@ -1977,6 +2112,7 @@ export function frameAt(
   captionStyle?: CaptionStyleResolver,
 ): FrameGraph {
   const layers: FrameLayer[] = [];
+  const half = Math.round(flicksPerFrame(graph.fps) / 2);
   graph.layers.forEach((layer, index) => {
     const clip = clipAtTime(layer.clips, t);
     if (!clip) return;
@@ -2036,6 +2172,14 @@ export function frameAt(
       sourceTime: clip.text ? 0 : sourceTimeOf(clip, t),
       ...(clip.reverse !== undefined ? { reverse: clip.reverse } : {}),
       ...(clip.retime ? { retime: clip.retime } : {}),
+      ...(clip.retime && clip.retime.shutter > 0
+        ? {
+            sourceAround: [sourceTimeOf(clip, t - half), sourceTimeOf(clip, t + half)] as [
+              number,
+              number,
+            ],
+          }
+        : {}),
       transform: clipTransformAt(clip, t),
       clipTime: clipTimeOf(clip, t),
       ...(transition ? { transition } : {}),
@@ -2071,6 +2215,7 @@ export function frameAt(
       l.sourceTime,
       l.reverse ?? null,
       l.retime ?? null,
+      l.sourceAround ?? null,
       l.transform,
       l.transform.effects.length > 0 ? l.clipTime : null,
       // A matte reads its source's layer (S7.5); a source is not drawn itself.
@@ -2147,6 +2292,8 @@ export function graphHash(graph: SequenceGraph): string {
         c.chain ?? null,
         c.clock ?? null,
         c.base ?? null,
+        // A remap (S9.6): the whole map, keys included.
+        c.source ?? null,
         // The cameras filming it (S7.4).
         c.cameras ?? null,
       ]),
@@ -2204,9 +2351,17 @@ function canonical(value: unknown): string {
 export function cutPoints(graph: SequenceGraph): number[] {
   const times = new Set<number>([0]);
   for (const layer of graph.layers)
-    for (const clip of layer.clips) {
-      times.add(clip.start);
-      times.add(clip.start + clip.duration);
+    for (const [i, clip] of layer.clips.entries()) {
+      // The stretches of one remapped clip (S9.6) meet without a cut.
+      const on = (other: GraphClip | undefined) => other?.source !== undefined || other?.freeze;
+      const before = layer.clips[i - 1];
+      const after = layer.clips[i + 1];
+      const end = clip.start + clip.duration;
+      const joins = (a: GraphClip | undefined, b: GraphClip | undefined) =>
+        a !== undefined && b !== undefined && a.clip === b.clip && on(a) && on(b);
+      if (!(joins(before, clip) && before && before.start + before.duration === clip.start))
+        times.add(clip.start);
+      if (!(joins(clip, after) && after?.start === end)) times.add(end);
       // A cut between cameras is a cut in the picture (those of this sequence, not a compound's).
       if (!clip.chain)
         for (const camera of clip.cameras ?? []) {

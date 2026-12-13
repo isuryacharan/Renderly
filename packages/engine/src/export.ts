@@ -16,6 +16,7 @@ import { canEncodeVideo } from "mediabunny";
 import type { LoudnessResult } from "@renderly/audio";
 import type { ExportResult, ExportSettings, FromExporter, ToExporter } from "./exporter";
 import { BASE_DECODERS, exportDecoders, exportWorkers } from "./export-plan";
+import type { CacheEncoding } from "./prerender";
 import { toTimeline, type Cut } from "./timeline";
 
 export interface ExportProgress {
@@ -38,6 +39,23 @@ export interface ExportJob {
   resume(): void;
   /** Test hook: loses this export's GPU context, now or just before frame `atFrame`. */
   loseContext(atFrame?: number): void;
+}
+
+/** A timeline open for prerendering. */
+export interface Prerender {
+  /**
+   * Draws `frames` frames from timeline time `from` into `file`: the file's bytes, or null when it
+   * was closed meanwhile. Rejects when it cannot be done. One at a time.
+   */
+  range(options: {
+    from: number;
+    frames: number;
+    file: FileSystemFileHandle;
+    onFrame?: (done: number) => void;
+  }): Promise<number | null>;
+  /** Holds the range being drawn where it is, or lets it go on. */
+  hold(held: boolean): void;
+  close(): void;
 }
 
 export interface Exporter {
@@ -70,6 +88,28 @@ export interface Exporter {
     to: number;
     onProgress?: (seconds: number, total: number) => void;
   }): { done: Promise<LoudnessResult | null>; cancel(): void };
+  /**
+   * Prerendering (S9.3, decision 0055): a timeline whose ranges are drawn one by one as an export
+   * draws them, each into a file of its own.
+   */
+  prerender(options: {
+    sources: MediaInput[];
+    cuts: Cut[];
+    settings: ExportSettings;
+    encoding: CacheEncoding;
+  }): Prerender;
+  /**
+   * Noise reduction (S8.3): what the steady noise of the mix of timeline [from, to) is like, as the
+   * profile the node stores. `done` resolves with "cancelled", or null when there was too little
+   * sound to tell.
+   */
+  measureNoise(options: {
+    sources: MediaInput[];
+    mix: MixPlan;
+    from: number;
+    to: number;
+    onProgress?: (seconds: number, total: number) => void;
+  }): { done: Promise<number[] | null | "cancelled">; cancel(): void };
   /** Parity test: one frame composited by the export path, as 8-bit RGBA (rows bottom first). */
   renderFrame(
     sources: MediaInput[],
@@ -287,6 +327,31 @@ export function createExporter(): Exporter {
           later({ type: "lose-context", id, ...(atFrame === undefined ? {} : { atFrame }) }),
       };
     },
+    prerender({ sources, cuts, settings, encoding }) {
+      const id = nextId++;
+      main.decodeWith(decodersFor(cuts, settings, 1));
+      send({ type: "prerender-open", id, sources, cuts, settings, encoding });
+      return {
+        range: ({ from, frames, file, onFrame }) =>
+          new Promise((resolve, reject) => {
+            if (failure !== null) return reject(new Error(failure));
+            handlers.set(id, (message) => {
+              if (message.type === "progress") onFrame?.(message.frames);
+              else if (message.type === "prerendered") {
+                handlers.delete(id);
+                if (message.error) reject(new Error(message.error));
+                else resolve(message.error === null ? null : message.bytes);
+              } else if (message.type === "error") {
+                handlers.delete(id);
+                reject(new Error(message.message));
+              }
+            });
+            send({ type: "prerender-range", id, from, frames, file });
+          }),
+        hold: (held) => send({ type: "pause", id, paused: held }),
+        close: () => send({ type: "prerender-close", id }),
+      };
+    },
     renderFrame(sources, cuts, settings, time) {
       const id = nextId++;
       return new Promise((resolve, reject) => {
@@ -314,6 +379,24 @@ export function createExporter(): Exporter {
         if (failure !== null) reject(new Error(failure));
       });
       send({ type: "measure-loudness", id, sources, mix, from, to });
+      return { done, cancel: () => send({ type: "cancel", id }) };
+    },
+    measureNoise({ sources, mix, from, to, onProgress }) {
+      const id = nextId++;
+      const done = new Promise<number[] | null | "cancelled">((resolve, reject) => {
+        handlers.set(id, (message) => {
+          if (message.type === "progress") onProgress?.(message.frames, message.total);
+          else if (message.type === "noise") {
+            handlers.delete(id);
+            resolve(message.cancelled ? "cancelled" : message.profile);
+          } else if (message.type === "error") {
+            handlers.delete(id);
+            reject(new Error(message.message));
+          }
+        });
+        if (failure !== null) reject(new Error(failure));
+      });
+      send({ type: "measure-noise", id, sources, mix, from, to });
       return { done, cancel: () => send({ type: "cancel", id }) };
     },
     renderAudio(sources, mix, from, frames) {

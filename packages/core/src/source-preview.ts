@@ -5,6 +5,7 @@
 import { deriveId } from "./ids";
 import type { Project, Sequence } from "./schema";
 import { flicksPerFrame, type Rate } from "./time";
+import { shownSize } from "./timeline";
 
 /** Even, and within the sizes a sequence allows. */
 const even = (n: number) => Math.min(16384, Math.max(16, Math.round(n / 2) * 2));
@@ -23,13 +24,13 @@ export function sourcePreview(
   const frame = flicksPerFrame(fps);
   const duration = Math.floor(item.duration / frame) * frame;
   if (duration < frame) return null;
-  const sideways = item.video !== undefined && item.video.rotation % 180 !== 0;
+  const size = shownSize(item);
   const id = deriveId(`source-preview:${media}`);
   const sequence: Sequence = {
     id,
     name: item.name,
-    width: even(item.video ? (sideways ? item.video.height : item.video.width) : 1920),
-    height: even(item.video ? (sideways ? item.video.width : item.video.height) : 1080),
+    width: even(size?.width ?? 1920),
+    height: even(size?.height ?? 1080),
     fps: [fps[0], fps[1]],
     sampleRate: 48_000,
     background: { kind: "color", color: "#000000", blur: 0.5 },
@@ -37,7 +38,7 @@ export function sourcePreview(
     tracks: [
       {
         id: deriveId(`source-preview-track:${media}`),
-        kind: item.video ? "video" : "audio",
+        kind: size ? "video" : "audio",
         name: "",
         locked: true,
         hidden: false,

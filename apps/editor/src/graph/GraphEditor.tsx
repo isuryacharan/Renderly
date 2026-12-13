@@ -10,6 +10,7 @@ import {
   flicksPerFrame,
   isSeparated,
   snapToFrame,
+  sourceDuration,
   type Clip,
   type Gesture,
   type Key,
@@ -112,7 +113,8 @@ export function GraphEditor({
   const sequence =
     project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
   const clip = graphClip(sequence, selection);
-  const properties = clip && sequence ? graphProperties(clip, sequence) : [];
+  const properties =
+    clip && sequence ? graphProperties(clip, sequence, sourceDuration(project, clip)) : [];
   const property = chosenProperty(properties, state.property);
   // The chosen property's pair, when it is one that can be keyed per axis.
   const named =
@@ -240,11 +242,14 @@ function GraphCanvas({
 
   const from = 0;
   const to = Math.max(clip.duration, 1);
+  /** A time remap keeps keys outside the clip (S9.6): they shape the curve but are not shown. */
+  const shownKey = (key: Key) => key.t >= from && key.t <= to;
   const rangeOf = (list: readonly Key[]): [number, number] => {
     const values: number[] = [];
     const steps = 200;
     for (let k = 0; k <= steps; k++) for (const f of series(list)) values.push(f((to * k) / steps));
     for (const p of points(list)) {
+      if (!shownKey(p.key)) continue;
       values.push(p.at);
       for (const h of Object.values(p.handles)) if (h) values.push(h.v);
     }
@@ -281,7 +286,15 @@ function GraphCanvas({
       g.setTransform(ratio, 0, 0, ratio, 0, 0);
       g.fillStyle = c.field;
       g.fillRect(0, 0, width, height);
-      drawGrid(g, geo, range, width, height, c, property.unit, mode);
+      drawGrid(
+        g,
+        geo,
+        range,
+        width,
+        height,
+        c,
+        mode === "speed" ? (property.speedUnit ?? `${property.unit}/s`) : property.unit,
+      );
       // The playhead, in clip time.
       const local = playhead - clip.start;
       if (local >= from && local <= to) {
@@ -305,6 +318,7 @@ function GraphCanvas({
         g.setLineDash([]);
       });
       for (const [i, p] of points(keys).entries()) {
+        if (!shownKey(p.key)) continue;
         const kx = geo.toX(p.key.t);
         const ky = geo.toY(p.at);
         for (const side of ["in", "out"] as const) {
@@ -360,6 +374,7 @@ function GraphCanvas({
     let best: Target | null = null;
     let distance = HIT;
     points(list).forEach((p, i) => {
+      if (!shownKey(p.key)) return;
       for (const side of ["in", "out"] as const) {
         const h = p.handles[side];
         if (!h) continue;
@@ -372,6 +387,7 @@ function GraphCanvas({
     });
     if (best) return best;
     points(list).forEach((p, i) => {
+      if (!shownKey(p.key)) return;
       const d = Math.hypot(geo.toX(p.key.t) - px, geo.toY(p.at) - py);
       if (d <= distance) {
         distance = d;
@@ -386,6 +402,13 @@ function GraphCanvas({
     component: property.component,
     ...(property.effect === undefined ? {} : { effect: property.effect }),
     field: property.field,
+  };
+
+  /** The value a key is dragged to: source times (S9.6) keep to frames and inside the source. */
+  const keyValue = (value: number, frame: number) => {
+    if (!property.limits) return value;
+    const [low, high] = property.limits;
+    return Math.min(high, Math.max(low, Math.round(value / frame) * frame));
   };
 
   /** The command a drag to (px, py) sends. */
@@ -409,7 +432,7 @@ function GraphCanvas({
         ...base,
         time,
         to: clip.start + at,
-        value: geo.fromY(py) / (scale[0] ?? 1),
+        value: keyValue(geo.fromY(py) / (scale[0] ?? 1), frame),
       };
     }
     const { side } = target;
@@ -531,7 +554,6 @@ function drawGrid(
   height: number,
   c: Palette,
   unit: string,
-  mode: GraphMode,
 ) {
   const [low, high] = range;
   const step = niceStep((high - low) / 5);
@@ -547,7 +569,7 @@ function drawGrid(
     g.stroke();
     g.fillStyle = c.textTertiary;
     g.textAlign = "right";
-    const label = `${Number(v.toFixed(3))}${mode === "speed" ? `${unit}/s` : unit}`;
+    const label = `${Number(v.toFixed(3))}${unit}`;
     g.fillText(label, PAD.left - 6, y);
   }
   g.textAlign = "center";

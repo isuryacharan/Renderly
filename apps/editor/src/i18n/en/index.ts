@@ -3,6 +3,8 @@
 
 import { ai } from "./ai";
 import { app } from "./app";
+import { automation } from "./automation";
+import { suggestion } from "./suggestion";
 import { beats } from "./beats";
 import { bin } from "./bin";
 import { browser } from "./browser";
@@ -18,13 +20,17 @@ import { inspector } from "./inspector";
 import { library } from "./library";
 import { links } from "./links";
 import { loudness } from "./loudness";
+import { prerender } from "./prerender";
 import { reverse } from "./reverse";
 import { scopes } from "./scopes";
+import { soundKeys } from "./soundKeys";
+import { ducking, noise } from "./sound-tools";
 import { studio } from "./studio";
 import { text } from "./text";
 import { store } from "./store";
 import { timeline } from "./timeline";
 import { textEdit } from "./textEdit";
+import { transcript } from "./transcript";
 import { voiceOver } from "./voiceOver";
 
 export const areas = {
@@ -39,6 +45,7 @@ export const areas = {
   timeline,
   library,
   studio,
+  prerender,
   reverse,
   scopes,
   store,
@@ -53,6 +60,12 @@ export const areas = {
   compound,
   beats,
   voiceOver,
+  soundKeys,
+  transcript,
+  automation,
+  suggestion,
+  noise,
+  ducking,
 };
 
 export const en = {
@@ -67,6 +80,7 @@ export const en = {
   ...timeline,
   ...library,
   ...studio,
+  ...prerender,
   ...reverse,
   ...scopes,
   ...links,
@@ -81,4 +95,10 @@ export const en = {
   ...compound,
   ...beats,
   ...voiceOver,
+  ...soundKeys,
+  ...transcript,
+  ...automation,
+  ...suggestion,
+  ...noise,
+  ...ducking,
 } as const;

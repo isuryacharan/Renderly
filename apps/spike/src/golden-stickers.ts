@@ -79,15 +79,43 @@ function head(width: number, height: number): Uint8Array[] {
   ihdr.set([8, 6, 0, 0, 0], 8);
   return [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr)];
 }
-async function png(rgba: Uint8Array, width: number, height: number): Promise<Uint8Array> {
+export async function png(rgba: Uint8Array, width: number, height: number): Promise<Uint8Array> {
   return concat([
     ...head(width, height),
     chunk("IDAT", await imageData(rgba, width, height)),
     chunk("IEND", new Uint8Array()),
   ]);
 }
+/** An RGB PNG of any size, compressed row by row (`row(y)` gives each row's bytes). */
+export async function rowsPng(
+  width: number,
+  height: number,
+  row: (y: number) => Uint8Array,
+): Promise<Uint8Array> {
+  let y = 0;
+  const rows = new ReadableStream<BufferSource>({
+    pull(controller) {
+      if (y === height) return controller.close();
+      const line = new Uint8Array(width * 3 + 1);
+      line.set(row(y++), 1);
+      controller.enqueue(line);
+    },
+  });
+  const data = await new Response(rows.pipeThrough(new CompressionStream("deflate"))).arrayBuffer();
+  const ihdr = new Uint8Array(13);
+  new DataView(ihdr.buffer).setUint32(0, width);
+  new DataView(ihdr.buffer).setUint32(4, height);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  const [signature] = head(width, height);
+  return concat([
+    signature as Uint8Array,
+    chunk("IHDR", ihdr),
+    chunk("IDAT", new Uint8Array(data)),
+    chunk("IEND", new Uint8Array()),
+  ]);
+}
 /** Frames of `delay` = 1/den s each, looping. */
-async function apng(frames: Uint8Array[], width: number, height: number, den: number) {
+export async function apng(frames: Uint8Array[], width: number, height: number, den: number) {
   const parts = [...head(width, height), chunk("acTL", words(frames.length, 0))];
   let sequence = 0;
   for (const [i, rgba] of frames.entries()) {
@@ -109,7 +137,7 @@ async function apng(frames: Uint8Array[], width: number, height: number, den: nu
 // ---- pictures ----
 
 /** 8-bit straight RGBA from a function of the pixel: only alphas 0, 128 and 255. */
-function picture(width: number, height: number, shade: (x: number, y: number) => number[]) {
+export function picture(width: number, height: number, shade: (x: number, y: number) => number[]) {
   const rgba = new Uint8Array(width * height * 4);
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) rgba.set(shade(x, y), (y * width + x) * 4);
@@ -117,7 +145,11 @@ function picture(width: number, height: number, shade: (x: number, y: number) =>
 }
 
 /** Straight 8-bit RGBA as the reference's premultiplied picture. */
-function premultiplied(rgba: Uint8Array | Uint8ClampedArray, width: number, height: number): Image {
+export function premultiplied(
+  rgba: Uint8Array | Uint8ClampedArray,
+  width: number,
+  height: number,
+): Image {
   const data = new Float32Array(width * height * 4);
   for (let i = 0; i < width * height; i++) {
     const a = (rgba[i * 4 + 3] as number) / 255;
@@ -128,7 +160,7 @@ function premultiplied(rgba: Uint8Array | Uint8ClampedArray, width: number, heig
 }
 
 /** A gold disc with a half-transparent blue band through it, on nothing. */
-function still(width: number, height: number) {
+export function still(width: number, height: number) {
   return picture(width, height, (x, y) => {
     const dx = (x + 0.5 - width / 2) / (height * 0.4);
     const dy = (y + 0.5 - height / 2) / (height * 0.4);
@@ -139,7 +171,7 @@ function still(width: number, height: number) {
 }
 
 /** Frame `i` of four: a square in another corner and colour each frame. */
-function animatedFrame(width: number, height: number, i: number) {
+export function animatedFrame(width: number, height: number, i: number) {
   const colours = [
     [230, 60, 60],
     [60, 200, 90],

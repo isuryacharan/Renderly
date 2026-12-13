@@ -43,6 +43,7 @@ import {
   type LutData,
   type ReferenceEffect,
   type ReferenceLayer,
+  type MediaImageData,
   type StickerData,
   type TextFontData,
   type TextItemData,
@@ -57,6 +58,7 @@ import {
 } from "./golden-effects";
 import { loadTransitions, transitionCases, transitionChecks } from "./golden-transitions";
 import { builtinCases, builtinDeterminism, builtinReference, loadBuiltin } from "./golden-builtin";
+import { imageGolden } from "./golden-images";
 import { stickerGolden } from "./golden-stickers";
 import { textGolden } from "./golden-text";
 import { linkDeterminism, motionCases, motionDeterminism } from "./golden-motion";
@@ -1108,6 +1110,8 @@ let builtin: EffectItemData[] = [];
 let effect: ReferenceEffect | undefined;
 /** Stickers (S3.10) and their determinism cases. */
 let stickers: StickerData[] = [];
+/** Images as media (decision 0064), by key. */
+let mediaImages: Record<string, MediaImageData> = {};
 let stickerDeterminism: Record<string, (n: number) => ReferenceLayer[]> = {};
 /** Text clips (S4.3): the fonts they use (none when .cache/fonts is missing). */
 let textFonts: TextFontData[] = [];
@@ -1120,6 +1124,7 @@ const effectErrors: Record<string, string> = {};
 const gpuOptions = (emoji = false) => ({
   effects: [...(packs?.items ?? []), ...transitions, ...builtin],
   stickers,
+  images: mediaImages,
   fonts: emoji && emojiFont ? [...textFonts, emojiFont] : textFonts,
   textItems,
   onEffectError: (key: string, message: string) => (effectErrors[key] = message),
@@ -1321,20 +1326,26 @@ void Promise.all([
   loadTransitions(),
   loadBuiltin(),
   stickerGolden(base, WIDTH, HEIGHT),
+  imageGolden(base, WIDTH, HEIGHT),
   textGolden(base, WIDTH, HEIGHT),
   backgroundCases(),
 ])
-  .then(async ([loaded, builtinTransitions, own, stickerSet, textSet, backgrounds]) => {
+  .then(async ([loaded, builtinTransitions, own, stickerSet, imageSet, textSet, backgrounds]) => {
     Object.assign(CASES, backgrounds);
     stickers = stickerSet.stickers;
     // Text cases need the Noto fonts in .cache/fonts; without them they are left out (and said).
-    stickerDeterminism = { ...stickerSet.determinism, ...(textSet?.determinism ?? {}) };
+    stickerDeterminism = {
+      ...stickerSet.determinism,
+      ...imageSet.determinism,
+      ...(textSet?.determinism ?? {}),
+    };
+    mediaImages = imageSet.images;
     textFonts = textSet?.fonts ?? [];
     emojiFont = textSet?.emoji ?? null;
     textItems = textSet?.textItems ?? {};
     if (textSet) Object.assign(CASES, textSet.cases);
     else document.getElementById("results")?.append("Text cases skipped: no fonts in .cache/fonts");
-    Object.assign(CASES, stickerSet.cases);
+    Object.assign(CASES, stickerSet.cases, imageSet.cases);
     packs = loaded;
     transitions = builtinTransitions;
     builtin = own;

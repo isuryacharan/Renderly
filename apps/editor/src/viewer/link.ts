@@ -22,6 +22,7 @@ import { itemLibrary } from "../items/library";
 import { captionStyles } from "../captions/caption-styles";
 import { onTextFontFeed, textFontFeed } from "../fonts/text-fonts";
 import { onProjectProxies, projectProxies } from "../proxies/proxies";
+import { onPrerender, prerender } from "../prerender/prerender";
 import { onReverseCopies, reverseCopies } from "../reverse/copies";
 import { transitionLibrary } from "../effects/transitions";
 import {
@@ -42,6 +43,7 @@ import {
   type ViewStore,
 } from "@renderly/core";
 import {
+  mediaImageKey,
   cutsFromGraph,
   effectDataKey,
   OUTPUT_SAMPLE_RATE,
@@ -49,6 +51,7 @@ import {
   type EffectItemData,
   type StickerData,
   type AudioOpenResult,
+  type CachedRange,
   type MixPlan,
   type Preview,
   type PreviewOverride,
@@ -58,6 +61,7 @@ import {
 import type { AudioOutput } from "@renderly/audio";
 import type { MediaStatus } from "../editor/media-status";
 import { MeterState } from "./meters";
+import { imageData } from "../export/images";
 import { t } from "../i18n";
 import { codecName } from "@renderly/storage";
 
@@ -76,6 +80,9 @@ function soundReason(result: AudioOpenResult): string | undefined {
   }
 }
 
+/** How long a paused project rests before its prerendered ranges are looked up for it, ms. */
+const OFFER_MS = 250;
+
 /** Refreshes to wait for a play request to take effect before giving up (about 2 s at 60 Hz). */
 const START_TIMEOUT_REFRESHES = 120;
 
@@ -86,9 +93,14 @@ export class EngineLink {
   /** Why a source's sound cannot play, by source index (none: it plays, or has no sound). */
   private readonly soundReasons = new Map<number, string>();
   private sourceCount = 0;
+  /** The image files (decision 0064) the renderer has, by key. */
+  private readonly sentImages = new Map<string, File>();
   private sentHash: string | null = null;
   /** The timeline plays at least to here (a recording is running, S8.4); 0 when not. */
   private heldOpen = 0;
+  /** The prerendered ranges the engine may play (S9.3), and the wait before they are renewed. */
+  private offered: CachedRange[] = [];
+  private offerTimer: ReturnType<typeof setTimeout> | null = null;
   private syncing = false;
   private again = false;
   private graph: SequenceGraph | null = null;
@@ -290,6 +302,11 @@ export class EngineLink {
     preview.onStats((stats) => {
       this.stats = stats;
       effectLibrary.reportTimes(stats.effects);
+      prerender?.report(stats);
+    });
+    preview.onRangeFailed((key) => {
+      this.offered = this.offered.filter((range) => range.key !== key);
+      prerender?.failed(key);
     });
     this.cleanup.push(store.subscribe(() => this.sync()));
     // Proxies switched on or off, made or removed: the pictures' files change (decision 0048).
@@ -312,6 +329,17 @@ export class EngineLink {
       }),
     );
     this.cleanup.push(() => unsubscribeCopies?.());
+    // Ranges rendered, deleted or no longer good (decision 0055).
+    let unsubscribeRanges: (() => void) | null = null;
+    this.cleanup.push(
+      onPrerender((value) => {
+        unsubscribeRanges?.();
+        unsubscribeRanges = value?.subscribe(() => this.renewRanges()) ?? null;
+        this.renewRanges();
+      }),
+      () => unsubscribeRanges?.(),
+      () => this.offerTimer !== null && clearTimeout(this.offerTimer),
+    );
     this.cleanup.push(status.subscribe(() => this.sync()));
     this.cleanup.push(
       view.select(
@@ -346,6 +374,10 @@ export class EngineLink {
     this.cleanup.push(
       view.select(
         (s) => s.source?.media ?? null,
+        () => this.sync(),
+      ),
+      view.select(
+        (s) => s.suggestion,
         () => this.sync(),
       ),
     );
@@ -572,6 +604,11 @@ export class EngineLink {
   ): Promise<{ ok: true; color: string } | { ok: false; reason: string }> {
     await this.settled();
     await this.seekChain;
+    if (this.view.get().playing && this.stats?.ranges.showing) {
+      // The picture now comes from a rendered range; the clip's own picture is drawn at rest.
+      await this.pause();
+      await this.preview.seek(this.view.get().playhead);
+    }
     const graph = this.graph;
     const shown =
       graph && frameAt(graph, this.view.get().playhead).layers.find((l) => l.clip === clip);
@@ -588,12 +625,13 @@ export class EngineLink {
   }
 
   /**
-   * What the viewer shows: the sequence on screen, or (source preview) a sequence made only here
+   * What the viewer shows: the sequence on screen, a suggestion's copy of one (S16.2), or (source preview) a sequence made only here
    * that plays one library item on the sequence's frame grid.
    */
   private target(): { project: Project; sequence: Project["sequences"][number] | undefined } {
-    const project = this.store.project;
-    const id = this.view.get().sequence;
+    const { suggestion } = this.view.get();
+    const project = suggestion?.project ?? this.store.project;
+    const id = suggestion?.sequence ?? this.view.get().sequence;
     const sequence = project.sequences.find((s) => s.id === id) ?? project.sequences[0];
     const source = this.view.get().source;
     if (source && sequence) {
@@ -608,6 +646,43 @@ export class EngineLink {
   }
 
   // --- project to engine ---
+
+  /**
+   * Gives the engine the prerendered ranges it may play. At any moment those are only ranges of
+   * the edit list the engine has: before an update the ones the edit leaves alone (`keep`), after
+   * it all there are for the project as it now is.
+   */
+  private offerRanges(keep = false): void {
+    if (this.offerTimer !== null) clearTimeout(this.offerTimer);
+    this.offerTimer = null;
+    if (this.closed) return;
+    const none = { ranges: [] as CachedRange[], frame: 0, length: 0 };
+    // Looking them up takes a moment on a long timeline: only while they are in use.
+    const idle = keep && !this.view.get().playing;
+    const { ranges, frame, length } =
+      !prerender || idle || this.view.get().source ? none : prerender.ranges();
+    const name = (range: CachedRange) => `${range.key}@${range.start}`;
+    const before = new Set(this.offered.map(name));
+    const next = keep ? ranges.filter((range) => before.has(name(range))) : ranges;
+    if (next.length === 0 && this.offered.length === 0 && frame === this.offeredFrame) return;
+    if (next.length === before.size && next.every((range) => before.has(name(range)))) return;
+    this.offered = next;
+    this.offeredFrame = frame;
+    this.preview.setRanges(next, frame, length);
+  }
+  private offeredFrame = 0;
+
+  /** The ranges changed: at once while playing, else after a rest. */
+  private renewRanges(): void {
+    if (this.syncing || !this.loaded || this.closed) return;
+    if (this.view.get().playing) return this.offerRanges();
+    this.offerTimer ??= setTimeout(() => {
+      this.offerTimer = null;
+      // Not while an edit is being made: it would look the project over again and again.
+      if (this.store.project !== this.store.committed) return this.renewRanges();
+      if (!this.syncing) this.offerRanges();
+    }, OFFER_MS);
+  }
 
   /** Sends the newest edit list if it changed. Coalesces: one update in flight at a time. */
   async sync(): Promise<void> {
@@ -627,6 +702,7 @@ export class EngineLink {
     } finally {
       this.syncing = false;
     }
+    this.renewRanges();
   }
 
   /**
@@ -682,16 +758,28 @@ export class EngineLink {
     // Hash the files too: a relinked item is a different file under the same media id. A file the
     // engine does not have yet (-1) is told from none at all: a reverse copy appears that way.
     const files = [
-      ...graph.layers.flatMap((l) => l.clips.map((c) => pictureFileOf(c.media))),
+      ...graph.layers.flatMap((l) => l.clips.map((c) => (c.image ? null : pictureFileOf(c.media)))),
       ...sound.voices.map((v) => fileOf(v.media)),
       ...graph.layers.flatMap((l) =>
         l.clips.map((c) =>
           c.reverse === undefined
             ? null
-            : (copyOf(c.media, c.reverse - c.out, c.reverse - c.in)?.file ?? null),
+            : (copyOf(c.media, Math.max(0, c.reverse - c.out), c.reverse - c.in)?.file ?? null),
         ),
       ),
     ];
+    // Image files travel by key, not as sources: they are decoded whole, not as streams. One kept
+    // by an offline or removed item is taken away once the edit list no longer names it.
+    const images = new Map<string, File>();
+    for (const clip of graph.layers.flatMap((l) => l.clips)) {
+      const file = clip.image ? fileOf(clip.media) : null;
+      if (file) images.set(mediaImageKey(clip.media), file);
+    }
+    for (const [key, file] of images) {
+      if (this.sentImages.get(key) === file) continue;
+      this.sentImages.set(key, file);
+      this.preview.setImage(key, imageData(project, key, file));
+    }
     const hash = `${graphHash(graph)}:${audioGraphHash(sound)}:${files.map((f) => (f ? this.indexOf(f, false) : "")).join(",")}:${this.heldOpen}`;
     if (hash === this.sentHash) return;
     const added: File[] = [];
@@ -730,6 +818,7 @@ export class EngineLink {
     this.mix = mix;
     this.soundTracks = sound.tracks.map((t) => t.id);
     const started = performance.now();
+    this.offerRanges(true);
     const before = this.preview.readPlayhead();
     const loaded = await this.preview.update(
       added,
@@ -743,6 +832,11 @@ export class EngineLink {
     if (before.playing && this.preview.readPlayhead().playing && loaded.refresh !== undefined)
       this.updateRefreshes.push(Math.max(0, loaded.refresh - before.refreshes) + 1);
     this.lastUpdateMs = performance.now() - started;
+    for (const key of [...this.sentImages.keys()])
+      if (!images.has(key)) {
+        this.sentImages.delete(key);
+        this.preview.setImage(key, null);
+      }
     this.updates++;
     this.sentHash = hash;
     this.pictureFiles = [...pictureFiles];
@@ -914,6 +1008,7 @@ export class EngineLink {
     // A seek still waiting to be sent would arrive after the play request and stop playback (seen
     // on slow machines, where exact seeks queue up behind each other): drop it.
     this.seekWanted = null;
+    if (!this.syncing && this.loaded) this.offerRanges();
     this.started = false;
     this.startRefresh = this.preview.readPlayhead().refreshes;
     this.view.set({ playing: true, peek: null, scrubbing: false });

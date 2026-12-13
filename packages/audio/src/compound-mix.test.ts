@@ -242,3 +242,134 @@ describe("a compound's sound", () => {
     expect(Math.max(...Array.from(quanta[0] as Float32Array).map(Math.abs))).toBeGreaterThan(0.01);
   });
 });
+
+describe("a remapped compound's sound (S9.6, decision 0056)", () => {
+  const remapped = (keys: [number, number][], own: unknown[] = [], extra: object = {}) =>
+    project([
+      {
+        id: MAIN,
+        name: "Main",
+        tracks: [
+          {
+            id: id("tv"),
+            kind: "video",
+            clips: [
+              {
+                id: id("ck"),
+                sequence: NEST,
+                start: s(1),
+                duration: s(3),
+                in: 0,
+                speed: 1,
+                enabled: true,
+                components: [
+                  ...(keys.length > 0
+                    ? [
+                        {
+                          type: "remap",
+                          time: 0,
+                          keys: {
+                            time: keys.map(([t, v]) => ({ t: s(t), v: s(v), ease: "linear" })),
+                          },
+                        },
+                      ]
+                    : []),
+                  ...own,
+                ],
+                ...extra,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: NEST,
+        name: "Nest",
+        tracks: [{ id: id("tn"), kind: "video", clips: [audioClip("e", s(0.5), s(2), inner)] }],
+      },
+    ]);
+  const [from, to] = span(1, 4) as [number, number];
+  /** The gain the mix gives the left channel's input at each sample where there is enough of it. */
+  const gains = (p: Project, chunks = [1024]) => {
+    const [left] = mix(plan(p), from, to, chunks);
+    return Array.from(left as Float32Array, (v, i) => {
+      const x = signal(0, 0, from + i);
+      return Math.abs(x) > 0.2 ? v / x : NaN;
+    });
+  };
+  const close = (a: number[], b: number[]) => {
+    let worst = 0;
+    a.forEach((v, i) => {
+      const w = b[i] as number;
+      if (!Number.isNaN(v) && !Number.isNaN(w)) worst = Math.max(worst, Math.abs(v - w));
+    });
+    return worst;
+  };
+
+  it("mapped straight through, or at one speed, mixes as the compound itself does", () => {
+    const own = [
+      { type: "audio", gain: -2 },
+      { type: "audioFade", in: s(0.4), out: s(0.4) },
+    ];
+    expect(
+      close(
+        gains(
+          remapped(
+            [
+              [0, 0],
+              [3, 3],
+            ],
+            own,
+          ),
+        ),
+        gains(remapped([], own)),
+      ),
+    ).toBeLessThan(1e-4);
+    const fast = gains(remapped([], own, { speed: 0.5 }));
+    expect(
+      close(
+        gains(
+          remapped(
+            [
+              [0, 0],
+              [3, 1.5],
+            ],
+            own,
+          ),
+        ),
+        fast,
+      ),
+    ).toBeLessThan(1e-3);
+  });
+
+  it("run backwards, its keys and fades run backwards", () => {
+    const forwards = gains(
+      remapped([
+        [0, 0],
+        [3, 3],
+      ]),
+    );
+    const backwards = gains(
+      remapped([
+        [0, 3],
+        [3, 0],
+      ]),
+    );
+    expect(close(backwards, [...forwards].reverse())).toBeLessThan(2e-3);
+    expect(Math.max(...forwards.filter((v) => !Number.isNaN(v)))).toBeGreaterThan(0.5);
+  });
+
+  it("gives the same samples in any chunks", () => {
+    const p = remapped([
+      [0, 0],
+      [1, 2],
+      [1.5, 2],
+      [3, 0.2],
+    ]);
+    const a = mix(plan(p), from, to, [1024]);
+    for (const chunks of [[128], [777, 64, 2048]]) {
+      const b = mix(plan(p), from, to, chunks);
+      expect(a.map((x, i) => x.every((v, k) => v === b[i]?.[k]))).toEqual([true, true]);
+    }
+  });
+});

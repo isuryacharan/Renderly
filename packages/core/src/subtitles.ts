@@ -14,6 +14,7 @@
 // - Text is UTF-8 (a byte order mark is ignored); right-to-left and Indic text pass through as is.
 
 import {
+  captionPageSpans,
   captionTimeOf,
   isCaptionTrack,
   pageLines,
@@ -21,6 +22,7 @@ import {
   type CaptionWordValue,
 } from "./captions";
 import type { Clip, Sequence } from "./schema";
+import { isRemapped } from "./remap";
 import { clipEnd } from "./timeline";
 
 export type SubtitleFormat = "srt" | "vtt" | "ass";
@@ -558,8 +560,27 @@ export function clipCues(clip: Clip): Cue[] {
   if (!words) return cues;
   const from = clip.start;
   const to = clipEnd(clip);
+  const remapped = isRemapped(clip);
   const at = (s: number) => Math.min(Math.max(captionTimeOf(clip, s), from), to);
   for (const page of visiblePages(clip)) {
+    if (remapped) {
+      // Once for each time the clip passes the page (S9.6). Its words keep no times of their own:
+      // they may be spoken backwards, or not at all.
+      for (const { start, end } of captionPageSpans(clip, page)) {
+        let index = page.from;
+        const lines = pageLines(words, page).map((line) =>
+          line.map((): CueWord => {
+            const word = words[index++];
+            return {
+              text: word?.text ?? "",
+              ...(word?.emphasis ? { emphasis: true } : {}),
+            };
+          }),
+        );
+        if (end > start) cues.push({ start, end, lines });
+      }
+      continue;
+    }
     let index = page.from;
     const lines = pageLines(words, page).map((line) =>
       line.map((): CueWord => {

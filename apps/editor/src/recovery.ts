@@ -42,6 +42,10 @@ export async function saveRecoveryCopy(): Promise<string> {
   const source = await subdir(root, folder, false);
   const target = await subdir(root, copy, false);
   for (const part of ["media", "luts", "images", "cache", "packs"])
-    await copyDir(await subdir(source, part), await subdir(target, part));
+    await copyDir(
+      await subdir(source, part),
+      await subdir(target, part),
+      part === "cache" ? ["prerender"] : [],
+    );
   return name;
 }

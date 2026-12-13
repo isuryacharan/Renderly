@@ -12,7 +12,7 @@ import "./link-commands";
 import "./reference-commands";
 import "./text-commands";
 import type { Command } from "./commands";
-import type { Expression } from "./components";
+import { drivableRange, type Expression } from "./components";
 import { noise1 } from "./drive";
 import { evaluateSequence, frameAt, frameTextAt, graphHash, type SequenceGraph } from "./evaluate";
 import { evaluateAudio } from "./evaluate-audio";
@@ -184,6 +184,14 @@ describe("evaluating expressions", () => {
     ok(s, set("a", "rotation", "frame + seconds(15) + frames(2)"));
     const b = frameAt(evaluateSequence(s.project, SEQ), (10 + 7) * FRAME).layers[0]!.transform;
     expect(b.rotation).toBeCloseTo(7 + 0.5 + 60, 9);
+  });
+
+  it("takes a number's range from its schema, and no whole numbers", () => {
+    expect(drivableRange("transform", "opacity")).toEqual({ min: 0, max: 1 });
+    expect(drivableRange("transform", "scale.x")).toEqual({ min: 1e-6 });
+    expect(drivableRange("transform", "rotation")).toEqual({});
+    expect(drivableRange("audio", "stream")).toBeNull();
+    expect(drivableRange("counter", "decimals")).toBeNull();
   });
 
   it("follows its source's final value, with and without a delay, clamped to its span", () => {

@@ -251,6 +251,8 @@ export const ICONS = {
   "pack": [["path",{"d":"M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5"}],["path",{"d":"M12 12l8 -4.5"}],["path",{"d":"M12 12l0 9"}],["path",{"d":"M12 12l-8 -4.5"}],["path",{"d":"M16 5.25l-8 4.5"}]],
   /** Speech recognition: the speech models and transcribing a media item's speech (S4.7). Tabler: badge-cc. */
   "captions": [["path",{"d":"M3 7a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-10"}],["path",{"d":"M10 10.5a1.5 1.5 0 0 0 -3 0v3a1.5 1.5 0 0 0 3 0"}],["path",{"d":"M17 10.5a1.5 1.5 0 0 0 -3 0v3a1.5 1.5 0 0 0 3 0"}]],
+  /** The transcript: the words spoken in the sequence, and editing by them (S11.5). Tabler: file-text. */
+  "transcript": [["path",{"d":"M14 3v4a1 1 0 0 0 1 1h4"}],["path",{"d":"M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"}],["path",{"d":"M9 9l1 0"}],["path",{"d":"M9 13l6 0"}],["path",{"d":"M9 17l6 0"}]],
   /** The media library: imported video, audio and pictures. Tabler: photo-video. */
   "media": [["path",{"d":"M9 15h-3a3 3 0 0 1 -3 -3v-6a3 3 0 0 1 3 -3h6a3 3 0 0 1 3 3v3"}],["path",{"d":"M9 12a3 3 0 0 1 3 -3h6a3 3 0 0 1 3 3v6a3 3 0 0 1 -3 3h-6a3 3 0 0 1 -3 -3l0 -6"}],["path",{"d":"M3 12l2.296 -2.296a2.41 2.41 0 0 1 3.408 0l.296 .296"}],["path",{"d":"M14 13.5v3l2.5 -1.5l-2.5 -1.5"}],["path",{"d":"M7 6v.01"}]],
   /** Transitions between clips. Tabler: transition-right. */
@@ -289,8 +291,12 @@ export const ICONS = {
   "stop": [["path",{"d":"M5 7a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2l0 -10"}]],
   /** Find the beats of a clip's sound and mark them on the clip. Tabler: metronome. */
   "beats": [["path",{"d":"M14.153 8.188l-.72 -3.236a2.493 2.493 0 0 0 -4.867 0l-3.025 13.614a2 2 0 0 0 1.952 2.434h7.014a2 2 0 0 0 1.952 -2.434l-.524 -2.357m-4.935 1.791l9 -13"}],["path",{"d":"M19 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}]],
+  /** Turn music down while somebody speaks. Tabler: ear. */
+  "duck": [["path",{"d":"M6 10a7 7 0 1 1 13 3.6a10 10 0 0 1 -2 2a8 8 0 0 0 -2 3a4.5 4.5 0 0 1 -6.8 1.4"}],["path",{"d":"M10 10a3 3 0 1 1 5 2.2"}]],
   /** Add a marker on a clip (it moves with the clip). Tabler: bookmark-plus. */
   "clip-marker": [["path",{"d":"M12 17l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v5"}],["path",{"d":"M16 19h6"}],["path",{"d":"M19 16v6"}]],
+  /** Key a clip's source time (S9.6). Tabler: clock-edit. */
+  "time-remap": [["path",{"d":"M21 12a9 9 0 1 0 -9.972 8.948c.32 .034 .644 .052 .972 .052"}],["path",{"d":"M12 7v5l2 2"}],["path",{"d":"M18.42 15.61a2.1 2.1 0 0 1 2.97 2.97l-3.39 3.42h-3v-3l3.42 -3.39"}]],
   /** Show or hide the graph editor (S5.3). Tabler: vector-spline. */
   "graph-editor": [["path",{"d":"M17 4a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2"}],["path",{"d":"M3 18a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2"}],["path",{"d":"M17 5c-6.627 0 -12 5.373 -12 12"}]],
   /** The graph editor's value graph. Tabler: chart-line. */
@@ -313,6 +319,8 @@ export const ICONS = {
   "camera": [["path",{"d":"M15 10l4.553 -2.276a1 1 0 0 1 1.447 .894v6.764a1 1 0 0 1 -1.447 .894l-4.553 -2.276v-4"}],["path",{"d":"M3 8a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -8"}]],
   /** Proxies: small copies of large footage that the preview plays instead. Tabler: bolt. */
   "proxy": [["path",{"d":"M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"}]],
+  /** Parts of the timeline rendered ahead so they play smoothly. Tabler: progress-check. */
+  "render": [["path",{"d":"M10 20.777a8.942 8.942 0 0 1 -2.48 -.969"}],["path",{"d":"M14 3.223a9.003 9.003 0 0 1 0 17.554"}],["path",{"d":"M4.579 17.093a8.961 8.961 0 0 1 -1.227 -2.592"}],["path",{"d":"M3.124 10.5c.16 -.95 .468 -1.85 .9 -2.675l.169 -.305"}],["path",{"d":"M6.907 4.579a8.954 8.954 0 0 1 3.093 -1.356"}],["path",{"d":"M9 12l2 2l4 -4"}]],
   /** A compound clip: clips grouped into one, on the timeline and to make one. Tabler: stack-2. */
   "compound": [["path",{"d":"M12 4l-8 4l8 4l8 -4l-8 -4"}],["path",{"d":"M4 12l8 4l8 -4"}],["path",{"d":"M4 16l8 4l8 -4"}]],
   /** Expand a compound clip: put its clips back on the timeline. Tabler: stack-pop. */
@@ -325,6 +333,8 @@ export const ICONS = {
   "expression": [["path",{"d":"M3 19a2 2 0 0 0 2 2c2 0 2 -4 3 -9s1 -9 3 -9a2 2 0 0 1 2 2"}],["path",{"d":"M5 12h6"}],["path",{"d":"M15 12l6 6"}],["path",{"d":"M15 18l6 -6"}]],
   /** Start the selected clips one after another. Tabler: stairs-down. */
   "stagger": [["path",{"d":"M22 21h-5v-5h-5v-5h-5v-5h-5"}],["path",{"d":"M18 3v7"}],["path",{"d":"M15 7l3 3l3 -3"}]],
+  /** Automation: a script or agent working on the project. Tabler: robot. */
+  "automation": [["path",{"d":"M6 6a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2l0 -4"}],["path",{"d":"M12 2v2"}],["path",{"d":"M9 12v9"}],["path",{"d":"M15 12v9"}],["path",{"d":"M5 16l4 -2"}],["path",{"d":"M15 14l4 2"}],["path",{"d":"M9 18h6"}],["path",{"d":"M10 8v.01"}],["path",{"d":"M14 8v.01"}]],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

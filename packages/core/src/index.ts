@@ -22,6 +22,7 @@ export {
   EffectParamValue,
   REPEATABLE_COMPONENTS,
   componentTypes,
+  drivableRange,
   Ease,
   Keyframe,
   Keys,
@@ -94,7 +95,18 @@ export {
   type FailureCode,
 } from "./commands";
 export {
+  AUTOMATION_PROTOCOL,
+  AutomationHost,
+  automationCapabilities,
+  MAX_REQUEST_LENGTH,
+  type AutomationAccess,
+  type AutomationEyes,
+  type AutomationReply,
+} from "./automation";
+export {
   ProjectStore,
+  type BatchOptions,
+  type BatchResult,
   type DispatchOptions,
   type DispatchResult,
   type Gesture,
@@ -131,10 +143,16 @@ export {
   snapTargets,
   snapTo,
   clipTiming,
+  hasPicture,
+  IMAGE_DURATION,
+  imageOf,
   isAdjustment,
   isCamera,
+  isImage,
   isNull,
   isSourceless,
+  isStill,
+  shownSize,
   isSticker,
   isText,
   STICKER_SPAN,
@@ -180,6 +198,25 @@ export {
   withLinked,
 } from "./timeline-commands";
 export { ReverseClips } from "./reverse-command";
+export { canRemap, RemapClips } from "./remap-command";
+export {
+  fitKeys,
+  isRemapped,
+  remapAt,
+  remapKeys,
+  remapOf,
+  remapPieces,
+  remapProblem,
+  remapRange,
+  remapStep,
+  remapTimes,
+  REVERSE_SLACK,
+  timingSpans,
+  turnedLead,
+  type RemapComponent,
+  type RemapPiece,
+} from "./remap";
+export { keyedTime, thenClock, thenLine, thenStep, whenClock, type ClockStep } from "./clock";
 export {
   INTERPOLATIONS,
   isReversed,
@@ -244,8 +281,25 @@ export {
   type ReferenceRole,
 } from "./references";
 export { Crossfade, DetachAudio, LinkClips, UnlinkClips } from "./audio-commands";
+export { SetSequenceState } from "./target-state";
+export { InsertSequence, ReplaceSequence, SequenceDraft, type DraftSummary } from "./draft";
+export { Suggestions, type Suggestion, type SuggestionOutcome } from "./suggestions";
 export { ExpandCompound, MakeCompound, nestedTrackId } from "./compound-commands";
 export * from "./loudness";
+export {
+  Duck,
+  duckCorners,
+  duckedKeys,
+  duckingVoices,
+  duckProblem,
+  isDucked,
+  speechOnTimeline,
+  Unduck,
+  type DuckShape,
+  type DuckVoice,
+  type Span,
+} from "./duck";
+export { noiseSubject, type NoiseTarget } from "./noise-reduction";
 export { LoudnessNormalisation } from "./loudness-schema";
 export * from "./audio-effects-schema";
 export {
@@ -259,6 +313,7 @@ export {
   audioGraphHash,
   audioSourcesHash,
   evaluateAudio,
+  FASTEST,
   type AudioEffectUse,
   type AudioGraph,
   type AudioTrackInfo,
@@ -279,6 +334,15 @@ export {
   SetKeyframe,
   ShapeKeyframePath,
 } from "./keyframe-commands";
+export { BakeKeyframes, MAX_BAKED_KEYS } from "./bake-command";
+export {
+  fullRange,
+  levelOnFrames,
+  ontoRange,
+  pulsesOnFrames,
+  smoothFrames,
+  type FrameValues,
+} from "./sound-frames";
 export {
   bezierPoint,
   bezierTangent,
@@ -477,6 +541,7 @@ export {
   DEFAULT_PAUSE_GAP,
   OriginalWord,
   captionPageAt,
+  captionPageSpans,
   captionSourceAt,
   captionTimeOf,
   captionWordAt,
@@ -599,3 +664,27 @@ export {
   type Box,
 } from "./layout";
 export type { Expression, LinkBinding } from "./components";
+export { RemoveWords, RestoreWords } from "./transcript-commands";
+export {
+  DEFAULT_REVIEW,
+  cutsForReview,
+  cutsForWords,
+  endsSentence,
+  restoresForWords,
+  reviewOf,
+  soundingSpeech,
+  speechClips,
+  speechKey,
+  spokenAt,
+  transcriptOf,
+  wordKey,
+  type LevelOf,
+  type ReviewItem,
+  type SequenceTranscript,
+  type Speech,
+  type SpeechClip,
+  type SpeechSkip,
+  type TranscriptParagraph,
+  type TranscriptWord,
+  type WordCuts,
+} from "./transcript";

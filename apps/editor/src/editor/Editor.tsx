@@ -2,16 +2,17 @@
 // status, and lays out the four panels. The panels are empty frames until M2 fills them.
 
 import { ProjectProxies, setProjectProxies } from "../proxies/proxies";
+import { Prerender, setPrerender } from "../prerender/prerender";
 import { ReverseCopies, setReverseCopies } from "../reverse/copies";
-import { ViewStore, type Project } from "@renderly/core";
-import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/storage";
+import { Suggestions, ViewStore, type Project } from "@renderly/core";
+import { ProjectSession, RangeStore, subdir, type Role, type SaveEvent } from "@renderly/storage";
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FontChoice } from "../actions/registry";
 import { faceStates, FontsDialog } from "../fonts/FontsDialog";
 import { pickFontFiles } from "../fonts/pick";
 import { ProjectFonts } from "../fonts/project-fonts";
-import { setTextFontFeed, TextFontFeed } from "../fonts/text-fonts";
+import { onTextFontFeed, setTextFontFeed, TextFontFeed } from "../fonts/text-fonts";
 import { studio } from "../studio/studio";
 import { ALL_ACTION_LISTS } from "../actions/all-actions";
 import { configuredGuide } from "../help/guide";
@@ -26,6 +27,8 @@ import { navigate } from "../route";
 import { settleNest } from "../compound/navigation";
 import { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
+import { transitionLibrary } from "../effects/transitions";
+import { itemLibrary } from "../items/library";
 import { ProjectPacks } from "../effects/project-packs";
 import { packStore } from "../store/store";
 import { useStoreRevision } from "../store/StoreBrowser";
@@ -37,7 +40,11 @@ import { Exports } from "../export/exports";
 import { analysisCacheFor } from "./analysis";
 import { EditingDialogs } from "./EditingDialogs";
 import { LinkWindows } from "../links/LinkWindows";
+import { Automation } from "../automation/automation";
+import { AutomationCentre } from "../automation/AutomationCentre";
+import { SuggestionCentre } from "../suggestion/SuggestionCentre";
 import { LoudnessCentre } from "../audio/LoudnessDialog";
+import { SoundTools } from "../audio/SoundTools";
 import { RecordingCentre } from "../audio/VoiceOverBar";
 import { Layout } from "./Layout";
 import { LayoutMenu, SaveLayoutDialog } from "./LayoutMenu";
@@ -60,6 +67,8 @@ declare global {
   interface Window {
     /** Dev builds only: how this tab notices outside changes to the project (decision 0026). */
     renderlyChangeDetection?: () => "live" | "on-return" | "none";
+    /** Dev builds only: the session's automation, for the end-to-end checks. */
+    renderlyAutomation?: Automation;
   }
 }
 
@@ -130,6 +139,12 @@ export function Editor({ place, folder }: { place: Place; folder: string }) {
       </main>
     </div>
   );
+}
+
+/** The space the browser says is left for this site, in bytes. */
+async function freeSpace(): Promise<number | null> {
+  const { quota, usage } = (await navigator.storage?.estimate?.()) ?? {};
+  return quota === undefined || usage === undefined ? null : Math.max(0, quota - usage);
 }
 
 function useProject(session: ProjectSession): Project {
@@ -250,8 +265,14 @@ function Frame({
     // The fonts text clips are drawn with, for the render and export workers (S4.3).
     const feed = new TextFontFeed(
       fonts,
-      () => session.store.project,
-      (listener) => session.store.subscribe(listener),
+      () => view.get().suggestion?.project ?? session.store.project,
+      (listener) => {
+        const stops = [
+          session.store.subscribe(listener),
+          view.select((s) => s.suggestion, listener),
+        ];
+        return () => stops.forEach((stop) => stop());
+      },
     );
     setTextFontFeed(feed);
     return () => {
@@ -260,7 +281,7 @@ function Frame({
       fonts.dispose();
       if (window.renderlyFonts === fonts) delete window.renderlyFonts;
     };
-  }, [fonts]);
+  }, [fonts, session, view]);
   // Exports run in the background from a snapshot; leaving the project cancels them.
   const exports = useMemo(
     () => new Exports(session.store, view, status, luts),
@@ -273,6 +294,20 @@ function Frame({
       if (window.renderlyExports === exports) delete window.renderlyExports;
     };
   }, [exports]);
+  // Automation (S16.1, decision 0062): off until the person turns it on, and off again on leaving.
+  // A script's suggestion (S16.2) lives beside the project, never in it, until it is accepted.
+  const suggestions = useMemo(() => new Suggestions(session.store), [session]);
+  const automation = useMemo(
+    () => new Automation(session.store, view, exports, suggestions, packs),
+    [session, view, exports, suggestions, packs],
+  );
+  useEffect(() => {
+    if (import.meta.env.DEV) window.renderlyAutomation = automation;
+    return () => {
+      void automation.stop();
+      if (window.renderlyAutomation === automation) delete window.renderlyAutomation;
+    };
+  }, [automation]);
   // Proxies (S9.1, decision 0048): made in the session's jobs list, read by the preview only.
   const proxies = useMemo(
     () =>
@@ -314,6 +349,45 @@ function Frame({
       copies.dispose();
     };
   }, [copies, proxies]);
+  // Ranges rendered ahead for playback (S9.3, decision 0055), in the same jobs list.
+  const prerenders = useMemo(
+    () =>
+      new Prerender(
+        new RangeStore(session.dir, { writable: () => session.role === "writer", free: freeSpace }),
+        session.store,
+        view,
+        status,
+        exports,
+        () => session.role === "writer",
+        [
+          (listener) => luts.subscribe(listener),
+          (listener) => luts.pictures.subscribe(listener),
+          (listener) => effectLibrary.subscribe(listener),
+          (listener) => transitionLibrary.subscribe(listener),
+          (listener) => itemLibrary.subscribe(listener),
+          (listener) => {
+            let stop: (() => void) | undefined;
+            const off = onTextFontFeed((feed) => {
+              stop?.();
+              stop = feed?.subscribe(listener);
+              listener();
+            });
+            return () => {
+              off();
+              stop?.();
+            };
+          },
+        ],
+      ),
+    [session, view, status, exports, luts],
+  );
+  useEffect(() => {
+    setPrerender(prerenders);
+    return () => {
+      setPrerender(null);
+      prerenders.dispose();
+    };
+  }, [prerenders]);
   useEffect(() => {
     // Low-spec devices: proxy jobs wait while the preview plays (decision 0048).
     const lowTier = budgets().tier === "low";
@@ -412,6 +486,7 @@ function Frame({
   useEffect(() => actions.attach({ readOnly: role !== "writer" }), [actions, role]);
   // Proxy states change what the proxy actions can do (made, being made, on or off).
   useEffect(() => proxies.subscribe(() => actions.changed()), [proxies, actions]);
+  useEffect(() => prerenders.subscribe(() => actions.changed()), [prerenders, actions]);
   // A tab that becomes the writer copies the packs it found elsewhere into the project folder.
   useEffect(() => packs.sync(), [packs, role]);
   useEffect(() => {
@@ -655,6 +730,13 @@ function Frame({
         <UpdateBanner project>
           <ActionTextButton id="app.update" />
         </UpdateBanner>
+        <AutomationCentre service={automation} writer={role === "writer"} />
+        <SuggestionCentre
+          suggestions={suggestions}
+          store={session.store}
+          view={view}
+          writer={role === "writer"}
+        />
         {role === "follower" && (
           <div className="r-banner r-banner--warning" role="status">
             <span className="r-banner__kind">
@@ -739,8 +821,10 @@ function Frame({
         <EditingDialogs store={session.store} project={project} view={view} />
         <LinkWindows store={session.store} project={project} view={view} />
         <LoudnessCentre exports={exports} store={session.store} view={view} />
+        <SoundTools session={session} view={view} status={status} exports={exports} />
         <RecordingCentre
           session={session}
+          project={project}
           view={view}
           status={status}
           jobs={exports.jobs}

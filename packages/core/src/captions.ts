@@ -23,6 +23,7 @@ import { z } from "./zod";
 import { registerComponent } from "./components";
 import type { Clip, Sequence, Track } from "./schema";
 import { clipEnd, clipTiming, sourceSpan } from "./timeline";
+import { remapOf, remapRange, timingSpans } from "./remap";
 import { clipOffset, sourceOffset } from "./timemap";
 import { FLICKS_PER_SECOND } from "./time";
 
@@ -264,7 +265,12 @@ export function captionTimeOf(clip: TimedClip, s: number): number {
 }
 
 /** The source time a clip shows: [in, in + span). */
-const windowOf = (clip: TimedClip) => [clip.in, clip.in + sourceSpan(clip)] as const;
+function windowOf(clip: TimedClip): readonly [number, number] {
+  const remap = remapOf(clip);
+  if (!remap) return [clip.in, clip.in + sourceSpan(clip)];
+  const [low, high] = remapRange(remap, clip.duration);
+  return [low, high + 1];
+}
 
 /** The clip's pages that show inside it (overlap its source window), in order. */
 export function visiblePages(clip: TimedClip): CaptionPage[] {
@@ -281,6 +287,20 @@ export function visiblePages(clip: TimedClip): CaptionPage[] {
     if (page.end > from || (page.start === page.end && page.start >= from)) out.push(page);
   }
   return out;
+}
+
+/**
+ * When a caption clip shows a page, in timeline time and inside the clip: once, or as often as a
+ * remapped clip (S9.6) passes it.
+ */
+export function captionPageSpans(
+  clip: TimedClip,
+  page: CaptionPage,
+): { start: number; end: number }[] {
+  return timingSpans(clipTiming(clip), page.start - clip.in, page.end - clip.in).map(([a, b]) => {
+    const start = Math.max(clip.start, clip.start + a);
+    return { start, end: Math.max(start, Math.min(clipEnd(clip), clip.start + b)) };
+  });
 }
 
 /** The page on screen at timeline time `t`: binary search, for every frame. */
@@ -325,9 +345,8 @@ export function sequenceCaptionPages(
     if (!isCaptionTrack(track) || (trackIds && !trackIds.includes(track.id))) continue;
     for (const clip of track.clips) {
       for (const page of visiblePages(clip)) {
-        const start = Math.max(clip.start, captionTimeOf(clip, page.start));
-        const end = Math.min(clipEnd(clip), captionTimeOf(clip, page.end));
-        out.push({ track: track.id, clip: clip.id, page, start, end: Math.max(start, end) });
+        for (const { start, end } of captionPageSpans(clip, page))
+          out.push({ track: track.id, clip: clip.id, page, start, end });
       }
     }
   }

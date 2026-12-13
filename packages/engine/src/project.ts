@@ -8,6 +8,7 @@ import {
   type GraphClip,
   type SequenceGraph,
 } from "@renderly/core";
+import { mediaImageKey } from "./image-frames";
 import type { Cut, MotionBlurUse } from "./timeline";
 
 /** A clip's track matte (S7.5), and its id when it is a matte's source (found by it). */
@@ -42,7 +43,7 @@ export function cutsFromGraph(
   const use: MotionBlurUse = { frame: flicksPerFrame(graph.fps), ...graph.motionBlur };
   // Reversed footage, and pictures made between frames (S9.5).
   const quickOf = (clip: GraphClip, reverse: number): Pick<Cut, "quick"> => {
-    const copy = quick?.(clip.media, reverse - clip.out, reverse - clip.in);
+    const copy = quick?.(clip.media, Math.max(0, reverse - clip.out), reverse - clip.in);
     return copy ? { quick: { source: copy.source, reverse: reverse - copy.start } } : {};
   };
   const footage = (clip: GraphClip): Pick<Cut, "reverse" | "quick" | "retime"> => ({
@@ -64,11 +65,13 @@ export function cutsFromGraph(
     ...(clip.parents ? { parents: clip.parents } : {}),
     ...(clip.cameras ? { cameras: clip.cameras } : {}),
   });
-  // Inlined from compound clips (S7.2): the chain, the clock and the window's length.
+  // Inlined from compound clips (S7.2): the chain, the clock and the window's length. A stretch of
+  // a remapped clip (S9.6) has the clock too, and its source time outright.
   const nest = (clip: GraphClip) =>
-    clip.chain
+    clip.chain || clip.clock
       ? {
-          chain: clip.chain,
+          ...(clip.chain ? { chain: clip.chain } : {}),
+          ...(clip.source ? { sourceClock: clip.source } : {}),
           ...(clip.clock ? { clock: clip.clock, length: clip.duration } : {}),
           ...(clip.base !== undefined ? { base: clip.base } : {}),
         }
@@ -111,8 +114,8 @@ export function cutsFromGraph(
         });
         continue;
       }
-      if (clip.sticker) {
-        // A sticker (S3.10): nothing to decode; the compositor draws it from its item.
+      if (clip.sticker || clip.image) {
+        // A sticker (S3.10) or an image file (decision 0064): nothing to decode; the compositor draws it from its item.
         cuts.push({
           source: -1,
           in: clip.in,
@@ -121,7 +124,7 @@ export function cutsFromGraph(
           layer: index,
           transform: clip.transform,
           muted: true,
-          sticker: clip.sticker,
+          sticker: clip.sticker ?? mediaImageKey(clip.media),
           ...(clip.keys ? { keys: clip.keys } : {}),
           ...placed(clip),
           ...refsOf(clip),
@@ -150,6 +153,7 @@ export function cutsFromGraph(
         ...blur(clip),
         ...(clip.freeze ? { freeze: true } : {}),
         ...(clip.timing ? { timing: clip.timing } : {}),
+        ...(clip.source && clip.origin !== undefined ? { origin: clip.origin } : {}),
         ...nest(clip),
       });
     }
@@ -163,10 +167,11 @@ export function cutsFromGraph(
         use: transition.use,
       };
       for (const clip of transition.pieces) {
-        const i = source(clip.media);
+        const i = clip.image ? -1 : source(clip.media);
         if (i === null) continue;
         cuts.push({
           source: i,
+          ...(clip.image ? { sticker: mediaImageKey(clip.media) } : {}),
           in: clip.in,
           out: clip.out,
           start: clip.start,

@@ -24,7 +24,7 @@ import { applyMatrix, invertMatrix, type Mat3 } from "./matrix";
 import { Flicks, Id, MARKER_COLORS, type Clip, type Project, type Sequence } from "./schema";
 import { flicksPerFrame } from "./time";
 import { sourceOffset } from "./timemap";
-import { clipEnd, clipTiming } from "./timeline";
+import { clipEnd, clipTiming, shownSize } from "./timeline";
 
 export { clipMarkerTimes } from "./timeline";
 
@@ -69,12 +69,7 @@ export function contentShare(
   if (fit !== "fit") return [1, 1];
   let size: { width: number; height: number } | undefined;
   if (clip.media !== undefined) {
-    const video = project.media.find((m) => m.id === clip.media)?.video;
-    if (video)
-      size =
-        video.rotation % 180 === 0
-          ? { width: video.width, height: video.height }
-          : { width: video.height, height: video.width };
+    size = shownSize(project.media.find((m) => m.id === clip.media));
   } else if (clip.sequence !== undefined) {
     size = project.sequences.find((s) => s.id === clip.sequence);
   }
@@ -412,7 +407,8 @@ function sourceTimeAt(sequence: Pick<Sequence, "fps">, clip: Clip, time: number)
   const snapped = Math.round(time / frame) * frame;
   if (snapped < clip.start || snapped >= clipEnd(clip))
     throw new CommandError("rejected", "Put the playhead on the clip", "time");
-  return clip.in + Math.round(sourceOffset(clipTiming(clip), snapped - clip.start));
+  // A remap overshooting its source is held at its first moment (decision 0056).
+  return Math.max(0, clip.in + Math.round(sourceOffset(clipTiming(clip), snapped - clip.start)));
 }
 
 function insertSorted(markers: Clip["markers"] & object, marker: (Clip["markers"] & object)[0]) {

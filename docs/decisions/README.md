@@ -63,3 +63,11 @@ record.
 | [0050](0050-voice-over-and-beats.md) | Voice-over recording and beat detection | Accepted |
 | [0051](0051-parallel-export.md) | Parallel export: chunks on several workers when the encoder is slow, one pass otherwise | Accepted (for the owner) |
 | [0052](0052-reverse-and-optical-flow.md) | Reverse, smooth slow motion and footage motion blur | Accepted (for the owner) |
+| [0054](0054-keyframes-from-a-sound.md) | Keyframes from a sound: its level or its beats, baked once | Accepted (for the owner) |
+| [0056](0056-time-remap.md) | Time remap: keyed source time, evaluated as stretches that run one way | Accepted (for the owner) |
+| [0055](0055-prerender.md) | Prerendered ranges: parts too heavy to play live, rendered ahead for playback only | Accepted (for the owner) |
+| [0060](0060-transcript-editing.md) | Transcript editing: derived from the kept words, deletes time from the whole sequence, cuts where it is quiet | Accepted (for the owner) |
+| [0062](0062-automation-and-shadow-sequences.md) | Automation interface through a folder, its threat model, and shadow sequences | Accepted (for the owner) |
+| [0063](0063-project-archive.md) | A project as one file: a streamed zip with a checked list | Accepted (for the owner) |
+| [0064](0064-images-as-media.md) | Images as media: stills and animations, one drawing path, decoded once within the GPU budget | Accepted (for the owner) |
+| [0053](0053-noise-reduction-and-ducking.md) | Noise reduction with a learned, stored profile; ducking under detected speech | Accepted (for the owner) |

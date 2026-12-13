@@ -206,6 +206,11 @@ export function Viewer({
     (listener) => view.select((s) => s.source, listener),
     () => view.get().source,
   );
+  // A suggestion's copy of the sequence (S16.2), while the person looks at it.
+  const suggested = useSyncExternalStore(
+    (listener) => view.select((s) => s.suggestion, listener),
+    () => view.get().suggestion,
+  );
   // Record mode (S5.2): shown loudly over the picture, with a word and an icon.
   const recording = useSyncExternalStore(
     (listener) => view.select((s) => s.record, listener),
@@ -490,19 +495,19 @@ export function Viewer({
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        // No GPU context for the renderer: the browser has turned graphics off for the page.
-        if (!webgl2Available()) {
-          setGpu("gone");
-          diagnostics.record({ kind: "gpu", state: "off" });
-        }
-        // WebGL is there, so the graphics process was most likely restarting (decision 0021): try
-        // again on a new canvas, a little later each time. These tries are not worker failures
-        // (decision 0022) and do not count towards stopping the preview.
-        else if (startAttempts.current < START_ATTEMPTS - 1) {
+        // No GPU context for the renderer. The graphics process is most likely restarting (decision
+        // 0021), and until it has there is no WebGL at all: try again on a new canvas, a little
+        // later each time. These tries are not worker failures (decision 0022) and do not count
+        // towards stopping the preview.
+        if (startAttempts.current < START_ATTEMPTS - 1) {
           startAttempts.current++;
           setGpu("lost");
           const wait = 500 * startAttempts.current;
           retry = window.setTimeout(() => setGeneration((g) => g + 1), wait);
+        } else if (!webgl2Available()) {
+          // Still none: the browser has turned graphics off for the page.
+          setGpu("gone");
+          diagnostics.record({ kind: "gpu", state: "off" });
         } else {
           startAttempts.current = 0;
           setGpu("ok");
@@ -533,9 +538,11 @@ export function Viewer({
 
   // Timecode: written straight into the DOM on every playhead change.
   const sequence =
-    project.sequences.find((s) => s.id === view.get().sequence) ?? project.sequences[0];
+    suggested?.project.sequences.find((s) => s.id === suggested.sequence) ??
+    project.sequences.find((s) => s.id === view.get().sequence) ??
+    project.sequences[0];
   // Inside an open compound clip (S7.2) the picture is the compound's alone: the header says so.
-  const insideName = view.get().nest.length > 0 ? (sequence?.name ?? "") : null;
+  const insideName = !suggested && view.get().nest.length > 0 ? (sequence?.name ?? "") : null;
   const fps = sequence?.fps;
   useEffect(() => {
     if (!fps) return;
@@ -572,6 +579,12 @@ export function Viewer({
           </span>
         )}
         {sourceItem && <ActionTextButton id="viewer.showSequence" />}
+        {!sourceItem && suggested && (
+          <span className="viewer__source text-caption" role="status">
+            <Icon name="automation" />
+            {t("suggestion.viewing")}
+          </span>
+        )}
         {!sourceItem && insideName !== null && (
           <span className="viewer__source text-caption" role="status">
             <Icon name="compound" />

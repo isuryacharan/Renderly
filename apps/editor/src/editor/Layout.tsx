@@ -25,6 +25,7 @@ import { t } from "../i18n";
 import { ActionButton } from "../actions/react";
 import { PackStudio } from "../studio/PackStudio";
 import { CaptionEditor } from "../captions/CaptionEditor";
+import { TranscriptPanel } from "../transcript/TranscriptPanel";
 import { ScopesSection } from "../scopes/ScopesPanel";
 import { ScopeChoice } from "../scopes/settings";
 
@@ -66,7 +67,10 @@ export function Layout({
   // 2026-11-30). The LUTs tab always shows: it is where a `.cube` file is imported.
   const kinds = LIBRARY_KINDS;
   const [tab, setTab] = useState("media");
-  const current = tab === "media" || tab === "captions" || kinds.includes(tab) ? tab : "media";
+  const current =
+    tab === "media" || tab === "captions" || tab === "transcript" || kinds.includes(tab)
+      ? tab
+      : "media";
   // Other panels may bring a tab forward (generated captions show in the Captions tab).
   const libraryTabs: { id: string; label: string; icon: IconName }[] = [
     { id: "media", label: t("library.tab.media"), icon: "media" },
@@ -76,6 +80,7 @@ export function Layout({
       icon: KIND_ICONS[kind] ?? "effect",
     })),
     { id: "captions", label: t("captions.tab"), icon: "captions" },
+    { id: "transcript", label: t("transcript.tab"), icon: "transcript" },
   ];
   const actions = useActionsRegistry();
   useEffect(() => {
@@ -182,6 +187,17 @@ export function Layout({
                   readOnly={readOnly}
                   projectName={project.name}
                 />
+              </PanelBoundary>
+            </div>
+            {/* The transcript (S11.5): words are looked up only while it shows. */}
+            <div
+              className="r-panel__body"
+              role="tabpanel"
+              aria-label={t("transcript.tab")}
+              hidden={current !== "transcript"}
+            >
+              <PanelBoundary name="transcript">
+                <TranscriptPanel session={session} view={view} visible={current === "transcript"} />
               </PanelBoundary>
             </div>
           </div>

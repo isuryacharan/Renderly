@@ -6,7 +6,8 @@ import type { Clip, Project } from "./schema";
 import { Id } from "./schema";
 import { beatMarkerId, isBeatMarker } from "./layout";
 import { isReversed, reversedSource } from "./reverse";
-import { sourceSpan } from "./timeline";
+import { isRemapped } from "./remap";
+import { isImage, sourceSpan } from "./timeline";
 import { withLinked } from "./timeline-commands";
 import { z } from "./zod";
 
@@ -32,13 +33,22 @@ export const ReverseClips = defineCommand({
   apply: (project, { clips, reversed, linked }) => {
     const all = linked ? withLinked(project, clips) : clips;
     let turned = 0;
+    let remapped = false;
     for (const id of all) {
       const clip = unlockedClip(project, id);
       if (clip.sequence !== undefined) {
         if (!clips.includes(id)) continue;
         throw new CommandError("rejected", "A compound clip cannot play backwards", "clips");
       }
+      if (isImage(project.media.find((m) => m.id === clip.media))) {
+        if (!clips.includes(id)) continue;
+        throw new CommandError("rejected", "An image cannot play backwards", "clips");
+      }
       if (clip.media === undefined || clip.speed === 0) continue;
+      if (isRemapped(clip)) {
+        remapped = true;
+        continue;
+      }
       turned++;
       if (isReversed(clip) === reversed) continue;
       const media = project.media.find((m) => m.id === clip.media);
@@ -60,6 +70,12 @@ export const ReverseClips = defineCommand({
           1,
         );
     }
+    if (turned === 0 && remapped)
+      throw new CommandError(
+        "rejected",
+        "A remapped clip plays backwards where its time remap runs down",
+        "clips",
+      );
     if (turned === 0)
       throw new CommandError(
         "rejected",

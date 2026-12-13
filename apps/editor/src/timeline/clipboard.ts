@@ -10,6 +10,7 @@
 import {
   clipEnd,
   createId,
+  isRemapped,
   remapReferences,
   type Clip,
   type Command,
@@ -184,12 +185,13 @@ export function pastableAttributes(data: ClipboardData | null): string[] {
   if (!clip) return [];
   const types = clip.components
     .map(typeOf)
-    .filter(
-      (type) => type !== "link" && type !== "speed" && type !== "loudness" && type !== "reverse",
-    );
+    .filter((type) => !["link", "speed", "loudness", "reverse", "remap"].includes(type));
   // Speed is the clip's own speed (and its speed component's curve and pitch setting).
+  // A time remap (S9.6) belongs to its own source, and is the clip's speed.
   const timed =
-    clip.speed > 0 && (clip.speed !== 1 || clip.components.some((c) => typeOf(c) === "speed"));
+    !isRemapped(clip) &&
+    clip.speed > 0 &&
+    (clip.speed !== 1 || clip.components.some((c) => typeOf(c) === "speed"));
   return timed ? [...types, "speed"] : types;
 }
 

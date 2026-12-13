@@ -28,6 +28,18 @@ export type DispatchResult =
   | { ok: true; revision: number; changes: Changes; dryRun: boolean; requestId?: string }
   | { ok: false; revision: number; error: Failure; requestId?: string };
 
+/** A batch's result: a failure also names the command that failed, by its place in the list. */
+export type BatchResult =
+  | Extract<DispatchResult, { ok: true }>
+  | (Extract<DispatchResult, { ok: false }> & { command?: number });
+
+export interface BatchOptions extends DispatchOptions {
+  /** The undo step's name; the first command's when left out. */
+  label?: string;
+  /** Looks at the finished edit before it is committed; a failure refuses all of it. */
+  check?: (before: Project, after: Project) => Failure | null;
+}
+
 export interface HistoryEntry {
   label: string;
   patches: Patch[];
@@ -72,7 +84,7 @@ export class ProjectStore {
   private readonly undoStack: HistoryEntry[] = [];
   private readonly redoStack: HistoryEntry[] = [];
   private readonly listeners = new Set<Listener>();
-  private readonly results = new Map<string, DispatchResult>();
+  private readonly results = new Map<string, BatchResult>();
   private transactionEntry: HistoryEntry | null = null;
   private gesture: { key: string; base: Project } | null = null;
   private readonly validate: boolean;
@@ -185,6 +197,24 @@ export class ProjectStore {
     if (requestId !== undefined && !(result.ok && result.dryRun))
       this.remember(requestId, { ...result, requestId });
     return requestId === undefined ? result : { ...result, requestId };
+  }
+
+  /**
+   * Applies several commands as one edit: all of them, as one undo step and one revision, or none.
+   * Nothing is applied, and no subscriber is told, until every command has been worked out, so a
+   * failure (or a dry run) leaves no trace. A failure says which command it was.
+   */
+  batch(commands: readonly Command[], options: BatchOptions = {}): BatchResult {
+    const { requestId } = options;
+    if (requestId !== undefined) {
+      const earlier = this.results.get(requestId);
+      if (earlier) return earlier;
+    }
+    const result = this.runBatch(commands, options);
+    if (requestId === undefined) return result;
+    const named = { ...result, requestId };
+    if (!(result.ok && result.dryRun)) this.remember(requestId, named);
+    return named;
   }
 
   /**
@@ -306,23 +336,63 @@ export class ProjectStore {
     };
   }
 
+  /** Why nothing may be written now, whatever the command is. */
+  private refusal(options: DispatchOptions): Failure | null {
+    if (this.readOnly) return failure("read-only", "The project is open read-only");
+    if (this.gesture)
+      return failure("gesture-active", `Gesture "${this.gesture.key}" is in progress`);
+    if (options.expectedRevision !== undefined && options.expectedRevision !== this.revision)
+      return failure(
+        "conflict",
+        `Expected revision ${options.expectedRevision}, but the project is at ${this.revision}`,
+      );
+    return null;
+  }
+
+  private runBatch(commands: readonly Command[], options: BatchOptions): BatchResult {
+    const fail = (error: Failure, command?: number): BatchResult => ({
+      ok: false,
+      revision: this.revision,
+      error,
+      ...(command === undefined ? {} : { command }),
+    });
+    const refused = this.refusal(options);
+    if (refused) return fail(refused);
+    const before = this.current;
+    const entry: HistoryEntry = { label: options.label ?? "", patches: [], inverse: [] };
+    let next = before;
+    for (const [i, command] of commands.entries()) {
+      const attempt = this.compute(command, next, this.validate);
+      if (!attempt.ok) return fail(attempt.error, i);
+      next = attempt.next;
+      entry.patches.push(...attempt.patches);
+      entry.inverse.unshift(...attempt.inverse);
+      entry.label ||= attempt.label;
+    }
+    const objection = next === before ? null : options.check?.(before, next);
+    if (objection) return fail(objection);
+    const changes = diffEntities(before, next);
+    const dryRun = options.dryRun === true;
+    if (!dryRun && next !== before) {
+      if (this.transactionEntry) {
+        this.transactionEntry.patches.push(...entry.patches);
+        this.transactionEntry.inverse.unshift(...entry.inverse);
+      } else {
+        this.pushUndo(entry);
+      }
+      this.commitState(next);
+    }
+    return { ok: true, revision: this.revision, changes, dryRun };
+  }
+
   private run(command: Command, options: DispatchOptions): DispatchResult {
     const fail = (error: Failure): DispatchResult => ({
       ok: false,
       revision: this.revision,
       error,
     });
-    if (this.readOnly) return fail(failure("read-only", "The project is open read-only"));
-    if (this.gesture)
-      return fail(failure("gesture-active", `Gesture "${this.gesture.key}" is in progress`));
-    if (options.expectedRevision !== undefined && options.expectedRevision !== this.revision) {
-      return fail(
-        failure(
-          "conflict",
-          `Expected revision ${options.expectedRevision}, but the project is at ${this.revision}`,
-        ),
-      );
-    }
+    const refused = this.refusal(options);
+    if (refused) return fail(refused);
     const attempt = this.compute(command, this.current, this.validate);
     if (!attempt.ok) return fail(attempt.error);
     const changes = diffEntities(this.current, attempt.next);
@@ -416,7 +486,7 @@ export class ProjectStore {
     this.redoStack.length = 0;
   }
 
-  private remember(requestId: string, result: DispatchResult): void {
+  private remember(requestId: string, result: BatchResult): void {
     this.results.set(requestId, result);
     if (this.results.size > REQUEST_MEMORY) {
       const oldest = this.results.keys().next().value;

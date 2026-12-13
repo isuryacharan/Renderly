@@ -6,6 +6,8 @@
 import {
   clipTiming,
   isReversed,
+  remapOf,
+  remapRange,
   type Clip,
   type JobResult,
   type Jobs,
@@ -33,6 +35,12 @@ export function beatsInClip(
   analysis: BeatAnalysis,
   reversed?: number,
 ): number[] {
+  const remap = remapOf(clip);
+  if (remap) {
+    // Remapped (S9.6): everything between the first and the last moment it shows.
+    const [from, to] = remapRange(remap, clip.duration);
+    return analysis.beats.map((b) => b.t).filter((time) => time >= from && time <= to);
+  }
   const end = clip.in + clipTiming(clip).span;
   const times = analysis.beats.map((b) => (reversed === undefined ? b.t : reversed - b.t));
   if (reversed !== undefined) times.reverse();

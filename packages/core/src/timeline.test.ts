@@ -11,6 +11,11 @@ import "./compound-commands";
 import "./link-commands";
 import { linkProblems } from "./links";
 import "./reverse-command";
+import "./remap-command";
+import { evaluateSequence } from "./evaluate";
+import { isRemapped, remapOf } from "./remap";
+import "./transcript-commands";
+import { isDucked } from "./duck";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
@@ -924,6 +929,17 @@ const editArb = fc.tuple(
     "stagger",
     // Played backwards and forwards again (S9.5).
     "reverse",
+    // Time remaps (S9.6): added, their keys edited, removed.
+    "remap",
+    "remap",
+    "remapKey",
+    "remapKey",
+    // Words deleted from the transcript and brought back (S11.5).
+    "words",
+    "wordsBack",
+    "wordsBack",
+    "duck",
+    "unduck",
     "undo",
   ),
   pickArb,
@@ -957,6 +973,20 @@ function toCommand(
     return flag && first.id !== second.id ? [first.id, second.id] : [first.id];
   };
   const t = Math.abs(amount) + (pick.c % 7) * F;
+  const duck = (): Command => ({
+    type: "audio.duck",
+    payload: {
+      clips: some(),
+      speech: [
+        { from: t, to: t + F + Math.abs(amount) },
+        { from: t + s(4), to: t + s(5) },
+      ],
+      amount: 1 + (pick.a % 30),
+      fadeDown: (pick.b % 10) * F,
+      fadeUp: (pick.c % 20) * F,
+      hold: s(1),
+    },
+  });
   const setExpression = (): Command | "undo" => {
     const reader = clips[pick.a % Math.max(1, clips.length)];
     const source = clips[pick.b % Math.max(1, clips.length)];
@@ -1016,6 +1046,38 @@ function toCommand(
         type: "clip.trim",
         payload: { clips: some(), edge: kind === "trimStart" ? "start" : "end", delta: amount },
       };
+    case "words": {
+      const spoken = clips[pick.a % Math.max(1, clips.length)];
+      if (!spoken) return "undo";
+      const from = spoken.start + (pick.b % spoken.duration);
+      return {
+        type: "words.remove",
+        payload: {
+          sequence: sequence.id,
+          clips: [spoken.id],
+          ranges: [
+            { from, to: from + F + (pick.c % s(3)) },
+            ...(flag ? [{ from: from + s(4), to: from + s(4) + Math.abs(amount) + 1 }] : []),
+          ],
+          keep: flag ? clips.filter((_, i) => i % 3 === 0).map((c) => c.id) : [],
+        },
+      };
+    }
+    case "wordsBack": {
+      const cut = clips.filter((c) => c.media !== undefined && c.speed > 0);
+      const beside = cut[pick.a % Math.max(1, cut.length)];
+      if (!beside) return "undo";
+      const end = beside.in + sourceSpan(beside);
+      const a = flag ? end + (pick.b % 3) * F : Math.max(0, beside.in - (1 + (pick.b % 90)) * F);
+      const b = flag ? a + (1 + (pick.c % 90)) * F : beside.in - (pick.c % 3) * F;
+      return {
+        type: "words.restore",
+        payload: {
+          sequence: sequence.id,
+          restore: [{ clip: beside.id, side: flag ? "after" : "before", from: a, to: b }],
+        },
+      };
+    }
     case "split":
       return { type: "clip.split", payload: { clips: some(), t } };
     case "delete":
@@ -1261,11 +1323,62 @@ function toCommand(
         payload: { sequence: sequence.id, tracks: [moved.id], to: pick.c % group.length },
       };
     }
+    case "duck":
+      return duck();
+    case "unduck": {
+      const held = clips.find(isDucked);
+      // Nothing is ducked yet: duck something.
+      return held ? { type: "audio.unduck", payload: { clips: [held.id] } } : duck();
+    }
     case "reverse":
       return {
         type: "clip.reverse",
         payload: { clips: some(), reversed: pick.a % 3 > 0, linked: pick.c % 2 === 0 },
       };
+    case "remap":
+      return {
+        type: "clip.remap",
+        payload: { clips: some(), on: pick.a % 4 > 0, linked: pick.c % 2 === 0 },
+      };
+    case "remapKey": {
+      const held = clips.filter(isRemapped);
+      const clip = held[pick.b % Math.max(1, held.length)];
+      // Nothing to edit yet: remap a clip.
+      if (!clip) return { type: "clip.remap", payload: { clips: some(), on: true } };
+      const of = { component: "remap", field: "time" };
+      const keys = remapOf(clip)?.keys?.time ?? [];
+      const key = keys[pick.c % Math.max(1, keys.length)];
+      const time = clip.start + (pick.a % Math.max(1, clip.duration / F)) * F;
+      if (pick.a % 5 === 0 || !key)
+        return {
+          type: "keyframe.add",
+          payload: { clips: [clip.id], component: "remap", fields: ["time"], time },
+        };
+      if (pick.a % 5 === 1)
+        return {
+          type: "keyframe.remove",
+          payload: {
+            clips: [clip.id],
+            component: "remap",
+            fields: ["time"],
+            time: clip.start + key.t,
+          },
+        };
+      if (pick.a % 5 === 2)
+        return {
+          type: "keyframe.behaviour",
+          payload: {
+            clips: [clip.id],
+            component: "remap",
+            fields: ["time"],
+            after: flag ? "loop" : "pingPong",
+          },
+        };
+      return {
+        type: "keyframe.set",
+        payload: { clip: clip.id, ...of, time: clip.start + key.t, value: Math.abs(amount) * 6 },
+      };
+    }
     case "lock":
       return {
         type: "track.set",
@@ -1289,6 +1402,12 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
           const result = store.dispatch(command);
           const key = `${command.type} ${result.ok ? "ok" : result.error.code}`;
           counts.set(key, (counts.get(key) ?? 0) + 1);
+          if (
+            !result.ok &&
+            /time remap/.test(result.error.message) &&
+            result.error.code === "invalid-result"
+          )
+            throw new Error(`${JSON.stringify(edit)}: ${result.error.message}`);
         }
         const problems = checkTimeline(store.project);
         if (problems.length > 0) throw new Error(`${JSON.stringify(edit)}: ${problems.join("; ")}`);
@@ -1298,6 +1417,13 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
         const link = store.project.sequences.flatMap((q) => linkProblems(q))[0];
         if (link) throw new Error(`${JSON.stringify(edit)}: ${link.message}`);
       });
+      // What it draws is in order and never overlaps, remapped or not (S9.6).
+      for (const layer of evaluateSequence(store.project, SEQ).layers)
+        layer.clips.forEach((c, i) => {
+          const before = layer.clips[i - 1];
+          if (before && before.start + before.duration > c.start)
+            throw new Error(`${c.clip} overlaps ${before.clip} at ${c.start}`);
+        });
       while (store.undo().ok);
       expect(serialiseProject({ ...store.project, revision: 0 })).toBe(original);
     }),
@@ -1333,11 +1459,17 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "text.setStyle",
     "compound.make",
     "compound.expand",
+    "words.remove",
+    "words.restore",
     "track.move",
     "expr.set",
     "expr.remove",
     "clip.stagger",
     "clip.reverse",
+    "clip.remap",
+    "keyframe.set",
+    "audio.duck",
+    "audio.unduck",
   ])
     expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
   // 3,000 runs take ~2 s alone and ~2.5 s beside the other test files; the default 5 s limit

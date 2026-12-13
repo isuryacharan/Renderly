@@ -11,14 +11,30 @@
 //   through its constant speed and trimmed to it, on the compound's track; the compound's own
 //   volume, pan (a second balance), fades and normalisation apply over them as an outer stage.
 //   A frozen or disabled compound, or one whose `audio` component is off, is silent.
+// - A remapped clip or compound (S9.6, decision 0056) is a voice for every stretch that runs one
+//   way, forwards or backwards; held stretches and those faster than FASTEST are silent.
 
-import { AUDIO_EFFECT_TYPES, type AudioEffect, type AudioEffectType } from "./audio-effects-schema";
+import {
+  AUDIO_EFFECT_TYPES,
+  LOOKAHEAD_EFFECTS,
+  type AudioEffect,
+  type AudioEffectType,
+} from "./audio-effects-schema";
 import type { ChannelMap, FadeCurve } from "./components";
 import { stableHash } from "./evaluate";
 import type { Key } from "./keyframes";
 import { drivenSequence } from "./links";
 import type { Clip, Project, Sequence, Track } from "./schema";
 import { reversedFrom } from "./reverse";
+import {
+  remapKeys,
+  remapOf,
+  remapPieces,
+  remapStep,
+  REVERSE_SLACK,
+  type RemapComponent,
+} from "./remap";
+import { clockAt, thenClock, thenLine, thenStep, whenClock, type Clock } from "./clock";
 import { clipEnd, clipTiming, sequenceDuration } from "./timeline";
 import { trackTransitions } from "./transitions";
 import { MAX_NESTING } from "./compound";
@@ -37,6 +53,8 @@ export interface AudioStage {
   panKeys?: Key[];
   keyStart: number;
   keyRate: number;
+  /** As a voice's `clock`: the stage's times are counted in the time it gives (S9.6). */
+  clock?: Clock;
   /** Where the compound starts and ends: its fades are measured from these. */
   start: number;
   end: number;
@@ -48,6 +66,9 @@ export interface AudioStage {
   trim?: number;
 }
 
+/** A remapped stretch passing more source than this many times its length is silent (S9.6). */
+export const FASTEST = 16;
+
 /**
  * One node of an audio effect chain as the mix reads it (S8.2): its stored values and, on a clip,
  * its keys in clip time.
@@ -58,6 +79,8 @@ export interface AudioEffectUse {
   enabled: boolean;
   values: Record<string, number | boolean>;
   keys?: Record<string, Key[]>;
+  /** Noise reduction's learned profile (S8.3). */
+  profile?: readonly number[];
 }
 
 export interface AudioVoice {
@@ -109,6 +132,11 @@ export interface AudioVoice {
   keyRate?: number;
   fadeStart?: number;
   fadeEnd?: number;
+  /**
+   * Inside a remapped compound (S9.6): the time `keyStart`, `fadeStart`, `fadeEnd` and the fades
+   * are counted in, at a timeline time.
+   */
+  clock?: Clock;
   /** The compounds it plays inside, innermost first. */
   outer?: AudioStage[];
 }
@@ -230,12 +258,13 @@ function sequenceVoices(
       const gainKeys = sound?.keys?.["gain"];
       const panKeys = sound?.keys?.["pan"];
       const timing = clipTiming(clip);
+      const remap = remapOf(clip);
       const timed = timing.curve !== undefined || timing.span !== clip.duration;
       const reverse = reversedFrom(project, clip);
       const speed = find<{ keepPitch?: boolean }>(clip, "speed");
       const trim =
         normalise === "none" ? 0 : (find<{ gain?: number }>(clip, "loudness")?.gain ?? 0);
-      voices.push({
+      const voice: AudioVoice = {
         clip: clip.id,
         track: index,
         media: media.id,
@@ -244,7 +273,7 @@ function sequenceVoices(
         start: clip.start,
         end: clipEnd(clip),
         ...(reverse !== undefined ? { reverse } : {}),
-        ...(timed ? { timing, keepPitch: speed?.keepPitch ?? true } : {}),
+        ...(timed && !remap ? { timing, keepPitch: speed?.keepPitch ?? true } : {}),
         gain: sound?.gain ?? 0,
         ...(gainKeys?.length ? { gainKeys } : {}),
         pan: sound?.pan ?? 0,
@@ -256,11 +285,68 @@ function sequenceVoices(
         fadeOutCurve: fade?.outCurve ?? "linear",
         ...(trim !== 0 ? { trim } : {}),
         ...clipEffects(clip),
-      });
+      };
+      if (remap)
+        voices.push(...remapVoices(voice, clip, remap, media.duration, speed?.keepPitch ?? true));
+      else voices.push(voice);
     }
   }
   crossfadeTransitions(sequence, voices);
   return { tracks, voices };
+}
+
+/**
+ * The timing and source start of a voice `duration` long whose source offset runs through `source`
+ * (forwards, from its own time 0), or null when it runs too fast to be heard. A stretch at one
+ * speed is told apart, so it sounds as a clip at that speed does.
+ */
+function soundTiming(source: Clock, duration: number): { in: number; timing?: ClipTiming } | null {
+  // Less than a sample at 48 kHz: nothing to hear.
+  if (duration < 14_700) return null;
+  const first = clockAt(source, 0);
+  const map = thenLine(source, 1, -first);
+  const span = Math.max(1, clockAt(map, duration - 1) + 1);
+  let steady = true;
+  let before = 0;
+  for (let k = 1; k <= 32; k++) {
+    const t = Math.round(((duration - 1) * k) / 32);
+    const at = clockAt(map, t);
+    if (at - before > (FASTEST * duration) / 32 + REVERSE_SLACK) return null;
+    if (Math.abs(at - (span * t) / duration) > 4) steady = false;
+    before = at;
+  }
+  if (steady && Math.abs(span - duration) <= 4) return { in: first };
+  return { in: first, timing: steady ? { duration, span } : { duration, span, map } };
+}
+
+/** A remapped clip's voices (S9.6): its own, once for every stretch that can be heard. */
+function remapVoices(
+  voice: AudioVoice,
+  clip: Clip,
+  remap: RemapComponent,
+  length: number,
+  keepPitch: boolean,
+): AudioVoice[] {
+  const keys = remapKeys(remap);
+  const out: AudioVoice[] = [];
+  for (const { from, to, direction } of remapPieces(keys, clip.duration, length, FASTEST)) {
+    if (direction === 0) continue;
+    const own = thenStep({ from: 0, at: from, rate: 1 }, remapStep(remap, length));
+    const sound = soundTiming(direction > 0 ? own : thenLine(own, -1, length), to - from);
+    if (!sound) continue;
+    out.push({
+      ...voice,
+      in: sound.in,
+      start: clip.start + from,
+      end: clip.start + to,
+      ...(direction < 0 ? { reverse: length } : {}),
+      ...(sound.timing ? { timing: sound.timing, keepPitch } : {}),
+      // Its keys and fades stay the clip's.
+      ...(from > 0 ? { keyStart: clip.start, fadeStart: clip.start } : {}),
+      ...(to < clip.duration ? { fadeEnd: clipEnd(clip) } : {}),
+    });
+  }
+  return out;
 }
 
 /**
@@ -307,15 +393,72 @@ function compoundVoices(
     new Set([...seen, inner.id]),
   );
   const out: AudioVoice[] = [];
+  const remap = remapOf(clip);
+  const length = (media: string) => project.media.find((m) => m.id === media)?.duration ?? 0;
   for (const voice of nested.voices) {
-    const mapped = mapVoice(voice, clip);
-    if (mapped)
-      out.push({
-        ...mapped,
-        id: `${clip.id}/${voice.id ?? voice.clip}`,
-        track,
-        outer: [...(mapped.outer ?? []), own],
-      });
+    const all = remap
+      ? mapRemapped(voice, clip, remap, length(voice.media))
+      : [mapVoice(voice, clip)];
+    for (const mapped of all)
+      if (mapped)
+        out.push({
+          ...mapped,
+          id: `${clip.id}/${voice.id ?? voice.clip}`,
+          track,
+          outer: [...(mapped.outer ?? []), own],
+        });
+  }
+  return out;
+}
+
+/** A nested voice on the timeline of a remapped compound `clip` (S9.6), once for each stretch. */
+function mapRemapped(
+  voice: AudioVoice,
+  clip: Clip,
+  remap: RemapComponent,
+  length: number,
+): AudioVoice[] {
+  const out: AudioVoice[] = [];
+  /** The nested sequence's time at a timeline time of the compound. */
+  const clock = thenStep({ from: clip.start, at: 0, rate: 1 }, remapStep(remap));
+  const timing = voice.timing ?? {
+    duration: voice.end - voice.start,
+    span: voice.end - voice.start,
+  };
+  const through = (own: Clock | undefined) => (own ? thenClock(clock, own) : clock);
+  for (const piece of remapPieces(remapKeys(remap), clip.duration, Infinity, FASTEST)) {
+    if (piece.direction === 0) continue;
+    const turned = piece.direction < 0;
+    const [lo, hi] = [clip.start + piece.from, clip.start + piece.to];
+    const a = whenClock(clock, lo, hi, turned ? voice.end : voice.start, piece.direction);
+    const b = whenClock(clock, lo, hi, turned ? voice.start : voice.end, piece.direction);
+    if (a >= b) continue;
+    // From the voice's own time 0 at `a`: nested time, its offset in the voice, the source.
+    const nested = thenLine({ ...clock, from: clock.from - a }, 1, -voice.start);
+    const own = thenStep(nested, { timing, at: voice.in, rate: 1 });
+    const sound = soundTiming(turned ? thenLine(own, -1, length) : own, b - a);
+    if (!sound) continue;
+    const rest: AudioVoice = { ...voice };
+    delete rest.timing;
+    delete rest.keepPitch;
+    if (turned) {
+      if (voice.reverse === undefined) rest.reverse = length;
+      else delete rest.reverse;
+    }
+    out.push({
+      ...rest,
+      in: sound.in,
+      start: a,
+      end: b,
+      ...(sound.timing ? { timing: sound.timing, keepPitch: voice.keepPitch ?? true } : {}),
+      keyStart: voice.keyStart ?? voice.start,
+      fadeStart: voice.fadeStart ?? voice.start,
+      fadeEnd: voice.fadeEnd ?? voice.end,
+      clock: through(voice.clock),
+      ...(voice.outer
+        ? { outer: voice.outer.map((stage) => ({ ...stage, clock: through(stage.clock) })) }
+        : {}),
+    });
   }
   return out;
 }
@@ -346,6 +489,16 @@ function mapVoice(voice: AudioVoice, clip: Clip): AudioVoice | null {
       span,
       curve: sliceCurve(timing.curve, s0 / timing.span, s1 / timing.span),
     };
+  } else if (timing.map) {
+    const own = thenStep(
+      { from: 0, at: I + s * (a - S) - voice.start, rate: s },
+      {
+        timing,
+        at: 0,
+        rate: 1,
+      },
+    );
+    mapped = { duration: b - a, span, map: thenLine(own, 1, -clockAt(own, 0)) };
   } else if (span !== b - a) mapped = { duration: b - a, span };
   const rest: AudioVoice = { ...voice };
   delete rest.timing;
@@ -359,15 +512,34 @@ function mapVoice(voice: AudioVoice, clip: Clip): AudioVoice | null {
   const fadeStart = voice.fadeStart ?? voice.start;
   const fadeEnd = voice.fadeEnd ?? voice.end;
   const keyRate = (voice.keyRate ?? 1) * s;
-  const stage = (st: AudioStage): AudioStage => ({
-    ...st,
-    keyStart: played(st.keyStart),
-    keyRate: st.keyRate * s,
-    start: played(st.start),
-    end: played(st.end),
-    fadeIn: st.fadeIn / s,
-    fadeOut: st.fadeOut / s,
-  });
+  /** Times counted in a clock of their own (S9.6) stay; the clock takes this timeline's time. */
+  const clocked = (clock: Clock) => thenClock({ from: S, at: I, rate: s }, clock);
+  const stage = (st: AudioStage): AudioStage =>
+    st.clock
+      ? { ...st, clock: clocked(st.clock) }
+      : {
+          ...st,
+          keyStart: played(st.keyStart),
+          keyRate: st.keyRate * s,
+          start: played(st.start),
+          end: played(st.end),
+          fadeIn: st.fadeIn / s,
+          fadeOut: st.fadeOut / s,
+        };
+  if (voice.clock)
+    return {
+      ...rest,
+      in: first,
+      start: a,
+      end: b,
+      ...(mapped ? { timing: mapped, keepPitch: voice.keepPitch ?? true } : {}),
+      keyStart,
+      fadeStart,
+      fadeEnd,
+      ...(voice.keyRate !== undefined ? { keyRate: voice.keyRate } : {}),
+      clock: clocked(voice.clock),
+      ...(voice.outer ? { outer: voice.outer.map(stage) } : {}),
+    };
   return {
     ...rest,
     in: first,
@@ -394,7 +566,13 @@ const values = (node: Record<string, unknown>) => {
 
 /** A track's or the master's node as the mix reads it. */
 function chainUse(node: AudioEffect): AudioEffectUse {
-  return { type: node.type, id: node.id, enabled: node.enabled, values: values(node) };
+  return {
+    type: node.type,
+    id: node.id,
+    enabled: node.enabled,
+    values: values(node),
+    ...(node.type === "audioNoise" && node.profile ? { profile: node.profile } : {}),
+  };
 }
 
 /** A clip's audio effects, in their order among its components, with their keys. */
@@ -410,14 +588,15 @@ function clipEffects(clip: Clip): { effects?: AudioEffectUse[] } {
       enabled: c["enabled"] !== false,
       values: values(c),
       ...(keys && Object.keys(keys).length ? { keys } : {}),
+      ...(c["profile"] ? { profile: c["profile"] as number[] } : {}),
     });
   }
   return effects.length ? { effects } : {};
 }
 
-/** How many limiters a chain holds: each delays it by the same lookahead (decision 0047). */
-const limiters = (chain: readonly AudioEffectUse[] | undefined) =>
-  chain?.filter((n) => n.type === "audioLimiter").length ?? 0;
+/** The nodes of a chain that read ahead, each by its type's lookahead (decisions 0047, 0053). */
+const ahead = (chain: readonly AudioEffectUse[] | undefined) =>
+  LOOKAHEAD_EFFECTS.map((type) => chain?.filter((n) => n.type === type).length ?? 0);
 
 /**
  * Overlap transitions crossfade the two clips' sounds (S3.3), with equal power over the window: the
@@ -430,21 +609,23 @@ function crossfadeTransitions(sequence: Sequence, voices: AudioVoice[]): void {
   for (const track of sequence.tracks) {
     for (const window of trackTransitions(sequence, track)) {
       if (window.end !== window.at) continue; // at the cut: no crossfade
-      const a = voices.find((v) => v.clip === window.from);
-      const b = voices.find((v) => v.clip === window.to);
+      // A remapped clip (S9.6) is several voices, all with the clip's fades.
+      const mine = voices.filter((v) => v.clip === window.from);
+      const theirs = voices.filter((v) => v.clip === window.to);
       const d = window.at - window.start;
-      if (a) {
+      for (const a of mine) {
         a.fadeOut = d;
         a.fadeOutCurve = "equalPower";
       }
-      if (!b) continue;
-      const clip = track.clips.find((c) => c.id === b.clip);
-      if (clip && !b.timing && clip.speed === 1 && b.in >= d) {
-        b.start -= d;
-        b.in -= d;
+      const clip = track.clips.find((c) => c.id === window.to);
+      for (const b of theirs) {
+        if (clip && !remapOf(clip) && !b.timing && clip.speed === 1 && b.in >= d) {
+          b.start -= d;
+          b.in -= d;
+        }
+        b.fadeIn = d;
+        b.fadeInCurve = "equalPower";
       }
-      b.fadeIn = d;
-      b.fadeInCurve = "equalPower";
     }
   }
 }
@@ -477,10 +658,10 @@ export function audioSourcesHash(graph: AudioGraph): string {
       v.reverse ?? null,
       v.timing ?? null,
       v.keepPitch ?? null,
-      limiters(v.effects),
+      ahead(v.effects),
     ]),
-    // Limiters set how far the mix reads ahead (decision 0047): adding or removing one restarts.
-    graph.tracks.map((t) => limiters(t.effects)),
-    limiters(graph.masterEffects),
+    // Limiters and noise reductions set how far the mix reads ahead (decision 0047): adding or removing one restarts.
+    graph.tracks.map((t) => ahead(t.effects)),
+    ahead(graph.masterEffects),
   ]);
 }

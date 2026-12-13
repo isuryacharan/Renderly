@@ -14,9 +14,12 @@ export {
   type SpeechModel,
 } from "./catalogue";
 export {
+  bestSpeech,
+  keptSpeech,
   readTranscript,
   transcriptKey,
   writeTranscript,
+  type HeardSpeech,
   type MediaFingerprint,
   type TranscriptKey,
 } from "./analysis-cache";

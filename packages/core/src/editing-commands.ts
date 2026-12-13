@@ -7,6 +7,7 @@ import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand, type CommandDefinition } from "./commands";
 import { AUDIO_EFFECT_TYPES } from "./audio-effects-schema";
+import { captionsOf } from "./captions";
 import { REPEATABLE_COMPONENTS, type Expression } from "./components";
 import { behaviourOf, cycles, insertKey, placeBehaviour, type Key } from "./keyframes";
 import {
@@ -29,6 +30,7 @@ import {
 import { flicksPerFrame } from "./time";
 import { sameExpressions } from "./links";
 import { repointReferences } from "./references";
+import { isRemapped, remapOf, type RemapComponent } from "./remap";
 import {
   AddClips,
   RippleDeleteClips,
@@ -175,6 +177,10 @@ export const PasteAttributes = defineCommand({
       .refine(
         (c) => c.every((x) => x.type !== "reverse"),
         "cannot paste reverse: clips are reversed by the reverse command",
+      )
+      .refine(
+        (c) => c.every((x) => x.type !== "remap"),
+        "cannot paste a time remap: its keys are moments of its own source",
       ),
     /** The source's speed (average), used when a `speed` component is pasted. */
     speed: z.number().min(0).optional(),
@@ -205,7 +211,10 @@ export const PasteAttributes = defineCommand({
       }
     }
     if (timing) {
-      const targets = clips.filter((id) => locate(project, id).clip.speed > 0);
+      const targets = clips.filter((id) => {
+        const { clip } = locate(project, id);
+        return clip.speed > 0 && !isRemapped(clip);
+      });
       if (targets.length === 0) return;
       const curve = (timing as { curve?: unknown }).curve;
       const keepPitch = (timing as { keepPitch?: unknown }).keepPitch;
@@ -294,7 +303,7 @@ function comparable(clip: Clip | DClip): string {
 }
 
 /** Why `right` cannot continue `left`, or null when it can. */
-function joinProblem(project: DProject, left: DClip, right: DClip): string | null {
+export function joinProblem(project: DProject, left: DClip, right: DClip): string | null {
   if (right.start !== clipEnd(left)) return "The clips do not meet";
   if (
     left.media !== right.media ||
@@ -306,11 +315,20 @@ function joinProblem(project: DProject, left: DClip, right: DClip): string | nul
   if (left.speed !== right.speed) return "The clips play at different speeds";
   if (speedCurveOf(left) || speedCurveOf(right))
     return "Clips with speed curves cannot be rejoined";
-  if (!isSourceless(left)) {
+  const maps = [remapOf(left), remapOf(right)] as const;
+  if (maps[0] && maps[1]) {
+    // The halves of a split run through one map: the right one's keys are the left one's.
+    const at = (remap: RemapComponent, shift: number) =>
+      JSON.stringify(remap.keys?.time?.map((k) => ({ ...k, t: k.t + shift })) ?? remap.time);
+    if (at(maps[0], 0) !== at(maps[1], left.duration))
+      return "The clips have different time remaps";
+  } else if (maps[0] || maps[1]) return "Only one of the clips has a time remap";
+  // A caption clip has no source, but its words run in source time like one.
+  else if (!isSourceless(left) || captionsOf(left as Clip)) {
     const expected = left.in + (left.speed === 0 ? 0 : sourceAt(left, left.duration));
     if (right.in !== expected) return "The clips are not continuous footage";
     const span = Math.round((left.duration + right.duration) * left.speed);
-    if (left.in + span > sourceDuration(project as Project, left))
+    if (!isSourceless(left) && left.in + span > sourceDuration(project as Project, left))
       return "The joined clip would read past its source";
   }
   if (comparable(left) !== comparable(right)) return "The clips have different settings";
@@ -357,7 +375,7 @@ function joinKeys(
 }
 
 /** Makes `left` cover `right` too and removes `right`. */
-function join(
+export function join(
   track: Draft<Project>["sequences"][number]["tracks"][number],
   left: DClip,
   right: DClip,
@@ -372,7 +390,7 @@ function join(
     const keys = (component["keys"] ?? {}) as Record<string, Key[]>;
     const otherKeys = (other?.["keys"] ?? {}) as Record<string, Key[]>;
     const fields = new Set([...Object.keys(keys), ...Object.keys(otherKeys)]);
-    if (fields.size > 0) {
+    if (fields.size > 0 && component["type"] !== "remap") {
       const merged: Record<string, Key[]> = {};
       for (const field of fields) {
         const list = joinKeys(keys[field], otherKeys[field], at);

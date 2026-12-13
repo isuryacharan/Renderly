@@ -14,6 +14,8 @@
 //
 // Outside [0, 1] the curve holds its end speeds, which is what extending a trimmed clip reads.
 
+import { clockAt, whenClock, type Clock } from "./clock";
+
 /** A point of a speed curve: `x` is a fraction of the clip's source span, `v` the speed there. */
 export interface CurvePoint {
   x: number;
@@ -29,6 +31,12 @@ export interface ClipTiming {
   duration: number;
   span: number;
   curve?: CurvePoint[];
+  /**
+   * Time remap (S9.6, decision 0056): the source offset at clip time `t` is this clock's, whole
+   * flicks; `span` is then only what it covers from start to end. Outside the clip it goes on at
+   * the speed it has at that end. Only a map that runs forwards throughout has an inverse.
+   */
+  map?: Clock;
 }
 
 export interface SpeedPreset {
@@ -151,6 +159,19 @@ function unitPositionAt(points: readonly CurvePoint[], u: number): number {
   return last.x + (u - total) * last.v;
 }
 
+/** The stretch at each end of a mapped clip whose speed is held beyond it: five milliseconds. */
+const MAP_EDGE = 3_528_000;
+
+function mappedOffset(map: Clock, duration: number, t: number): number {
+  if (t >= 0 && t < duration) return clockAt(map, t);
+  const last = Math.max(0, duration - 1);
+  const edge = Math.max(1, Math.min(last, MAP_EDGE));
+  const end = t < 0 ? 0 : last;
+  const value = clockAt(map, end);
+  const inner = clockAt(map, t < 0 ? edge : last - edge);
+  return value + ((t - end) * (t < 0 ? inner - value : value - inner)) / edge;
+}
+
 /** Timeline flicks per unit of curve output time: makes the map end exactly on `duration`. */
 function scale(timing: ClipTiming & { curve: CurvePoint[] }): number {
   return timing.duration / curveLength(timing.curve);
@@ -162,6 +183,7 @@ function scale(timing: ClipTiming & { curve: CurvePoint[] }): number {
  */
 export function sourceOffset(timing: ClipTiming, t: number): number {
   const { duration, span, curve } = timing;
+  if (timing.map) return mappedOffset(timing.map, duration, t);
   if (span === duration && !curve) return t;
   if (duration === 0 || span === 0) return 0;
   if (!curve) return (t * span) / duration;
@@ -172,6 +194,7 @@ export function sourceOffset(timing: ClipTiming, t: number): number {
 /** Clip time at source offset `s`: the inverse of `sourceOffset`. */
 export function clipOffset(timing: ClipTiming, s: number): number {
   const { duration, span, curve } = timing;
+  if (timing.map) return whenClock(timing.map, 0, duration, s);
   if (span === duration && !curve) return s;
   if (span === 0) return 0;
   if (!curve) return (s * duration) / span;
@@ -183,6 +206,11 @@ export function clipOffset(timing: ClipTiming, s: number): number {
 export function speedAtTime(timing: ClipTiming, t: number): number {
   const { duration, span, curve } = timing;
   if (duration === 0) return 0;
+  if (timing.map) {
+    const edge = Math.max(1, Math.min(duration, MAP_EDGE));
+    const from = Math.min(Math.max(0, t - edge / 2), duration - edge);
+    return (sourceOffset(timing, from + edge) - sourceOffset(timing, from)) / edge;
+  }
   if (!curve) return span / duration;
   const x = span === 0 ? 0 : sourceOffset(timing, t) / span;
   // d(source)/d(timeline) = v(x) × (span × curve length / duration).

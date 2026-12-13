@@ -96,14 +96,43 @@ export class Exports {
   /** Whether a media item can be read now. */
   readable = (media: string): boolean => this.fileOf(media) !== null;
 
-  /**
-   * Measures the loudness (S8.1) of each subject in turn, mixed by the export path in its own
-   * worker, as one job: progress in seconds of sound, cancel between and within subjects.
-   */
+  /** Measures the loudness (S8.1) of each subject in turn, as one job. */
   measureLoudness(
     label: string,
     subjects: readonly LoudnessSubject[],
   ): { id: number; done: Promise<JobResult<LoudnessResult[]>> } {
+    return this.measure("loudness", label, subjects, (exporter, options) => {
+      const { done, cancel } = exporter.measureLoudness(options);
+      return { done: done.then((result) => result ?? "cancelled"), cancel };
+    });
+  }
+
+  /**
+   * Learns the noise (S8.3) of each subject in turn, as one job: a profile each, or null where
+   * there was too little sound to tell.
+   */
+  measureNoise(
+    label: string,
+    subjects: readonly LoudnessSubject[],
+  ): { id: number; done: Promise<JobResult<(number[] | null)[]>> } {
+    return this.measure("noise", label, subjects, (exporter, options) =>
+      exporter.measureNoise(options),
+    );
+  }
+
+  /**
+   * Measures each subject in turn, mixed by the export path in its own worker, as one job:
+   * progress in seconds of sound, cancel between and within subjects.
+   */
+  private measure<R>(
+    kind: string,
+    label: string,
+    subjects: readonly LoudnessSubject[],
+    run: (
+      exporter: Exporter,
+      options: Parameters<Exporter["measureNoise"]>[0],
+    ) => { done: Promise<R | "cancelled">; cancel(): void },
+  ): { id: number; done: Promise<JobResult<R[]>> } {
     // Plans made now: later edits cannot reach a running measurement.
     const runs = subjects.map((subject) => {
       const files: File[] = [];
@@ -123,29 +152,29 @@ export class Exports {
     });
     const seconds = (s: LoudnessSubject) => Math.ceil((s.to - s.from) / 705_600_000);
     const total = runs.reduce((n, r) => n + seconds(r.subject), 0);
-    return this.jobs.start<LoudnessResult[]>("loudness", label, (report) => {
+    return this.jobs.start<R[]>(kind, label, (report) => {
       let cancelled = false;
       let current: { cancel(): void } | null = null;
       const exporter = createExporter();
       report({ done: 0, total });
-      const done = (async (): Promise<JobResult<LoudnessResult[]>> => {
-        const results: LoudnessResult[] = [];
+      const done = (async (): Promise<JobResult<R[]>> => {
+        const results: R[] = [];
         let before = 0;
         try {
-          for (const run of runs) {
+          for (const one of runs) {
             if (cancelled) return { ok: false, reason: "cancelled" };
-            const measuring = exporter.measureLoudness({
-              sources: run.files,
-              mix: run.mix,
-              from: run.subject.from,
-              to: run.subject.to,
+            const measuring = run(exporter, {
+              sources: one.files,
+              mix: one.mix,
+              from: one.subject.from,
+              to: one.subject.to,
               onProgress: (at) => report({ done: before + at, total }),
             });
             current = measuring;
             const result = await measuring.done;
-            if (!result) return { ok: false, reason: "cancelled" };
+            if (result === "cancelled") return { ok: false, reason: "cancelled" };
             results.push(result);
-            before += seconds(run.subject);
+            before += seconds(one.subject);
           }
           return { ok: true, value: results };
         } catch (error) {
@@ -168,8 +197,15 @@ export class Exports {
     });
   }
 
-  /** The project as it is now, evaluated for export (captions in the picture unless told not). */
-  snapshot(options: SnapshotOptions = {}, sequence?: string): ExportSnapshot | null {
+  /**
+   * The project as it is now (or `project`, a version of it), evaluated for export (captions in
+   * the picture unless told not).
+   */
+  snapshot(
+    options: SnapshotOptions = {},
+    sequence?: string,
+    project: Project = this.store.project,
+  ): ExportSnapshot | null {
     const id = this.sequenceId(sequence);
     if (!id) return null;
     const fileOf = (media: string) => {
@@ -177,13 +213,13 @@ export class Exports {
       return state?.status === "online" && !state.unsupported ? state.file : null;
     };
     return snapshotForExport(
-      this.store.project,
+      project,
       id,
       fileOf,
       this.luts.all(),
       {
-        ...effectLibrary.used(this.store.project),
-        ...transitionLibrary.used(this.store.project),
+        ...effectLibrary.used(project),
+        ...transitionLibrary.used(project),
       },
       Object.fromEntries(itemLibrary.stickers().map((s) => [s.key, s.data])),
       textFontFeed?.current() ?? [],
@@ -202,6 +238,13 @@ export class Exports {
     if (snap.fonts.length === 0 && !snap.cuts.some(drawsWords)) return Promise.resolve(snap);
     if (!textFontFeed) return Promise.resolve(snap);
     return textFontFeed.fontsFor(project).then((fonts) => ({ ...snap, fonts }));
+  }
+
+  /** `snapshot` once the fonts its words need have loaded (prerendering draws from it). */
+  async snapshotWithFonts(sequence?: string): Promise<ExportSnapshot | null> {
+    const { project } = this.store;
+    const snap = this.snapshot({}, sequence);
+    return snap && this.withFonts(snap, project);
   }
 
   /** Starts a video, sound or GIF export of `range` (null: all of it) into `file`. */
@@ -366,6 +409,52 @@ export class Exports {
   }
 
   /**
+   * Moments of `sequence` in `project` (a version of the open one), drawn by the export path at
+   * `width` pixels and laid out in rows on one picture (automation, decision 0062).
+   */
+  async contactSheet(
+    project: Project,
+    sequence: string,
+    times: readonly number[],
+    width: number,
+  ): Promise<{ picture: Blob; width: number; height: number; columns: number; rows: number }> {
+    const taken = this.snapshot({}, sequence, project);
+    if (!taken) throw new Error("There is no sequence to draw");
+    const snap = await this.withFonts(taken, project);
+    // Even sides, as every picture the export path draws has.
+    const w = Math.max(2, Math.round(Math.min(width, snap.width) / 2) * 2);
+    const h = Math.max(2, Math.round((w * snap.height) / snap.width / 2) * 2);
+    const columns = Math.min(times.length, Math.ceil(Math.sqrt(times.length)));
+    const rows = Math.ceil(times.length / columns);
+    const sheet = new Uint8Array(columns * w * rows * h * 4);
+    const frame = flicksPerFrame(snap.fps);
+    const exporter = createExporter();
+    try {
+      for (const [i, time] of times.entries()) {
+        const pixels = await exporter.renderFrame(
+          snap.files,
+          snap.cuts,
+          frameSettings(snap, w, h),
+          Math.floor(time / frame) * frame,
+        );
+        // Rows come bottom first, and encodeImage turns the whole sheet over: so does this.
+        const left = (i % columns) * w;
+        const below = (rows - 1 - Math.floor(i / columns)) * h;
+        for (let y = 0; y < h; y++)
+          sheet.set(
+            pixels.subarray(y * w * 4, (y + 1) * w * 4),
+            ((below + y) * columns * w + left) * 4,
+          );
+      }
+    } finally {
+      exporter.dispose();
+    }
+    const size = { width: columns * w, height: rows * h };
+    const picture = await encodeImage(sheet, size.width, size.height, "image/jpeg", 0.85);
+    return { picture, ...size, columns, rows };
+  }
+
+  /**
    * Writes the frame at the playhead, composited by the export path, as a PNG into `file`: of the
    * sequence on screen, or of another at its own playhead (`of`).
    */
@@ -466,6 +555,7 @@ export function frameSettings(
     luts: snap.luts,
     effects: snap.effects,
     stickers: snap.stickers,
+    images: snap.images,
     fonts: snap.fonts,
     textItems: snap.textItems,
     backgroundImages: snap.backgroundImages,

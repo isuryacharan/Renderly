@@ -19,6 +19,7 @@ export type {
   MotionBlurUse,
   PreviewOverride,
   Run,
+  Timeline,
   Transform,
   TransformInput,
 } from "./timeline";
@@ -39,6 +40,8 @@ export type {
 } from "./exporter";
 export { GifWriter, gifDelays, lzwEncode, quantise } from "./gif";
 export { cutsFromGraph } from "./project";
+export { isMediaImageKey, keptSize, mediaImageKey, type ImageUse } from "./image-frames";
+export type { MediaImageData } from "./media-images";
 export {
   drawLottie,
   frameIndexAt,
@@ -191,3 +194,23 @@ export {
   type ScopePicture,
 } from "./scopes-golden";
 export { betweenCost, betweenTest, smearTest, type BetweenScene } from "./retime-scenes";
+// Prerendered ranges (S9.3, decision 0055).
+export type { Prerender } from "./export";
+export {
+  cacheEncoding,
+  encodingName,
+  pictureAt,
+  rangeAt,
+  RangeKeys,
+  rangeFrames,
+  rangeLength,
+  rangeLoads,
+  rangeNeed,
+  type CachedRange,
+  type CacheEncoding,
+  type PictureContent,
+  type PictureSettings,
+  type RangeLoad,
+  type RangeNeed,
+  type RangePlay,
+} from "./prerender";

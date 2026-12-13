@@ -8,6 +8,7 @@
 // property rows, so the curve can be edited from the keyboard too.
 
 import {
+  imageOf,
   MAX_SPEED,
   MIN_SPEED,
   SPEED_PRESETS,
@@ -15,14 +16,19 @@ import {
   sourceSpan,
   speedAt,
   speedCurveOf,
+  sequenceDuration,
   sourceOffset,
+  isRemapped,
   isReversed,
+  sourceDuration,
+  speedAtTime,
   clipTiming,
   FLICKS_PER_SECOND,
   type Clip,
   type CurvePoint,
   type Gesture,
   type ProjectStore,
+  type RemapComponent,
 } from "@renderly/core";
 import {
   cssZoom,
@@ -35,12 +41,13 @@ import {
 } from "@renderly/ui/react";
 import { colors, fonts, size } from "@renderly/ui/tokens";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useActions } from "../actions/react";
+import { ActionTextButton, useActions } from "../actions/react";
 import { t } from "../i18n";
 import { useUiScale } from "../scale";
 import { onThemeChange, resolvedTheme } from "../theme";
 import { itemLibrary } from "../items/library";
 import { SaveAsPackItem } from "./AnimationSection";
+import { useComponentEditor, type Fields } from "./Inspector";
 import { onCanvasRestored } from "../gpu/canvas-loss";
 
 /** The closest two points may be moved together in the editor, as a fraction of the source. */
@@ -140,6 +147,8 @@ export function SpeedSection({
   // A compound clip (S7.2) plays at one speed: no curve, and its sounds keep their own pitch
   // settings.
   const compound = timed.some((clip) => clip.sequence !== undefined);
+  // An animated image (decision 0064) plays forwards only and has no sound.
+  const image = timed.some((clip) => imageOf(store.project, clip) !== undefined);
   const curves = timed.map((clip) => speedCurveOf(clip));
   const curved = curves.some(Boolean);
   const curve = curves.every((c) => sameCurve(c, curves[0])) ? curves[0] : undefined;
@@ -149,7 +158,14 @@ export function SpeedSection({
   const keepPitch = shared(timed.map(keepPitchOf));
   const preset = curve ? SPEED_PRESETS.find((p) => sameCurve(p.points, curve))?.id : undefined;
   const reversed = shared(timed.map(isReversed));
-  const isDefault = !curved && speed === 1 && keepPitch === true && reversed === false;
+  const remapped = timed.some(isRemapped);
+  /** Keys the clips' source time, or takes that away (S9.6); their linked sound goes along. */
+  const remap = (on: boolean) => {
+    const result = store.dispatch({ type: "clip.remap", payload: { clips: ids, on } });
+    if (!result.ok) toast(result.error.message, { kind: "danger" });
+    return result.ok;
+  };
+  const isDefault = !remapped && !curved && speed === 1 && keepPitch === true && reversed === false;
   /** Turns the clips to play forwards or backwards; their linked sound turns with them. */
   const turn = (backwards: boolean) => {
     const result = store.dispatch({
@@ -190,13 +206,14 @@ export function SpeedSection({
       resetDisabled={readOnly || isDefault}
       onReset={() =>
         store.transaction(t("inspector.speed.resetStep"), () => {
+          if (remapped) return remap(false);
           if (reversed !== false && !turn(false)) return false;
           command.commit({ speed: 1, keepPitch: true });
           return true;
         })
       }
     >
-      {!compound && (
+      {!compound && !image && !remapped && (
         <PropertyChoice label={t("inspector.speed.direction")}>
           <div
             className="r-segmented r-segmented--sm"
@@ -217,27 +234,50 @@ export function SpeedSection({
           </div>
         </PropertyChoice>
       )}
-      {!compound && (
-        <PropertyChoice label={t("inspector.speed.mode")}>
-          <div
-            className="r-segmented r-segmented--sm"
-            role="group"
-            aria-label={t("inspector.speed.modeLabel")}
+      <PropertyChoice label={t("inspector.speed.mode")}>
+        <div
+          className="r-segmented r-segmented--sm"
+          role="group"
+          aria-label={t("inspector.speed.modeLabel")}
+        >
+          <button
+            type="button"
+            aria-pressed={!curved && !remapped}
+            disabled={readOnly}
+            onClick={() => {
+              if (remapped) remap(false);
+              else if (curved) command.commit({ curve: null });
+            }}
           >
-            <button
-              type="button"
-              aria-pressed={!curved}
-              disabled={readOnly}
-              onClick={() => curved && command.commit({ curve: null })}
-            >
-              {t("inspector.speed.constant")}
-            </button>
+            {t("inspector.speed.constant")}
+          </button>
+          {!compound && (
             <button
               type="button"
               aria-pressed={curved}
               disabled={readOnly}
               onClick={() => {
                 if (curved) return;
+                if (remapped) {
+                  // From the speed that covers what the remap began and ended on.
+                  store.transaction(t("inspector.speed.curveStep"), () => {
+                    if (!remap(false)) return false;
+                    const flat = [0, 1].map((x) => ({ x, v: 1 }));
+                    const now = store.project.sequences
+                      .flatMap((s) => s.tracks.flatMap((track) => track.clips))
+                      .filter((c) => ids.includes(c.id) && c.speed > 0);
+                    return now.every((c) => {
+                      const v = Math.min(MAX_SPEED, Math.max(MIN_SPEED, c.speed));
+                      const result = store.dispatch({
+                        type: "clip.speed",
+                        payload: { clips: [c.id], curve: flat.map((p) => ({ ...p, v })) },
+                      });
+                      if (!result.ok) toast(result.error.message, { kind: "danger" });
+                      return result.ok;
+                    });
+                  });
+                  return;
+                }
                 // Start from the clip's speed, flat: the length stays as it is.
                 const v = Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed ?? 1));
                 command.commit({
@@ -250,10 +290,19 @@ export function SpeedSection({
             >
               {t("inspector.speed.curve")}
             </button>
-          </div>
-        </PropertyChoice>
-      )}
-      {!curved && (
+          )}
+          <button
+            type="button"
+            aria-pressed={remapped}
+            disabled={readOnly}
+            onClick={() => !remapped && remap(true)}
+          >
+            {t("inspector.speed.remap")}
+          </button>
+        </div>
+      </PropertyChoice>
+      {remapped && <RemapRows store={store} clips={timed} readOnly={readOnly} />}
+      {!curved && !remapped && (
         <PropertyRow
           label={t("inspector.speed")}
           value={speed}
@@ -270,22 +319,24 @@ export function SpeedSection({
           onCancel={command.cancel}
         />
       )}
-      <PropertyRow
-        label={t("inspector.speed.duration")}
-        value={duration}
-        min={0}
-        max={single ? sourceSpan(single) / MIN_SPEED : 0}
-        step={FLICKS_PER_SECOND / 100}
-        display={1 / FLICKS_PER_SECOND}
-        precision={2}
-        unit="s"
-        defaultValue={single ? sourceSpan(single) : 0}
-        disabled={readOnly || !single}
-        onBegin={command.begin}
-        onPreview={(d) => single && command.preview(forDuration(single, d))}
-        onCommit={(d) => single && command.commit(forDuration(single, d))}
-        onCancel={command.cancel}
-      />
+      {!remapped && (
+        <PropertyRow
+          label={t("inspector.speed.duration")}
+          value={duration}
+          min={0}
+          max={single ? sourceSpan(single) / MIN_SPEED : 0}
+          step={FLICKS_PER_SECOND / 100}
+          display={1 / FLICKS_PER_SECOND}
+          precision={2}
+          unit="s"
+          defaultValue={single ? sourceSpan(single) : 0}
+          disabled={readOnly || !single}
+          onBegin={command.begin}
+          onPreview={(d) => single && command.preview(forDuration(single, d))}
+          onCommit={(d) => single && command.commit(forDuration(single, d))}
+          onCancel={command.cancel}
+        />
+      )}
       {curved && (
         <>
           <PropertyChoice label={t("inspector.preset")} id="inspector-speed-preset">
@@ -370,7 +421,7 @@ export function SpeedSection({
           <SaveAsPackItem kind="curve" disabled={readOnly || clips.length !== 1} />
         </div>
       )}
-      {!compound && (
+      {!compound && !image && (
         <PropertyChoice label={t("inspector.speed.pitch")}>
           <div
             className="r-segmented r-segmented--sm"
@@ -397,6 +448,83 @@ export function SpeedSection({
         </PropertyChoice>
       )}
     </PropertySection>
+  );
+}
+
+interface RemapFields extends Fields {
+  time: number;
+  keys?: NonNullable<RemapComponent["keys"]>;
+}
+
+/** A remapped clip (S9.6): the source time at the playhead with its keyframes, and the speed there. */
+function RemapRows({
+  store,
+  clips,
+  readOnly,
+}: {
+  store: ProjectStore;
+  clips: Clip[];
+  readOnly: boolean;
+}) {
+  const remapped = clips.filter(isRemapped);
+  const { pick, handlers, keyframe } = useComponentEditor<RemapFields>(
+    store,
+    remapped,
+    "remap",
+    ["time"],
+    readOnly,
+  );
+  const view = useActions().ctx.view;
+  const playhead = useSyncExternalStore(
+    (listener) => view.select((s) => s.playhead, listener),
+    () => view.get().playhead,
+  );
+  const length = Math.min(
+    ...remapped.map((clip) => {
+      const source = sourceDuration(store.project, clip);
+      if (Number.isFinite(source)) return source;
+      // A compound's nested sequence can run past its end: as far as its clips go.
+      const nested = store.project.sequences.find((s) => s.id === clip.sequence);
+      return Math.max(FLICKS_PER_SECOND, nested ? sequenceDuration(nested) : 0);
+    }),
+  );
+  const speed = shared(
+    remapped.map((clip) => {
+      const at = Math.min(Math.max(0, playhead - clip.start), clip.duration - 1);
+      return Math.round(speedAtTime(clipTiming(clip), at) * 100) / 100;
+    }),
+  );
+  // Its keys are edited, but no expression drives where its time turns (decision 0056).
+  const edit = { ...handlers("time"), expression: undefined };
+  return (
+    <>
+      <PropertyRow
+        label={t("inspector.speed.sourceTime")}
+        keyframe={keyframe(["time"])}
+        value={pick((r) => r.time)}
+        min={0}
+        max={Math.max(0, length - 1)}
+        step={FLICKS_PER_SECOND / 100}
+        display={1 / FLICKS_PER_SECOND}
+        precision={2}
+        unit="s"
+        defaultValue={0}
+        {...edit}
+      />
+      <PropertyChoice label={t("inspector.speed.here")}>
+        <span className="inspector__contents text-small">
+          {speed === null
+            ? t("inspector.mixed")
+            : speed === 0
+              ? t("inspector.speed.held")
+              : `${speed}×`}
+        </span>
+      </PropertyChoice>
+      <div className="inspector__toggles">
+        <ActionTextButton id="clip.remapGraph">{t("inspector.speed.remapGraph")}</ActionTextButton>
+      </div>
+      <p className="inspector__note text-small">{t("inspector.speed.remapNote")}</p>
+    </>
   );
 }
 

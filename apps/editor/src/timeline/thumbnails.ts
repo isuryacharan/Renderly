@@ -20,6 +20,8 @@ export interface ThumbRequest {
   width: number;
   height: number;
   rotation: 0 | 90 | 180 | 270;
+  /** The media is an image file (decision 0064): read by the browser, not by a video decoder. */
+  image?: boolean;
 }
 
 interface Decoder {
@@ -32,6 +34,8 @@ interface Decoder {
 const cacheMax = () => budgets().filmstripBitmaps;
 const QUEUE_MAX = 200;
 const DECODERS = 2;
+/** An image's one tile is made at least this high, so a taller track needs no second read. */
+const IMAGE_HEIGHT = 240;
 
 export const thumbKey = (media: string, level: number, k: number) => `${media}|${level}|${k}`;
 
@@ -40,6 +44,7 @@ export class Thumbnails {
   private readonly failed = new Set<string>();
   private readonly inFlight = new Set<string>();
   private queue: ThumbRequest[] = [];
+  private readingImages = 0;
   private readonly decoders: Decoder[] = [];
   private notifyPending = false;
   private closed = false;
@@ -108,15 +113,42 @@ export class Thumbnails {
 
   private pump(): void {
     while (this.queue.length > 0) {
-      const request = this.queue[0];
+      const request = this.queue.find((r) => !r.image || this.readingImages < DECODERS);
       if (!request) return;
+      if (request.image) {
+        this.queue.splice(this.queue.indexOf(request), 1);
+        void this.readImage(request);
+        continue;
+      }
       const decoder =
         this.decoders.find((d) => !d.busy && d.media === request.media) ??
         this.decoders.find((d) => !d.busy) ??
         this.spawn();
       if (!decoder) return;
-      this.queue.shift();
+      this.queue.splice(this.queue.indexOf(request), 1);
       void this.run(decoder, request);
+    }
+  }
+
+  /** An image file's tile: the browser decodes it off this thread, upright and scaled down. */
+  private async readImage(request: ThumbRequest): Promise<void> {
+    this.readingImages++;
+    this.inFlight.add(request.key);
+    try {
+      const file = this.file(request.media);
+      if (!file) throw new Error("offline");
+      const bitmap = await createImageBitmap(file, {
+        resizeHeight: Math.max(IMAGE_HEIGHT, request.height),
+        resizeQuality: "medium",
+      });
+      if (this.closed) bitmap.close();
+      else this.put(request.key, bitmap);
+    } catch {
+      this.failed.add(request.key);
+    } finally {
+      this.readingImages--;
+      this.inFlight.delete(request.key);
+      if (!this.closed) this.pump();
     }
   }
 

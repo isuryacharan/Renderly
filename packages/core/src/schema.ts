@@ -14,8 +14,9 @@ import { AUDIO_EFFECT_TYPES, AudioChain } from "./audio-effects-schema";
 import { isMediaRate, isSupportedRate, MEDIA_SAMPLE_RATES, SUPPORTED_SAMPLE_RATES } from "./time";
 import { linkProblems } from "./links";
 import { referenceProblems } from "./references";
+import { remapProblem } from "./remap";
 
-export const CURRENT_VERSION = 31;
+export const CURRENT_VERSION = 34;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -70,7 +71,10 @@ export const PackRef = z.strictObject({
   hash: z.string().regex(/^sha256-[A-Za-z0-9+/=]+$/, "must be a sha256 content hash"),
 });
 
-export const Media = z.strictObject({
+/** The picture formats an image media item may have. An SVG is kept as the PNG drawn from it. */
+export const IMAGE_FORMATS = ["png", "jpeg", "webp", "avif", "gif"] as const;
+
+const mediaObject = z.strictObject({
   id: Id,
   name: z.string().min(1),
   /** "handle": linked by a stored file handle; "copy": a file inside the project folder. */
@@ -82,7 +86,22 @@ export const Media = z.strictObject({
     modified: z.int().min(0),
     head: z.string().min(1),
   }),
+  /** The file's length; an image's has none of its own, so it is the length a new clip gets. */
   duration: Duration,
+  /**
+   * An image (version 33, decision 0064): a still picture, or an animated one that loops. Its
+   * clips go on video tracks and read it at any source time. An image has no `video` or `audio`.
+   */
+  image: z
+    .strictObject({
+      /** Size as shown: the file's own orientation (EXIF) is applied. */
+      width: z.int().positive(),
+      height: z.int().positive(),
+      format: z.enum(IMAGE_FORMATS),
+      /** Frames of an animated picture and how long one loop of them lasts; a still has neither. */
+      animation: z.strictObject({ frames: z.int().min(2), loop: Duration }).optional(),
+    })
+    .optional(),
   video: z
     .strictObject({
       width: z.int().positive(),
@@ -103,7 +122,13 @@ export const Media = z.strictObject({
     .optional(),
 });
 
-function clipSchema() {
+export const Media = mediaObject.refine(
+  (item) => item.image === undefined || (item.video === undefined && item.audio === undefined),
+  { path: ["image"], message: "an image has no `video` or `audio`" },
+);
+
+/** One clip, for the component types registered so far (build it when it is needed). */
+export function clipSchema() {
   return z
     .strictObject({
       id: Id,
@@ -305,7 +330,8 @@ export const Guide = z.strictObject({
   at: z.number().min(0).max(1),
 });
 
-function sequenceSchema() {
+/** One sequence, for the component types registered so far (build it when it is needed). */
+export function sequenceSchema() {
   return z.strictObject({
     id: Id,
     name: z.string().min(1),
@@ -609,6 +635,8 @@ function buildProjectSchema() {
                   });
               }
             });
+            const remap = remapProblem(clip);
+            if (remap) ctx.addIssue({ code: "custom", path, message: remap });
             if (clip.sequence === sequence.id) {
               ctx.addIssue({
                 code: "custom",

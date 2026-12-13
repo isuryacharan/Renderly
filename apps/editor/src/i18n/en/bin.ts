@@ -8,7 +8,7 @@ export const bin = {
   "bin.offline.unlinked": "This browser has no link to the file.",
 
   // The file type filter in the system's file picker.
-  "bin.picker.types": "Video and audio",
+  "bin.picker.types": "Video, audio and images",
 
   // {codec} is a codec's name, such as "H.264".
   "bin.cannotDecodeVideo": "This browser cannot decode {codec} video.",
@@ -41,7 +41,7 @@ export const bin = {
   "bin.relinkElsewhere": "To relink them, open this project in Chrome or Edge on a desktop.",
 
   "bin.empty.readOnly": "No media yet.",
-  "bin.empty": "No media yet. Import files, or drop them here.",
+  "bin.empty": "No media yet. Import video, audio or images, or drop them here.",
   "bin.list": "Media",
   // The accessible name of a media item the person can add to the timeline.
   "bin.item.label": "{name}. Enter adds it to the timeline at the playhead",

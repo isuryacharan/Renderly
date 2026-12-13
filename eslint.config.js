@@ -42,6 +42,7 @@ export default tseslint.config(
       "scripts/stability-e2e.mjs",
       "scripts/startup.mjs",
       "scripts/release-e2e.mjs",
+      "scripts/prerender-codecs.mjs",
     ],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
