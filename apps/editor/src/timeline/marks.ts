@@ -3,7 +3,7 @@
 // the clip object: the store never changes a clip in place, so a clip that did not change keeps
 // its entry and a redraw of hundreds of clips costs one lookup each.
 
-import type { Clip } from "@renderly/core";
+import { ITEM_COMPONENTS, type Clip } from "@renderly/core";
 
 /** Fields keyed at one time on one component (an effect is named by its id). */
 export interface KeyGroup {
@@ -42,7 +42,10 @@ function compute(clip: Clip): Marks {
       if (c.enabled !== false) enabled = true;
     }
     if (!c.keys) continue;
-    const effect = c.type === "effect" && typeof c.id === "string" ? c.id : undefined;
+    const effect =
+      (ITEM_COMPONENTS as readonly string[]).includes(c.type) && typeof c.id === "string"
+        ? c.id
+        : undefined;
     for (const [field, list] of Object.entries(c.keys))
       for (const key of list) {
         // A looping list keeps keys from before a trim (schema 19): they are not on the clip.

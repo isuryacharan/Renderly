@@ -30,6 +30,10 @@ export type PackRead =
   | { ok: true; id: string; name: string; items: EffectItemData[]; issues: PackIssue[] }
   | { ok: false; issues: PackIssue[] };
 
+/** Transitions need two pictures and generators none: both show on the sample only. */
+export const sampleOnly = (item: EffectItemData | null) =>
+  item?.kind === "transition" || item?.kind === "generator";
+
 /** The item as Pack Studio runs it: the same data under a development version. */
 export function developmentItem(item: EffectItemData): EffectItemData {
   return item.version.endsWith(DEVELOPMENT)
@@ -38,7 +42,7 @@ export function developmentItem(item: EffectItemData): EffectItemData {
 }
 
 /**
- * Validates a pack's files and returns its effects and transitions as Pack Studio runs them, or
+ * Validates a pack's files and returns its effects, generators and transitions as Pack Studio runs them, or
  * every problem the validator found (the warnings too, when it loads).
  */
 export async function readPack(files: Readonly<Record<string, Uint8Array>>): Promise<PackRead> {

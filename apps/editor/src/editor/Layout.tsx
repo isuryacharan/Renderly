@@ -16,7 +16,12 @@ import { graphState } from "../graph/state";
 import { Viewer } from "../viewer/Viewer";
 import { LIMITS, type LayoutStore } from "./layouts";
 import { MediaBin } from "./MediaBin";
-import { EffectsLibrary, effectSource, transitionSource } from "../effects/EffectsLibrary";
+import {
+  EffectsLibrary,
+  effectSource,
+  generatorSource,
+  transitionSource,
+} from "../effects/EffectsLibrary";
 import { LutLibrary } from "../luts/LutLibrary";
 import { presetSource, stickerSource } from "../items/sources";
 import { ActionTextButton, useActionsRegistry } from "../actions/react";
@@ -162,7 +167,13 @@ export function Layout({
                       store={session.store}
                       view={view}
                       readOnly={readOnly}
-                      source={kind === "transition" ? transitionSource : effectSource}
+                      source={
+                        kind === "transition"
+                          ? transitionSource
+                          : kind === "generator"
+                            ? generatorSource
+                            : effectSource
+                      }
                     />
                   )}
                 </PanelBoundary>
@@ -302,10 +313,11 @@ export function Layout({
 }
 
 /** The kinds of library item that get a tab, in tab order. */
-const LIBRARY_KINDS = ["effect", "transition", "lut", "preset", "sticker"];
+const LIBRARY_KINDS = ["effect", "generator", "transition", "lut", "preset", "sticker"];
 
 const KIND_ICONS: Record<string, IconName> = {
   effect: "effect",
+  generator: "generator",
   transition: "transition",
   lut: "lut",
   preset: "preset",
@@ -315,13 +327,15 @@ const KIND_ICONS: Record<string, IconName> = {
 function kindLabel(kind: string): string {
   return kind === "effect"
     ? t("library.tab.effect")
-    : kind === "transition"
-      ? t("library.tab.transition")
-      : kind === "lut"
-        ? t("library.tab.lut")
-        : kind === "preset"
-          ? t("library.tab.preset")
-          : kind === "sticker"
-            ? t("library.tab.sticker")
-            : kind;
+    : kind === "generator"
+      ? t("library.tab.generator")
+      : kind === "transition"
+        ? t("library.tab.transition")
+        : kind === "lut"
+          ? t("library.tab.lut")
+          : kind === "preset"
+            ? t("library.tab.preset")
+            : kind === "sticker"
+              ? t("library.tab.sticker")
+              : kind;
 }

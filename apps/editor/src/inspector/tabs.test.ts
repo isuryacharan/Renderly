@@ -45,6 +45,14 @@ describe("inspector tabs", () => {
       "audio",
       "speed",
     ]);
+    // A generator (S12.1): its Generator tab first; a picture without a transition or speed.
+    expect(inspectorTabs({ ...none, pictures: 1, clips: 1, generators: 1 })).toEqual([
+      "generator",
+      "video",
+      "animation",
+      "colour",
+      "effects",
+    ]);
     // A camera (S7.4): its viewfinder and camera moves only.
     expect(inspectorTabs({ ...none, clips: 1, cameras: 1 })).toEqual(["video", "animation"]);
     // A text clip with a video clip: what either has.

@@ -7,6 +7,7 @@
 // `previews.ts`.
 //
 // - Effects: 2.5 s of a clip with the item at its defaults, timed by the clip (they animate).
+// - Generators (S12.1): 2.5 s of the item drawn over a clip (one that covers the frame hides it).
 // - Transitions: 0.5 s of one clip, the item over 1.5 s into a second clip, 0.5 s of it. The
 //   app's scripted transitions (packs/scripted, R.5) too, run in QuickJS as the editor runs them;
 //   they are not in the catalogue until scripted packs are offered (M7).
@@ -28,6 +29,7 @@ import {
 } from "@renderly/core";
 import {
   effectDataKey,
+  itemLayers,
   loadEffectPack,
   loadTransitionPack,
   parseCube,
@@ -127,7 +129,7 @@ const items = new Map<string, Entry>();
 
 type PackFileMap = Record<string, string | Uint8Array>;
 
-/** Loads one pack's items (effects, transitions, .cube filters); the keys it added. */
+/** Loads one pack's items (effects, generators, transitions, .cube filters); the keys it added. */
 async function addPack(files: PackFileMap, builtin: boolean): Promise<string[]> {
   const keys: string[] = [];
   const add = (list: EffectItemData[]) =>
@@ -368,9 +370,7 @@ function frameLayers(entry: Entry, i: number): ReferenceLayer[] {
       seed: 0x5eed,
       rate: RATE,
     };
-    return [
-      { image: a[i] as Image, transform: toTransform({ effects: [use] }), clipTime: i * FRAME },
-    ];
+    return itemLayers(a[i] as Image, data, use, i * FRAME);
   }
   const b = footage[(index + 2) % footage.length] as Image[];
   if (i < LEAD) return [plain(a[i] as Image)];

@@ -1,12 +1,13 @@
 // S3.10's library tabs and "Save as pack item": apply a preset (animation, curve or adjustment)
 // to the selected clips or the clip at the playhead, add a sticker at the playhead, save a clip's
-// animation, speed curve or colour as an item of the personal pack, and export that pack as a zip.
+// animation, speed curve or colour as an item of the personal pack, and export that pack as a zip; add a generator (S12.1) at the playhead and give one another variation.
 // The tile and save actions run with arguments (an item's key; a kind and a name), so they take
 // no keys and stay out of the palette; exporting the personal pack is an ordinary action.
 
-import type { Clip } from "@renderly/core";
+import { isGenerator, type Clip } from "@renderly/core";
 import { playheadTarget, presetTargets } from "../effects/apply";
-import { applyItem } from "../items/apply";
+import { generatorOf, nextSeed } from "../effects/generators";
+import { addGenerator, applyItem } from "../items/apply";
 import {
   adjustmentFromClip,
   animationFromClip,
@@ -24,6 +25,23 @@ async function apply(ctx: ActionContext, key: string | null, clips: string[], st
   if (!key) return;
   const result = await applyItem(ctx.store, ctx.view, key, clips, stretch);
   if (!result.ok) ctx.notify?.(result.message);
+}
+
+function generate(ctx: ActionContext, args?: Record<string, unknown>) {
+  const key = keyArg(args);
+  if (!key) return;
+  const result = addGenerator(ctx.store, ctx.view, key);
+  if (!result.ok) ctx.notify?.(result.message);
+}
+
+/** The selected generator clips (S12.1), on unlocked tracks. */
+function selectedGenerators(ctx: ActionContext): Clip[] {
+  const selected = new Set(ctx.view.get().selection);
+  return ctx.store.project.sequences.flatMap((s) =>
+    s.tracks
+      .filter((track) => !track.locked)
+      .flatMap((track) => track.clips.filter((c) => selected.has(c.id) && isGenerator(c))),
+  );
 }
 
 /** The one selected clip, for saving its settings. */
@@ -152,6 +170,43 @@ export const ITEM_ACTIONS: Action[] = [
     icon: "add",
     enabled: writable,
     run: (ctx, args) => apply(ctx, keyArg(args), []),
+  },
+  {
+    id: "generators.apply",
+    needsArgs: true,
+    label: "Add the generator at the playhead",
+    group: "Edit",
+    icon: "generator",
+    enabled: writable,
+    run: generate,
+  },
+  {
+    id: "generators.addAtPlayhead",
+    needsArgs: true,
+    label: "Add the generator at the playhead",
+    group: "Edit",
+    icon: "add",
+    enabled: writable,
+    run: generate,
+  },
+  {
+    id: "generators.variation",
+    label: "Another variation of the generator",
+    group: "Edit",
+    icon: "generator",
+    enabled: (ctx) => writable(ctx) && selectedGenerators(ctx).length > 0,
+    reason: (ctx) => (selectedGenerators(ctx).length === 0 ? "Select a generator clip" : null),
+    run: (ctx) =>
+      void ctx.store.transaction("Change the generator's variation", () =>
+        selectedGenerators(ctx).every((clip) => {
+          const result = ctx.store.dispatch({
+            type: "generator.seed",
+            payload: { clip: clip.id, seed: nextSeed(generatorOf(clip)?.seed ?? 0) },
+          });
+          if (!result.ok) ctx.notify?.(result.error.message);
+          return result.ok;
+        }),
+      ),
   },
   {
     id: "items.save",

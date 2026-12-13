@@ -4,6 +4,7 @@
 //
 // Track headers and the toolbar are React (see Timeline.tsx); this class owns the canvas.
 
+import { generatorName } from "../effects/generators";
 import { itemLibrary } from "../items/library";
 import {
   clipEnd,
@@ -23,6 +24,7 @@ import {
   pageText,
   visiblePages,
   effectItemKey,
+  isGenerator,
   sequenceDuration,
   snapTargets,
   sourceOffset,
@@ -1489,7 +1491,8 @@ export class TimelineView {
     const clip = hit?.clip;
     if (clip) {
       const takes =
-        (row.track.kind === "video" && (clip.media !== undefined || clip.sticker !== undefined)) ||
+        (row.track.kind === "video" &&
+          (clip.media !== undefined || clip.sticker !== undefined || isGenerator(clip))) ||
         (row.track.kind === "effect" && clip.media === undefined && clip.sequence === undefined);
       if (!takes) return null;
       return {
@@ -2434,6 +2437,12 @@ export class TimelineView {
         drawIcon(ctx, "image", textX, y + 3, 12, c.onClip);
         textX += 15;
       }
+      const generator = generatorName(clip);
+      if (generator !== null && room > 24) {
+        // A generator (S12.1): its kind's icon, then its item's name.
+        drawIcon(ctx, "generator", textX, y + 3, 12, c.onClip);
+        textX += 15;
+      }
       const captions = captionsOf(clip);
       const base = captions
         ? `Captions · ${pagesOf(captions.words).length}`
@@ -2447,7 +2456,7 @@ export class TimelineView {
                 ? "Adjustment layer"
                 : clip.sticker
                   ? `Sticker · ${itemLibrary.get(effectItemKey(clip.sticker))?.def.name ?? clip.sticker.item}`
-                  : (media?.name ?? this.sequenceName(clip) ?? "");
+                  : (generator ?? media?.name ?? this.sequenceName(clip) ?? "");
       // Clips at another speed say so after their name.
       const pace =
         clip.speed === 0

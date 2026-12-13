@@ -50,6 +50,8 @@ const CATEGORY_ORDER = [
   "speed",
   "easing",
   "adjustment",
+  "background",
+  "texture",
   "shapes",
   "animated",
   "basic",
@@ -91,7 +93,7 @@ export function matches(entry: LibraryEntry, query: string): boolean {
 
 /** Where one tab's items, thumbnails and actions come from. */
 export interface LibrarySource {
-  kind: "effect" | "transition" | "lut" | "preset" | "sticker";
+  kind: "effect" | "generator" | "transition" | "lut" | "preset" | "sticker";
   entries(): LibraryEntry[];
   subscribe(listener: () => void): () => void;
   /** Changes whenever the list (or anything a tile shows) changes. */
@@ -116,11 +118,7 @@ export interface LibrarySource {
 export const effectSource: LibrarySource = {
   kind: "effect",
   // Installed effects, then the store's not installed yet (S3.8).
-  entries: () =>
-    withStore(
-      "effect",
-      effectLibrary.entries().filter((e) => e.kind === "effect"),
-    ),
+  entries: () => withStore("effect", effectLibrary.entries()),
   subscribe: (l) => subscribeWithStore((m) => effectLibrary.subscribe(m), l),
   revision: () => effectLibrary.revision + storeRevision(),
   thumbnailUrl,
@@ -133,6 +131,18 @@ export const effectSource: LibrarySource = {
   icon: "effect",
   hoverPreview: true,
   draggable: true,
+};
+
+/** Generators (S12.1) are effect items that make their own picture: a click adds a clip. */
+export const generatorSource: LibrarySource = {
+  ...effectSource,
+  kind: "generator",
+  entries: () => withStore("generator", effectLibrary.entries("generator")),
+  applyAction: "generators.apply",
+  addAction: "generators.addAtPlayhead",
+  icon: "generator",
+  hoverPreview: false,
+  draggable: false,
 };
 
 export const transitionSource: LibrarySource = {
@@ -162,7 +172,7 @@ function words(kind: LibrarySource["kind"]) {
       hint: t("library.hint.transition"),
       none: t("library.empty.transition"),
     };
-  if (kind === "preset" || kind === "sticker")
+  if (kind === "preset" || kind === "sticker" || kind === "generator")
     return {
       search: t(`library.search.${kind}`),
       results: t(`library.results.${kind}`),

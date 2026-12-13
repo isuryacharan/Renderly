@@ -7,6 +7,8 @@ import {
   componentTypes,
   drivablePaths,
   drivenClip,
+  effectItemKey,
+  ITEM_COMPONENTS,
   propertyOf,
   type Clip,
   type Expression,
@@ -54,9 +56,9 @@ export function pathWords(path: string): string {
 }
 
 function componentName(component: Component, nth: number): string {
-  if (component.type === "effect") {
-    const { pack, item } = component as unknown as { pack: string; item: string };
-    return effectLibrary.get(`${pack}/${item}`)?.item.name ?? item;
+  if ((ITEM_COMPONENTS as readonly string[]).includes(component.type)) {
+    const use = component as unknown as { pack: string; item: string; version: string };
+    return effectLibrary.info(effectItemKey(use))?.name ?? use.item;
   }
   return sentence(words(component.type)) + (nth > 0 ? ` ${nth + 1}` : "");
 }
