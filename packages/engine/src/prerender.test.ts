@@ -126,7 +126,7 @@ function seenAt(graph: SequenceGraph, t: number): string {
       media,
       // An adjustment layer shows no footage: its place in time is not seen.
       media === "" ? null : sourceTime,
-      { ...transform, effects: transform.effects.map(({ id: _, ...use }) => use) },
+      { ...transform, effects: transform.effects.map((use) => ({ ...use, id: undefined })) },
       transform.effects.length > 0 ? clipTime : null,
       transform.grade.grain > 0 ? t : null,
     ]),

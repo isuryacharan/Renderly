@@ -2,16 +2,17 @@
 // status, and lays out the four panels. The panels are empty frames until M2 fills them.
 
 import { ProjectProxies, setProjectProxies } from "../proxies/proxies";
+import { Prerender, setPrerender } from "../prerender/prerender";
 import { ReverseCopies, setReverseCopies } from "../reverse/copies";
 import { ViewStore, type Project } from "@renderly/core";
-import { ProjectSession, subdir, type Role, type SaveEvent } from "@renderly/storage";
+import { ProjectSession, RangeStore, subdir, type Role, type SaveEvent } from "@renderly/storage";
 import { Button, Icon, IconButton, useToast, type IconName } from "@renderly/ui/react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FontChoice } from "../actions/registry";
 import { faceStates, FontsDialog } from "../fonts/FontsDialog";
 import { pickFontFiles } from "../fonts/pick";
 import { ProjectFonts } from "../fonts/project-fonts";
-import { setTextFontFeed, TextFontFeed } from "../fonts/text-fonts";
+import { onTextFontFeed, setTextFontFeed, TextFontFeed } from "../fonts/text-fonts";
 import { studio } from "../studio/studio";
 import { ALL_ACTION_LISTS } from "../actions/all-actions";
 import { configuredGuide } from "../help/guide";
@@ -26,6 +27,8 @@ import { navigate } from "../route";
 import { settleNest } from "../compound/navigation";
 import { ProjectLuts } from "../colour/luts";
 import { effectLibrary } from "../effects/library";
+import { transitionLibrary } from "../effects/transitions";
+import { itemLibrary } from "../items/library";
 import { ProjectPacks } from "../effects/project-packs";
 import { packStore } from "../store/store";
 import { useStoreRevision } from "../store/StoreBrowser";
@@ -130,6 +133,12 @@ export function Editor({ place, folder }: { place: Place; folder: string }) {
       </main>
     </div>
   );
+}
+
+/** The space the browser says is left for this site, in bytes. */
+async function freeSpace(): Promise<number | null> {
+  const { quota, usage } = (await navigator.storage?.estimate?.()) ?? {};
+  return quota === undefined || usage === undefined ? null : Math.max(0, quota - usage);
 }
 
 function useProject(session: ProjectSession): Project {
@@ -314,6 +323,45 @@ function Frame({
       copies.dispose();
     };
   }, [copies, proxies]);
+  // Ranges rendered ahead for playback (S9.3, decision 0055), in the same jobs list.
+  const prerenders = useMemo(
+    () =>
+      new Prerender(
+        new RangeStore(session.dir, { writable: () => session.role === "writer", free: freeSpace }),
+        session.store,
+        view,
+        status,
+        exports,
+        () => session.role === "writer",
+        [
+          (listener) => luts.subscribe(listener),
+          (listener) => luts.pictures.subscribe(listener),
+          (listener) => effectLibrary.subscribe(listener),
+          (listener) => transitionLibrary.subscribe(listener),
+          (listener) => itemLibrary.subscribe(listener),
+          (listener) => {
+            let stop: (() => void) | undefined;
+            const off = onTextFontFeed((feed) => {
+              stop?.();
+              stop = feed?.subscribe(listener);
+              listener();
+            });
+            return () => {
+              off();
+              stop?.();
+            };
+          },
+        ],
+      ),
+    [session, view, status, exports, luts],
+  );
+  useEffect(() => {
+    setPrerender(prerenders);
+    return () => {
+      setPrerender(null);
+      prerenders.dispose();
+    };
+  }, [prerenders]);
   useEffect(() => {
     // Low-spec devices: proxy jobs wait while the preview plays (decision 0048).
     const lowTier = budgets().tier === "low";
@@ -412,6 +460,7 @@ function Frame({
   useEffect(() => actions.attach({ readOnly: role !== "writer" }), [actions, role]);
   // Proxy states change what the proxy actions can do (made, being made, on or off).
   useEffect(() => proxies.subscribe(() => actions.changed()), [proxies, actions]);
+  useEffect(() => prerenders.subscribe(() => actions.changed()), [prerenders, actions]);
   // A tab that becomes the writer copies the packs it found elsewhere into the project folder.
   useEffect(() => packs.sync(), [packs, role]);
   useEffect(() => {

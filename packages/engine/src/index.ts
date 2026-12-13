@@ -19,6 +19,7 @@ export type {
   MotionBlurUse,
   PreviewOverride,
   Run,
+  Timeline,
   Transform,
   TransformInput,
 } from "./timeline";

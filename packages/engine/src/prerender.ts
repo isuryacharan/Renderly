@@ -121,8 +121,8 @@ export function pictureAt(
     return {
       transform: {
         ...transform,
-        effects: transform.effects.map(({ id: _, ...use }) => [
-          use,
+        effects: transform.effects.map((use) => [
+          { ...use, id: undefined },
           need(content.effect(effectItemKey(use), use.hash)),
         ]),
       },
@@ -217,10 +217,14 @@ export class RangeKeys {
       const last = Math.min(count - 1, Math.ceil(end / length) - 1);
       for (let i = Math.max(0, Math.floor(start / length)); i <= last; i++) parts[i]?.push(text);
     };
-    const runOf = (run: Run) => {
-      const { quick: _, source, layer: __, ...rest } = run;
-      return { ...rest, media: source < 0 ? null : content.media(source) };
-    };
+    // Not the quick copy, which only playback reads, nor the numbers of the source and the layer.
+    const runOf = (run: Run) => ({
+      ...run,
+      quick: undefined,
+      layer: undefined,
+      source: run.source < 0 ? null : content.media(run.source),
+    });
+
     // Bottom first: the order is part of the shape, the layers' numbers are not.
     const layers = [
       ...timeline.layers.map(({ layer, ids }) => ({
@@ -254,6 +258,11 @@ export class RangeKeys {
   key(index: number): string | null | undefined {
     const shape = this.shapes[index];
     return shape === null || shape === undefined ? null : this.known.get(shape);
+  }
+
+  /** Names a range by everything that touches it: the same range as before when it is the same. */
+  shape(index: number): string | null {
+    return this.shapes[index] ?? null;
   }
 
   /** Nothing is drawn in the range. */

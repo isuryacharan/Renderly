@@ -18,6 +18,7 @@ import { inspector } from "./inspector";
 import { library } from "./library";
 import { links } from "./links";
 import { loudness } from "./loudness";
+import { prerender } from "./prerender";
 import { reverse } from "./reverse";
 import { scopes } from "./scopes";
 import { studio } from "./studio";
@@ -39,6 +40,7 @@ export const areas = {
   timeline,
   library,
   studio,
+  prerender,
   reverse,
   scopes,
   store,
@@ -67,6 +69,7 @@ export const en = {
   ...timeline,
   ...library,
   ...studio,
+  ...prerender,
   ...reverse,
   ...scopes,
   ...links,

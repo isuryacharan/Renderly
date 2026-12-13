@@ -8,8 +8,6 @@
 // sharp-edged shape and per-pixel grain, which is close to the worst a cached frame can hold; and
 // the same without the grain.
 
-/* global VideoDecoder, VideoEncoder, VideoFrame, OffscreenCanvas, document -- used in the page */
-
 import { createServer } from "node:http";
 import { readdirSync, readFileSync } from "node:fs";
 import { chromium } from "playwright-core";

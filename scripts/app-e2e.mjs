@@ -870,6 +870,95 @@ function readWav(bytes) {
   throw new Error("not a WAV file with sound");
 }
 
+/**
+ * Plays from `from` for `seconds` and keeps what the viewer shows, at most one picture a frame,
+ * then rests on each of those frames and compares: the picture drawn live against the one played.
+ * The frame is told by the picture itself, the nearest of the playhead's and its neighbours.
+ */
+const CAPTURE = async ({ from, seconds, every = 1 }) => {
+  const link = window.renderlyViewer;
+  const view = window.renderlyTimeline["options"].view;
+  const { fps } = window.renderlyTimeline.sequence;
+  const F = (705_600_000 * fps[1]) / fps[0];
+  const canvas = document.querySelector(".viewer__canvas");
+  const [w, h] = [canvas.width, canvas.height];
+  const scratch = new OffscreenCanvas(w, h);
+  const ctx = scratch.getContext("2d", { willReadFrequently: true });
+  const grab = () => {
+    ctx.drawImage(canvas, 0, 0);
+    return ctx.getImageData(0, 0, w, h).data;
+  };
+  const refresh = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const rest = async (k) => {
+    view.set({ playhead: Math.round(k * F) });
+    await link.settled();
+    await link.preview.seek(Math.round(k * F));
+    for (let i = 0; i < 4; i++) await refresh();
+    return grab();
+  };
+  const difference = (a, b) => {
+    let sum = 0;
+    let max = 0;
+    let far = 0;
+    for (let i = 0; i < a.length; i += 4)
+      for (let c = 0; c < 3; c++) {
+        const d = Math.abs(a[i + c] - b[i + c]);
+        sum += d;
+        if (d > max) max = d;
+        if (d > 8) far++;
+      }
+    const n = (a.length / 4) * 3;
+    return { mean: sum / n, max, far: far / n };
+  };
+  await rest(Math.round(from / F));
+  await link.play();
+  const taken = [];
+  const started = performance.now();
+  let last = -1;
+  while (performance.now() - started < seconds * 1000 + 3000) {
+    await refresh();
+    const at = link.preview.readPlayhead().time;
+    const k = Math.floor(at / F);
+    if (at >= from + seconds * 705_600_000) break;
+    if (!link.preview.readPlayhead().playing || k === last || k % every !== 0) continue;
+    last = k;
+    taken.push({ k, data: grab() });
+  }
+  const stats = link.stats;
+  await link.pause();
+  const frames = [];
+  let shown = null;
+  let best = null;
+  for (const { k, data } of taken.filter((_, i) => i % Math.ceil(taken.length / 60) === 0)) {
+    best = null;
+    for (const at of [k, k - 1, k + 1, k - 2]) {
+      if (at < 0) continue;
+      const live = await rest(at);
+      const d = { at, ...difference(data, live) };
+      if (!best || d.mean < best.mean) best = { ...d, live, data };
+      if (d.mean < 1.5) break;
+    }
+    frames.push([k, best.at - k, +best.mean.toFixed(3), best.max, +best.far.toFixed(5)]);
+    if (k >= 30 && !shown) shown = best;
+  }
+  const png = async (data) => {
+    ctx.putImageData(new ImageData(data, w, h), 0, 0);
+    const blob = await scratch.convertToBlob();
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.readAsDataURL(blob);
+    });
+  };
+  return {
+    frames,
+    taken: taken.length,
+    stats: { w, h, ranges: stats?.ranges, dropped: stats?.dropped },
+    cached: await png((shown ?? best).data),
+    live: await png((shown ?? best).live),
+  };
+};
+
 /** A mono 16-bit WAV of `samples`. */
 function writeWav(samples, rate) {
   const bytes = Buffer.alloc(44 + samples.length * 2);
@@ -1449,6 +1538,84 @@ const scenarios = {
       `a cancelled detection: ${JSON.stringify(cancelled).slice(0, 300)}`,
     );
     return `${wanted.length} beats, 0 missed, 0 extra, mean ${(errors.reduce((a, b) => a + b, 0) / errors.length).toFixed(2)} ms, worst ${Math.max(...errors).toFixed(2)} ms off; found in ${first} ms, again in ${second.ms.toFixed(1)} ms, after reopening ${reopened.ms.toFixed(1)} ms; said ${JSON.stringify(message)}`;
+  },
+
+  async "prerender: a rendered range plays in place of live drawing, frame for frame; edits, undo, export and broken files"({
+    context,
+  }) {
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      // MP4: its frame times are exact, so a frame at rest is the frame that played.
+      await mediaLab.makeLongGop("cards.mp4", {
+        seconds: 10,
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        gop: 1,
+      });
+      const folder = await mediaLab.createProject("Prerender");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["cards.mp4"]);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    let page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    // Ten seconds of footage under a graded, turned copy of itself and a text: five ranges.
+    const ids = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const run = (type, payload) => {
+        const result = store.dispatch({ type, payload });
+        if (!result.ok) throw new Error(result.error.message);
+      };
+      t.addMedia(t["project"].media[0], 0, null);
+      const [track, top] = ["v100000000000000", "v200000000000000"];
+      run("track.add", { sequence: t.sequence.id, id: track, kind: "video" });
+      const base = t.sequence.tracks.flatMap((x) => x.clips)[0];
+      run("clip.add", {
+        track,
+        clips: [{ id: top, media: base.media, start: 0, duration: base.duration }],
+      });
+      const set = (component, field, value) =>
+        run("component.setMany", { clips: [top], component, field, value });
+      set("transform", "scale", [0.5, 0.5]);
+      set("transform", "rotation", 12);
+      set("transform", "position", [0.15, 0.1]);
+      set("adjust", "contrast", 0.4);
+      set("adjust", "saturation", 0.3);
+      return { base: base.id, top };
+    });
+    log(JSON.stringify(ids));
+    await page.evaluate(() => window.renderlyActions.run("text.add"));
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const marks = () => page.evaluate(() => window.renderlyPrerender.marks());
+    log("marks before", JSON.stringify(await marks()));
+    await page.evaluate(() => {
+      window.trail = [];
+      let last = "";
+      window.renderlyExports.jobs.subscribe(() => {
+        const job = window.renderlyExports.jobs.list()[0];
+        const now = `${job?.state} ${job?.progress?.done?.toFixed(1)}`;
+        if (now !== last) window.trail.push([Math.round(performance.now()), (last = now)]);
+      });
+    });
+    const asked = await page.evaluate(() => window.renderlyPrerender.render(0, 4 * 705_600_000));
+    const t0 = Date.now();
+    await page.evaluate(() => window.renderlyPrerender.idle());
+    log("asked", asked, "ms", Date.now() - t0, JSON.stringify(await marks()));
+    log(JSON.stringify(await page.evaluate(() => window.renderlyExports.jobs.list())));
+    log(JSON.stringify(await page.evaluate(() => window.renderlyPrerender.usage())));
+    await page.evaluate(() => window.renderlyPrerender.render(4 * 705_600_000, 1e12));
+    await page.evaluate(() => window.renderlyPrerender.idle());
+    log(JSON.stringify(await page.evaluate(() => window.trail)));
+    const seen = await page.evaluate(CAPTURE, { from: 0, seconds: 5 });
+    log(JSON.stringify(seen.stats));
+    log(JSON.stringify(seen.frames.slice(0, 12)), JSON.stringify(seen.frames.slice(-40)));
+    writeFileSync(out("prerender-cached.png"), Buffer.from(seen.cached.split(",")[1], "base64"));
+    writeFileSync(out("prerender-live.png"), Buffer.from(seen.live.split(",")[1], "base64"));
   },
 
   async "proxies: a proxied 4K long-GOP scrub is frame-exact at display rate; export is the same with proxies on or off; removal and a missing proxy fall back"({

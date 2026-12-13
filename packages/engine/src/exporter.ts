@@ -1610,6 +1610,7 @@ export function serveExporter(endpoint: Endpoint): void {
       output.addVideoTrack(source, { frameRate: num / den });
       await output.start();
       let written = 0;
+      let told = performance.now();
       encoder = new VideoEncoder({
         output: (chunk, meta) => {
           const packet = EncodedPacket.fromEncodedChunk(chunk).clone({
@@ -1649,14 +1650,18 @@ export function serveExporter(endpoint: Endpoint): void {
         frame.close();
         while (encoder.encodeQueueSize > 3 && !failure) await new Promise((r) => setTimeout(r, 1));
         if (failure) throw failure as Error;
-        post({
-          type: "progress",
-          id,
-          frames: k + 1,
-          total: frames,
-          heapMB: null,
-          gpuMB: Math.round(job.budget.used / 1048576),
-        });
+        // Not every frame: the page redraws what shows progress each time.
+        if (performance.now() - told > PROGRESS_INTERVAL_MS) {
+          told = performance.now();
+          post({
+            type: "progress",
+            id,
+            frames: k + 1,
+            total: frames,
+            heapMB: null,
+            gpuMB: Math.round(job.budget.used / 1048576),
+          });
+        }
       }
       if (closed()) {
         await abandon(output, writable);

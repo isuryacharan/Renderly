@@ -204,6 +204,13 @@ export class Exports {
     return textFontFeed.fontsFor(project).then((fonts) => ({ ...snap, fonts }));
   }
 
+  /** `snapshot` once the fonts its words need have loaded (prerendering draws from it). */
+  async snapshotWithFonts(sequence?: string): Promise<ExportSnapshot | null> {
+    const { project } = this.store;
+    const snap = this.snapshot({}, sequence);
+    return snap && this.withFonts(snap, project);
+  }
+
   /** Starts a video, sound or GIF export of `range` (null: all of it) into `file`. */
   start(
     choice: ExportChoice,
