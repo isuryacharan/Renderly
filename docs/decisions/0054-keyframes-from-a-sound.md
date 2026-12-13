@@ -1,6 +1,6 @@
 # 0054. Keyframes from a sound
 
-- Status: Proposed
+- Status: Accepted (by the lead session on the owner's behalf while the owner was away, 2026-12-13)
 - Date: 2026-12-13
 - Slice: S8.5 (audio to keyframes), post-1.0 plan, phase 2, M8 Audio depth
 
