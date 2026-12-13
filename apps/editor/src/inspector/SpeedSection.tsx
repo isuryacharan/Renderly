@@ -141,7 +141,7 @@ export function SpeedSection({
   // A compound clip (S7.2) plays at one speed: no curve, and its sounds keep their own pitch
   // settings.
   const compound = timed.some((clip) => clip.sequence !== undefined);
-  // An animated image (decision 0064) plays forwards only.
+  // An animated image (decision 0064) plays forwards only and has no sound.
   const image = timed.some((clip) => imageOf(store.project, clip) !== undefined);
   const curves = timed.map((clip) => speedCurveOf(clip));
   const curved = curves.some(Boolean);
@@ -373,7 +373,7 @@ export function SpeedSection({
           <SaveAsPackItem kind="curve" disabled={readOnly || clips.length !== 1} />
         </div>
       )}
-      {!compound && (
+      {!compound && !image && (
         <PropertyChoice label={t("inspector.speed.pitch")}>
           <div
             className="r-segmented r-segmented--sm"

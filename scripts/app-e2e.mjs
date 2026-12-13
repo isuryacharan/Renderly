@@ -6656,6 +6656,21 @@ const scenarios = {
         ),
       );
     }
+    // The SVG alone: where its outside picture would be there is nothing, not a broken-picture icon.
+    const bin = await page
+      .locator(".r-bin__item", { hasText: "logo.svg" })
+      .locator(".r-bin__thumb img")
+      .evaluate((img) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const g = canvas.getContext("2d");
+        g.drawImage(img, 0, 0);
+        const { data } = g.getImageData(0, 0, canvas.width >> 2, canvas.height);
+        const first = [...data.slice(0, 4)];
+        return data.every((v, i) => Math.abs(v - first[i % 4]) <= 2);
+      });
+    check(bin, "the SVG's missing outside picture left a mark");
     results.push("the transparent PNG shows each clip below it; preview equals export (max 0)");
 
     // 5. The animations, on every frame of one loop and into the next: 0.1, 0.2, 0.3 and 0.4 s.
@@ -6702,6 +6717,10 @@ const scenarios = {
     check(
       (await page.getByRole("group", { name: "Direction" }).count()) === 0,
       "an animated image offers to play backwards",
+    );
+    check(
+      (await page.getByRole("group", { name: "Pitch" }).count()) === 0,
+      "an animated image, which has no sound, offers a pitch",
     );
     await page.evaluate(() =>
       window.renderlyTimeline["options"].view.set({ playhead: 6 * 705_600_000 }),
