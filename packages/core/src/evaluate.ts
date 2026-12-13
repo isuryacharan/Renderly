@@ -403,6 +403,11 @@ export interface GraphClip {
    * source time (`in` onwards) is the sticker's own time.
    */
   sticker?: string;
+  /**
+   * A generator clip (version 32): `media` is "" and this is the item that makes its picture, its
+   * parameters' keys in clip time. Its source time is the generator's own time.
+   */
+  generator?: EffectUse;
   /** An adjustment layer's clip: no media (`media` is ""); its transform carries the grade. */
   adjustment?: true;
   /** A text clip (version 13): no media (`media` is ""); its text, resolved per frame. */
@@ -672,21 +677,24 @@ export function placementAt(
 function effectsAt(transform: LayerTransform, t: number): LayerTransform {
   return {
     ...transform,
-    effects: transform.effects.map((effect) => {
-      if (!effect.keys) return effect;
-      const { keys, ...rest } = effect;
-      const params = { ...effect.params };
-      for (const [field, list] of Object.entries(keys))
-        if (list.length > 0) {
-          const value = valueAt(list, t);
-          // A colour's keys hold its components: back to "#rrggbb" (S3.4).
-          params[field] = (
-            isHexColour(effect.params[field]) && Array.isArray(value) ? keyToColour(value) : value
-          ) as EffectParamValue;
-        }
-      return { ...rest, params };
-    }),
+    effects: transform.effects.map((effect) => effectUseAt(effect, t)),
   };
+}
+
+/** One effect (or generator) with its keyed parameters at clip time `t`, and their keys gone. */
+export function effectUseAt(effect: EffectUse, t: number): EffectUse {
+  if (!effect.keys) return effect;
+  const { keys, ...rest } = effect;
+  const params = { ...effect.params };
+  for (const [field, list] of Object.entries(keys))
+    if (list.length > 0) {
+      const value = valueAt(list, t);
+      // A colour's keys hold its components: back to "#rrggbb" (S3.4).
+      params[field] = (
+        isHexColour(effect.params[field]) && Array.isArray(value) ? keyToColour(value) : value
+      ) as EffectParamValue;
+    }
+  return { ...rest, params };
 }
 
 /**
@@ -898,6 +906,24 @@ interface EffectComponent {
   enabled?: boolean;
   params?: Record<string, EffectParamValue>;
   keys?: Record<string, Key[]>;
+}
+
+/** A generator clip's item as the engine runs it (S12.1), its seed the one the clip keeps. */
+function generatorOf(clip: Clip, project: Project, rate: Rate): EffectUse | undefined {
+  const g = componentOf<EffectComponent & { seed?: number }>(clip, "generator");
+  if (!g) return undefined;
+  const ref = project.packs.find((p) => p.id === g.pack && p.version === g.version);
+  return {
+    id: g.id,
+    pack: g.pack,
+    item: g.item,
+    version: g.version,
+    hash: ref?.hash ?? "",
+    params: { ...g.params },
+    ...(g.keys && Object.keys(g.keys).length > 0 ? { keys: g.keys } : {}),
+    seed: g.seed ?? 0,
+    rate: [rate[0], rate[1]],
+  };
 }
 
 /** A clip's enabled effects, with what the engine needs to run them. */
@@ -1693,7 +1719,8 @@ function lowerSequence(
         continue;
       }
       const sticker = clip.sticker ? effectItemKey(clip.sticker) : undefined;
-      if (clip.media === undefined && sticker === undefined) {
+      const generator = generatorOf(clip, project, ctx.rate);
+      if (clip.media === undefined && sticker === undefined && !generator) {
         const refs = { ...refsOf(clip), ...(cameras ? { cameras } : {}) };
         const layers = compoundLayers(project, sequence, clip, options, skipped, ctx, refs);
         if (layers) inlined.push(layers);
@@ -1714,6 +1741,7 @@ function lowerSequence(
           clip: clip.id,
           media: clip.media ?? "",
           ...(sticker ? { sticker } : {}),
+          ...(generator ? { generator } : {}),
           in: clip.in,
           out: clip.in + (clip.speed === 0 ? clip.duration : sourceSpan(clip)),
           start: clip.start,
@@ -1865,6 +1893,8 @@ export interface FrameLayer {
   motionBlur?: true;
   /** A sticker clip's item (`media` is ""): it shows the sticker at `sourceTime`. */
   sticker?: string;
+  /** A generator clip's item, its parameters at this time (`media` is ""). */
+  generator?: EffectUse;
   /** A text clip's text at this time (`media` is ""). */
   text?: FrameText;
   /** Source time shown; reversed source time when `reverse` is set (`GraphClip.reverse`). */
@@ -2021,6 +2051,7 @@ export function frameAt(
         ? { motionBlur: true as const }
         : {}),
       ...(clip.sticker ? { sticker: clip.sticker } : {}),
+      ...(clip.generator ? { generator: effectUseAt(clip.generator, clipTimeOf(clip, t)) } : {}),
       ...(clip.text
         ? {
             text: frameTextAt(
@@ -2067,6 +2098,7 @@ export function frameAt(
       l.layer,
       l.media,
       l.sticker ?? null,
+      l.generator ?? null,
       l.text ?? null,
       l.sourceTime,
       l.reverse ?? null,
@@ -2127,6 +2159,7 @@ export function graphHash(graph: SequenceGraph): string {
       l.clips.map((c) => [
         c.media,
         c.sticker ?? null,
+        c.generator ?? null,
         c.text ?? null,
         c.in,
         c.out,

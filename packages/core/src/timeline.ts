@@ -26,11 +26,22 @@ type SourceFields = Pick<Clip, "media" | "sequence"> & {
 };
 
 /**
+ * A generator clip (version 32, S12.1): its picture comes from a pack's generator item, named by
+ * its `generator` component; on a video track. It has a source time of its own (from `in`, as a
+ * sticker's), so trims and splits carry its movement on.
+ */
+export const isGenerator = (clip: { components?: readonly unknown[] }) =>
+  (clip.components ?? []).some((c) => (c as { type?: unknown }).type === "generator");
+
+/**
  * A clip that reads no source: an adjustment layer or a text clip. Nothing limits how far it is
  * trimmed or how long it lasts.
  */
 export const isSourceless = (clip: SourceFields) =>
-  clip.media === undefined && clip.sequence === undefined && clip.sticker === undefined;
+  clip.media === undefined &&
+  clip.sequence === undefined &&
+  clip.sticker === undefined &&
+  !isGenerator(clip);
 
 /** A text clip (version 13): no source, a `text` component, on a text track. */
 export const isText = (clip: SourceFields) =>
@@ -55,7 +66,7 @@ export const isAdjustment = (clip: SourceFields) =>
 export const isSticker = (clip: { sticker?: unknown }) => clip.sticker !== undefined;
 
 /**
- * How much source a sticker has: none ends (animated ones loop), so trims and new clips are held
+ * How much source a sticker or a generator has: none ends, so trims and new clips are held
  * back only by this, a day of source time, far past any timeline.
  */
 export const STICKER_SPAN = 24 * 3600 * 705_600_000;
@@ -91,9 +102,9 @@ export function sequenceDuration(sequence: Sequence): number {
 /** Length of what a clip plays from: a media item's duration, or a nested sequence's. */
 export function sourceDuration(
   project: Project,
-  clip: Pick<Clip, "media" | "sequence"> & { sticker?: unknown },
+  clip: Pick<Clip, "media" | "sequence"> & { sticker?: unknown; components?: readonly unknown[] },
 ): number {
-  if (clip.sticker !== undefined) return STICKER_SPAN;
+  if (clip.sticker !== undefined || isGenerator(clip)) return STICKER_SPAN;
   if (clip.media !== undefined) {
     const media = project.media.find((m) => m.id === clip.media);
     return media ? media.duration : 0;

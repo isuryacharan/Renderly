@@ -41,6 +41,7 @@ import { axisOf } from "./pairs";
 import {
   clipEnd,
   clipTiming,
+  isGenerator,
   isSourceless,
   isText,
   sourceAt,
@@ -571,6 +572,23 @@ export const AddClips = defineCommand({
             "rejected",
             `${sticker.pack}@${sticker.version} is not in the project's packs (add it with sticker.add)`,
             `${where}.sticker`,
+          );
+      } else if (isGenerator(input)) {
+        // A generator clip (S12.1): its picture is its `generator` component's.
+        const generator = input.components.find((c) => c["type"] === "generator") as {
+          pack?: unknown;
+          version?: unknown;
+        };
+        if (track.kind !== "video" || input.sequence !== undefined)
+          throw new CommandError("rejected", "a generator goes on a video track", where);
+        if (
+          !String(generator.pack).startsWith("builtin.") &&
+          !project.packs.some((p) => p.id === generator.pack && p.version === generator.version)
+        )
+          throw new CommandError(
+            "rejected",
+            `${String(generator.pack)}@${String(generator.version)} is not in the project's packs (add it with generator.add)`,
+            `${where}.components`,
           );
       } else if (input.sequence === undefined && isCaptionTrack(track)) {
         // A caption clip (S4.6): no source, its words in a `captions` component.

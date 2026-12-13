@@ -9,6 +9,7 @@ import { maskOn } from "./mask-target";
 import {
   componentDefaults,
   componentTypes,
+  ITEM_COMPONENTS,
   OWN_COMMAND_COMPONENTS,
   REPEATABLE_COMPONENTS,
 } from "./components";
@@ -82,10 +83,10 @@ export interface FieldTarget {
   set(field: string, value: unknown): void;
 }
 
-/** The effect component `id` on a clip. */
+/** The effect `id` on a clip, or the clip's generator by its id (they share their commands). */
 export function effectOn(clip: DClip | Clip, id: string): Component {
   const found = (clip.components as Component[]).find(
-    (c) => c["type"] === "effect" && c["id"] === id,
+    (c) => ITEM_COMPONENTS.includes(c["type"] as string) && c["id"] === id,
   );
   if (!found) throw new CommandError("not-found", `The clip has no effect ${id}`, "effect");
   return found;
@@ -113,7 +114,7 @@ function fieldTarget(
   if (effect !== undefined) {
     if (!REPEATABLE_COMPONENTS.includes(type))
       throw new CommandError("rejected", "Only effects are named by an id", "effect");
-    if (type !== "effect") {
+    if (!ITEM_COMPONENTS.includes(type)) {
       // An audio effect (S8.2): its own fields, named by its id.
       const component = repeatableOn(clip, type, effect);
       return {
@@ -126,7 +127,7 @@ function fieldTarget(
         },
       };
     }
-    const component = effectOn(clip, effect);
+    const component = repeatableOn(clip, type, effect);
     const params = (component["params"] ??= {}) as Record<string, unknown>;
     return {
       component,
@@ -231,7 +232,7 @@ export const AddKeyframes = defineCommand({
   payload: z.strictObject({
     clips: z.array(Id).min(1),
     component: z.string().min(1),
-    /** An effect's id, with `component` "effect": `fields` are its parameters. */
+    /** An effect's id, with `component` "effect" (or a generator's): `fields` are its parameters. */
     effect: Id.optional(),
     /** Fields keyed together (a section's group key passes all of them). */
     fields: z.array(z.string().min(1)).min(1),

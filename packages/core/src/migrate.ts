@@ -420,6 +420,15 @@ export function upgrade30to31(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 31 → 32 (generators and transparency, S12.1 and S12.5, decision 0061): nothing stored changes.
+ * A clip on a video track may now be a generator (a `generator` component naming a pack item), and
+ * a sequence's background may be `transparent`; older projects have neither.
+ */
+export function upgrade31to32(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -451,6 +460,7 @@ const UPGRADES: Record<number, Upgrade> = {
   28: upgrade28to29,
   29: upgrade29to30,
   30: upgrade30to31,
+  31: upgrade31to32,
 };
 
 export function migrate(raw: unknown): MigrateResult {

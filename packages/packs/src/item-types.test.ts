@@ -59,9 +59,12 @@ describe("built-in packs of the new item types", () => {
 });
 
 describe("CLI templates (packages/cli/templates)", () => {
-  it.each([...NEW_TYPES, "textAnimation", "captionStyle", "generator"])("has a %s template", (type) => {
-    expect(existsSync(join(TEMPLATES, type, "pack.json"))).toBe(true);
-  });
+  it.each([...NEW_TYPES, "textAnimation", "captionStyle", "generator"])(
+    "has a %s template",
+    (type) => {
+      expect(existsSync(join(TEMPLATES, type, "pack.json"))).toBe(true);
+    },
+  );
 
   const folders = existsSync(TEMPLATES) ? readdirSync(TEMPLATES) : [];
   it.each(folders)("%s validates with zero issues and holds one item of its type", async (name) => {

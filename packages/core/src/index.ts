@@ -20,6 +20,7 @@ export {
   componentDefaults,
   componentSchema,
   EffectParamValue,
+  ITEM_COMPONENTS,
   REPEATABLE_COMPONENTS,
   componentTypes,
   drivableRange,
@@ -136,6 +137,7 @@ export {
   isCamera,
   isNull,
   isSourceless,
+  isGenerator,
   isSticker,
   isText,
   STICKER_SPAN,
@@ -323,6 +325,7 @@ export {
   STICKER_SCALE,
   type AnimationPresetValue,
 } from "./item-commands";
+export { AddGenerator, SetGeneratorSeed } from "./generator-commands";
 export { ImportMedia, RemoveMedia } from "./media-commands";
 export { AddLut, RemoveLuts, SetCurve } from "./colour-commands";
 export * from "./colour-depth";
