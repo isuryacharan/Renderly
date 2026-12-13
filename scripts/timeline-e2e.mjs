@@ -3312,6 +3312,7 @@ const scenarios = {
       [...document.querySelectorAll('[data-library="effect"] .r-library__item')].every(
         (e) =>
           e.getAttribute("data-key").startsWith("builtin.effects/") ||
+          e.getAttribute("data-key").startsWith("builtin.people/") ||
           e.getAttribute("data-key").startsWith("example."),
       ),
     );

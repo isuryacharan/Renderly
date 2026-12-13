@@ -878,7 +878,7 @@ async function editorWithPeople(context, name, fps) {
       await mediaLab.close();
       return folder;
     },
-    { url: `${FS}/test-media/people/${name}`, name },
+    { url: `${MEDIA_URL}/people/${name}`, name },
   );
   await lab.close();
   const page = await reopen(context, folder);
@@ -1488,7 +1488,7 @@ const scenarios = {
       {
         AI: `${FS}/packages/ai/src/index.ts`,
         MEDIA: `${FS}/packages/media/src/index.ts`,
-        url: `${FS}/test-media/people/people-1080p30.mp4`,
+        url: `${MEDIA_URL}/people/people-1080p30.mp4`,
       },
     );
     check(r.cold?.max === 0, `a chunk alone and after others: ${JSON.stringify(r.cold)}`);
