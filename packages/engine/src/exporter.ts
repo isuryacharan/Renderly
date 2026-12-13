@@ -84,6 +84,7 @@ import { FrameQueue } from "./frame-queue";
 import { FrameUploader } from "./frame-upload";
 import { GifWriter, gifDelays } from "./gif";
 import { containRect } from "./layout";
+import { BASE_DECODERS, framesEach } from "./export-plan";
 import { MemoryBudget, decodedFrameBytes } from "./memory";
 import { Presenter } from "./present";
 import { Retimer } from "./retime";
@@ -205,6 +206,7 @@ export const GPU_LOST_MESSAGE =
   "The graphics processor was reset during the export, so it stopped and the unfinished file was removed";
 
 export type ToExporter =
+  /** Decoders for this worker, added to those it has. */
   | { type: "init"; decoders: MessagePort[] }
   | {
       type: "start";
@@ -337,12 +339,17 @@ const AUDIO_CHUNK = 1024;
  * between source and timeline times can hide, so the frame showing there is always decoded.
  */
 const START_MARGIN = FLICKS_PER_SECOND / 50;
+/** What reversed clips may hold in memory together, shared out evenly (256 MB each of four). */
+const HOLD_BYTES = 1024 * 1024 * 1024;
 const EXPORT_GPU_CEILING = 1536 * 1024 * 1024;
 
 interface Slot {
   client: DecodeClient;
   source: number;
-  busy: boolean;
+  /** The last stream given it, until that is retired. */
+  owner: Stream | null;
+  /** Settles once the last stream given this decoder has let go of it. */
+  last: Promise<void>;
 }
 
 interface TimelineFrame {
@@ -357,6 +364,8 @@ interface Stream {
   queue: FrameQueue<TimelineFrame>;
   ended: boolean;
   stopped: boolean;
+  /** When a frame was last asked of it, counted in requests. */
+  asked: number;
   stop: () => void;
   /** Wakes whoever waits for the next frame or the end. */
   wake: (() => void) | null;
@@ -387,7 +396,7 @@ function heapMB(): number | null {
 }
 
 export function serveExporter(endpoint: Endpoint): void {
-  let slots: Slot[] = [];
+  const slots: Slot[] = [];
   const cancelled = new Set<number>();
   const paused = new Set<number>();
   const running = new Map<number, Running>();
@@ -420,6 +429,8 @@ export function serveExporter(endpoint: Endpoint): void {
     readonly pairs: ({ run: number; a: TimelineFrame } | null)[];
     /** Time spent waiting for decoded frames, in ms. */
     waited = 0;
+    /** Frames asked of the streams so far. */
+    private asks = 0;
     /** The first decoding error, if any. */
     trouble: string | null = null;
 
@@ -492,7 +503,7 @@ export function serveExporter(endpoint: Endpoint): void {
       const slot = slots[0];
       if (!slot) throw new Error("Exporter has no decoders");
       for (const [i, input] of this.sources.entries()) {
-        const result = await slot.client.open(input);
+        const result = await slot.client.open(input, framesEach(slots.length));
         this.infos[i] = result.ok ? result : null;
         if (!result.ok) throw new Error(`Cannot open source ${i}: ${result.reason}`);
       }
@@ -512,7 +523,11 @@ export function serveExporter(endpoint: Endpoint): void {
     }
 
     private idleSlot(source: number): Slot | null {
-      const idle = slots.filter((slot) => !slot.busy);
+      // A stream that has ended keeps its decoder until its last frames are drawn: the next one
+      // would wait for them to be given back, and their layer may come after its own.
+      const idle = slots.filter(
+        ({ owner, client }) => (!owner || owner.ended) && client.outstanding === 0,
+      );
       return idle.find((slot) => slot.source === source) ?? idle[0] ?? null;
     }
 
@@ -530,36 +545,76 @@ export function serveExporter(endpoint: Endpoint): void {
       for (const id of [...current, ...ahead]) this.ensure(id, t);
     }
 
+    /**
+     * Takes a decoder back for a run on screen at `t` when every one is busy: from the stream
+     * prepared furthest ahead, else from the layer asked most recently. The layers are asked in
+     * turn, so that one is needed again last. Its run starts again from the frame it is at when
+     * its layer's turn comes, so any number of layers get their exact frames, only slower.
+     */
+    private makeRoom(id: number, t: number): void {
+      const busy = slots.flatMap(({ owner }) => (owner && owner.run !== id ? [owner] : []));
+      const start = (stream: Stream) => (this.timeline.runs[stream.run] as Run).start;
+      const ahead = busy.filter((stream) => start(stream) > t);
+      const pick =
+        ahead.length > 0
+          ? ahead.reduce((a, b) => (start(b) > start(a) ? b : a))
+          : busy.reduce<Stream | null>((a, b) => (a && a.asked > b.asked ? a : b), null);
+      if (pick) this.retire(pick);
+    }
+
     private ensure(id: number, t: number): void {
       const run = this.timeline.runs[id];
       if (!run || this.streams.has(id)) return;
       const slot = this.idleSlot(run.source);
       if (!slot) return;
-      slot.busy = true;
       const stream: Stream = {
         run: id,
         slot,
         queue: new FrameQueue<TimelineFrame>(),
         ended: false,
         stopped: false,
+        asked: 0,
         stop: () => {},
         wake: null,
         finished: Promise.resolve(),
       };
+      slot.owner = stream;
       this.streams.set(id, stream);
       const from = t > run.start ? Math.max(run.in, sourceTime(run, t) - START_MARGIN) : run.in;
-      stream.finished = this.play(stream, run, from).catch((error: unknown) => {
-        stream.ended = true;
-        stream.wake?.();
+      stream.finished = this.play(stream, run, from, slot.last).catch((error: unknown) => {
+        // Retired: its file may have been closed under it.
+        if (stream.stopped) return;
+        this.ended(stream);
         this.trouble ??= `Run ${id}: ${String(error)}`;
         post({ type: "error", id: 0, message: `Run ${id}: ${String(error)}` });
       });
+      slot.last = stream.finished;
     }
 
-    private async play(stream: Stream, run: Run, from: number): Promise<void> {
+    /** Every frame of `stream` is in its queue. */
+    private ended(stream: Stream): void {
+      stream.ended = true;
+      stream.wake?.();
+    }
+
+    /** `before`: what had the decoder last. A file is opened only once that has let go of it. */
+    private async play(
+      stream: Stream,
+      run: Run,
+      from: number,
+      before: Promise<void>,
+    ): Promise<void> {
       const { slot } = stream;
       if (slot.source !== run.source) {
-        const result = await slot.client.open(this.sources[run.source] as MediaInput);
+        await before;
+        if (stream.stopped) return;
+      }
+      if (slot.source !== run.source) {
+        slot.source = -1;
+        const result = await slot.client.open(
+          this.sources[run.source] as MediaInput,
+          framesEach(slots.length),
+        );
         if (!result.ok) throw new Error(`Cannot open source ${run.source}`);
         slot.source = run.source;
       }
@@ -570,9 +625,7 @@ export function serveExporter(endpoint: Endpoint): void {
         if (decoded && !stream.stopped)
           stream.queue.push({ decoded, time: run.start, duration: run.end - run.start });
         else decoded?.release();
-        stream.ended = true;
-        stream.wake?.();
-        if (!stream.stopped) slot.busy = false;
+        this.ended(stream);
         return;
       }
       const onFrame = (decoded: DecodedFrame) => {
@@ -587,20 +640,26 @@ export function serveExporter(endpoint: Endpoint): void {
         });
         stream.wake?.();
       };
-      const playback = slot.client.play(from, run.out, onFrame, 0, readOf(run));
+      const playback = slot.client.play(
+        from,
+        run.out,
+        onFrame,
+        0,
+        readOf(run, HOLD_BYTES / Math.max(BASE_DECODERS, slots.length)),
+      );
       stream.stop = playback.stop;
       await playback.done;
-      stream.ended = true;
-      stream.wake?.();
-      // A stopped stream's decoder may be working for another by now.
-      if (!stream.stopped) slot.busy = false;
+      this.ended(stream);
     }
 
     private retire(stream: Stream): void {
       stream.stopped = true;
       stream.stop();
       for (const frame of stream.queue.clear()) frame.decoded.release();
-      stream.slot.busy = false;
+      // A stopped decoder may be waiting for a retimed layer's frame too.
+      for (const [i, pair] of this.pairs.entries()) if (pair?.run === stream.run) this.dropPair(i);
+      // Once its frames are gone, its decoder may be working for another.
+      if (stream.slot.owner === stream) stream.slot.owner = null;
       this.streams.delete(stream.run);
       stream.wake?.();
     }
@@ -613,10 +672,14 @@ export function serveExporter(endpoint: Endpoint): void {
       for (;;) {
         const stream = this.streams.get(id);
         if (!stream) {
-          this.schedule(t);
-          if (!this.streams.get(id)) await new Promise((resolve) => setTimeout(resolve, 2));
+          this.ensure(id, t);
+          if (this.streams.has(id)) continue;
+          this.makeRoom(id, t);
+          this.ensure(id, t);
+          if (!this.streams.has(id)) await new Promise((resolve) => setTimeout(resolve, 2));
           continue;
         }
+        stream.asked = ++this.asks;
         const later = hasLater(stream.queue, t);
         if (later || stream.ended) {
           const pick = stream.queue.take(t);
@@ -1484,11 +1547,13 @@ export function serveExporter(endpoint: Endpoint): void {
     const message = event.data;
     switch (message.type) {
       case "init":
-        slots = message.decoders.map((port) => ({
-          client: new DecodeClient(port),
-          source: -1,
-          busy: false,
-        }));
+        for (const port of message.decoders)
+          slots.push({
+            client: new DecodeClient(port),
+            source: -1,
+            owner: null,
+            last: Promise.resolve(),
+          });
         return;
       case "start":
         exportJob(

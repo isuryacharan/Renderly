@@ -1501,6 +1501,59 @@ const scenarios = {
   },
 
   /**
+   * Whether exports write the right source frames where decoders are pushed hardest: 4K60 HEVC,
+   * whose hardware decoder once wrote over pictures still being read (about 5% of frames), and
+   * fourteen layers on fewer decoders. Every run must give the same frames, and frames exported
+   * on their own must be the same ones.
+   */
+  async exportFrames(context) {
+    const page = await openPage(context, "/export.html");
+    const result = {};
+    for (const [name, seconds, runs] of [
+      ["decode4k", 8, quick ? 3 : 8],
+      ["decode4kAvc", 8, 2],
+      ["layers8", 4, 2],
+      ["layers14", 4, 2],
+    ])
+      result[name] = await page.evaluate(
+        async ([name, seconds, runs]) => {
+          const run = async (range) => {
+            const { ms, result } = await window.exportBench.exportTo("f", name, seconds, {
+              workers: 1,
+              hash: true,
+              ...(range ? { range } : {}),
+            });
+            if (!result.ok) throw new Error(`${name}: ${result.message ?? result.reason}`);
+            return { ms: Math.round(ms), hashes: result.frameHashes };
+          };
+          const all = [];
+          for (let i = 0; i < runs; i++) all.push(await run());
+          const first = all[0].hashes;
+          const varying = first.filter((h, k) => all.some((r) => r.hashes[k] !== h)).length;
+          const at = Array.from({ length: 10 }, (_, i) =>
+            Math.floor(((i + 0.3) * first.length) / 10),
+          );
+          let wrong = 0;
+          for (const k of at) {
+            const alone = await run([k / 30, (k + 1) / 30]);
+            if (alone.hashes[0] !== first[k]) wrong++;
+          }
+          return {
+            runs,
+            frames: first.length,
+            varying,
+            checked: at.length,
+            wrong,
+            ms: all.map((r) => r.ms),
+          };
+        },
+        [name, seconds, runs],
+      );
+    await page.close();
+    return result;
+  },
+
+  /**
    * Parallel export (S9.4, decision 0051): the same timelines as a single pass and split over
    * workers, taking turns three times, with how busy the machine was with other work before each.
    * Then, once, every frame given to the encoder compared, the file read back, and how close the
@@ -1951,6 +2004,7 @@ function compare(r) {
         r.mixChains.memoryEndMB <= r.mixChains.memoryEarlyMB + (40 * r.mixChains.mixSeconds) / 3600,
     ),
     ...parallelRows(r.parallelExport),
+    exportFramesRow(r.exportFrames),
     row(
       "Clips at 0.25×, 2× and 4× stay in sync after a cut (S2.5)",
       "1080p60 at all three and 4K60 at 0.25×: 0 refreshes out of sync; no audio drop-outs anywhere; 4K60 (120 Mbps) at 2× and 4× reported (decode-bound; proxies, M6)",
@@ -1984,6 +2038,24 @@ function compare(r) {
       r.coldStart.readyMs < 2000,
     ),
   ];
+}
+
+/** The right source frames from 4K60 HEVC and from more layers than decoders. */
+function exportFramesRow(frames) {
+  const cases = Object.entries(frames?.error ? {} : (frames ?? {}));
+  return {
+    measure: "Exports write the right source frames (4K60 HEVC, 8 and 14 layers)",
+    target: "every run the same; frames exported alone the same",
+    value:
+      cases
+        .map(
+          ([name, c]) =>
+            `${name}: ${c.varying} of ${c.frames} vary over ${c.runs} runs, ${c.wrong} of ${c.checked} differ alone, ${(median(c.ms) / 1000).toFixed(1)} s`,
+        )
+        .join("; ") ||
+      (frames?.error ?? "not run"),
+    pass: cases.length > 0 && cases.every(([, c]) => c.varying === 0 && c.wrong === 0),
+  };
 }
 
 /** S9.4: exports split over workers against a single pass. */

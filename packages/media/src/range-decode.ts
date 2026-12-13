@@ -203,7 +203,7 @@ export async function feedDecoder(
           notify();
         },
       );
-      while ((!flushed || ready.length > 0) && !failure && !stopped) {
+      while ((!flushed || ready.length > 0) && !failure && !stopped && !cancelled()) {
         if (ready.length > 0) {
           if (!(await drain())) break;
         } else {

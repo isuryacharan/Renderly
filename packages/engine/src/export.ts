@@ -15,11 +15,8 @@ import {
 import { canEncodeVideo } from "mediabunny";
 import type { LoudnessResult } from "@renderly/audio";
 import type { ExportResult, ExportSettings, FromExporter, ToExporter } from "./exporter";
-import { exportWorkers } from "./export-plan";
+import { BASE_DECODERS, exportDecoders, exportWorkers } from "./export-plan";
 import { toTimeline, type Cut } from "./timeline";
-
-/** Decoders for export: up to three layers' current runs plus one run ahead. */
-const EXPORT_DECODERS = 4;
 
 export interface ExportProgress {
   frames: number;
@@ -87,26 +84,45 @@ export interface Exporter {
 
 /** An export worker with its decoders, watched; told once when any of them dies. */
 function startExportWorker(name: string, onFailure: (reason: string) => void) {
-  const decoders = Array.from({ length: EXPORT_DECODERS }, () => startDecodeWorker());
+  const decoders: ReturnType<typeof startDecodeWorker>[] = [];
   const worker = new Worker(new URL("./export-worker.ts", import.meta.url), {
     type: "module",
     name,
   });
-  const ports = decoders.map((d) => d.port);
-  worker.postMessage({ type: "init", decoders: ports } satisfies ToExporter, ports);
+  let ended = false;
   const end = () => {
+    ended = true;
     for (const watch of watches) watch.dispose();
     worker.terminate();
     for (const decoder of decoders) decoder.terminate();
   };
   // An export can hold a software GPU for a while between frames, so the heartbeat allows 60 s.
-  const watches = [
-    superviseWorker(worker, { name, onFailure, timeoutMs: 60_000 }),
-    ...decoders.map((decoder) =>
-      superviseWorker(decoder.worker, { name: `${name} decode`, onFailure }),
-    ),
-  ];
-  return { worker, watches, end };
+  const watches = [superviseWorker(worker, { name, onFailure, timeoutMs: 60_000 })];
+  /** Gives the worker decoders until it has `count`; with fewer its layers take turns on them. */
+  const decodeWith = (count: number) => {
+    const ports: MessagePort[] = [];
+    while (!ended && decoders.length < count) {
+      const decoder = startDecodeWorker();
+      decoders.push(decoder);
+      watches.push(superviseWorker(decoder.worker, { name: `${name} decode`, onFailure }));
+      ports.push(decoder.port);
+    }
+    if (ports.length > 0)
+      worker.postMessage({ type: "init", decoders: ports } satisfies ToExporter, ports);
+  };
+  decodeWith(BASE_DECODERS);
+  return { worker, watches, decodeWith, end };
+}
+
+/**
+ * Decoders for each of `workers` workers of this export: enough for the layers it shows at once,
+ * up to twice what the preview may have on this machine (decision 0022), shared between them.
+ */
+function decodersFor(cuts: Cut[], settings: ExportSettings, workers: number): number {
+  const { runs, duration } = toTimeline(cuts);
+  const { from, to } = settings.range ?? { from: 0, to: duration };
+  const most = Math.floor((2 * budgets().decoderPool) / workers);
+  return exportDecoders(runs, from, to, most);
 }
 
 /** How many workers this export is worth on this machine (export-plan.ts); 1 is a single pass. */
@@ -182,7 +198,7 @@ export function createExporter(): Exporter {
   /** Helpers a test has ended that the heartbeat has not missed yet. */
   const killed = new WeakSet<object>();
   /** Starts up to `count` helpers for export `id`; fewer when the browser refuses some. */
-  const startHelpers = (id: number, count: number) => {
+  const startHelpers = (id: number, count: number, decoders: number) => {
     const ports: MessagePort[] = [];
     const mine: ReturnType<typeof startExportWorker>[] = [];
     for (let i = 0; i < count && count > 1; i++) {
@@ -193,6 +209,7 @@ export function createExporter(): Exporter {
           helpers.delete(helper);
           send({ type: "helper-lost", id, helper: index, reason });
         });
+        helper.decodeWith(decoders);
         const channel = new MessageChannel();
         helper.worker.postMessage({ type: "help", port: channel.port1 } satisfies ToExporter, [
           channel.port1,
@@ -242,8 +259,9 @@ export function createExporter(): Exporter {
         workers === undefined ? workersFor(cuts, mix, settings) : Promise.resolve(workers)
       ).then((count) => {
         if (failure !== null || disposed) return;
-        const { ports, end } = startHelpers(id, count);
+        const { ports, end } = startHelpers(id, count, decodersFor(cuts, settings, count));
         endHelpers = end;
+        if (ports.length === 0) main.decodeWith(decodersFor(cuts, settings, 1));
         send(
           {
             type: "start",

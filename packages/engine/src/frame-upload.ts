@@ -32,7 +32,19 @@ void main() {
   fragColor = vec4(texture(tFrame, vec2(r.x, 1.0 - r.y)).rgb, 1.0);
 }`;
 
+/** How often the GPU is asked whether it has read the pictures it was given, in ms. */
+const READ_CHECK_MS = 1;
+
 export class FrameUploader {
+  /**
+   * Pictures the GPU may still be reading. Drawing only queues the read, and a hardware decoder
+   * writes its next picture over one that was let go without waiting for other queues: 4K HEVC
+   * exports wrote a later picture into 5% of their frames. A copy of the frame's handle keeps the
+   * picture from the decoder until a fence says it has been read; the pixels are not copied.
+   */
+  private reading: { frame: VideoFrame; fence: WebGLSync | null }[] = [];
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
   private readonly texture = new THREE.VideoFrameTexture();
   private readonly pass: Pass;
 
@@ -57,8 +69,8 @@ export class FrameUploader {
   }
 
   /**
-   * Draws `frame` into `target`, upright and fitted. The caller closes the frame right after: the
-   * pixels are on the GPU once this returns. Returns the share of the target the picture covers
+   * Draws `frame` into `target`, upright and fitted. The caller may close the frame at once: it
+   * is kept here until the GPU has read it. Returns the share of the target the picture covers
    * per axis (the compositor crops within it).
    */
   upload(
@@ -78,10 +90,39 @@ export class FrameUploader {
     (u["uRotation"] as THREE.IUniform).value = Math.round(rotation / 90) % 4;
     this.texture.setFrame(frame);
     this.pass.run(this.renderer, target);
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    this.reading.push({
+      frame: frame.clone(),
+      fence: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0),
+    });
+    gl.flush();
+    this.timer ??= setTimeout(this.letGo, READ_CHECK_MS);
     return pictureBox(scale);
   }
 
+  /** Closes the pictures the GPU has read, oldest first, and looks again while any are left. */
+  private readonly letGo = () => {
+    this.timer = null;
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    while (this.reading[0]) {
+      const { frame, fence } = this.reading[0];
+      // No fence, or no status: the context is lost and nothing will read the picture. The status
+      // is asked for rather than waited on, which would hold this thread for the GPU process.
+      if (fence) {
+        if (gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.UNSIGNALED) break;
+        gl.deleteSync(fence);
+      }
+      frame.close();
+      this.reading.shift();
+    }
+    if (this.reading.length > 0) this.timer = setTimeout(this.letGo, READ_CHECK_MS);
+  };
+
   dispose(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
+    if (this.reading.length > 0) this.renderer.getContext().finish();
+    for (const { frame } of this.reading.splice(0)) frame.close();
     this.texture.dispose();
     this.pass.dispose();
   }
