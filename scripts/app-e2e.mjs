@@ -4080,33 +4080,40 @@ const scenarios = {
         const worst = (a, b) => {
           let max = 0;
           let off = 0;
+          let one = 0;
           for (let i = 0; i < a.length; i++) {
             const d = Math.abs(a[i] - b[i]);
             if (d > 1) off++;
+            else if (d === 1) one++;
             max = Math.max(max, d);
           }
-          return { max, off: off / a.length };
+          return { max, off: off / a.length, one, length: a.length };
         };
-        const kept = [];
         const exported = [];
-        for (const [i, n] of frames.entries()) {
-          const shown = await read(n * FRAME);
-          kept.push(shown);
-          if (i % 10 === 4)
-            exported.push(worst(shown, await window.renderlyExports.exportPixels(n * FRAME)).max);
-        }
         const mix = await window.renderlyViewer.compareMix(0, 5.5);
-        // Without the remap, the compound's own frames at those times.
-        for (let i = 0; i < made; i++) store.undo();
         const off = [];
         let changes = 0;
-        for (const [i, t] of times.entries()) {
-          const d = worst(kept[i], await read(t));
-          // Golden frames' tolerance: within a step on all but 0.01% of pixels.
-          if (d.off > 0.0001) off.push({ frame: frames[i], at: t / 705_600_000, ...d });
-          if (i > 0 && worst(kept[i], kept[i - 1]).max > 20) changes++;
+        let last = null;
+        // Ten frames at a time: all of them at once are 500 MB, past a 32-bit browser's page.
+        for (let from = 0; from < frames.length; from += 10) {
+          const kept = [];
+          for (const n of frames.slice(from, from + 10)) {
+            const shown = await read(n * FRAME);
+            if (kept.push(shown) === 5)
+              exported.push(worst(shown, await window.renderlyExports.exportPixels(n * FRAME)));
+            if (last && worst(shown, last).max > 20) changes++;
+            last = shown;
+          }
+          // Without the remap, the compound's own frames at those times.
+          for (let i = 0; i < made; i++) store.undo();
+          for (const [k, shown] of kept.entries()) {
+            const t = times[from + k];
+            const d = worst(shown, await read(t));
+            // Golden frames' tolerance: within a step on all but 0.01% of pixels.
+            if (d.off > 0.0001) off.push({ frame: frames[from + k], at: t / 705_600_000, ...d });
+          }
+          for (let i = 0; i < made; i++) store.redo();
         }
-        for (let i = 0; i < made; i++) store.redo();
         return { off, exported, mix, changes, times: times.map((t) => t / 705_600_000) };
       },
       { core: CORE, frames, FRAME, clip },
@@ -4117,8 +4124,9 @@ const scenarios = {
     );
     check(result.changes > 30, `only ${result.changes} of the frames changed: nothing to compare`);
     check(
-      result.exported.every((m) => m === 0),
-      `the export differs from the preview by ${result.exported}`,
+      // Golden frames' tolerance, as on Direct3D 11 a few values can be a step off (decision 0028).
+      result.exported.every((d) => d.max <= 1 && d.one <= d.length * 0.0001),
+      `the export differs from the preview: ${JSON.stringify(result.exported)}`,
     );
     check(
       result.mix.peak > 0.05 && result.mix.maxDifference <= 1e-6,
@@ -4134,7 +4142,7 @@ const scenarios = {
       return cached > 0 && pending === 0;
     });
     await shots(page, page.locator("body"), "remap-compound");
-    return `${frames.length} frames equal the compound's at the mapped times (footage, backwards footage, an effect, a text, a remapped compound inside), ${result.changes} of them new pictures; export equals preview (max 0), sound equal (${result.mix.maxDifference}, ${result.mix.lanes} lanes)`;
+    return `${frames.length} frames equal the compound's at the mapped times (footage, backwards footage, an effect, a text, a remapped compound inside), ${result.changes} of them new pictures; export equals preview (at most ${Math.max(...result.exported.map((d) => d.one))} values a step off), sound equal (${result.mix.maxDifference}, ${result.mix.lanes} lanes)`;
   },
 
   async "reverse copies: 4K footage played backwards is copied in the background, played from the copy, and exported from the original"({
@@ -10287,7 +10295,14 @@ async function runAll(browser, list) {
     const started = Date.now();
     pageErrors.length = 0;
     try {
-      const detail = await run({ context });
+      // A page that crashed never answers, and the check would wait for it without end. Some checks
+      // crash one on purpose and go on: they get two minutes.
+      const crash = new Promise((_, reject) => {
+        const watch = (page) =>
+          page.on("crash", () => setTimeout(() => reject(new Error("the page crashed")), 120_000));
+        context.on("page", watch);
+      });
+      const detail = await Promise.race([run({ context }), crash]);
       check(pageErrors.length === 0, `uncaught page errors: ${pageErrors.join("; ")}`);
       log(`PASS ${name} (${Date.now() - started} ms)${detail ? ` — ${detail}` : ""}`);
     } catch (error) {
