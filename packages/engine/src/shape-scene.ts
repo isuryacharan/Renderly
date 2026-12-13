@@ -57,16 +57,27 @@ export type Ink =
       highlightAngle?: number;
     };
 
-/** Adds the part of an edge inside `w` × `h` to `out`: what is above becomes the top edge. */
-function cutEdge(
-  out: number[],
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  w: number,
-  h: number,
-): void {
+/** The edges of the paint being made, four numbers each, reused from one paint to the next. */
+let scratch = new Float32Array(4096);
+let used = 0;
+
+/** Keeps an edge, unless it is straight up or down (it covers nothing). */
+function keep(x0: number, y0: number, x1: number, y1: number): void {
+  if (used + 4 > scratch.length) {
+    const grown = new Float32Array(scratch.length * 2);
+    grown.set(scratch);
+    scratch = grown;
+  }
+  scratch[used] = x0;
+  scratch[used + 1] = y0;
+  scratch[used + 2] = x1;
+  scratch[used + 3] = y1;
+  // Compared as 32-bit floats, as both renderers see them.
+  if (scratch[used] !== scratch[used + 2]) used += 4;
+}
+
+/** Keeps the part of an edge inside `w` × `h`: what is above it becomes its top edge. */
+function cutEdge(x0: number, y0: number, x1: number, y1: number, w: number, h: number): void {
   if (x0 === x1 || (y0 >= h && y1 >= h)) return;
   const slope = (y1 - y0) / (x1 - x0);
   const cutX = (x: number) => Math.min(w, Math.max(0, x));
@@ -81,15 +92,15 @@ function cutEdge(
     if (t > 0 && t < 1) cuts.push(t);
   }
   cuts.sort((a, b) => a - b);
-  let [px, py] = [Math.fround(ax), ay];
+  let [px, py] = [ax, ay];
   for (let i = 1; i < cuts.length; i++) {
     const t = cuts[i] as number;
     const last = i === cuts.length - 1;
-    const x = Math.fround(last ? bx : ax + (bx - ax) * t);
+    const x = last ? bx : ax + (bx - ax) * t;
     const y = last ? by : ay + (by - ay) * t;
     const middle = (py + y) / 2;
-    if (middle < h && x !== px)
-      out.push(px, middle <= 0 ? 0 : Math.max(0, py), x, middle <= 0 ? 0 : Math.max(0, y));
+    if (middle <= 0) keep(px, 0, x, 0);
+    else if (middle < h) keep(px, Math.max(0, py), x, Math.max(0, y));
     [px, py] = [x, y];
   }
 }
@@ -140,7 +151,7 @@ function gradientOf(ink: Exclude<Ink, { kind: "solid" }>, m: Affine, ramps: Ramp
 
 /**
  * Outlines placed in the frame by `m` and filled with one ink, or null when nothing of them is in
- * the frame. `inkMatrix` places the ink (the same as the outlines' unless given).
+ * the frame. The ink is placed with the outlines.
  */
 export function shapePaint(
   outlines: readonly Polyline[],
@@ -176,7 +187,9 @@ export function shapePaint(
   const [w, h] = [rect[2] - rect[0], rect[3] - rect[1]];
   // Also false for outlines that are not finite.
   if (!(w > 0 && h > 0)) return null;
-  const edges: number[] = [];
+  used = 0;
+  // Nothing to cut when the frame holds all of it.
+  const whole = x0 >= 0 && y0 >= 0 && x1 <= size.width && y1 <= size.height;
   for (const p of placed) {
     const n = p.length;
     if (n < 6) continue;
@@ -185,12 +198,13 @@ export function shapePaint(
     for (let i = 0; i < n; i += 2) {
       const x = (p[i] as number) - rect[0];
       const y = (p[i + 1] as number) - rect[1];
-      cutEdge(edges, px, py, x, y, w, h);
+      if (whole) keep(px, py, x, y);
+      else cutEdge(px, py, x, y, w, h);
       px = x;
       py = y;
     }
   }
-  if (edges.length === 0) return null;
+  if (used === 0) return null;
   let color: ShapePaint["color"] = [0, 0, 0, 0];
   if (ink.kind === "solid") {
     const [r, g, b, a] = parseColour(ink.color);
@@ -199,7 +213,7 @@ export function shapePaint(
   }
   return {
     rect,
-    edges: Float32Array.from(edges),
+    edges: scratch.slice(0, used),
     rule,
     color,
     gradient: ink.kind === "solid" ? null : gradientOf(ink, m, ramps),
