@@ -35,13 +35,14 @@ the fonts, the pack store, the speech models, the layout menu, Pack Studio, **Fi
 **Show the tour** and **Keyboard shortcuts**.
 
 - **Library.** A rail of tabs down its left edge: **Media** (your imported files), **Effects**,
-  **Transitions**, **LUTs**, **Presets**, **Stickers** and **Captions**.
+  **Generators**, **Transitions**, **LUTs**, **Presets**, **Stickers** and **Captions**.
 - **Viewer.** The picture at the playhead, with the transport (play, frame steps, cuts) under it.
   The zoom menu fits the picture or shows it at 25% to 200%.
 - **Inspector.** The settings of what is selected, in tabs: Video, Colour, Effects, Transition,
-  Audio and Speed for clips, Text and Animation for text clips, Captions for caption clips. Only
-  the tabs that apply to the selection show. With nothing selected it shows the project's name
-  and the sequence's **Canvas**: its shape, size, frame rate and background.
+  Audio and Speed for clips, Text and Animation for text clips, Captions for caption clips,
+  Generator for generators. Only the tabs that apply to the selection show. With nothing selected
+  it shows the project's name and the sequence's **Canvas**: its shape, size, frame rate and
+  background.
 - **Timeline.** Tracks of clips over time. See [The timeline](timeline.md).
 
 **Layouts.** The layout menu in the toolbar has presets for editing (<kbd>Alt+1</kbd>), colour

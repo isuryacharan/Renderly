@@ -3178,7 +3178,10 @@ const scenarios = {
 
     // The tab sits beside Effects and lists every transition, by category, with thumbnails.
     const tabs = await tabNames(page, "Library contents");
-    check(tabs.indexOf("Transitions") === tabs.indexOf("Effects") + 1, `tabs: ${tabs.join(", ")}`);
+    check(
+      tabs.indexOf("Transitions") === tabs.indexOf("Generators") + 1,
+      `tabs: ${tabs.join(", ")}`,
+    );
     await chooseTab(page, "Library contents", "Transitions");
     await until(
       page,

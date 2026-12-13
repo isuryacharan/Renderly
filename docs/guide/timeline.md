@@ -7,7 +7,7 @@ timeline shows it, and the viewer shows the frame under the playhead.
 
 | Track | Name | Holds |
 |---|---|---|
-| Video | V1, V2, … | Video clips and stickers. Higher tracks are drawn over lower ones. |
+| Video | V1, V2, … | Video clips, stickers and generators. Higher tracks are drawn over lower ones. |
 | Audio | A1, A2, … | Sound. |
 | Effect | E1, … | Adjustment layers, which change everything below them ([Colour](colour.md#adjustment-layers)). |
 | Text | T1, … | Text clips; a caption track is a text track for captions ([Text and captions](text-and-captions.md)). |

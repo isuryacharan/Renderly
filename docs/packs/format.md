@@ -627,7 +627,7 @@ and a blend mode like any picture. `u_time` and `u_frame` count the generator's 
 the start of a new clip, carried on through splits and trimmed starts, faster or slower with the
 clip's speed. `u_seed` is kept with the clip: both halves of a split draw the same picture, and the
 person can change it for another variation. How the app stores and draws them:
-[decision record 0061](../decisions/0061-generators-and-alpha-export.md).
+[decision record 0061](../decisions/0061-generators.md).
 
 `packages/cli/templates/generator/` is the smallest valid pack of this type.
 

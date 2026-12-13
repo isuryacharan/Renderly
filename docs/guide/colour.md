@@ -77,6 +77,17 @@ project uses is missing, its clips draw without it and the effect is marked **Mi
 **Download missing effects again** looks for it again. When a newer version of an effect is
 installed, clips keep the version they have until you choose **Update this clip**.
 
+## Generators
+
+A generator makes a picture instead of reading one from a file: the library's **Generators** tab
+has Solid, Gradient, Noise, Paper, Film and Light rays. Click one, or its **+**, to add five
+seconds of it at the playhead, on a video track above the main one; trim it to any length.
+
+Its settings are in the inspector's **Generator** tab, and can be keyframed. **Another variation**
+draws the same settings with another random pattern. A generator is placed, masked, blended and
+given effects like any other clip: Paper or Film over footage with the **Multiply** or **Screen**
+blend mode gives it a texture.
+
 ## Picture tools
 
 - **Show the safe areas** (<kbd>'</kbd>) and **Show a rule-of-thirds grid** (<kbd>Shift+'</kbd>)
