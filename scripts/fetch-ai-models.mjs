@@ -1,10 +1,11 @@
-// Fetches speech models of the catalogue (packages/ai/models.json) into test-media/models/, so the
+// Fetches models of the catalogue (packages/ai/models.json) into test-media/models/, so the
 // browser scenarios and the benchmark serve them from this machine (the dev server is their model
 // source) instead of the network.
 // Each file is checked against the size and SHA-256 the catalogue pins.
 //
 //   node scripts/fetch-ai-models.mjs                     whisper-base
 //   node scripts/fetch-ai-models.mjs whisper-small ...   other models
+//   node scripts/fetch-ai-models.mjs modnet              the person model (S11.1)
 //   node scripts/fetch-ai-models.mjs --pin <ids>         write sizes and hashes into the catalogue
 //
 // The source is the catalogue's default (a pinned revision on Hugging Face) unless
@@ -66,7 +67,7 @@ async function fetchModel(model) {
   }
 }
 
-for (const model of catalogue.speech.filter((m) =>
+for (const model of [...catalogue.speech, ...catalogue.person].filter((m) =>
   (ids.length ? ids : ["whisper-base"]).includes(m.id),
 ))
   await fetchModel(model);

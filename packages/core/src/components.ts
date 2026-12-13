@@ -650,6 +650,42 @@ registerComponent("chromaKey", {
 /** The chroma key's keyframable fields. */
 export const KEY_ANIMATABLE = ["tolerance", "softness", "spill", "smoothing"] as const;
 
+/** What stands behind a cut-out person. */
+export const CUTOUT_BACKGROUNDS = ["none", "blur", "color"] as const;
+export type CutoutBackground = (typeof CUTOUT_BACKGROUNDS)[number];
+
+/**
+ * A cut-out of the people in a clip's footage (version 35, S11.1, decision 0059), made from the
+ * footage's person masks, which are worked out on the device and are not project data. It reads the
+ * source picture as decoded and runs before the chroma key, the grade and the masks. Without the
+ * masks (no model, or footage it cannot read) the clip is drawn unchanged. Off until `enabled`.
+ * - `background`: what stands behind the people: nothing (the clips below show), the clip's own
+ *   background out of focus, or one colour.
+ * - `color`: that colour, `#rrggbb`. `blur`: how far out of focus (0 to 1).
+ * - `edge`: moves the edge in (below 0) or out (above 0), -1 to 1.
+ * - `outlineWidth`: a line round the people, as a share of the picture's shorter side (0: none);
+ *   `outlineColor`: its colour.
+ * `blur`, `edge` and `outlineWidth` are keyframable.
+ */
+registerComponent("cutout", {
+  enabled: z.boolean().default(false),
+  background: z.enum(CUTOUT_BACKGROUNDS).default("none"),
+  color: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/, "must be a colour like #1a2b3c")
+    .default("#ffffff"),
+  blur: z.number().min(0).max(1).default(0.5),
+  edge: z.number().min(-1).max(1).default(0),
+  outlineWidth: z.number().min(0).max(0.05).default(0),
+  outlineColor: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/, "must be a colour like #1a2b3c")
+    .default("#ffffff"),
+});
+
+/** The cut-out's keyframable fields. */
+export const CUTOUT_ANIMATABLE = ["blur", "edge", "outlineWidth"] as const;
+
 /** What an effect parameter stores (version 9): what its control shows (packs' params.ts). */
 export const EffectParamValue = z.union([
   z.number(),

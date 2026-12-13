@@ -58,6 +58,15 @@ the picture. Then adjust:
 **Show the selected clip's matte** (<kbd>Alt+M</kbd>) shows the clip's transparency as grey: white
 is kept, black is removed. Use it to check the key and the mask.
 
+## Cut out people
+
+Select a video clip and turn on **Cut-out** in the Video tab of the inspector. The first time,
+Renderly asks to download a model (26 MB) that finds people on your device; nothing is uploaded.
+Until then the clip is drawn unchanged. Choose no background, a colour or a blur, and adjust the
+edge and the outline. **Prepare cut-outs** finds the people in the whole clip ahead of time, so
+playback does not wait; an export always uses every frame's own mask. The **People** effects in the
+library use the same model.
+
 ## Effects
 
 The library's **Effects** tab lists the effects you have, by category, with a search field,

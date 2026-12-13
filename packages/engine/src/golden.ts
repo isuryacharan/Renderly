@@ -260,7 +260,8 @@ function uploadFrame(
     if (lut && transform.lut) compositor.setLut(transform.lut, lut);
     // A sticker's picture and a text are drawn by the compositor itself.
     if (adjustment || sticker || text) return;
-    if (box) compositor.setPictureBox(layer, box);
+    // Also says that the picture is another one (its person matte is worked out again).
+    compositor.setPictureBox(layer, box ?? [1, 1]);
     const target = compositor.layerTarget(layer);
     if (!target) throw new Error("No layer target");
     // GL rows go bottom first: the picture's rows are flipped on the way in.

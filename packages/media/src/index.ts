@@ -9,6 +9,7 @@ export { serveDecoder } from "./decoder";
 export type { Endpoint } from "./decoder";
 export type * from "./protocol";
 export * from "./time";
+export * from "./frame-inputs";
 export { fingerprintHead, probe } from "./probe";
 export type { ProbedAudio, ProbedVideo, ProbeOptions, ProbeResult } from "./probe";
 export { frameMicros, imageFormatOf, imageMime, openAnimation } from "./image-file";

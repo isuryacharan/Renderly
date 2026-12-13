@@ -54,6 +54,7 @@ const CATEGORY_ORDER = [
   "animated",
   "basic",
   "looks",
+  "people",
   "film",
   "glitch",
   "retro",

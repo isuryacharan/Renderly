@@ -26,6 +26,8 @@ import { EngineLink } from "./link";
 import { ViewerOverlay } from "./overlay";
 import { AlignMenu, useLayoutTools } from "./LayoutTools";
 import { VoiceOverNotice } from "../audio/VoiceOverBar";
+import { PersonNotice } from "../ai/PersonNotice";
+import { notePersons } from "../ai/inputs";
 import { ProxySuggestionBanner, ProxyToggle } from "../proxies/ProxyControls";
 import { LagWatch, projectProxies } from "../proxies/proxies";
 import type { TextEditor } from "./text-edit/editor";
@@ -295,6 +297,7 @@ export function Viewer({
     link.preview.onStats((stats) => {
       if (!live) return;
       feed.set(stats);
+      notePersons(stats.persons);
       if (lag.update(stats)) projectProxies?.noteLag();
       if (qualityNow.current !== "auto") return;
       const sequence = store.project.sequences.find((s) => s.id === view.get().sequence);
@@ -693,6 +696,7 @@ export function Viewer({
           </div>
         )}
         <VoiceOverNotice />
+        <PersonNotice />
         <ViewerGpuNotice state={gpu} recent={health.recent} />
         {failed && (
           <p className="viewer__message" role="alert">

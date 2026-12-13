@@ -778,8 +778,11 @@ after. Renderly 1.0 is the first release with this input: an item that reads it 
 
 **AI inputs** are declared, not called: an item lists them in `inputs` (and the pack in
 `requires.inputs`), and the engine decides when to run the model, at what size, and caches the
-result. Each arrives as a `sampler2D`: `u_personMask`, `u_depth`, `u_face`, `u_pose`. The layout of
-the face and pose textures is defined with the models (M7). A pass that samples one lists it in
+result. Each arrives as a `sampler2D`: `u_personMask`, `u_depth`, `u_face`, `u_pose`. Only
+`personMask` is available now: red is how much of the pixel is a person, 0 to 1, placed in the frame
+as the clip is and black outside it. It works on clips with footage, not on transitions, texts,
+stickers, compound clips or adjustment layers; without a mask the effect is left out. The layout of
+the others is defined with their models. A pass that samples one lists it in
 its `inputs`.
 
 ### The prelude

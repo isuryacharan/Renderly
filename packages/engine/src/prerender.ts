@@ -61,6 +61,13 @@ export interface PictureContent {
   captionStyle(key: string, hash: string): CaptionStyleValue | undefined;
   /** Every face given to texts: any of them may stand in for a character another lacks. */
   fonts(): string | null;
+  /**
+   * What finds people (S11.1, decision 0059), for a clip whose cut-out or effects read the person
+   * mask; null while there is none, so a frame without its masks is never kept.
+   */
+  persons(): string | null;
+  /** Whether a pack effect reads the person mask. */
+  readsPersons(key: string): boolean;
   /** The background picture's file. */
   picture(file: string): string | null;
 }
@@ -126,6 +133,10 @@ export function pictureAt(
           need(content.effect(effectItemKey(use), use.hash)),
         ]),
       },
+      ...(!draw.sticker &&
+      (transform.cutout || transform.effects.some((e) => content.readsPersons(effectItemKey(e))))
+        ? { persons: need(content.persons()) }
+        : {}),
       ...(transform.lut ? { lut: need(content.lut(transform.lut)) } : {}),
       ...(masks.some((m) => m?.shape === "text") ? { maskFonts: need(content.fonts()) } : {}),
       ...(transform.grade.grain > 0 ? { seed: draw.seed } : {}),

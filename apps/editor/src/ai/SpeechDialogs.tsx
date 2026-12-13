@@ -8,6 +8,7 @@
 import {
   DEFAULT_SPEECH_MODEL,
   modelSize,
+  PERSON_MODEL,
   WHISPER_LANGUAGES,
   type ModelInfo,
   type TranscribeResult,
@@ -27,6 +28,7 @@ import type { MediaStatus } from "../editor/media-status";
 import { formatBytes } from "../format";
 import { GenerateCaptionsDialog, type GenerateRequest } from "./GenerateCaptions";
 import { t } from "../i18n";
+import { usePersonModel } from "./inputs";
 import { failureText, startingModel, tooBigText } from "./memory";
 import {
   cancelDownload,
@@ -212,7 +214,14 @@ export function SpeechModelsDialog({
   onClose: () => void;
   jobs: Jobs;
 }) {
-  const models = useModels();
+  // The person model is downloaded and removed here too (S11.1); it is no speech model, so the
+  // transcription windows never list it.
+  const person = usePersonModel();
+  const personModel = speech.model(PERSON_MODEL);
+  const models = [
+    ...useModels(),
+    ...(personModel ? [{ model: personModel, state: person, inUse: 0 }] : []),
+  ];
   const list = useJobs(jobs);
   const sourceId = useId();
   const [source, setSource] = useState(modelSource());
@@ -256,11 +265,16 @@ export function SpeechModelsDialog({
                 )}
               </div>
               <span className="r-model__facts">
-                {t("ai.models.facts", {
-                  languages: WHISPER_LANGUAGES.length,
-                  size: formatBytes(modelSize(model)),
-                  licence: model.licence,
-                })}
+                {model.id === PERSON_MODEL
+                  ? t("ai.person.facts", {
+                      size: formatBytes(modelSize(model)),
+                      licence: model.licence,
+                    })
+                  : t("ai.models.facts", {
+                      languages: WHISPER_LANGUAGES.length,
+                      size: formatBytes(modelSize(model)),
+                      licence: model.licence,
+                    })}
               </span>
               {info.state === "downloading" && (
                 <div
@@ -348,7 +362,9 @@ export function DownloadConsentDialog({
               {t("ai.consent.licenceLink")}
             </a>
           </p>
-          <p className="r-models__note">{t("ai.consent.privacy")}</p>
+          <p className="r-models__note">
+            {t(info.id === PERSON_MODEL ? "ai.person.privacy" : "ai.consent.privacy")}
+          </p>
         </>
       )}
     </Dialog>

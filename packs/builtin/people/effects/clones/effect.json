@@ -1,0 +1,33 @@
+{
+  "id": "clones",
+  "name": "Clones",
+  "description": "Copies of the people in the clip, standing in a row behind them.",
+  "category": "people",
+  "tags": ["people", "person", "subject", "clones", "copies", "duplicate", "row"],
+  "slot": "stylize",
+  "shader": "glsl300es",
+  "inputs": ["personMask"],
+  "params": [
+    { "key": "count", "type": "range", "min": 1, "max": 8, "step": 1, "default": 4 },
+    { "key": "spread", "type": "range", "min": 0, "max": 0.6, "default": 0.18 },
+    { "key": "scale", "type": "range", "min": 0.5, "max": 1.2, "default": 0.9 },
+    {
+      "key": "fade",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0.25,
+      "label": "Fade with distance"
+    },
+    {
+      "key": "tintAmount",
+      "type": "range",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "label": "Colour on copies"
+    },
+    { "key": "color", "type": "color", "default": "#ff9f1c" }
+  ],
+  "passes": [{ "frag": "clones.frag", "inputs": ["source", "personMask"], "target": "out" }]
+}

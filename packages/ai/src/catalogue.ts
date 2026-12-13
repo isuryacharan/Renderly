@@ -11,6 +11,7 @@ export interface ModelFile {
   sha256: string;
 }
 
+/** A model of the catalogue; the pictures' models have the same form. */
 export interface SpeechModel {
   id: string;
   name: string;
@@ -40,9 +41,19 @@ export const WHISPER_LANGUAGES: readonly string[] = (
   "ba jw su yue"
 ).split(" ");
 
-export const SPEECH_MODELS: readonly SpeechModel[] = (data.speech as SpeechModel[]).filter((m) =>
-  m.files.every((f) => f.size > 0 && /^[0-9a-f]{64}$/.test(f.sha256)),
-);
+const pinned = (m: SpeechModel) =>
+  m.files.every((f) => f.size > 0 && /^[0-9a-f]{64}$/.test(f.sha256));
+
+export const SPEECH_MODELS: readonly SpeechModel[] = (data.speech as SpeechModel[]).filter(pinned);
+
+/**
+ * Models that read pictures (S11.1, decision 0059): downloaded, checked and removed as the speech
+ * models are, and run by the vision worker.
+ */
+export const VISION_MODELS: readonly SpeechModel[] = (data.person as SpeechModel[]).filter(pinned);
+
+/** The model that finds people: MODNet (Apache-2.0). */
+export const PERSON_MODEL = "modnet";
 
 /**
  * The model used when the person has not chosen one: large-v3 turbo, the only size whose Hindi and
@@ -51,7 +62,7 @@ export const SPEECH_MODELS: readonly SpeechModel[] = (data.speech as SpeechModel
 export const DEFAULT_SPEECH_MODEL = "whisper-large-v3-turbo";
 
 export function speechModel(id: string): SpeechModel | undefined {
-  return SPEECH_MODELS.find((m) => m.id === id);
+  return [...SPEECH_MODELS, ...VISION_MODELS].find((m) => m.id === id);
 }
 
 /** Bytes a download takes. */

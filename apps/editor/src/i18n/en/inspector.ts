@@ -368,6 +368,19 @@ export const inspector = {
   "inspector.mask.shadowBlur": "Shadow blur",
 
   // Chroma key.
+  "inspector.cutout": "Cut-out",
+  "inspector.cutout.people": "People",
+  "inspector.cutout.background": "Background",
+  "inspector.cutout.background.none": "None",
+  "inspector.cutout.background.blur": "Blur",
+  "inspector.cutout.background.color": "Colour",
+  "inspector.cutout.color": "Colour",
+  "inspector.cutout.blur": "Blur",
+  "inspector.cutout.edge": "Edge",
+  "inspector.cutout.outline": "Outline",
+  "inspector.cutout.outlineColor": "Outline colour",
+  "inspector.cutout.prepare":
+    "People are found as you play. Preparing finds them in the whole clip now, so playback does not wait.",
   "inspector.key": "Chroma key",
   "inspector.key.key": "Key",
   "inspector.key.off": "Off",

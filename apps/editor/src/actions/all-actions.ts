@@ -2,6 +2,7 @@
 // the generated shortcuts page of the user guide reads the same list.
 
 import { AI_ACTIONS } from "./ai-actions";
+import { PERSON_ACTIONS } from "./person-actions";
 import { APP_ACTIONS } from "./app-actions";
 import { AUTOMATION_ACTIONS } from "./automation-actions";
 import { AUDIO_EFFECT_ACTIONS } from "./audio-effect-actions";
@@ -31,6 +32,7 @@ export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   FONT_ACTIONS,
   GRAPH_ACTIONS,
   AI_ACTIONS,
+  PERSON_ACTIONS,
   HELP_ACTIONS,
   LAYOUT_TOOL_ACTIONS,
   SCOPE_ACTIONS,

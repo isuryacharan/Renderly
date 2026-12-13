@@ -46,10 +46,11 @@ describe("cutsFromGraph", () => {
   it("makes one cut per clip with its layer, transform and the layer's mute", () => {
     const index = { m1: 0, m2: 1 } as Record<string, number>;
     expect(cutsFromGraph(graph, (m) => index[m] ?? null)).toEqual([
-      { source: 0, in: 10, out: 110, start: 0, layer: 0, transform: T, muted: true },
-      { source: 1, in: 0, out: 50, start: 100, layer: 0, transform: T, muted: true },
+      { source: 0, media: "m1", in: 10, out: 110, start: 0, layer: 0, transform: T, muted: true },
+      { source: 1, media: "m2", in: 0, out: 50, start: 100, layer: 0, transform: T, muted: true },
       {
         source: 0,
+        media: "m1",
         in: 0,
         out: 20,
         start: 30,

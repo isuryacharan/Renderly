@@ -21,6 +21,12 @@
 // order source → chroma key → grade → mask → opacity → blend. The matte view draws one layer's
 // alpha (after its key and mask, before its opacity) as grey on black, and nothing else.
 //
+// Cut-outs (S11.1, person-matte.ts) come first of all: a clip with one is drawn from a picture of
+// its people made before the layers are drawn (`prepareCutOuts`), so its key, grade, masks and
+// effects all work on that. The mask comes from outside (`setPersons`); without it the clip is
+// drawn as it is. A pack effect that reads `u_personMask` (S11.2) gets the same matte placed in
+// the frame as the clip is.
+//
 // Pack effects (S3.2, effect-runtime.ts) on a clip run in the frame, between its colour and its
 // mask: source → chroma key → builtin.color (the LUT and adjust, fused into the sampling as
 // before) → the clip's pack effects in slot order (filter, adjust, grade, stylize; stylize in the
@@ -43,7 +49,8 @@
 // the item (a sandboxed script's description, executed by the host) over them, the result over
 // the composite. A scripted item that cannot draw (suspended, starting) is a plain cut too.
 
-import type { BackgroundSettings } from "@renderly/core";
+import type { BackgroundSettings, CutoutValues } from "@renderly/core";
+import type { FrameInput } from "@renderly/media";
 import * as THREE from "three";
 import {
   BLACK_BACKGROUND,
@@ -69,7 +76,9 @@ import {
   transitionHostValues,
   usableProgram,
   type EffectItemData,
+  type EffectProgram,
 } from "./effect-program";
+import { PersonMattes, type MatteLayer, type PersonPicture } from "./person-matte";
 import { EffectRuntime, type EffectStatus, type EffectStep } from "./effect-runtime";
 import type { ScriptedRuntime, ScriptBackend } from "./scripted-runtime";
 import type { ScriptedItemData } from "@renderly/packs/scripted";
@@ -692,6 +701,17 @@ export class Compositor {
   private textBlur: THREE.WebGLRenderTarget | null = null;
   /** A transition's two clips, each drawn whole as it sits in the frame. */
   private sides: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget] | null = null;
+  /** Person masks (S11.1): refined to the picture's edges, and the cut-outs made with them. */
+  private readonly persons: PersonMattes;
+  /** The mask of each layer's picture, given for the next composite (`setPersons`). */
+  private personOf: ReadonlyMap<number, PersonPicture> = new Map();
+  /** Layers drawn cut out in this composite: what stands for their own picture. */
+  private readonly cutOut = new Map<number, THREE.WebGLRenderTarget>();
+  /** Counts the pictures put into layers' targets: a matte is worked out once for each. */
+  private readonly serials = new Map<number, number>();
+  private pictures = 0;
+  /** A clip's person matte placed in the frame, for its pack effects (S11.2). */
+  private personPlaced: THREE.WebGLRenderTarget | null = null;
   /** Layers refused a target because of the memory ceiling, since the last reset. */
   refused = 0;
   /**
@@ -726,6 +746,7 @@ export class Compositor {
     this.stickers = new StickerRuntime(renderer, onEffectImages, this.images);
     this.texts = new TextRuntime(renderer, budget, name, onEffectImages, onEffectError);
     this.backgroundImages = new BackgroundImages(budget, name, onEffectImages);
+    this.persons = new PersonMattes(renderer, budget, name);
     this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
   }
 
@@ -867,6 +888,7 @@ export class Compositor {
     this.releaseTextBlur();
     this.releaseCovers();
     this.releaseGroups();
+    this.releasePersons();
     this.effects.releaseTargetsAll();
     this.scripted?.releaseTargetsAll();
     this.texts.releaseTargets();
@@ -920,6 +942,105 @@ export class Compositor {
   setPictureBox(layer: number, box: readonly [number, number]): void {
     this.boxes.set(layer, box);
     this.stickers.forget(layer);
+    this.serials.set(layer, ++this.pictures);
+  }
+
+  /**
+   * The AI inputs a clip's drawing reads (S11.2): its cut-out's, and those of its enabled pack
+   * effects that can run.
+   */
+  inputsOf(transform: Transform): FrameInput[] {
+    const inputs = new Set<FrameInput>(transform.cutout ? ["personMask"] : []);
+    for (const use of transform.effects ?? [])
+      for (const input of usableProgram(use, this.effects.program(effectItemKey(use)))?.aiInputs ??
+        [])
+        inputs.add(input);
+    return [...inputs];
+  }
+
+  /**
+   * The person masks of the pictures now in the layers' targets, by layer, for the composites
+   * that follow. A layer left out has none: its cut-out and the effects that read the mask are
+   * left out, and the clip is drawn without them.
+   */
+  setPersons(persons: ReadonlyMap<number, PersonPicture>): void {
+    this.personOf = persons;
+  }
+
+  /** What a layer draws: its cut-out when it has one, else its own picture. */
+  private pictureOf(layer: number): THREE.WebGLRenderTarget | undefined {
+    return this.cutOut.get(layer) ?? this.layers.get(layer);
+  }
+
+  private matteLayer(layer: number): MatteLayer | null {
+    const target = this.layers.get(layer);
+    if (!target) return null;
+    return {
+      layer,
+      target,
+      box: this.boxes.get(layer) ?? [1, 1],
+      serial: this.serials.get(layer) ?? 0,
+    };
+  }
+
+  /** Makes the cut-outs of this composite's layers (S11.1). */
+  private prepareCutOuts(draws: readonly LayerDraw[]): void {
+    this.cutOut.clear();
+    const used = new Set<number>();
+    for (const draw of everyDraw(draws)) {
+      const person = this.personOf.get(draw.layer);
+      if (!person || this.inputsOf(draw.transform).length === 0) continue;
+      used.add(draw.layer);
+      const of = draw.transform.cutout ? this.matteLayer(draw.layer) : null;
+      const cut = of && this.persons.cut(of, person, draw.transform.cutout as CutoutValues);
+      if (cut) this.cutOut.set(draw.layer, cut);
+    }
+    this.persons.keepOnly(used);
+    if (used.size === 0) this.releasePersonPlaced();
+  }
+
+  /**
+   * A clip's person matte as it sits in the frame, for `u_personMask`: the matte drawn through the
+   * clip's own placement, black everywhere else. Null without a mask or memory.
+   */
+  private placePerson(draw: LayerDraw): THREE.Texture | null {
+    const person = this.personOf.get(draw.layer);
+    const of = person && this.matteLayer(draw.layer);
+    const matte = of && this.persons.matte(of, person);
+    if (!matte) return null;
+    const { width, height } = this.size;
+    if (!this.personPlaced) {
+      if (!this.budget.reserve(`${this.name}person`, halfFloatTargetBytes(width, height) / 2)) {
+        this.refused++;
+        return null;
+      }
+      this.personPlaced = makeTarget(width, height, true);
+    }
+    const r = this.renderer;
+    r.setRenderTarget(this.personPlaced);
+    r.setClearColor(new THREE.Color(0, 0, 0), 0);
+    r.clear(true, false, false);
+    const pass = this.passesFor(null).normal;
+    const u = pass.uniforms;
+    this.setMapping(u, matte, draw);
+    applyMatte(u, null, null, null);
+    for (const name of ["uGradeOn", "uCoverOn", "uMatte", "uProcessed"])
+      (u[name] as THREE.IUniform).value = 0;
+    (u["uOpacity"] as THREE.IUniform).value = 1;
+    pass.run(r, this.personPlaced);
+    return this.personPlaced.texture;
+  }
+
+  private releasePersonPlaced(): void {
+    this.personPlaced?.dispose();
+    this.personPlaced = null;
+    this.budget.release(`${this.name}person`);
+  }
+
+  private releasePersons(): void {
+    this.persons.releaseAll();
+    this.cutOut.clear();
+    this.releasePersonPlaced();
   }
 
   releaseLayer(layer: number, forget = true): void {
@@ -937,6 +1058,7 @@ export class Compositor {
     // Stickers' pictures go into their layers' targets first, as decoded frames are uploaded.
     const unready = new Set(sidesOf(draws).filter((d) => d.sticker && !this.drawSticker(d)));
     if (unready.size > 0) draws = withoutDraws(draws, unready);
+    this.prepareCutOuts(draws);
     r.setRenderTarget(this.output);
     if (this.matte !== null) {
       this.drawMatte(flatDraws(draws).find((d) => d.layer === this.matte && !d.adjustment));
@@ -1097,7 +1219,7 @@ export class Compositor {
 
   /** One clip over the composite so far, with its effects, mask, opacity and blend mode. */
   private drawLayer(draw: LayerDraw): void {
-    const target = this.layers.get(draw.layer);
+    const target = this.pictureOf(draw.layer);
     const t = draw.transform;
     if (!target || !this.output || t.opacity <= 0) return;
     this.bindCover(draw, 0);
@@ -1283,7 +1405,10 @@ export class Compositor {
       return;
     }
     // A pinned transition, like an effect, runs only from a copy with the pinned hash (S3.5).
-    const program = usableProgram(tr.pair.use, this.effects.program(key));
+    const usable = usableProgram(tr.pair.use, this.effects.program(key));
+    // No AI inputs for transitions yet (S11.2): one that reads them is a plain cut.
+    if (usable?.aiInputs) this.reportInputs(usable);
+    const program = usable?.aiInputs ? null : usable;
     const sides = program?.kind === "transition" ? this.sideTargets() : null;
     const result =
       program &&
@@ -1316,7 +1441,7 @@ export class Compositor {
     opaque = false,
   ): boolean {
     const r = this.renderer;
-    const target = this.layers.get(draw.layer);
+    const target = this.pictureOf(draw.layer);
     this.bindCover(draw, level);
     this.prepareMask(draw);
     const processed = target ? this.runClipEffects(target, draw) : null;
@@ -1380,7 +1505,7 @@ export class Compositor {
     const r = this.renderer;
     r.setClearColor(new THREE.Color(0, 0, 0), 1);
     r.clear(true, false, false);
-    const target = draw && this.layers.get(draw.layer);
+    const target = draw && this.pictureOf(draw.layer);
     if (!draw || !target || !this.output) return;
     this.bindCover(draw, 0);
     this.prepareMask(draw);
@@ -1430,11 +1555,27 @@ export class Compositor {
   /** The pack effects of a draw that can run, in slot order (the user's order within a slot). */
   private packSteps(draw: LayerDraw): EffectStep[] {
     const t = draw.transform;
+    // Worked out for the first effect that reads it; the others share it.
+    let person: THREE.Texture | null | undefined;
     const steps: (EffectStep & { slot: EffectStep["program"]["slot"] })[] = [];
     for (const use of t.effects ?? []) {
       const program = usableProgram(use, this.effects.program(effectItemKey(use)));
       if (!program) continue;
+      let pictures: Record<string, THREE.Texture> | undefined;
+      if (program.aiInputs) {
+        // Only a clip's own footage has people in it here: a text, a sticker, an adjustment layer
+        // or a compound has no mask, and the effect is left out, as while a mask is not there.
+        if (program.aiInputs.some((input) => input !== "personMask")) {
+          this.reportInputs(program);
+          continue;
+        }
+        const own = !draw.adjustment && !draw.group && !draw.text && !draw.sticker;
+        person ??= own ? this.placePerson(draw) : null;
+        if (!person) continue;
+        pictures = { u_personMask: person };
+      }
       steps.push({
+        ...(pictures ? { pictures } : {}),
         program,
         slot: program.slot,
         params: use.params,
@@ -1447,6 +1588,22 @@ export class Compositor {
     }
     return bySlot(steps);
   }
+
+  /** Says once that an effect reads an input no model here gives. */
+  private reportInputs(program: EffectProgram): void {
+    if (this.inputsReported.has(program.key)) return;
+    this.inputsReported.add(program.key);
+    const missing =
+      program.kind === "transition"
+        ? "an AI input"
+        : program.aiInputs?.filter((input) => input !== "personMask").join(", ");
+    this.onEffectError?.(
+      program.key,
+      `${program.name} (${program.key}) cannot run: it reads ${missing}, which is not available`,
+    );
+  }
+
+  private readonly inputsReported = new Set<string>();
 
   /**
    * Runs a clip's pack effects: draws the clip as it sits in the frame (keyed and graded) into the
@@ -1847,6 +2004,8 @@ export class Compositor {
     this.releaseTextBlur();
     this.releaseCovers();
     this.releaseGroups();
+    this.releasePersons();
+    this.persons.dispose();
     this.backgroundImages.dispose();
     this.effects.dispose();
     this.stickers.dispose();
@@ -1950,6 +2109,18 @@ function setPlanes(u: Record<string, THREE.IUniform>, all: readonly number[]): v
 }
 
 /** `draws` without the draws in `drop` (also inside compounds). */
+/** Every draw a composite makes: those of compounds, transitions' two clips and matte sources. */
+export function everyDraw(draws: readonly LayerDraw[]): LayerDraw[] {
+  return draws.flatMap((d) => [
+    d,
+    ...everyDraw([
+      ...(d.group?.members ?? []),
+      ...(d.transition ? [d.transition.from, d.transition.to] : []),
+      ...(d.matte ? [d.matte.source] : []),
+    ]),
+  ]);
+}
+
 function withoutDraws(draws: readonly LayerDraw[], drop: ReadonlySet<LayerDraw>): LayerDraw[] {
   return draws
     .flatMap((d) => {

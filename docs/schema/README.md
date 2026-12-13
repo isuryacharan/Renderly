@@ -52,7 +52,7 @@ network: its fonts, packs and LUTs travel with it.
 - **Tracks** are `video`, `audio`, `text` (with `captions: true` for caption tracks) or `effect`
   (adjustment layers).
 - **Components** give a clip what it does. Each has a `type`: `transform`, `blend`, `audio`,
-  `audioFade`, `link`, `crop`, `adjust`, `lut`, `speed`, `mask`, `chromaKey`, `effect`,
+  `audioFade`, `link`, `crop`, `adjust`, `lut`, `speed`, `mask`, `chromaKey`, `cutout`, `effect`,
   `transitionOut`, `text`, `textAnimation`, `captions`, `captionStyle`, `captionLook`, `retime`. Animated
   values keep their keys beside them (`keys`). `docs/architecture/components.md` describes each.
 - **Packs are pinned** by id, version and a `sha256-` content hash. A project only ever runs the

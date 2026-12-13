@@ -146,6 +146,7 @@ export function cutsFromGraph(
         transform: clip.transform,
         // A freeze frame is silent.
         muted: layer.muted || clip.freeze === true,
+        media: clip.media,
         ...footage(clip),
         ...(clip.keys ? { keys: clip.keys } : {}),
         ...placed(clip),
@@ -178,6 +179,7 @@ export function cutsFromGraph(
           layer: graph.layers.length + index,
           transform: clip.transform,
           muted: true,
+          media: clip.media,
           ...footage(clip),
           ...(clip.keys ? { keys: clip.keys } : {}),
           ...placed(clip),

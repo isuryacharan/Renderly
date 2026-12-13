@@ -43,6 +43,8 @@ const content = (over: Partial<PictureContent> = {}): PictureContent => ({
   textItem: (key) => `text ${key}`,
   captionStyle: () => undefined,
   fonts: () => "fonts",
+  persons: () => "modnet",
+  readsPersons: (key) => key.includes("people"),
   picture: (file) => `picture ${file}`,
   ...over,
 });
@@ -320,6 +322,21 @@ describe("range keys", () => {
       textOf([{ ...graded, in: FRAME }]),
     ];
     expect(new Set([base, ...others]).size).toBe(others.length + 1);
+    // A cut-out is drawn from masks (S11.1): another model is another picture, and none is no key.
+    const cutout = {
+      background: "none" as const,
+      color: "#ffffff",
+      blur: 0.5,
+      edge: 0,
+      outlineWidth: 0,
+      outlineColor: "#ffffff",
+    };
+    const person = cut({ transform: { ...T, cutout } });
+    expect(textOf([person], settings(), content({ persons: () => "other" }))).not.toBe(
+      textOf([person]),
+    );
+    expect(textOf([person], settings(), content({ persons: () => null }))).toBeNull();
+    expect(textOf([graded], settings(), content({ persons: () => null }))).toBe(base);
     // What the picture does not use is not in it.
     expect(textOf([graded], settings(), content({ fonts: () => "other fonts" }))).toBe(base);
     // The layer's number is not seen, its order is.

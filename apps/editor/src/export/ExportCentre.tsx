@@ -1,6 +1,7 @@
 // Exporting in the editor frame: attaches the export actions to the registry, holds the export
 // dialog and the jobs list, and says when an export ends.
 
+import { sequenceReadsPersons } from "../ai/inputs";
 import { isCaptionTrack, markedRange, type ProjectStore, type ViewStore } from "@renderly/core";
 import { mainSequenceId, playheadAt } from "../compound/navigation";
 import { sidecarSubtitles } from "../captions/io";
@@ -91,6 +92,7 @@ export function ExportCentre({
             selection: open ? selectionRange(store, view) : null,
             marked: marked ? markedRange(sequence) : undefined,
             captions: sequence.tracks.some((t) => isCaptionTrack(t) && t.clips.length > 0),
+            persons: sequenceReadsPersons(store.project, sequence.id),
           },
         ];
       });
