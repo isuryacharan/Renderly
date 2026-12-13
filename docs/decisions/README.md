@@ -64,3 +64,5 @@ record.
 | [0051](0051-parallel-export.md) | Parallel export: chunks on several workers when the encoder is slow, one pass otherwise | Accepted (for the owner) |
 | [0052](0052-reverse-and-optical-flow.md) | Reverse, smooth slow motion and footage motion blur | Accepted (for the owner) |
 | [0054](0054-keyframes-from-a-sound.md) | Keyframes from a sound: its level or its beats, baked once | Accepted (for the owner) |
+| [0057](0057-shape-rasterisation.md) | Shape rasterisation: signed-area coverage on the GPU | Accepted (for the owner) |
+| [0058](0058-shape-model.md) | Shape clips and their model | Accepted (for the owner) |
