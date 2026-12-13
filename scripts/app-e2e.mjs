@@ -21,6 +21,7 @@
 // - interface scale (decision 0025): at 90 % and 150 % clips are hit where drawn, drags and a
 //   viewer handle move by the pointer, canvases keep one backing pixel per device pixel, the
 //   setting survives a reload, and the accessibility check passes at 150 %;
+// - images (decision 0064): every format imported, shown, exported, reopened and relinked;
 // - offline: a production build served by `vite preview`, loaded once, then with the network off
 //   it reloads (still cross-origin isolated), every built file comes from the service worker, and
 //   a project is created and edited and the edit survives another offline reload.
@@ -6404,6 +6405,438 @@ const scenarios = {
     results.push("preview equals export (max 0); undo restores the frame byte for byte");
     return results.join("; ");
   },
+  async "images: every format imports, shows and exports as previewed; transparency, animation, orientation, SVG, paste; reopened and relinked"({
+    context,
+  }) {
+    // Files made outside: canvas pictures here, the rest from scripts/fixtures (made by us).
+    const lab = await openLab(context);
+    for (const file of ["frames.gif", "frames.webp", "still.avif"])
+      await lab.evaluate(
+        ([name, data]) => mediaLab.writeBase64(name, data),
+        [file, readFileSync(new URL(`fixtures/${file}`, import.meta.url)).toString("base64")],
+      );
+    const folder = await lab.evaluate(async () => {
+      const write = async (name, blob) => {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let text = "";
+        for (const b of bytes) text += String.fromCharCode(b);
+        await mediaLab.writeBase64(name, btoa(text));
+      };
+      const draw = (width, height, rects, type) => {
+        const canvas = new OffscreenCanvas(width, height);
+        const g = canvas.getContext("2d");
+        for (const [colour, ...rect] of rects) {
+          g.fillStyle = colour;
+          g.fillRect(...rect);
+        }
+        return canvas.convertToBlob({ type, quality: 0.95 });
+      };
+      // Left half red, the rest clear.
+      await write("clear.png", await draw(640, 360, [["#ff0000", 0, 0, 320, 360]], "image/png"));
+      const still = [
+        ["#20c060", 0, 0, 320, 180],
+        ["#e0e0e0", 0, 0, 80, 180],
+      ];
+      await write("still.webp", await draw(320, 180, still, "image/webp"));
+      // A phone photo: stored on its side, blue along the stored left edge, which the EXIF
+      // orientation (6: turn it clockwise to show it) makes the top.
+      const photo = [
+        ["#d0a020", 0, 0, 320, 180],
+        ["#2040e0", 0, 0, 80, 180],
+      ];
+      const jpeg = new Uint8Array(await (await draw(320, 180, photo, "image/jpeg")).arrayBuffer());
+      const tiff = [0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0];
+      const exif = [0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff, 0, 0, 0, 0];
+      const app1 = [0xff, 0xe1, 0, exif.length + 2, ...exif];
+      await write("photo.jpg", new Blob([jpeg.slice(0, 2), new Uint8Array(app1), jpeg.slice(2)]));
+      const folder = await mediaLab.createProject("Pictures");
+      await mediaLab.open(folder);
+      const result = await mediaLab.importOutside([
+        "clear.png",
+        "photo.jpg",
+        "still.webp",
+        "still.avif",
+        "frames.gif",
+        "frames.webp",
+      ]);
+      await mediaLab.close();
+      if (result.failed.length > 0) throw new Error(JSON.stringify(result.failed));
+      return folder;
+    });
+    await lab.close();
+
+    const fetched = [];
+    let page = watch(await context.newPage());
+    page.on("request", (request) => fetched.push(request.url()));
+    page = await openEditor(context, folder, page);
+    const items = () =>
+      page.evaluate(() =>
+        window.renderlyTimeline["project"].media.map((m) => ({
+          name: m.name,
+          link: m.link,
+          duration: m.duration / 705_600_000,
+          ...m.image,
+        })),
+      );
+    const named = async (name) => (await items()).find((m) => m.name === name);
+    const results = [];
+    // 1. What the import says of each.
+    const imported = await items();
+    check(
+      imported.every((m) => m.link === "handle" && m.format && m.duration === 5),
+      `imported ${JSON.stringify(imported)}`,
+    );
+    const photo = await named("photo.jpg");
+    check(photo.width === 180 && photo.height === 320, `the photo is ${JSON.stringify(photo)}`);
+    for (const name of ["frames.gif", "frames.webp"]) {
+      const { animation } = await named(name);
+      check(
+        animation?.frames === 4 && animation.loop === SECOND,
+        `${name}: ${JSON.stringify(animation)}`,
+      );
+    }
+    results.push(
+      "PNG, JPEG, WebP, AVIF and GIF linked; a 320 × 180 JPEG turned by EXIF is 180 × 320",
+    );
+
+    // 2. An SVG through the file field: drawn, never run or followed; a HEIC is refused.
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+      <script>window.top.svgRan = true; fetch("${BASE}/svg-script")</script>
+      <image href="${BASE}/svg-image.png" width="10" height="10"/>
+      <style>@import url("${BASE}/svg-style.css");</style>
+      <rect x="50" width="50" height="50" fill="#00ff00"/></svg>`;
+    await page.locator('.r-bin input[type="file"]').setInputFiles([
+      { name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from(svg) },
+      {
+        name: "phone.heic",
+        mimeType: "image/heic",
+        buffer: Buffer.from("\0\0\0\x18ftypheic\0\0\0\0mif1heic", "latin1"),
+      },
+    ]);
+    await page.getByText(/cannot read HEIC photos/).waitFor({ timeout: 10_000 });
+    const logo = await named("logo.svg");
+    check(
+      logo?.link === "copy" && logo.format === "png" && logo.width === 4096 && logo.height === 2048,
+      `the SVG became ${JSON.stringify(logo)}`,
+    );
+    check(
+      !fetched.some((url) => url.includes("/svg-")) && !(await page.evaluate(() => window.svgRan)),
+      "the SVG ran a script or fetched a file",
+    );
+    results.push("SVG kept as the picture it draws, nothing run or fetched; HEIC refused in words");
+
+    // 3. A pasted picture: the paste key reaches the browser when no clips are copied.
+    const pass = await page.evaluate(() => {
+      const event = new KeyboardEvent("keydown", {
+        key: "v",
+        code: "KeyV",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      return document.body.dispatchEvent(event);
+    });
+    check(pass, "Ctrl+V with no clips copied never reaches the browser");
+    await page.evaluate(async () => {
+      const canvas = new OffscreenCanvas(64, 64);
+      canvas.getContext("2d").fillRect(0, 0, 64, 64);
+      const data = new DataTransfer();
+      data.items.add(new File([await canvas.convertToBlob()], "pasted.png", { type: "image/png" }));
+      document.body.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    });
+    await until(page, () =>
+      window.renderlyTimeline["project"].media.some((m) => m.name === "pasted.png"),
+    );
+    const thumbs = () =>
+      page.evaluate(
+        () =>
+          [...document.querySelectorAll(".r-bin__thumb img")].filter((i) => i.naturalWidth > 0)
+            .length,
+      );
+    await until(page, () => document.querySelectorAll(".r-bin__thumb img").length === 8);
+    await until(page, () =>
+      [...document.querySelectorAll(".r-bin__thumb img")].every((i) => i.naturalWidth > 0),
+    );
+    check((await thumbs()) === 8, `${await thumbs()} of 8 thumbnails`);
+
+    // 4. One after the other on V1, 5 s each, the transparent PNG over all of them on V2.
+    const below = [
+      "still.avif",
+      "photo.jpg",
+      "still.webp",
+      "logo.svg",
+      "frames.gif",
+      "frames.webp",
+    ];
+    const clips = await page.evaluate((below) => {
+      const t = window.renderlyTimeline;
+      const media = t["project"].media;
+      below.forEach((name, i) =>
+        t.addMedia(
+          media.find((m) => m.name === name),
+          i * 5 * 705_600_000,
+          t.sequence.tracks[0]?.id ?? null,
+        ),
+      );
+      const clear = media.find((m) => m.name === "clear.png");
+      t.addMedia(clear, 0, null);
+      return t.sequence.tracks.map((track) =>
+        track.clips.map((c) => ({ id: c.id, duration: c.duration / 705_600_000 })),
+      );
+    }, below);
+    check(
+      clips[0].length === 6 && clips.flat().every((c) => c.duration === 5),
+      `clips ${JSON.stringify(clips)}`,
+    );
+    // The PNG's end dragged to 30 s: a still has no end of its own.
+    const over = clips[1][0].id;
+    await page.evaluate(
+      (id) =>
+        window.renderlyTimeline["options"].store.dispatch({
+          type: "clip.trim",
+          payload: { clips: [id], edge: "end", delta: 25 * 705_600_000 },
+        }),
+      over,
+    );
+    const long = await page.evaluate(
+      () => window.renderlyTimeline.sequence.tracks[1].clips[0].duration / 705_600_000,
+    );
+    check(long === 30, `the still's clip is ${long} s after a 25 s trim`);
+
+    // The preview's frame at `time` as bytes (bottom row first), and colours at points of it.
+    const shown = (time, points) =>
+      page.evaluate(
+        async ({ time, points }) => {
+          await window.renderlyViewer.settled();
+          const bytes = await window.renderlyViewer.preview.readFrame(time);
+          const exported = await window.renderlyExports.exportPixels(time);
+          let max = 0;
+          for (let i = 0; i < bytes.length; i++)
+            max = Math.max(max, Math.abs(bytes[i] - exported[i]));
+          const { width, height } = window.renderlyTimeline.sequence;
+          return {
+            max: bytes.length === exported.length ? max : -1,
+            colours: points.map(([x, y]) => {
+              const at =
+                ((height - 1 - Math.floor(y * height)) * width + Math.floor(x * width)) * 4;
+              return [...bytes.slice(at, at + 3)];
+            }),
+          };
+        },
+        { time: Math.round(time * SECOND), points },
+      );
+    const near = (a, b, by = 12) => a.every((v, i) => Math.abs(v - b[i]) <= by);
+    const red = [255, 0, 0];
+    // At each format's time: the left of the frame is the PNG's red, the right shows what is below.
+    const expected = [
+      ["AVIF", 1, [[0.75, 0.5, [32, 96, 192]]]],
+      // Upright, 180 × 320 fitted into the middle: blue at the top, ochre below, black beside it.
+      [
+        "JPEG",
+        6,
+        [
+          [0.55, 0.1, [32, 64, 224]],
+          [0.55, 0.7, [208, 160, 32]],
+          [0.8, 0.5, [0, 0, 0]],
+        ],
+      ],
+      ["WebP", 11, [[0.75, 0.5, [32, 192, 96]]]],
+      ["SVG", 16, [[0.75, 0.5, [0, 255, 0]]]],
+    ];
+    for (const [name, time, want] of expected) {
+      const r = await shown(time, [[0.25, 0.5], ...want.map(([x, y]) => [x, y])]);
+      check(r.max === 0, `${name}: export differs from the preview by ${r.max}`);
+      check(near(r.colours[0], red, 2), `${name}: the PNG over it is ${r.colours[0]}`);
+      want.forEach(([x, y, colour], i) =>
+        check(
+          near(r.colours[i + 1], colour),
+          `${name} at ${x}, ${y} shows ${r.colours[i + 1]}, want ${colour}`,
+        ),
+      );
+    }
+    results.push("the transparent PNG shows each clip below it; preview equals export (max 0)");
+
+    // 5. The animations, on every frame of one loop and into the next: 0.1, 0.2, 0.3 and 0.4 s.
+    const at = (t) => (t % 1 < 0.1 ? 0 : t % 1 < 0.3 ? 1 : t % 1 < 0.6 ? 2 : 3);
+    const frames = [
+      [255, 0, 0],
+      [0, 255, 0],
+      [0, 0, 255],
+      [255, 255, 0],
+    ];
+    for (const [name, start] of [
+      ["GIF", 20],
+      ["WebP", 25],
+    ])
+      for (let n = 0; n <= 33; n++) {
+        const r = await page.evaluate(
+          async (time) => {
+            const bytes = await window.renderlyViewer.preview.readFrame(time);
+            const { width, height } = window.renderlyTimeline.sequence;
+            const i = ((height >> 1) * width + Math.floor(width * 0.6)) * 4;
+            return [...bytes.slice(i, i + 3)];
+          },
+          start * SECOND + (n * SECOND) / 30,
+        );
+        check(
+          near(r, frames[at((n + 0.001) / 30)], 3),
+          `${name} at frame ${n} shows ${r}, want ${frames[at((n + 0.001) / 30)]}`,
+        );
+      }
+    for (const time of [20.15, 21.7, 25.45]) {
+      const r = await shown(time, []);
+      check(r.max === 0, `animation at ${time}: export differs by ${r.max}`);
+    }
+    results.push("GIF and animated WebP show the right frame on all 34 frames of a loop and after");
+
+    // 6. The inspector: no Speed tab for a still, no Direction for an animation.
+    const select = (id) =>
+      page.evaluate((id) => window.renderlyTimeline["options"].view.set({ selection: [id] }), id);
+    await select(clips[0][0].id);
+    await inspectorTab(page, "Video");
+    check(!(await inspectorTabs(page)).includes("Speed"), "a still has a Speed tab");
+    await select(clips[0][4].id);
+    await inspectorTab(page, "Speed");
+    check(
+      (await page.getByRole("group", { name: "Direction" }).count()) === 0,
+      "an animated image offers to play backwards",
+    );
+    await page.evaluate(() =>
+      window.renderlyTimeline["options"].view.set({ playhead: 6 * 705_600_000 }),
+    );
+    await inspectorTab(page, "Speed");
+    // The filmstrips' pictures are all here.
+    await until(page, () => window.renderlyTimeline.thumbnailStats.pending === 0);
+    await page
+      .getByRole("button", { name: "Zoom to fit" })
+      .click({ timeout: 2000 })
+      .catch(() => {});
+    await page.waitForTimeout(300);
+    await shots(page, page, "images-editor");
+
+    // 7. A video file of it, played and decoded.
+    await page.evaluate(async () => {
+      await window.renderlyViewer.settled();
+      window.renderlyTimeline["options"].view.set({ playhead: 0 });
+    });
+    await page.keyboard.press("Control+E");
+    const dialog = page.getByRole("dialog", { name: "Export" });
+    await dialog.waitFor({ timeout: 5000 });
+    await page.evaluate(() => (window.saveAs = "pictures.mp4"));
+    await choose(page, dialog.getByLabel("Preset", { exact: true }), "Full HD 1080p (H.264)");
+    await choose(page, dialog.getByLabel("Resolution", { exact: true }), "640 × 360");
+    await until(page, () => {
+      const b = [...document.querySelectorAll("dialog[open] button")].find((x) =>
+        x.textContent?.includes("Export…"),
+      );
+      return b && !b.disabled;
+    });
+    await dialog.getByRole("button", { name: "Export…" }).click();
+    await until(
+      page,
+      () => ["done", "failed", "cancelled"].includes(window.renderlyExports.jobs.list()[0]?.state),
+      null,
+      { timeout: 90_000 },
+    );
+    const job = await page.evaluate(() =>
+      JSON.parse(JSON.stringify(window.renderlyExports.jobs.list()[0])),
+    );
+    check(job.state === "done", `export ended ${job.state}: ${JSON.stringify(job.result)}`);
+    const file = await inspect(context, "pictures.mp4");
+    check(file.video.frames === 900, `${file.video.frames} frames, want 900`);
+    const pixel = (time, x, y) =>
+      file.video.thumbs[Math.round(time * 30)].slice((y * 16 + x) * 3, (y * 16 + x) * 3 + 3);
+    for (const [time, colour] of [
+      [1, [32, 96, 192]],
+      [16, [0, 255, 0]],
+    ])
+      check(
+        near(pixel(time, 12, 4), colour, 30) && near(pixel(time, 3, 4), red, 30),
+        `the file at ${time} s: ${pixel(time, 3, 4)} and ${pixel(time, 12, 4)}`,
+      );
+    for (let n = 0; n < 30; n += 2)
+      check(
+        near(pixel(20 + n / 30, 9, 4), frames[at((n + 0.001) / 30)], 60),
+        `the file's GIF at frame ${n}: ${pixel(20 + n / 30, 9, 4)}`,
+      );
+    results.push("a 30 s MP4 has 900 frames with the same pictures");
+
+    // 8. Playback shows them too (images are decoded before their clips start).
+    await page.evaluate(() =>
+      window.renderlyTimeline["options"].view.set({ playhead: 4.5 * 705_600_000 }),
+    );
+    await page.evaluate(() => window.renderlyViewer.play());
+    await until(
+      page,
+      () => window.renderlyTimeline["options"].view.get().playhead > 5.5 * 705_600_000,
+      null,
+      { timeout: 10_000 },
+    );
+    await page.evaluate(() => window.renderlyViewer.pause());
+    const errors = await page.evaluate(() => window.renderlyViewer.errors);
+    check(errors.length === 0, `engine errors: ${errors.join("; ")}`);
+
+    // 9. Reopened after a reload: the same frames, byte for byte.
+    const digest = () =>
+      page.evaluate(async () => {
+        await window.renderlyViewer.settled();
+        const sums = [];
+        for (const t of [1, 6, 11, 16, 20.15]) {
+          const bytes = await window.renderlyViewer.preview.readFrame(Math.round(t * 705_600_000));
+          const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+          sums.push([...hash.slice(0, 8)].join("."));
+        }
+        return sums;
+      });
+    const before = await digest();
+    await until(page, () => document.querySelector(".r-status")?.textContent === "Saved");
+    await page.reload();
+    await openEditor(context, folder, page);
+    const online = (count) =>
+      until(
+        page,
+        (count) =>
+          window.renderlyTimeline["project"].media.filter(
+            (m) => window.renderlyTimeline["options"].status.get(m.id)?.status === "online",
+          ).length === count,
+        count,
+        { timeout: 20_000 },
+      );
+    await online(8);
+    const again = await digest();
+    check(String(again) === String(before), "a reopened project draws other frames");
+
+    // 10. The photo moved away: offline, its clip empty; found again in its new folder.
+    await page.close();
+    const mover = await openLab(context);
+    await mover.evaluate(() => mediaLab.moveOutside("photo.jpg", "Archive/holiday.jpg"));
+    page = await openEditor(context, folder);
+    await online(7);
+    const gone = await shown(6, [[0.55, 0.1]]);
+    check(near(gone.colours[0], [0, 0, 0], 2), `the offline photo shows ${gone.colours[0]}`);
+    check(
+      (await page.getByText("1 file is offline").count()) > 0,
+      "the bin does not say the photo is offline",
+    );
+    await page.close();
+    const relinked = await mover.evaluate(async (folder) => {
+      await mediaLab.open(folder);
+      const ids = await mediaLab.relinkFromOutside("Archive");
+      await mediaLab.close();
+      return ids.length;
+    }, folder);
+    check(relinked === 1, `${relinked} files relinked`);
+    await mover.close();
+    page = await openEditor(context, folder);
+    await online(8);
+    const back = await digest();
+    check(String(back) === String(before), "the relinked photo draws another frame");
+    results.push("reopened and relinked: the same frames byte for byte");
+    return results.join("; ");
+  },
+
   async "property links: an expression and a link from the property row, errors, a counter and stagger; one step each; preview equals export"({
     context,
   }) {
