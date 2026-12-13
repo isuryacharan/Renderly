@@ -8,6 +8,8 @@
 // actions, scoped to that field, run.
 
 import type { Beats } from "../audio/beats";
+import type { Ducking } from "../audio/ducking";
+import type { NoiseReduction } from "../audio/noise";
 import type { Loudness } from "../audio/loudness";
 import type { VoiceOver } from "../audio/voice-over";
 import type { Jobs, ProjectStore, RunStyleValue, ViewStore } from "@renderly/core";
@@ -187,6 +189,9 @@ export interface ActionContext {
   loudness?: LoudnessUiApi | null;
   /** Beat detection (S8.4); attached by the editor frame. */
   beats?: Beats | null;
+  /** Noise reduction and ducking (S8.3); attached by the editor frame. */
+  noise?: NoiseReduction | null;
+  ducking?: Ducking | null;
   /** Recording a voice-over (S8.4); attached by the editor frame. */
   voiceOver?: VoiceOverUiApi | null;
   /** The windows of property links (S7.6); attached by the editor frame. */

@@ -891,6 +891,99 @@ function writeWav(samples, rate) {
   return bytes;
 }
 
+/** What undo has to bring back: the project without its revision. */
+const projectBytes = (page) =>
+  page.evaluate(() =>
+    JSON.stringify({ ...window.renderlyTimeline["options"].store.project, revision: 0 }),
+  );
+const undoCount = (page) =>
+  page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+
+/** Waits until no toast is on screen (they would be in a screenshot). */
+const settleToasts = (page) =>
+  until(page, () => document.querySelectorAll(".r-toast").length === 0, null, { timeout: 15_000 });
+
+/**
+ * A project with a generated voice (phrases at known times, over hiss) on one audio track, 0.5 s
+ * in and from 1 s into its file, and a tone as music on another (S8.3).
+ */
+async function soundToolsProject(context, name, { hiss }) {
+  const { speechLike } = await import("../packages/audio/src/speech-signals.ts");
+  const said = speechLike(
+    16,
+    [
+      [2, 3.4],
+      [4, 5.2],
+      [8, 8.6],
+      [10, 13],
+    ],
+    { rate: 44_100, seed: 12, hiss },
+  );
+  const wav = writeWav(said.samples, said.rate).toString("base64");
+  const tone = writeWav(
+    Float32Array.from(
+      { length: 16 * 48_000 },
+      (_, i) => 0.2 * Math.sin((2 * Math.PI * 220 * i) / 48_000),
+    ),
+    48_000,
+  ).toString("base64");
+  const lab = await openLab(context);
+  const folder = await lab.evaluate(
+    async ({ name, files }) => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle("outside", { create: true });
+      for (const [file, data] of Object.entries(files)) {
+        const out = await (await dir.getFileHandle(file, { create: true })).createWritable();
+        await out.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+        await out.close();
+      }
+      const folder = await mediaLab.createProject(name);
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(Object.keys(files));
+      await mediaLab.close();
+      return folder;
+    },
+    { name, files: { "voice.wav": wav, "music.wav": tone } },
+  );
+  await lab.close();
+  const page = await openEditor(context, folder);
+  await until(page, () => document.querySelectorAll(".r-bin__item").length === 2);
+  const ids = await page.evaluate((s) => {
+    const t = window.renderlyTimeline;
+    const { store } = t["options"];
+    const media = (name) => t["project"].media.find((m) => m.name === name).id;
+    const ids = { voice: "c".repeat(16), music: "d".repeat(16) };
+    for (const [type, payload] of [
+      ["track.add", { sequence: t.sequence.id, id: "a".repeat(16), kind: "audio", name: "Voice" }],
+      ["track.add", { sequence: t.sequence.id, id: "b".repeat(16), kind: "audio", name: "Music" }],
+      [
+        "clip.add",
+        {
+          track: "a".repeat(16),
+          clips: [
+            { id: ids.voice, media: media("voice.wav"), start: 0.5 * s, duration: 14 * s, in: s },
+          ],
+        },
+      ],
+      [
+        "clip.add",
+        {
+          track: "b".repeat(16),
+          clips: [{ id: ids.music, media: media("music.wav"), start: 0, duration: 16 * s }],
+        },
+      ],
+    ]) {
+      const result = store.dispatch({ type, payload });
+      if (!result.ok) throw new Error(`${type}: ${result.error.message}`);
+    }
+    return ids;
+  }, SECOND);
+  await until(page, () =>
+    window.renderlyExports.readable(window.renderlyTimeline["project"].media[0].id),
+  );
+  return { page, ...ids, phrases: said.phrases };
+}
+
 /**
  * A microphone that hears the app (S8.4): whatever the page sends to the speakers comes back from
  * getUserMedia after the delay `window.micDelay(inputSeconds)` sets: the output delay the browser
@@ -1449,6 +1542,228 @@ const scenarios = {
       `a cancelled detection: ${JSON.stringify(cancelled).slice(0, 300)}`,
     );
     return `${wanted.length} beats, 0 missed, 0 extra, mean ${(errors.reduce((a, b) => a + b, 0) / errors.length).toFixed(2)} ms, worst ${Math.max(...errors).toFixed(2)} ms off; found in ${first} ms, again in ${second.ms.toFixed(1)} ms, after reopening ${reopened.ms.toFixed(1)} ms; said ${JSON.stringify(message)}`;
+  },
+
+  async "noise reduction: learns the noise and takes it out of the pauses, in one undo step; preview and export mix the same samples"({
+    context,
+  }) {
+    const { page, voice } = await soundToolsProject(context, "Noise", { hiss: 0.02 });
+    const select = (id) =>
+      page.evaluate((id) => window.renderlyTimeline["options"].view.set({ selection: [id] }), id);
+    const bytes = () => projectBytes(page);
+    // The voice alone: the music would hide the pauses.
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const track = t.sequence.tracks.find((x) => x.name === "Music").id;
+      const payload = { tracks: [track], muted: true };
+      const result = t["options"].store.dispatch({ type: "track.set", payload });
+      if (!result.ok) throw new Error(result.error.message);
+    });
+    await until(page, () => window.renderlyViewer.updates > 0);
+    const mixed = (from, seconds) =>
+      page.evaluate(([f, s]) => window.renderlyViewer.compareMix(f, s), [from * SECOND, seconds]);
+    const pause = [8.2, 0.6];
+    const before = await mixed(...pause);
+    await select(voice);
+    await inspectorTab(page, "Audio");
+    const section = page.getByRole("region", { name: "Clip effects" });
+    const original = await bytes();
+    const steps = await undoCount(page);
+    const node = () =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === id)
+            .components.find((c) => c.type === "audioNoise") ?? null,
+        voice,
+      );
+    const started = Date.now();
+    await section.getByRole("button", { name: "Noise", exact: true }).click();
+    await section.getByRole("group", { name: "Noise reduction" }).waitFor({ timeout: 30_000 });
+    const took = Date.now() - started;
+    check((await undoCount(page)) === steps + 1, "adding noise reduction is not one undo step");
+    const added = await node();
+    check(added.profile?.length === 77, "the noise was not learned");
+    await section.getByText("It takes out the steady noise").waitFor();
+
+    const whole = await mixed(0.7, 4);
+    check(whole.peak > 0.05, `the voice is gone: peak ${whole.peak}`);
+    check(
+      whole.maxDifference <= 1e-6,
+      `preview and export differ by ${whole.maxDifference} with noise reduction on`,
+    );
+    const after = await mixed(...pause);
+    check(after.maxDifference <= 1e-6, `the pause differs by ${after.maxDifference}`);
+    const down = 20 * Math.log10(before.peak / after.peak);
+    check(down > 8, `the pause's peak fell by only ${down.toFixed(1)} dB`);
+
+    await section.scrollIntoViewIfNeeded();
+    await settleToasts(page);
+    await shots(page, section, "noise-reduction");
+    // Learned again: one step more, with the same noise.
+    await section.getByRole("button", { name: "Learn the noise again" }).click();
+    await until(
+      page,
+      (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+      steps + 2,
+      { timeout: 30_000 },
+    );
+    check(
+      JSON.stringify((await node()).profile) === JSON.stringify(added.profile),
+      "learning the same noise again gave another profile",
+    );
+    await page.evaluate(() => {
+      const { store } = window.renderlyTimeline["options"];
+      store.undo();
+      store.undo();
+    });
+    check((await bytes()) === original, "undo did not restore the project");
+
+    // Cancelled from the jobs list: nothing changes and nothing is said.
+    const cancelled = await page.evaluate(async () => {
+      const { jobs } = window.renderlyExports;
+      const learning = window.renderlyNoise.add({
+        clips: window.renderlyTimeline["options"].view.get().selection,
+      });
+      const job = jobs.list().find((j) => j.kind === "noise" && j.state === "running");
+      jobs.cancel(job.id);
+      return { outcome: await learning };
+    });
+    check(
+      cancelled.outcome.ok === false && cancelled.outcome.message === "",
+      `a cancelled learning: ${JSON.stringify(cancelled)}`,
+    );
+    check((await bytes()) === original, "a cancelled learning changed the project");
+    return `learned in ${took} ms; a pause's peak ${down.toFixed(1)} dB lower; preview against export ${whole.maxDifference} over ${whole.frames} samples`;
+  },
+
+  async "ducking: the music goes down under detected speech with volume keys that can be edited; again replaces it, undo restores the bytes"({
+    context,
+  }) {
+    const { page, voice, music, phrases } = await soundToolsProject(context, "Ducking", {
+      hiss: 0.002,
+    });
+    const keys = () =>
+      page.evaluate((id) => {
+        const clip = window.renderlyTimeline.sequence.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === id);
+        return (clip.components.find((c) => c.type === "audio")?.keys?.gain ?? []).map((k) => ({
+          t: k.t + clip.start,
+          v: k.v,
+        }));
+      }, music);
+    const dispatch = (type, payload) =>
+      page.evaluate(
+        ([type, payload]) => {
+          const r = window.renderlyTimeline["options"].store.dispatch({ type, payload });
+          if (!r.ok) throw new Error(`${type}: ${r.error.message}`);
+        },
+        [type, payload],
+      );
+    const speechJobs = () =>
+      page.evaluate(
+        () => window.renderlyExports.jobs.list().filter((j) => j.kind === "speech-activity").length,
+      );
+    await page.evaluate(
+      (id) => window.renderlyTimeline["options"].view.set({ selection: [id] }),
+      music,
+    );
+    await inspectorTab(page, "Audio");
+    const section = page.getByRole("region", { name: "Ducking" });
+    const original = await projectBytes(page);
+    const steps = await undoCount(page);
+    const started = Date.now();
+    await section.getByRole("button", { name: "Duck under speech" }).click();
+    await section.getByRole("button", { name: "Duck again" }).waitFor({ timeout: 30_000 });
+    const took = Date.now() - started;
+    check((await undoCount(page)) === steps + 1, "ducking is not one undo step");
+    const ducked = await keys();
+    // The voice starts 1 s into its file and 0.5 s along the timeline. Phrases closer than the
+    // hold (1 s) are one; each other one starts where the fade down ends.
+    const spoken = [];
+    for (const p of phrases) {
+      const span = { from: p.from - 0.5, to: p.to - 0.5 };
+      const last = spoken.at(-1);
+      if (last && span.from - last.to <= 1) last.to = span.to;
+      else spoken.push(span);
+    }
+    check(ducked.length === spoken.length * 4, `keys: ${JSON.stringify(ducked)}`);
+    const errors = spoken.flatMap((s, i) => [
+      ducked[i * 4 + 1].t / SECOND - s.from,
+      ducked[i * 4 + 2].t / SECOND - s.to,
+    ]);
+    const worst = Math.max(...errors.map(Math.abs));
+    check(worst < 0.05, `the ducking is ${worst} s off the speech`);
+    check(
+      ducked.every((k, i) => Math.abs(k.v - ([1, 2].includes(i % 4) ? -12 : 0)) < 1e-9),
+      `levels: ${ducked.map((k) => k.v)}`,
+    );
+    const once = await projectBytes(page);
+
+    await settleToasts(page);
+    await shots(page, section, "ducking-inspector");
+    await shots(page, page.locator(".timeline"), "ducking-timeline");
+    await shots(page, page, "ducking-editor");
+
+    // The keys are ordinary ones: one moves and takes a value like any other.
+    const second = ducked[1].t;
+    await dispatch("keyframe.move", {
+      clip: music,
+      component: "audio",
+      fields: ["gain"],
+      from: second,
+      to: second + SECOND / 10,
+    });
+    await dispatch("component.setMany", {
+      clips: [music],
+      component: "audio",
+      field: "gain",
+      value: -20,
+      time: second + SECOND / 10,
+    });
+    const edited = await keys();
+    check(
+      edited[1].t === second + SECOND / 10 && edited[1].v === -20,
+      `the edited key: ${JSON.stringify(edited[1])}`,
+    );
+    // Again: the edit is replaced, the speech comes from the cache.
+    await section.getByRole("button", { name: "Duck again" }).click();
+    await until(
+      page,
+      (n) => window.renderlyTimeline["options"].store.undoLabels.length === n,
+      steps + 4,
+    );
+    check(JSON.stringify(await keys()) === JSON.stringify(ducked), "ducking again differs");
+    check((await speechJobs()) === 1, "the speech was looked for again");
+
+    // Preview and export play the keys alike; removed, the clip is as it was.
+    const mix = await page.evaluate((s) => window.renderlyViewer.compareMix(0.2 * s, 2), SECOND);
+    check(mix.maxDifference <= 1e-6, `preview and export differ by ${mix.maxDifference}`);
+    await section.getByRole("button", { name: "Remove ducking" }).click();
+    await until(page, () => !document.body.textContent.includes("Duck again"));
+    check((await keys()).length === 0, "removing the ducking left keys");
+    for (let i = 0; i < 4; i++)
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    check((await projectBytes(page)) === once, "undo did not restore the first ducking");
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    check((await projectBytes(page)) === original, "undo did not restore the project");
+
+    // The music as its own voice has nothing to say; a clip without speech says so.
+    const none = await page.evaluate(
+      async ([voice, music]) => {
+        const { view } = window.renderlyTimeline["options"];
+        view.set({ selection: [voice] });
+        window.renderlyDucking.setVoice({ clips: [music] });
+        const outcome = await window.renderlyDucking.run();
+        window.renderlyDucking.setVoice({ others: true });
+        return outcome;
+      },
+      [voice, music],
+    );
+    check(none.message === "No speech was found in the voice.", JSON.stringify(none));
+    return `${spoken.length} stretches of speech, worst corner ${(worst * 1000).toFixed(1)} ms off; found and ducked in ${took} ms`;
   },
 
   async "proxies: a proxied 4K long-GOP scrub is frame-exact at display rate; export is the same with proxies on or off; removal and a missing proxy fall back"({

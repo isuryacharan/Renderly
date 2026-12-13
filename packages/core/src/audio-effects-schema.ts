@@ -1,6 +1,7 @@
-// What audio effects store (version 26, S8.2, decision 0047): an equaliser, a compressor and a
-// limiter. On a clip each is a repeatable component (with `keys`, in clip time); on a track and
-// on the master they are lists of the same shapes, not keyed. Every default changes nothing but
+// What audio effects store (version 26, S8.2, decision 0047): an equaliser, a compressor, a
+// limiter and, from version 32, noise reduction (S8.3, decision 0053). On a clip each is a
+// repeatable component (with `keys`, in clip time); on a track and on the master they are lists of
+// the same shapes, not keyed. Every default changes nothing but
 // the compressor's and limiter's own work (an EQ at its defaults passes the sound unchanged).
 
 import { ID_PATTERN } from "./ids";
@@ -59,14 +60,44 @@ export const audioLimiterFields = {
   release: z.number().min(1).max(1000).default(50),
 };
 
-export const AUDIO_EFFECT_TYPES = ["audioEq", "audioCompressor", "audioLimiter"] as const;
+/** How many levels a noise profile has (packages/audio noise.ts says which frequencies). */
+export const NOISE_PROFILE_BANDS = 77;
+
+/** A noise profile: per band, the noise's level in dB (0 is white noise at full scale). */
+export const NoiseProfile = z.array(z.number().min(-140).max(0)).length(NOISE_PROFILE_BANDS);
+
+/**
+ * Noise reduction (version 32): steady noise turned down where nothing else sounds. `profile` is
+ * what the noise is like, learned once from the sound and stored, so playing and exporting never
+ * depend on what was heard before; without one the sound passes unchanged.
+ */
+export const audioNoiseFields = {
+  id,
+  enabled: z.boolean().default(true),
+  /** dB the noise is turned down. */
+  reduction: db(0, 30, 12),
+  /** dB added to the profile: higher takes more for noise. */
+  sensitivity: db(-12, 12),
+  profile: NoiseProfile.optional(),
+};
+
+export const AUDIO_EFFECT_TYPES = [
+  "audioEq",
+  "audioCompressor",
+  "audioLimiter",
+  "audioNoise",
+] as const;
 export type AudioEffectType = (typeof AUDIO_EFFECT_TYPES)[number];
 
 export const AUDIO_EFFECT_FIELDS: Record<AudioEffectType, Record<string, z.ZodType>> = {
   audioEq: audioEqFields,
   audioCompressor: audioCompressorFields,
   audioLimiter: audioLimiterFields,
+  audioNoise: audioNoiseFields,
 };
+
+/** The types that read ahead of what they give back: adding or removing one restarts playback. */
+export const LOOKAHEAD_EFFECTS: readonly AudioEffectType[] = ["audioLimiter", "audioNoise"];
 
 /** The fields of an audio effect that are numbers (and so may be keyed on a clip). */
 export function audioEffectNumbers(type: AudioEffectType): string[] {
@@ -81,6 +112,7 @@ export const AudioEffect = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("audioEq"), ...audioEqFields }),
   z.strictObject({ type: z.literal("audioCompressor"), ...audioCompressorFields }),
   z.strictObject({ type: z.literal("audioLimiter"), ...audioLimiterFields }),
+  z.strictObject({ type: z.literal("audioNoise"), ...audioNoiseFields }),
 ]);
 export type AudioEffect = z.infer<typeof AudioEffect>;
 

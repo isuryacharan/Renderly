@@ -43,7 +43,9 @@ function compute(clip: Clip): Marks {
     }
     if (!c.keys) continue;
     const effect = c.type === "effect" && typeof c.id === "string" ? c.id : undefined;
-    for (const [field, list] of Object.entries(c.keys))
+    for (const [field, list] of Object.entries(c.keys)) {
+      // The volume from before a ducking (S8.3) is kept with the clip, not shown.
+      if (field === "unducked") continue;
       for (const key of list) {
         // A looping list keeps keys from before a trim (schema 19): they are not on the clip.
         if (key.t < 0) continue;
@@ -56,6 +58,7 @@ function compute(clip: Clip): Marks {
         }
         if (!group.fields.includes(field)) group.fields.push(field);
       }
+    }
   }
   const keys = new Map([...byTime].sort((a, b) => a[0] - b[0]));
   return { keys, effects: any ? (enabled ? "on" : "off") : null };

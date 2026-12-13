@@ -246,6 +246,20 @@ export {
 export { Crossfade, DetachAudio, LinkClips, UnlinkClips } from "./audio-commands";
 export { ExpandCompound, MakeCompound, nestedTrackId } from "./compound-commands";
 export * from "./loudness";
+export {
+  Duck,
+  duckCorners,
+  duckedKeys,
+  duckingVoices,
+  duckProblem,
+  isDucked,
+  speechOnTimeline,
+  Unduck,
+  type DuckShape,
+  type DuckVoice,
+  type Span,
+} from "./duck";
+export { noiseSubject, type NoiseTarget } from "./noise-reduction";
 export { LoudnessNormalisation } from "./loudness-schema";
 export * from "./audio-effects-schema";
 export {

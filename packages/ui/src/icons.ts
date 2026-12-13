@@ -289,6 +289,8 @@ export const ICONS = {
   "stop": [["path",{"d":"M5 7a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2l0 -10"}]],
   /** Find the beats of a clip's sound and mark them on the clip. Tabler: metronome. */
   "beats": [["path",{"d":"M14.153 8.188l-.72 -3.236a2.493 2.493 0 0 0 -4.867 0l-3.025 13.614a2 2 0 0 0 1.952 2.434h7.014a2 2 0 0 0 1.952 -2.434l-.524 -2.357m-4.935 1.791l9 -13"}],["path",{"d":"M19 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}]],
+  /** Turn music down while somebody speaks. Tabler: ear. */
+  "duck": [["path",{"d":"M6 10a7 7 0 1 1 13 3.6a10 10 0 0 1 -2 2a8 8 0 0 0 -2 3a4.5 4.5 0 0 1 -6.8 1.4"}],["path",{"d":"M10 10a3 3 0 1 1 5 2.2"}]],
   /** Add a marker on a clip (it moves with the clip). Tabler: bookmark-plus. */
   "clip-marker": [["path",{"d":"M12 17l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v5"}],["path",{"d":"M16 19h6"}],["path",{"d":"M19 16v6"}]],
   /** Show or hide the graph editor (S5.3). Tabler: vector-spline. */

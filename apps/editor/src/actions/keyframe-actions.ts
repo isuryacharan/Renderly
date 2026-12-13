@@ -28,7 +28,10 @@ export function clipsKeyedAtPlayhead(ctx: ActionContext): Clip[] {
       .flatMap((track) => track.clips.filter((c) => selected.has(c.id)))
       .filter((clip) =>
         (clip.components as { keys?: Record<string, { t: number }[]> }[]).some((c) =>
-          Object.values(c.keys ?? {}).some((list) => list.some((k) => k.t === t - clip.start)),
+          Object.entries(c.keys ?? {}).some(
+            // The volume from before a ducking (S8.3) is not shown, so not at the playhead either.
+            ([field, list]) => field !== "unducked" && list.some((k) => k.t === t - clip.start),
+          ),
         ),
       ) ?? []
   );

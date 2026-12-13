@@ -50,6 +50,7 @@ import { RetimeSection } from "./RetimeSection";
 import { AnimationSection } from "./AnimationSection";
 import { itemLibrary } from "../items/library";
 import { ColourSection } from "./ColourSection";
+import { DuckingSection } from "./DuckingSection";
 import { EffectsSection } from "./EffectsSection";
 import { ChromaKeySection, MaskSection } from "./MaskSection";
 import { TransitionSection } from "./TransitionSection";
@@ -312,6 +313,7 @@ export function Inspector({
         {tab === "audio" && (
           <>
             <AudioSection store={store} project={project} clips={sounding} readOnly={readOnly} />
+            <DuckingSection sequence={sequence} clips={sounding} readOnly={readOnly} />
             <AudioEffectsSection
               store={store}
               sequence={sequence}

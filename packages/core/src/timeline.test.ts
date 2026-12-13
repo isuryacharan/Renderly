@@ -11,6 +11,7 @@ import "./compound-commands";
 import "./link-commands";
 import { linkProblems } from "./links";
 import "./reverse-command";
+import { isDucked } from "./duck";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
@@ -924,6 +925,8 @@ const editArb = fc.tuple(
     "stagger",
     // Played backwards and forwards again (S9.5).
     "reverse",
+    "duck",
+    "unduck",
     "undo",
   ),
   pickArb,
@@ -957,6 +960,20 @@ function toCommand(
     return flag && first.id !== second.id ? [first.id, second.id] : [first.id];
   };
   const t = Math.abs(amount) + (pick.c % 7) * F;
+  const duck = (): Command => ({
+    type: "audio.duck",
+    payload: {
+      clips: some(),
+      speech: [
+        { from: t, to: t + F + Math.abs(amount) },
+        { from: t + s(4), to: t + s(5) },
+      ],
+      amount: 1 + (pick.a % 30),
+      fadeDown: (pick.b % 10) * F,
+      fadeUp: (pick.c % 20) * F,
+      hold: s(1),
+    },
+  });
   const setExpression = (): Command | "undo" => {
     const reader = clips[pick.a % Math.max(1, clips.length)];
     const source = clips[pick.b % Math.max(1, clips.length)];
@@ -1261,6 +1278,13 @@ function toCommand(
         payload: { sequence: sequence.id, tracks: [moved.id], to: pick.c % group.length },
       };
     }
+    case "duck":
+      return duck();
+    case "unduck": {
+      const held = clips.find(isDucked);
+      // Nothing is ducked yet: duck something.
+      return held ? { type: "audio.unduck", payload: { clips: [held.id] } } : duck();
+    }
     case "reverse":
       return {
         type: "clip.reverse",
@@ -1338,6 +1362,8 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "expr.remove",
     "clip.stagger",
     "clip.reverse",
+    "audio.duck",
+    "audio.unduck",
   ])
     expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
   // 3,000 runs take ~2 s alone and ~2.5 s beside the other test files; the default 5 s limit

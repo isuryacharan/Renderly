@@ -20,6 +20,7 @@ import { links } from "./links";
 import { loudness } from "./loudness";
 import { reverse } from "./reverse";
 import { scopes } from "./scopes";
+import { ducking, noise } from "./sound-tools";
 import { studio } from "./studio";
 import { text } from "./text";
 import { store } from "./store";
@@ -53,6 +54,8 @@ export const areas = {
   compound,
   beats,
   voiceOver,
+  noise,
+  ducking,
 };
 
 export const en = {
@@ -81,4 +84,6 @@ export const en = {
   ...compound,
   ...beats,
   ...voiceOver,
+  ...noise,
+  ...ducking,
 } as const;

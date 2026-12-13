@@ -96,14 +96,43 @@ export class Exports {
   /** Whether a media item can be read now. */
   readable = (media: string): boolean => this.fileOf(media) !== null;
 
-  /**
-   * Measures the loudness (S8.1) of each subject in turn, mixed by the export path in its own
-   * worker, as one job: progress in seconds of sound, cancel between and within subjects.
-   */
+  /** Measures the loudness (S8.1) of each subject in turn, as one job. */
   measureLoudness(
     label: string,
     subjects: readonly LoudnessSubject[],
   ): { id: number; done: Promise<JobResult<LoudnessResult[]>> } {
+    return this.measure("loudness", label, subjects, (exporter, options) => {
+      const { done, cancel } = exporter.measureLoudness(options);
+      return { done: done.then((result) => result ?? "cancelled"), cancel };
+    });
+  }
+
+  /**
+   * Learns the noise (S8.3) of each subject in turn, as one job: a profile each, or null where
+   * there was too little sound to tell.
+   */
+  measureNoise(
+    label: string,
+    subjects: readonly LoudnessSubject[],
+  ): { id: number; done: Promise<JobResult<(number[] | null)[]>> } {
+    return this.measure("noise", label, subjects, (exporter, options) =>
+      exporter.measureNoise(options),
+    );
+  }
+
+  /**
+   * Measures each subject in turn, mixed by the export path in its own worker, as one job:
+   * progress in seconds of sound, cancel between and within subjects.
+   */
+  private measure<R>(
+    kind: string,
+    label: string,
+    subjects: readonly LoudnessSubject[],
+    run: (
+      exporter: Exporter,
+      options: Parameters<Exporter["measureNoise"]>[0],
+    ) => { done: Promise<R | "cancelled">; cancel(): void },
+  ): { id: number; done: Promise<JobResult<R[]>> } {
     // Plans made now: later edits cannot reach a running measurement.
     const runs = subjects.map((subject) => {
       const files: File[] = [];
@@ -123,29 +152,29 @@ export class Exports {
     });
     const seconds = (s: LoudnessSubject) => Math.ceil((s.to - s.from) / 705_600_000);
     const total = runs.reduce((n, r) => n + seconds(r.subject), 0);
-    return this.jobs.start<LoudnessResult[]>("loudness", label, (report) => {
+    return this.jobs.start<R[]>(kind, label, (report) => {
       let cancelled = false;
       let current: { cancel(): void } | null = null;
       const exporter = createExporter();
       report({ done: 0, total });
-      const done = (async (): Promise<JobResult<LoudnessResult[]>> => {
-        const results: LoudnessResult[] = [];
+      const done = (async (): Promise<JobResult<R[]>> => {
+        const results: R[] = [];
         let before = 0;
         try {
-          for (const run of runs) {
+          for (const one of runs) {
             if (cancelled) return { ok: false, reason: "cancelled" };
-            const measuring = exporter.measureLoudness({
-              sources: run.files,
-              mix: run.mix,
-              from: run.subject.from,
-              to: run.subject.to,
+            const measuring = run(exporter, {
+              sources: one.files,
+              mix: one.mix,
+              from: one.subject.from,
+              to: one.subject.to,
               onProgress: (at) => report({ done: before + at, total }),
             });
             current = measuring;
             const result = await measuring.done;
-            if (!result) return { ok: false, reason: "cancelled" };
+            if (result === "cancelled") return { ok: false, reason: "cancelled" };
             results.push(result);
-            before += seconds(run.subject);
+            before += seconds(one.subject);
           }
           return { ok: true, value: results };
         } catch (error) {

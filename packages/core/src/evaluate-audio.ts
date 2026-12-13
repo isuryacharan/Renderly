@@ -12,7 +12,12 @@
 //   volume, pan (a second balance), fades and normalisation apply over them as an outer stage.
 //   A frozen or disabled compound, or one whose `audio` component is off, is silent.
 
-import { AUDIO_EFFECT_TYPES, type AudioEffect, type AudioEffectType } from "./audio-effects-schema";
+import {
+  AUDIO_EFFECT_TYPES,
+  LOOKAHEAD_EFFECTS,
+  type AudioEffect,
+  type AudioEffectType,
+} from "./audio-effects-schema";
 import type { ChannelMap, FadeCurve } from "./components";
 import { stableHash } from "./evaluate";
 import type { Key } from "./keyframes";
@@ -58,6 +63,8 @@ export interface AudioEffectUse {
   enabled: boolean;
   values: Record<string, number | boolean>;
   keys?: Record<string, Key[]>;
+  /** Noise reduction's learned profile (S8.3). */
+  profile?: readonly number[];
 }
 
 export interface AudioVoice {
@@ -394,7 +401,13 @@ const values = (node: Record<string, unknown>) => {
 
 /** A track's or the master's node as the mix reads it. */
 function chainUse(node: AudioEffect): AudioEffectUse {
-  return { type: node.type, id: node.id, enabled: node.enabled, values: values(node) };
+  return {
+    type: node.type,
+    id: node.id,
+    enabled: node.enabled,
+    values: values(node),
+    ...(node.type === "audioNoise" && node.profile ? { profile: node.profile } : {}),
+  };
 }
 
 /** A clip's audio effects, in their order among its components, with their keys. */
@@ -410,14 +423,15 @@ function clipEffects(clip: Clip): { effects?: AudioEffectUse[] } {
       enabled: c["enabled"] !== false,
       values: values(c),
       ...(keys && Object.keys(keys).length ? { keys } : {}),
+      ...(c["profile"] ? { profile: c["profile"] as number[] } : {}),
     });
   }
   return effects.length ? { effects } : {};
 }
 
-/** How many limiters a chain holds: each delays it by the same lookahead (decision 0047). */
-const limiters = (chain: readonly AudioEffectUse[] | undefined) =>
-  chain?.filter((n) => n.type === "audioLimiter").length ?? 0;
+/** The nodes of a chain that read ahead, each by its type's lookahead (decisions 0047, 0053). */
+const ahead = (chain: readonly AudioEffectUse[] | undefined) =>
+  LOOKAHEAD_EFFECTS.map((type) => chain?.filter((n) => n.type === type).length ?? 0);
 
 /**
  * Overlap transitions crossfade the two clips' sounds (S3.3), with equal power over the window: the
@@ -477,10 +491,10 @@ export function audioSourcesHash(graph: AudioGraph): string {
       v.reverse ?? null,
       v.timing ?? null,
       v.keepPitch ?? null,
-      limiters(v.effects),
+      ahead(v.effects),
     ]),
-    // Limiters set how far the mix reads ahead (decision 0047): adding or removing one restarts.
-    graph.tracks.map((t) => limiters(t.effects)),
-    limiters(graph.masterEffects),
+    // Limiters and noise reductions set how far the mix reads ahead (decision 0047): adding or removing one restarts.
+    graph.tracks.map((t) => ahead(t.effects)),
+    ahead(graph.masterEffects),
   ]);
 }

@@ -1,16 +1,24 @@
-// The main thread's side of beat detection (S8.4): one worker, made on first use, ended by
-// `close`. `find` gives a task in the shape of core's job protocol.
+// The main thread's side of beat and speech detection (S8.4, S8.3): one worker, made on first use,
+// ended by `close`. `find` and `findSpeech` give a task in the shape of core's job protocol.
 
 import type { JobProgress, JobResult, JobTask } from "@renderly/core";
 import { superviseWorker, type Supervised } from "@renderly/media";
-import type { BeatAnalysis } from "./beat-analysis";
+import type { BeatAnalysis, SpeechAnalysis } from "./beat-analysis";
 import type { BeatRequest, BeatResponse } from "./beat-worker";
 
 export interface BeatFinder {
   /** Finds the beats of `file`'s audio stream; `report` gets seconds done of seconds in all. */
   find(file: Blob, stream: number, report: (progress: JobProgress) => void): JobTask<BeatAnalysis>;
+  /** Finds when somebody speaks in `file`'s audio stream; `report` as for `find`. */
+  findSpeech(
+    file: Blob,
+    stream: number,
+    report: (progress: JobProgress) => void,
+  ): JobTask<SpeechAnalysis>;
   close(): void;
 }
+
+type Found = BeatAnalysis | SpeechAnalysis;
 
 export function createBeatFinder(): BeatFinder {
   let next = 1;
@@ -18,10 +26,10 @@ export function createBeatFinder(): BeatFinder {
   let watch: Supervised | null = null;
   const pending = new Map<
     number,
-    { report(p: JobProgress): void; end(result: JobResult<BeatAnalysis>): void }
+    { report(p: JobProgress): void; end(result: JobResult<Found>): void }
   >();
 
-  const stop = (result: JobResult<BeatAnalysis>) => {
+  const stop = (result: JobResult<Found>) => {
     watch?.dispose();
     worker?.terminate();
     worker = null;
@@ -62,18 +70,27 @@ export function createBeatFinder(): BeatFinder {
     return w;
   };
 
+  const find = <T extends Found>(
+    what: "beats" | "speech",
+    file: Blob,
+    stream: number,
+    report: (progress: JobProgress) => void,
+  ): JobTask<T> => {
+    const id = next++;
+    const done = new Promise<JobResult<T>>((end) => {
+      // The worker answers a request for `what` with what that finds.
+      pending.set(id, { report, end: (result) => end(result as JobResult<T>) });
+      ensure().postMessage({ id, kind: "find", what, file, stream } satisfies BeatRequest);
+    });
+    return {
+      done,
+      cancel: () => worker?.postMessage({ id, kind: "cancel" } satisfies BeatRequest),
+    };
+  };
+
   return {
-    find(file, stream, report) {
-      const id = next++;
-      const done = new Promise<JobResult<BeatAnalysis>>((end) => {
-        pending.set(id, { report, end });
-        ensure().postMessage({ id, kind: "find", file, stream } satisfies BeatRequest);
-      });
-      return {
-        done,
-        cancel: () => worker?.postMessage({ id, kind: "cancel" } satisfies BeatRequest),
-      };
-    },
+    find: (file, stream, report) => find("beats", file, stream, report),
+    findSpeech: (file, stream, report) => find("speech", file, stream, report),
     close: () => stop({ ok: false, reason: "cancelled" }),
   };
 }

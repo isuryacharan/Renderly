@@ -422,7 +422,8 @@ function keyListsOf(clip: DClip): { component: Component; field: string; list: K
   const found: { component: Component; field: string; list: Key[] }[] = [];
   for (const component of clip.components as Component[])
     for (const [field, list] of Object.entries(component.keys ?? {}))
-      found.push({ component, field, list });
+      // A ducked clip's volume from before (S8.3) is kept, not shown: no key of it is edited.
+      if (field !== "unducked") found.push({ component, field, list });
   return found;
 }
 

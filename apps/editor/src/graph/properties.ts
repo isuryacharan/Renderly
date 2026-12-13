@@ -99,7 +99,8 @@ export function graphProperties(
     const entries = Object.entries(c.keys);
     if (placed(c.type)) entries.sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : 1));
     for (const [field, keys] of entries) {
-      if (keys.length === 0) continue;
+      // A ducked clip's volume from before (S8.3) is kept, not shown.
+      if (keys.length === 0 || field === "unducked") continue;
       const dims = Array.isArray(keys[0]?.v) ? (keys[0]?.v as number[]).length : 1;
       const known = placed(c.type) ? transformField(field, size) : null;
       out.push({

@@ -1,14 +1,22 @@
-// Worker for beat detection (S8.4): decodes one file at a time and finds its beats.
+// Worker for beat detection (S8.4) and speech detection (S8.3): decodes a file and finds its beats,
+// or when somebody speaks in it.
 
 import { serveHeartbeat } from "@renderly/media";
-import { analyseBeats, BeatsCancelled, type BeatAnalysis } from "./beat-analysis";
+import {
+  AnalysisCancelled,
+  analyseBeats,
+  analyseSpeech,
+  type BeatAnalysis,
+  type SpeechAnalysis,
+} from "./beat-analysis";
 
 export type BeatRequest =
-  { id: number; kind: "find"; file: Blob; stream: number } | { id: number; kind: "cancel" };
+  | { id: number; kind: "find"; what: "beats" | "speech"; file: Blob; stream: number }
+  | { id: number; kind: "cancel" };
 
 export type BeatResponse =
   | { id: number; kind: "progress"; done: number; total: number }
-  | { id: number; kind: "found"; result: BeatAnalysis }
+  | { id: number; kind: "found"; result: BeatAnalysis | SpeechAnalysis }
   | { id: number; kind: "cancelled" }
   | { id: number; kind: "failed"; message: string };
 
@@ -24,9 +32,12 @@ addEventListener("message", (event: MessageEvent<BeatRequest>) => {
     return;
   }
   if (request.kind !== "find") return; // the heartbeat's port
-  const { id, file, stream } = request;
+  const { id, what, file, stream } = request;
   let last = 0;
-  void analyseBeats(file, {
+  const analyse: (
+    ...args: Parameters<typeof analyseBeats>
+  ) => Promise<BeatAnalysis | SpeechAnalysis> = what === "beats" ? analyseBeats : analyseSpeech;
+  void analyse(file, {
     stream,
     cancelled: () => cancelled.has(id),
     report: (done, total) => {
@@ -40,7 +51,7 @@ addEventListener("message", (event: MessageEvent<BeatRequest>) => {
       (result) => post({ id, kind: "found", result }),
       (error: unknown) =>
         post(
-          error instanceof BeatsCancelled
+          error instanceof AnalysisCancelled
             ? { id, kind: "cancelled" }
             : {
                 id,
