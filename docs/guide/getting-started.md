@@ -50,8 +50,8 @@ the library or the inspector, and saves your own layouts by name.
 
 ## Importing media
 
-Import video and audio files with **Import** (<kbd>Ctrl+I</kbd>), **Import a folder**, or by
-dropping files on the Media tab. A file is linked, not copied: the project remembers where it is
+Import video, audio and [pictures](#pictures) with **Import** (<kbd>Ctrl+I</kbd>), **Import a
+folder**, or by dropping files on the Media tab. A file is linked, not copied: the project remembers where it is
 and reads it from there, so importing is quick even for large files. **Copy into project** in an
 item's menu copies the file into the project's folder, which keeps the project whole if you move
 it to another computer.
@@ -68,6 +68,20 @@ rate from 8 to 192 kHz plays; a clip whose sound cannot be decoded is marked **N
 To put a file on the timeline, drag it there, or focus it in the Media tab and press
 <kbd>Enter</kbd> (adds it at the playhead). <kbd>Shift+Enter</kbd> or a double-click shows it in
 the viewer without adding it; **Back to the timeline** returns.
+
+### Pictures
+
+PNG, JPEG, WebP, AVIF and GIF files are media like any other. They keep their transparency, and
+photos from a phone come in upright. You can also paste a picture with <kbd>Ctrl+V</kbd>; if you
+have copied clips in Renderly, <kbd>Ctrl+V</kbd> pastes those instead.
+
+- A picture becomes a 5-second clip, which you can make as long as you like. It has no speed.
+- An animated GIF or WebP plays at its own pace and repeats for as long as its clip lasts. You can
+  change its speed, but it cannot play backwards.
+- An SVG is drawn as a picture when you import it and copied into the project. Scripts in it never
+  run, and pictures it takes from elsewhere are left out.
+- HEIC photos cannot be read by browsers: save them as JPEG first. Numbered image sequences are not
+  supported.
 
 ## Your first edit
 

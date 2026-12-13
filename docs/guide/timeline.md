@@ -7,7 +7,7 @@ timeline shows it, and the viewer shows the frame under the playhead.
 
 | Track | Name | Holds |
 |---|---|---|
-| Video | V1, V2, … | Video clips and stickers. Higher tracks are drawn over lower ones. |
+| Video | V1, V2, … | Video clips, pictures and stickers. Higher tracks are drawn over lower ones. |
 | Audio | A1, A2, … | Sound. |
 | Effect | E1, … | Adjustment layers, which change everything below them ([Colour](colour.md#adjustment-layers)). |
 | Text | T1, … | Text clips; a caption track is a text track for captions ([Text and captions](text-and-captions.md)). |
@@ -53,7 +53,7 @@ clips under the playhead, <kbd>Ctrl+Shift+→</kbd> everything from the playhead
   does the other one; a badge beside the clip says which. Dropping below the last track makes a
   new track.
 - **Trim** a clip by dragging its start or end. A trim stops at the end of the source footage, at
-  the neighbouring clip and at one frame. <kbd>[</kbd> and <kbd>]</kbd> trim the selected clips'
+  the neighbouring clip and at one frame. A picture has no end, so it can be any length. <kbd>[</kbd> and <kbd>]</kbd> trim the selected clips'
   start or end to the playhead.
 - **Split** at the playhead with <kbd>S</kbd>, or click with the **Blade tool** (<kbd>B</kbd>;
   <kbd>V</kbd> returns to the selection tool). **Rejoin the cut at the playhead** puts a split
