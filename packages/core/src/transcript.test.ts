@@ -295,6 +295,38 @@ describe("words.remove", () => {
     expect(remove(["w5"], level).ranges).toEqual([{ from: 163 * F, to: 191 * F }]);
   });
 
+  it("finds the pause a recogniser stretched the word before it over", () => {
+    const { store, remove } = setup();
+    // w0 is heard until w1 starts at 2.0 s, but is over at 1.0 s; w1 sounds from 1.88 s.
+    const words = [
+      { start: s(0.5), end: s(2), text: "w0" },
+      { start: s(2), end: s(2.4), text: "w1" },
+      { start: s(2.4), end: s(2.8), text: "w2" },
+    ];
+    const level: LevelOf = (_m, _s, a, b) =>
+      (a < s(1) && b > s(0.5)) || (a < s(2.8) && b > s(1.88)) ? 0.5 : 0;
+    const talk = heard({ media: TALK, stream: 0, language: "en", words });
+    const view = transcriptOf(store.project, SEQ, talk);
+    const cuts = cutsForWords(
+      store.project,
+      SEQ,
+      view,
+      new Set(view.words.filter((w) => w.text === "w1").map((w) => w.id)),
+      level,
+    );
+    expect(cuts.ranges[0]!.from / SEC).toBeGreaterThan(1.8);
+    expect(cuts.ranges[0]!.from / SEC).toBeLessThanOrEqual(1.88);
+    expect(remove(["w1"]).ranges[0]!.from).not.toBe(cuts.ranges[0]!.from);
+    const [pause] = reviewOf(store.project, SEQ, view, {
+      minSilence: s(0.5),
+      keepSilence: 0,
+      level,
+    });
+    // As far back as w0's middle: its end is not known better than that.
+    expect(pause!.start / SEC).toBeCloseTo(1.25, 1);
+    expect(pause!.end / SEC).toBeCloseTo(1.88, 1);
+  });
+
   it("refuses words on a locked track or linked to one, and changes nothing", () => {
     const { store, ok, view, pick, dispatch } = setup();
     const lock = (tid: string, locked: boolean) => {
