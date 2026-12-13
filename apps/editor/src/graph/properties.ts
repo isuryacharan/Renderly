@@ -1,7 +1,7 @@
 // The properties the graph editor and the curve lane show for a clip (S5.3): every key list on
 // its components, with how its values read (pixels, percent, degrees). Pure.
 
-import { axisOf, FLICKS_PER_SECOND, type Clip, type Key } from "@renderly/core";
+import { axisOf, FLICKS_PER_SECOND, ITEM_COMPONENTS, type Clip, type Key } from "@renderly/core";
 import { t } from "../i18n";
 
 export interface GraphProperty {
@@ -99,7 +99,10 @@ export function graphProperties(
   );
   for (const c of components) {
     if (!c.keys) continue;
-    const effect = c.type === "effect" && typeof c.id === "string" ? c.id : undefined;
+    const effect =
+      (ITEM_COMPONENTS as readonly string[]).includes(c.type) && typeof c.id === "string"
+        ? c.id
+        : undefined;
     // Transform fields in the inspector's order (a pair's axes where the pair sits).
     const rank = (field: string) => {
       const i = TRANSFORM_ORDER.indexOf(axisOf(field)?.pair ?? field);

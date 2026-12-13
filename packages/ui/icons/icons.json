@@ -280,6 +280,11 @@
       "usage": "The media library: imported video, audio and pictures"
     },
     { "name": "transition", "tabler": "transition-right", "usage": "Transitions between clips" },
+    {
+      "name": "generator",
+      "tabler": "texture",
+      "usage": "Generators: solids, gradients, noise and other pictures made by the app"
+    },
     { "name": "lut", "tabler": "color-filter", "usage": "LUTs: colour looks applied to clips" },
     {
       "name": "preset",

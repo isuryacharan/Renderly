@@ -6,7 +6,7 @@
 import type { Draft } from "immer";
 import { z } from "./zod";
 import { CommandError, defineCommand } from "./commands";
-import { drivableRange, type Expression } from "./components";
+import { drivableRange, ITEM_COMPONENTS, type Expression } from "./components";
 import { componentOn, repeatableOn } from "./keyframe-commands";
 import { replaceFrames, undrivenAt, type FrameValue, type Key, type KeyValue } from "./keyframes";
 import { propertyOf } from "./links";
@@ -70,8 +70,8 @@ export const BakeKeyframes = defineCommand({
         if (!property)
           throw new CommandError(
             "rejected",
-            type === "effect"
-              ? "The effect has no number stored there; set it first"
+            ITEM_COMPONENTS.includes(type)
+              ? `The ${type} has no number stored there; set it first`
               : `${type}.${path} is not a number that can be keyed`,
             "paths",
           );

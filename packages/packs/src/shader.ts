@@ -4,7 +4,14 @@
 // host uniforms, the prelude, the item's parameter, target and shaped uniforms; then the author's
 // file. Authors write only functions, constants and `void main()`, which sets `o_color`.
 
-import { aiInputUniform, HOST_UNIFORMS, type ItemKind, PASS_OUTPUT, PASS_VARYING } from "./host";
+import {
+  aiInputUniform,
+  HOST_UNIFORMS,
+  type ItemKind,
+  PASS_OUTPUT,
+  PASS_VARYING,
+  type ShaderKind,
+} from "./host";
 import type { AiInput } from "./host";
 import type { Pass, ShaderItem } from "./manifest";
 import { paramGlslType, paramUniform } from "./params";
@@ -26,7 +33,7 @@ export function hostDeclarations(kind: ItemKind, inputs: readonly AiInput[] = []
 
 /** The full fragment shader for one pass, and the line the author's file starts on (1-based). */
 export function fragmentSource(
-  kind: "effect" | "transition",
+  kind: ShaderKind,
   item: ShaderItem,
   passIndex: number,
   authorSource: string,
@@ -73,7 +80,7 @@ function stripComments(source: string): string {
  * GLSL; the runtime does that (S3.2) and maps compiler errors back with `authorStartLine`.
  */
 export function checkShaderSource(
-  kind: "effect" | "transition",
+  kind: ShaderKind,
   item: ShaderItem,
   pass: Pass,
   source: string,
@@ -161,7 +168,7 @@ export function checkShaderSource(
       report(
         name,
         index,
-        `"${name}" is neither a host input for a${kind === "effect" ? "n effect" : " transition"} nor one of this pass's uniforms`,
+        `"${name}" is neither a host input for a${kind === "effect" ? "n effect" : ` ${kind}`} nor one of this pass's uniforms`,
       );
     }
     const picture = pictures.get(name);

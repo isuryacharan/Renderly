@@ -72,3 +72,4 @@ record.
 | [0064](0064-images-as-media.md) | Images as media: stills and animations, one drawing path, decoded once within the GPU budget | Accepted (for the owner) |
 | [0053](0053-noise-reduction-and-ducking.md) | Noise reduction with a learned, stored profile; ducking under detected speech | Accepted (for the owner) |
 | [0059](0059-person-masks-and-ai-inputs.md) | Person masks, cut-outs and the AI inputs of effects | Accepted (for the owner) |
+| [0061](0061-generators.md) | Generators | Accepted (for the owner) |

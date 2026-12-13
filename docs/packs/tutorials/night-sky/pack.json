@@ -1,0 +1,22 @@
+{
+  "format": "renderly-pack",
+  "formatVersion": 1,
+  "id": "tutorial.night-sky",
+  "version": "1.0.0",
+  "name": "Night sky",
+  "description": "Tutorial: a generator that draws twinkling stars.",
+  "author": {
+    "name": "Renderly contributors"
+  },
+  "license": "CC0-1.0",
+  "requires": {
+    "renderly": ">=1.0",
+    "inputs": []
+  },
+  "items": [
+    {
+      "type": "generator",
+      "path": "generators/night-sky/generator.json"
+    }
+  ]
+}

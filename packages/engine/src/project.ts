@@ -114,8 +114,9 @@ export function cutsFromGraph(
         });
         continue;
       }
-      if (clip.sticker || clip.image) {
-        // A sticker (S3.10) or an image file (decision 0064): nothing to decode; the compositor draws it from its item.
+      if (clip.sticker || clip.image || clip.generator) {
+        // A sticker (S3.10), an image file (decision 0064) or a generator (S12.1): nothing to
+        // decode; the compositor draws it.
         cuts.push({
           source: -1,
           in: clip.in,
@@ -124,7 +125,9 @@ export function cutsFromGraph(
           layer: index,
           transform: clip.transform,
           muted: true,
-          sticker: clip.sticker ?? mediaImageKey(clip.media),
+          ...(clip.generator
+            ? { generator: clip.generator }
+            : { sticker: clip.sticker ?? mediaImageKey(clip.media) }),
           ...(clip.keys ? { keys: clip.keys } : {}),
           ...placed(clip),
           ...refsOf(clip),

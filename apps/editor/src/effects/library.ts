@@ -14,7 +14,7 @@
 // (skipped, with the reason) and the time per frame of those that ran (a "slow" badge past the
 // budget).
 
-import { effectItemKey, type Project } from "@renderly/core";
+import { effectItemKey, ITEM_COMPONENTS, type Project } from "@renderly/core";
 import {
   effectDataKey,
   loadEffectPack,
@@ -49,7 +49,7 @@ declare global {
 export interface LibraryEntry {
   /** `pack/item@version`. */
   key: string;
-  /** "effect" now; transitions and filters list under their own tabs when they are added. */
+  /** "effect" or "generator" here; transitions and filters list under their own tabs when they are added. */
   kind: string;
   name: string;
   description: string;
@@ -196,16 +196,16 @@ export class EffectLibrary {
   }
 
   /**
-   * What the library panel and the add menu list: every effect of the catalogue (loaded or not)
-   * and every other installed one, the app's own first.
+   * What the library panel and the add menu list: every effect (or, for the Generators tab, every
+   * generator) of the catalogue (loaded or not) and every other installed one, the app's own first.
    */
-  entries(): LibraryEntry[] {
+  entries(kind: "effect" | "generator" = "effect"): LibraryEntry[] {
     const out = new Map<string, LibraryEntry>();
     for (const item of this.catalogue.items()) {
-      if (item.kind !== "effect") continue;
+      if (item.kind !== kind) continue;
       out.set(item.key, {
         key: item.key,
-        kind: "effect",
+        kind,
         name: item.name,
         description: item.description ?? "",
         category: item.category ?? "other",
@@ -217,10 +217,10 @@ export class EffectLibrary {
     }
     for (const data of this.all()) {
       const key = effectDataKey(data);
-      if (out.has(key)) continue;
+      if (out.has(key) || (data.kind ?? "effect") !== kind) continue;
       out.set(key, {
         key,
-        kind: "effect",
+        kind,
         name: data.item.name,
         description: data.item.description ?? "",
         category: data.item.category ?? "other",
@@ -244,7 +244,7 @@ export class EffectLibrary {
       };
     const item = this.catalogue.item(key);
     const pack = item && this.catalogue.pack(item.pack, item.version);
-    if (!item || !pack || item.kind !== "effect") return undefined;
+    if (!item || !pack || (item.kind !== "effect" && item.kind !== "generator")) return undefined;
     return {
       pack: item.pack,
       item: item.item,
@@ -330,14 +330,14 @@ export class EffectLibrary {
     this.recompute();
   }
 
-  /** The items the project's effects name, by key (what an export needs). */
+  /** The items the project's effects and generators name, by key (what an export needs). */
   used(project: Project): Record<string, EffectItemData> {
     const out: Record<string, EffectItemData> = {};
     for (const sequence of project.sequences)
       for (const track of sequence.tracks)
         for (const clip of track.clips)
           for (const c of clip.components as { type: string }[]) {
-            if (c.type !== "effect") continue;
+            if (!(ITEM_COMPONENTS as readonly string[]).includes(c.type)) continue;
             const key = effectItemKey(c as unknown as Parameters<typeof effectItemKey>[0]);
             const item = this.effective.get(key);
             if (item) out[key] = item;

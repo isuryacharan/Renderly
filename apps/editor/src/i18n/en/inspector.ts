@@ -17,6 +17,7 @@ export const inspector = {
   "inspector.tabs": "Inspector sections",
   "inspector.tab.captions": "Captions",
   "inspector.tab.text": "Text",
+  "inspector.tab.generator": "Generator",
   "inspector.tab.video": "Video",
   "inspector.tab.animation": "Animation",
   "inspector.tab.colour": "Colour",
@@ -208,6 +209,9 @@ export const inspector = {
 
   // Colour: the LUT, then the adjust controls in groups.
   // Pack effects (S3.2): the effects a clip has, in order, and their parameters.
+  "inspector.generator": "Generator",
+  "inspector.generator.oneClip": "Select one generator clip to change its settings.",
+  "inspector.generator.variation": "Another variation",
   "inspector.effects": "Effects",
   "inspector.effects.oneClip": "Select one clip to add or change its effects.",
   "inspector.effects.add": "Add",

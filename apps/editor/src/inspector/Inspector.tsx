@@ -16,6 +16,7 @@ import {
   type BlendMode,
   isAdjustment,
   isCamera,
+  isGenerator,
   isNull,
   captionsOf,
   isCaptionTrack,
@@ -53,8 +54,9 @@ import { AnimationSection } from "./AnimationSection";
 import { itemLibrary } from "../items/library";
 import { ColourSection } from "./ColourSection";
 import { DuckingSection } from "./DuckingSection";
-import { EffectsSection } from "./EffectsSection";
 import { CutoutSection } from "./CutoutSection";
+import { EffectsSection, GeneratorSection } from "./EffectsSection";
+import { generatorName } from "../effects/generators";
 import { ChromaKeySection, MaskSection } from "./MaskSection";
 import { TransitionSection } from "./TransitionSection";
 import { CaptionLookSection, TextSection } from "./TextSection";
@@ -166,6 +168,7 @@ export function Inspector({
   const timed = [...all].filter(
     (clip) => (clip.media !== undefined && !isStill(project, clip)) || clip.sequence !== undefined,
   );
+  const generators = clips.filter(isGenerator);
   const compounds = clips.filter((clip) => clip.sequence !== undefined);
   // Footage that moves (S9.5): clips with a picture from a file that plays.
   const filmed = clips.filter(
@@ -198,6 +201,7 @@ export function Inspector({
     captions: captions.length,
     nulls: nulls.length,
     compounds: compounds.length,
+    generators: generators.length,
     cameras: cameras.length,
   });
   // The last tab chosen stays chosen while the selection has it; otherwise the first one shows.
@@ -239,6 +243,9 @@ export function Inspector({
         )}
         {tab === "text" && (
           <TextSection store={store} project={project} clips={texts} readOnly={readOnly} />
+        )}
+        {tab === "generator" && (
+          <GeneratorSection store={store} clips={generators} readOnly={readOnly} />
         )}
         {tab === "video" && (
           <>
@@ -320,7 +327,7 @@ export function Inspector({
           <TransitionSection
             store={store}
             sequence={sequence}
-            clips={sourced.filter((clip) => clip.sequence === undefined)}
+            clips={sourced.filter((clip) => clip.sequence === undefined && !isGenerator(clip))}
             readOnly={readOnly}
           />
         )}
@@ -354,6 +361,7 @@ const TABS_ID = "inspector-tab";
 const TAB_LABELS: Record<InspectorTab, string> = {
   captions: t("inspector.tab.captions"),
   text: t("inspector.tab.text"),
+  generator: t("inspector.tab.generator"),
   video: t("inspector.tab.video"),
   animation: t("inspector.tab.animation"),
   colour: t("inspector.tab.colour"),
@@ -456,6 +464,8 @@ export function clipName(project: Project, clip: Clip | undefined): string {
   if (isCamera(clip)) return t("inspector.camera");
   if (isAdjustment(clip)) return t("inspector.adjustmentLayer");
   if (isText(clip)) return textLabel(clip) || t("inspector.tab.text");
+  const generator = generatorName(clip);
+  if (generator !== null) return generator;
   if (clip.media !== undefined)
     return project.media.find((m) => m.id === clip.media)?.name ?? t("inspector.clip");
   return project.sequences.find((s) => s.id === clip.sequence)?.name ?? t("inspector.clip");

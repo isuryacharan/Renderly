@@ -59,6 +59,17 @@ export const library = {
   "library.category.basic": "Basic",
   "library.category.wipe": "Wipes",
   "library.category.slide": "Slides",
+  // Generators (S12.1).
+  "library.tab.generator": "Generators",
+  "library.search.generator": "Search generators",
+  "library.results.generator": "Matching generators",
+  "library.empty.favourites.generator": "Mark generators with the star to find them here.",
+  "library.empty.recent.generator": "Generators you add show up here.",
+  "library.empty.generator": "No generators are installed.",
+  "library.hint.generator":
+    "Click or + to add a clip that makes its own picture at the playhead. Its settings are in the inspector.",
+  "library.category.background": "Backgrounds",
+  "library.category.texture": "Textures",
   // Presets and stickers (S3.10).
   "library.tab.preset": "Presets",
   "library.tab.sticker": "Stickers",

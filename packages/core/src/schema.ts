@@ -16,7 +16,7 @@ import { linkProblems } from "./links";
 import { referenceProblems } from "./references";
 import { remapProblem } from "./remap";
 
-export const CURRENT_VERSION = 35;
+export const CURRENT_VERSION = 36;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;
@@ -491,8 +491,24 @@ function buildProjectSchema() {
                   message: `refers to ${sticker.pack}@${sticker.version}, which is not in the project's packs`,
                 });
             }
-            const sourceless =
+            // A generator clip (version 36): one `generator` component, its only source.
+            const generators = (clip.components as { type: string }[]).filter(
+              (c) => c.type === "generator",
+            ).length;
+            const bare =
               clip.media === undefined && clip.sequence === undefined && clip.sticker === undefined;
+            if (generators > 0) {
+              const problem =
+                track.kind !== "video"
+                  ? "is a generator clip: it goes on a video track"
+                  : !bare
+                    ? "is a generator clip: it has no other source"
+                    : generators > 1
+                      ? "has more than one generator: a clip has one"
+                      : null;
+              if (problem) ctx.addIssue({ code: "custom", path, message: problem });
+            }
+            const sourceless = bare && generators === 0;
             const captions = (clip.components as { type: string }[]).some(
               (c) => c.type === "captions",
             );
@@ -618,7 +634,7 @@ function buildProjectSchema() {
                   });
                 effectIds.add(id);
               }
-              if (type === "effect") {
+              if (type === "effect" || type === "generator") {
                 const effect = component as { id: string; pack: string; version: string };
                 if (effectIds.has(effect.id))
                   ctx.addIssue({

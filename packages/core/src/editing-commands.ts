@@ -148,7 +148,9 @@ export const PasteClips = defineCommand({
  * masks (S7.5). Masks stay out of `REPEATABLE_COMPONENTS`, whose commands refuse them: a mask is
  * edited through `component.setMany` and the keyframe commands by its id.
  */
-const PASTE_REPEATABLE: readonly string[] = [...REPEATABLE_COMPONENTS, "mask"];
+const PASTE_REPEATABLE: readonly string[] = [...REPEATABLE_COMPONENTS, "mask"].filter(
+  (type) => type !== "generator",
+);
 
 /**
  * Copies components from one clip's copy onto other clips: each listed component replaces the
@@ -181,6 +183,10 @@ export const PasteAttributes = defineCommand({
       .refine(
         (c) => c.every((x) => x.type !== "remap"),
         "cannot paste a time remap: its keys are moments of its own source",
+      )
+      .refine(
+        (c) => c.every((x) => x.type !== "generator"),
+        "cannot paste a generator: it is its clip's picture",
       ),
     /** The source's speed (average), used when a `speed` component is pasted. */
     speed: z.number().min(0).optional(),

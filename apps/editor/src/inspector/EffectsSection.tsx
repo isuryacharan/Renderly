@@ -41,8 +41,9 @@ import { effectLibrary } from "../effects/library";
 import { t } from "../i18n";
 import { behaviourState } from "./key-behaviour";
 
+/** An effect, or a clip's generator (S12.1), which has the same fields but is always on. */
 interface EffectComponent {
-  type: "effect";
+  type: "effect" | "generator";
   id: string;
   pack: string;
   item: string;
@@ -52,10 +53,51 @@ interface EffectComponent {
   keys?: Record<string, Key[]>;
 }
 
-const effectsOf = (clip: Clip) =>
+const effectsOf = (clip: Clip, type: EffectComponent["type"] = "effect") =>
   (clip.components as { type: string }[]).filter(
-    (c) => c.type === "effect",
+    (c) => c.type === type,
   ) as unknown as EffectComponent[];
+
+/**
+ * The Generator tab (S12.1): the parameters of one selected generator clip, every one that can
+ * animate with its keyframes, and "Another variation" for what its randomness starts from.
+ */
+export function GeneratorSection({
+  store,
+  clips,
+  readOnly,
+}: {
+  store: ProjectStore;
+  clips: Clip[];
+  readOnly: boolean;
+}) {
+  useSyncExternalStore(
+    (listener) => effectLibrary.subscribe(listener),
+    () => effectLibrary.revision,
+  );
+  const clip = clips.length === 1 ? clips[0] : undefined;
+  const generator = clip && effectsOf(clip, "generator")[0];
+  return (
+    <PropertySection title={t("inspector.generator")}>
+      {clip && generator ? (
+        <EffectBlock
+          key={generator.id}
+          store={store}
+          clip={clip}
+          effect={generator}
+          index={0}
+          count={1}
+          readOnly={readOnly}
+        />
+      ) : (
+        <p className="inspector__note text-small">{t("inspector.generator.oneClip")}</p>
+      )}
+      <ActionTextButton id="generators.variation">
+        {t("inspector.generator.variation")}
+      </ActionTextButton>
+    </PropertySection>
+  );
+}
 
 export function EffectsSection({
   store,
@@ -182,9 +224,10 @@ function EffectBlock({
       ),
       clip,
     ),
+    effect.type,
   ).find((e) => e.id === effect.id);
   const expression = useExpressions([clip], [effect as unknown as Record<string, unknown>], {
-    component: "effect",
+    component: effect.type,
     effect: effect.id,
   });
 
@@ -272,7 +315,12 @@ function EffectBlock({
       void actions.ctx.link?.pause();
       view.set({ playhead: time });
     };
-    const payload = { clips: [clip.id], component: "effect", effect: effect.id, fields: [param] };
+    const payload = {
+      clips: [clip.id],
+      component: effect.type,
+      effect: effect.id,
+      fields: [param],
+    };
     return {
       state: on ? "on" : keys.length ? "animated" : "none",
       onToggle: () => {
@@ -343,49 +391,55 @@ function EffectBlock({
         )}
         {!item && missing && <ActionButton id="effects.redownload" />}
         <span className="r-toolbar__spacer" />
-        <IconButton
-          icon="chevron-up"
-          label={t("inspector.effects.earlier")}
-          size="sm"
-          disabled={readOnly || index === 0}
-          onClick={() =>
-            report(
-              store.dispatch({
-                type: "effect.move",
-                payload: { clip: clip.id, id: effect.id, to: index - 1 },
-              }),
-            )
-          }
-        />
-        <IconButton
-          icon="chevron-down"
-          label={t("inspector.effects.later")}
-          size="sm"
-          disabled={readOnly || index === count - 1}
-          onClick={() =>
-            report(
-              store.dispatch({
-                type: "effect.move",
-                payload: { clip: clip.id, id: effect.id, to: index + 1 },
-              }),
-            )
-          }
-        />
-        <IconButton
-          icon={effect.enabled ? "visible" : "hidden"}
-          label={effect.enabled ? t("inspector.effects.turnOff") : t("inspector.effects.turnOn")}
-          size="sm"
-          aria-pressed={effect.enabled}
-          disabled={readOnly}
-          onClick={() => dispatch("effect.set", { enabled: !effect.enabled })}
-        />
-        <IconButton
-          icon="delete"
-          label={t("inspector.effects.remove", { name })}
-          size="sm"
-          disabled={readOnly}
-          onClick={() => dispatch("effect.remove", {})}
-        />
+        {effect.type === "effect" && (
+          <>
+            <IconButton
+              icon="chevron-up"
+              label={t("inspector.effects.earlier")}
+              size="sm"
+              disabled={readOnly || index === 0}
+              onClick={() =>
+                report(
+                  store.dispatch({
+                    type: "effect.move",
+                    payload: { clip: clip.id, id: effect.id, to: index - 1 },
+                  }),
+                )
+              }
+            />
+            <IconButton
+              icon="chevron-down"
+              label={t("inspector.effects.later")}
+              size="sm"
+              disabled={readOnly || index === count - 1}
+              onClick={() =>
+                report(
+                  store.dispatch({
+                    type: "effect.move",
+                    payload: { clip: clip.id, id: effect.id, to: index + 1 },
+                  }),
+                )
+              }
+            />
+            <IconButton
+              icon={effect.enabled ? "visible" : "hidden"}
+              label={
+                effect.enabled ? t("inspector.effects.turnOff") : t("inspector.effects.turnOn")
+              }
+              size="sm"
+              aria-pressed={effect.enabled}
+              disabled={readOnly}
+              onClick={() => dispatch("effect.set", { enabled: !effect.enabled })}
+            />
+            <IconButton
+              icon="delete"
+              label={t("inspector.effects.remove", { name })}
+              size="sm"
+              disabled={readOnly}
+              onClick={() => dispatch("effect.remove", {})}
+            />
+          </>
+        )}
       </div>
       {status?.error && (
         <p className="inspector__note text-small" role="status">

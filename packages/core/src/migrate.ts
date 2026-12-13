@@ -453,6 +453,14 @@ export function upgrade34to35(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 35 → 36 (generators, S12.1, decision 0061): nothing stored changes. Clips may now hold a
+ * `generator` component; older clips have none, so every frame is as before.
+ */
+export function upgrade35to36(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -488,6 +496,7 @@ const UPGRADES: Record<number, Upgrade> = {
   32: upgrade32to33,
   33: upgrade33to34,
   34: upgrade34to35,
+  35: upgrade35to36,
 };
 
 export function migrate(raw: unknown): MigrateResult {

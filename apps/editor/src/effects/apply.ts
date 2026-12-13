@@ -7,6 +7,7 @@ import {
   flicksPerFrame,
   FLICKS_PER_SECOND,
   isCamera,
+  isGenerator,
   type Clip,
   type ProjectStore,
   type Sequence,
@@ -20,7 +21,8 @@ import { libraryPrefs } from "./prefs";
 /** A clip an effect can go on: a picture clip, or an adjustment layer, on an unlocked track. */
 export const takesEffects = (track: Track, clip: Clip) =>
   !track.locked &&
-  ((track.kind === "video" && (clip.media !== undefined || clip.sticker !== undefined)) ||
+  ((track.kind === "video" &&
+    (clip.media !== undefined || clip.sticker !== undefined || isGenerator(clip))) ||
     (track.kind === "effect" &&
       clip.media === undefined &&
       clip.sequence === undefined &&

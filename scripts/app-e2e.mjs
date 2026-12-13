@@ -48,7 +48,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, firefox, webkit } from "playwright-core";
 import { chooseTab, tabNames } from "./tabs.mjs";
@@ -8218,6 +8218,221 @@ const scenarios = {
     const back = await differs("plain", "undone");
     check(back === 0, `undo left the frame up to ${back} steps off`);
     results.push("a stretched push in with motion blur exports as previewed (max 0); undo all");
+    return results.join("; ");
+  },
+
+  async "generators: added from the library, changed and keyed in the inspector, split; a pinned one reopens the same; preview equals export"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Generators", [["a.webm", 3, "a", false]]);
+    let page = await openEditor(context, folder);
+    const T = Math.round(1.2 * SECOND);
+    await until(page, () => window.renderlyTimeline["project"].media.length === 1);
+    await page.evaluate((T) => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      t["options"].view.set({ playhead: 0, selection: [] });
+      return T;
+    }, T);
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const oneMore = (n) =>
+      until(page, (n) => window.renderlyTimeline["options"].store.undoLabels.length === n + 1, n);
+    const undo = () => page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    const selected = () =>
+      page.evaluate(() => {
+        const t = window.renderlyTimeline;
+        const id = t["options"].view.get().selection[0];
+        for (const track of t.sequence.tracks)
+          for (const clip of track.clips) if (clip.id === id) return { track: track.kind, clip };
+        return null;
+      });
+    const generator = async () =>
+      (await selected()).clip.components.find((c) => c.type === "generator");
+    /** Reads the frame at T until it differs from `before` and two reads agree. */
+    const frame = (name, before = null) =>
+      page.evaluate(
+        async ({ T, name, before }) => {
+          const same = (a, b) => a?.length === b?.length && a.every((v, i) => v === b[i]);
+          let last = null;
+          const started = performance.now();
+          while (performance.now() - started < 30_000) {
+            await window.renderlyViewer.settled();
+            const bytes = await window.renderlyViewer.preview.readFrame(T);
+            if (last && same(last, bytes) && !(before && same(window[before], bytes))) {
+              window[name] = bytes;
+              return;
+            }
+            last = bytes;
+            await new Promise((r) => setTimeout(r, 100));
+          }
+          throw new Error(`the preview never settled${before ? ` away from ${before}` : ""}`);
+        },
+        { T, name, before },
+      );
+    /** Golden frames' tolerance (decision 0028): a read may be one step off on 0.01% of bytes. */
+    const same = async (x, y, what) => {
+      const d = await page.evaluate(
+        ({ x, y }) => {
+          let max = 0;
+          let off = 0;
+          for (let i = 0; i < window[x].length; i++) {
+            const d = Math.abs(window[x][i] - window[y][i]);
+            max = Math.max(max, d);
+            if (d > 0) off++;
+          }
+          return { max, off, length: window[x].length, sizes: window[y].length };
+        },
+        { x, y },
+      );
+      check(d.length === d.sizes, `${what}: another size`);
+      check(
+        d.max <= 1 && d.off <= d.length * 1e-4,
+        `${what}: up to ${d.max} steps off on ${d.off} of ${d.length} bytes`,
+      );
+      return d.max;
+    };
+    const tile = (key) => page.locator(`[data-library="generator"] [data-key="${key}"]`);
+    const results = [];
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await frame("plain");
+    const baseline = await steps();
+
+    // 1. The library's tab, and a click: a clip of five seconds over the footage, one step.
+    await chooseTab(page, "Library contents", "Generators");
+    const RAYS = "builtin.generators/light-rays@1.0.0";
+    await tile(RAYS).waitFor();
+    const listed = await page.locator('[data-library="generator"] [data-key]').count();
+    check(listed === 6, `${listed} of 6 generators are listed`);
+    await until(page, () =>
+      [...document.querySelectorAll('[data-library="generator"] img')].every(
+        (i) => i.complete && i.naturalWidth > 0,
+      ),
+    );
+    await tile(RAYS).locator(".r-library__apply").click();
+    await oneMore(baseline);
+    const added = await selected();
+    check(
+      added?.track === "video" && added.clip.start === 0 && added.clip.duration === 5 * SECOND,
+      `added ${JSON.stringify(added)}`,
+    );
+    await frame("rays", "plain");
+    results.push("six generators listed; Light rays added at the playhead in one step");
+
+    // 2. Its Generator tab: a value, then a key; one step each.
+    await inspectorTab(page, "Generator");
+    const intensity = page.getByRole("textbox", { name: "Intensity value" });
+    await intensity.waitFor();
+    let before = await steps();
+    await intensity.fill("1.0");
+    await intensity.press("Enter");
+    await oneMore(before);
+    check((await generator()).params.intensity === 1, "Intensity is not 1");
+    await frame("bright", "rays");
+    before = await steps();
+    await page.getByRole("button", { name: /^Add (an? )?Intensity keyframe/ }).click();
+    await oneMore(before);
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ playhead: t }),
+      2 * SECOND,
+    );
+    await intensity.fill("0.2");
+    await intensity.press("Enter");
+    await oneMore(before + 1);
+    const keys = (await generator()).keys.intensity;
+    check(keys.length === 2, `keys ${JSON.stringify(keys)}`);
+    await frame("keyed", "bright");
+    await shots(page, page, "generator-editor");
+    await shots(page, page.locator(".inspector"), "generator-inspector");
+    results.push("Intensity typed and keyed, one step each");
+
+    // 3. Another variation changes the picture; undo brings the same one back. A split keeps it.
+    before = await steps();
+    await page.getByRole("button", { name: "Another variation" }).click();
+    await oneMore(before);
+    await frame("other", "keyed");
+    await undo();
+    await frame("again", "other");
+    await same("keyed", "again", "after undo");
+    const whole = await selected();
+    await page.evaluate(
+      ({ id, at }) =>
+        window.renderlyTimeline["options"].store.dispatch({
+          type: "clip.split",
+          payload: { clips: [id], t: at },
+        }),
+      { id: whole.clip.id, at: 1 * SECOND },
+    );
+    check((await steps()) === before + 1, "the clip was not split");
+    await frame("split");
+    const cut = await same("keyed", "split", "after the split");
+    results.push(
+      "another variation and back; the picture goes on through a split" + ` (max ${cut})`,
+    );
+
+    // 4. What is shown is what is exported.
+    await page.evaluate(async (T) => {
+      window.exported = await window.renderlyExports.exportPixels(T);
+    }, T);
+    const versus = await same("split", "exported", "export against preview");
+    while ((await steps()) > baseline) await undo();
+    await frame("undone", "split");
+    await same("plain", "undone", "after undoing everything");
+    results.push(`export as previewed (max ${versus}); undo all gives the first frame back`);
+
+    // 5. A pack from outside the app: pinned, copied into the project folder, and drawn the same
+    //    when the project opens again.
+    const sky = new URL("../docs/packs/tutorials/night-sky/", import.meta.url);
+    const files = Object.fromEntries(
+      readdirSync(sky, { recursive: true, withFileTypes: true })
+        .filter((f) => f.isFile())
+        .map((f) => {
+          const path = join(f.parentPath, f.name);
+          const name = relative(fileURLToPath(sky), path).replaceAll("\\", "/");
+          return [name, readFileSync(path, "utf8")];
+        }),
+    );
+    const problems = await page.evaluate((f) => window.renderlyEffects.add(f), files);
+    check(problems.length === 0, problems.join("; "));
+    const own = page.locator('[data-library="generator"] [data-key]:not([data-key^="builtin."])');
+    await own.waitFor();
+    await page.evaluate(() =>
+      window.renderlyTimeline["options"].view.set({ playhead: 0, selection: [] }),
+    );
+    await own.locator(".r-library__apply").click();
+    await until(page, () => window.renderlyTimeline["project"].packs.length === 1);
+    await frame("sky", "plain");
+    const id = (await selected()).clip.id;
+    await page.evaluate(() => window.renderlyProjectPacks.settled());
+    let disk;
+    const end = Date.now() + 15_000;
+    do {
+      check(Date.now() < end, "the generator clip was not saved");
+      disk = JSON.stringify((await projectOnDisk(page, folder)).project);
+    } while (!disk.includes(id));
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const out = await (await root.getFileHandle("sky", { create: true })).createWritable();
+      await out.write(window.sky);
+      await out.close();
+    });
+    await page.close();
+    page = await openEditor(context, folder);
+    await until(
+      page,
+      (id) => window.renderlyTimeline.sequence.tracks.some((t) => t.clips.some((c) => c.id === id)),
+      id,
+    );
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const file = await (await root.getFileHandle("sky")).getFile();
+      window.sky = new Uint8Array(await file.arrayBuffer());
+    });
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await page.evaluate(() => window.renderlyProjectPacks.settled());
+    await frame("reopened");
+    await same("sky", "reopened", "reopened");
+    results.push("a pack from outside is pinned and draws the same frame when reopened");
     return results.join("; ");
   },
 

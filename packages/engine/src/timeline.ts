@@ -32,6 +32,8 @@ import {
   motionPlacements,
   previewSamples,
   type Placement,
+  effectUseAt,
+  flicksPerFrame,
   hasEffectKeys,
   sourceOffset,
   transformAt,
@@ -104,6 +106,11 @@ export interface Cut {
    * (pack/item@version), shown at source time [in, out) as a clip shows its footage.
    */
   sticker?: string;
+  /**
+   * A generator clip (S12.1): no source to decode (`source` is ignored); the item that makes its
+   * picture, its parameters' keys in clip time, at source time [in, out).
+   */
+  generator?: EffectUse;
   /**
    * A text clip (S4.3): no source to decode (`source` is ignored, `out - in` is its length); its
    * text as the graph keeps it, drawn at each time from its own clip time.
@@ -214,6 +221,8 @@ export interface Run {
   origin?: Flicks;
   /** See `Cut`. */
   sticker?: string;
+  /** See `Cut`. */
+  generator?: EffectUse;
   /** See `Cut`. */
   text?: GraphText;
   pair?: CutPair;
@@ -378,6 +387,9 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
       !last.retime &&
       !cut.retime &&
       last.sticker === cut.sticker &&
+      // A generator's keys and seed are its clip's: each is a run of its own.
+      !last.generator &&
+      !cut.generator &&
       last.out === cut.in &&
       last.end === cut.start &&
       sameTransform(last.transform, transform)
@@ -400,6 +412,7 @@ export function toRuns(cuts: readonly Cut[]): Run[] {
         ...(cut.timing ? { timing: cut.timing } : {}),
         ...(cut.origin !== undefined ? { origin: cut.origin } : {}),
         ...(cut.sticker ? { sticker: cut.sticker } : {}),
+        ...(cut.generator ? { generator: cut.generator } : {}),
         ...(cut.text ? { text: cut.text } : {}),
         ...(cut.pair ? { pair: cut.pair } : {}),
         ...(hold ? { hold } : {}),
@@ -524,7 +537,7 @@ export interface Timeline {
   layers: { layer: number; ids: number[] }[];
   /** Adjustment layers: nothing to decode, drawn as passes over what is below. */
   adjustments: { layer: number; runs: Run[] }[];
-  /** Sticker layers (S3.10): nothing to decode, drawn from their sticker item at each time. */
+  /** Sticker and generator layers (S3.10, S12.1): nothing to decode, drawn from their items. */
   stickers: { layer: number; runs: Run[] }[];
   /** Text layers (S4.3): nothing to decode, drawn from their text at each time. */
   texts: { layer: number; runs: Run[] }[];
@@ -564,7 +577,7 @@ export function adjustmentDraws(
   return draws;
 }
 
-/** The sticker layers' runs at `t`, as draws: each names its item and the sticker's own time. */
+/** The sticker and generator runs at `t`, as draws: each names its item and the item's own time. */
 export function stickerDraws(timeline: Timeline, t: Flicks, scale = 1): FrameDraw[] {
   const draws: FrameDraw[] = [];
   for (const { layer, runs } of timeline.stickers) {
@@ -574,6 +587,19 @@ export function stickerDraws(timeline: Timeline, t: Flicks, scale = 1): FrameDra
         ...runDraw(layer, run, t, scale),
         sticker: { key: run.sticker, time: sourceTime(run, t) },
       });
+    if (run?.generator) {
+      // The time of the sequence's frame, as effects count it: the preview refreshes between
+      // frames and must show what export renders.
+      const frame = flicksPerFrame(run.generator.rate);
+      const at = Math.max(run.start, Math.floor(t / frame) * frame);
+      draws.push({
+        ...runDraw(layer, run, t, scale),
+        generator: {
+          use: effectUseAt(run.generator, clipTimeOf(run, at)),
+          time: sourceTime(run, at),
+        },
+      });
+    }
   }
   return draws;
 }
@@ -596,7 +622,7 @@ export function imageUses(
   return { now, ahead };
 }
 
-/** True when a sticker layer has a clip at either time (stickers may animate: recomposite). */
+/** True when a sticker or a generator is on screen at either time (it may animate: recomposite). */
 export function stickersAt(timeline: Timeline, a: Flicks, b: Flicks): boolean {
   return timeline.stickers.some(({ runs }) => runAt(runs, a) >= 0 || runAt(runs, b) >= 0);
 }
@@ -787,6 +813,8 @@ export interface FrameDraw {
   clipTime?: number;
   /** A sticker (S3.10): its item and its own time; the compositor draws its picture first. */
   sticker?: { key: string; time: Flicks };
+  /** A generator (S12.1): its item and values at its own time; drawn first, like a sticker. */
+  generator?: { use: EffectUse; time: Flicks };
   /** A text clip (S4.3): its text and clip time; the compositor draws it placed in the frame. */
   text?: { text: GraphText; time: Flicks };
   /** A transition: `from` and `to` drawn into it, at its progress (S3.3). */
@@ -1040,7 +1068,7 @@ export function toTimeline(cuts: readonly Cut[]): Timeline {
     const layer = cut.layer ?? 0;
     const into = cut.adjustment
       ? adjusting
-      : cut.sticker
+      : cut.sticker || cut.generator
         ? stickering
         : cut.text
           ? texting

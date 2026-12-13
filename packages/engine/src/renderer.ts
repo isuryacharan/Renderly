@@ -2140,6 +2140,7 @@ export function serveRenderer(scope: RendererScope): void {
       (cut) =>
         cut.adjustment ||
         cut.sticker !== undefined ||
+        cut.generator !== undefined ||
         cut.text !== undefined ||
         sources[cut.source]?.info,
     );

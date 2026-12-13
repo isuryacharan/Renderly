@@ -728,6 +728,29 @@ registerComponent("effect", {
   params: z.record(z.string(), EffectParamValue).default({}),
 });
 
+/**
+ * A generator clip's picture (version 36, S12.1, decision 0061): the item that makes it. The clip
+ * has no other source and sits on a video track; a clip holds one generator, and it never leaves
+ * its clip (`generator.add` makes both).
+ * - `id`: names it for the commands it shares with effects (`effect.set`, `effect.update`, the
+ *   keyframe and expression commands); made from the clip's id.
+ * - `pack`, `item`, `version`, `params` and the keys under `keys`: as an effect's.
+ * - `seed`: what its randomness starts from (`u_seed`). Kept here, not worked out from the clip's
+ *   id, so both halves of a split show the same picture and a person can ask for another one.
+ */
+registerComponent(
+  "generator",
+  {
+    id: z.string().regex(ID_PATTERN, "must be a 16-character id"),
+    pack: z.string().min(1).max(64),
+    item: z.string().min(1).max(64),
+    version: z.string().regex(/^\d+\.\d+\.\d+$/, "must be MAJOR.MINOR.PATCH"),
+    seed: z.int().min(0).max(0xffffffff).default(0),
+    params: z.record(z.string(), EffectParamValue).default({}),
+  },
+  { still: ["seed"] },
+);
+
 /** Named easings of a transition's progress (the pack format's, docs/packs/format.md). */
 export const TRANSITION_EASINGS = ["linear", "easeIn", "easeOut", "easeInOut"] as const;
 
@@ -796,8 +819,14 @@ registerComponent("audioCompressor", audioCompressorFields);
 registerComponent("audioLimiter", audioLimiterFields);
 registerComponent("audioNoise", audioNoiseFields, { still: ["profile"] });
 
-/** Component types a clip may hold more than one of; each names itself by an `id`. */
-export const REPEATABLE_COMPONENTS: readonly string[] = ["effect", ...AUDIO_EFFECT_TYPES];
+/** Component types whose fields are a pack item's parameters, under `params`. */
+export const ITEM_COMPONENTS: readonly string[] = ["effect", "generator"];
+
+/**
+ * Component types commands name by an `id`: the ones a clip may hold more than one of, and a
+ * generator, which shares the effects' commands.
+ */
+export const REPEATABLE_COMPONENTS: readonly string[] = [...ITEM_COMPONENTS, ...AUDIO_EFFECT_TYPES];
 
 /**
  * A clip's loudness normalisation (version 25, S8.1): a gain in decibels the mix applies on top of

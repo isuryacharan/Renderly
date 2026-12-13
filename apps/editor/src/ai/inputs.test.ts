@@ -39,6 +39,7 @@ describe("person masks in the editor", () => {
     const nest = clip({ media: undefined, sequence: "s2", components: [] });
     const project = (inner: Clip[]) =>
       ({
+        media: [],
         sequences: [
           { id: "s1", tracks: [track([nest, nest])] },
           { id: "s2", tracks: [track(inner)] },

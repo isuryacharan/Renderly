@@ -10,6 +10,7 @@ export const studio = {
   "studio.reconnect": "This folder needs permission again before it can be read.",
   "studio.item": "Item",
   "studio.item.effect": "{name} (effect)",
+  "studio.item.generator": "{name} (generator)",
   "studio.item.transition": "{name} (transition)",
   "studio.noItems": "This pack has no effects or transitions to show.",
   "studio.showOn": "Show on",

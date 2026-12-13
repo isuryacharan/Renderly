@@ -10,6 +10,7 @@ import {
 } from "@renderly/core";
 import { effectDataKey, type EffectItemData } from "./effect-program";
 import { StillRenderer } from "./golden";
+import { itemLayers } from "./item-layers";
 import type { Image, ReferenceLayer } from "./reference";
 import { samplePicture, samplePictureTo } from "./sample-picture";
 import {
@@ -95,7 +96,7 @@ function layersAt(s: Shown, n: number, from: Image, to: Image): ReferenceLayer[]
     seed: SEED,
     rate: STUDIO_RATE,
   };
-  return [{ image: from, transform: toTransform({ effects: [use] }), clipTime: n * FRAME }];
+  return itemLayers(from, item, use, n * FRAME);
 }
 
 /** The frame the sample shows at clock tick `f`: effects loop, transitions pause at each end. */

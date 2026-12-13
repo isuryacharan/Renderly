@@ -1,0 +1,17 @@
+{
+  "id": "my-generator",
+  "name": "My generator",
+  "description": "Soft stripes that move across the frame.",
+  "category": "background",
+  "tags": ["stripes"],
+  "shader": "glsl300es",
+  "duration": 5,
+  "params": [
+    { "key": "color", "type": "color", "default": "#2b4c7e", "alpha": true },
+    { "key": "secondaryColor", "type": "color", "default": "#f2c14e", "alpha": true },
+    { "key": "count", "type": "range", "min": 1, "max": 40, "default": 8, "step": 1 },
+    { "key": "speed", "type": "range", "min": 0, "max": 4, "default": 0.5 }
+  ],
+  "uniforms": { "u_shift": "time * speed" },
+  "passes": [{ "frag": "my-generator.frag", "target": "out" }]
+}

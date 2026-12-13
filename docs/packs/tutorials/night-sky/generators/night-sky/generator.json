@@ -1,0 +1,16 @@
+{
+  "id": "night-sky",
+  "name": "Night sky",
+  "description": "Twinkling stars on a night sky, or on nothing.",
+  "category": "background",
+  "tags": ["stars", "night", "sky"],
+  "shader": "glsl300es",
+  "duration": 5,
+  "params": [
+    { "key": "color", "type": "color", "default": "#0b1230", "alpha": true },
+    { "key": "density", "type": "range", "min": 2, "max": 40, "default": 16 },
+    { "key": "speed", "type": "range", "min": 0, "max": 4, "default": 1 }
+  ],
+  "uniforms": { "u_beat": "time * speed" },
+  "passes": [{ "frag": "night-sky.frag", "target": "out" }]
+}

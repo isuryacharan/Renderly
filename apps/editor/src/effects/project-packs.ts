@@ -66,7 +66,7 @@ export function builtinPacksUsed(project: {
                 out.add(`${use.pack}@${use.version}`);
             }
           if (
-            (c.type === "effect" || c.type === "transitionOut") &&
+            (c.type === "effect" || c.type === "generator" || c.type === "transitionOut") &&
             c.pack?.startsWith("builtin.") &&
             c.version
           )
@@ -293,7 +293,7 @@ export class ProjectPacks {
       .flatMap((t) => t.clips)
       .find((c) => c.id === clipId);
     const effect = (clip?.components as EffectFields[] | undefined)?.find(
-      (c) => c.type === "effect" && c.id === effectId,
+      (c) => (c.type === "effect" || c.type === "generator") && c.id === effectId,
     );
     if (!clip || !effect) return "That effect is no longer on the clip";
     const next = this.library.newer(effect.pack, effect.item, effect.version);

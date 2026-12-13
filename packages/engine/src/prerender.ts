@@ -134,6 +134,7 @@ export function pictureAt(
         ]),
       },
       ...(!draw.sticker &&
+      !draw.generator &&
       (transform.cutout || transform.effects.some((e) => content.readsPersons(effectItemKey(e))))
         ? { persons: need(content.persons()) }
         : {}),
@@ -146,6 +147,15 @@ export function pictureAt(
       ...(draw.text ? { text: textOf(draw.text.text, draw.text.time) } : {}),
       ...(draw.sticker
         ? { sticker: [need(content.sticker(draw.sticker.key)), draw.sticker.time] }
+        : {}),
+      ...(draw.generator
+        ? {
+            generator: [
+              { ...draw.generator.use, id: undefined },
+              need(content.effect(effectItemKey(draw.generator.use), draw.generator.use.hash)),
+              draw.generator.time,
+            ],
+          }
         : {}),
       ...(draw.matte
         ? { matte: [draw.matte.channel, draw.matte.invert, drawOf(draw.matte.source)] }
@@ -170,7 +180,7 @@ export function pictureAt(
               drawOf(draw.transition.to),
             ],
           }
-        : draw.adjustment || draw.text || draw.sticker || draw.group
+        : draw.adjustment || draw.text || draw.sticker || draw.generator || draw.group
           ? {}
           : { picture: (decoded.get(draw.layer) as (() => unknown) | undefined)?.() ?? null }),
     };

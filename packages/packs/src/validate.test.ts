@@ -86,6 +86,7 @@ function basePack(): Files {
         { type: "adjustment", path: "d/warm.json" },
         { type: "textAnimation", path: "x/rise.json" },
         { type: "captionStyle", path: "k/karaoke.json" },
+        { type: "generator", path: "g/generator.json" },
       ],
     }),
     "k/karaoke.json": JSON.stringify({
@@ -248,6 +249,16 @@ function basePack(): Files {
       "void main() {\n  o_color = rl_blur5(u_source, v_uv, vec2(u_amount / u_resolution.x, 0.0));\n}\n",
     "e/b.frag":
       "void main() {\n  o_color = mix(texture(u_source, v_uv), texture(t_half, v_uv), p_intensity);\n}\n",
+    "g/generator.json": JSON.stringify({
+      id: "waves",
+      name: "Waves",
+      shader: "glsl300es",
+      params: [{ key: "color", type: "color", default: "#336699", alpha: true }],
+      uniforms: { u_phase: "time * 2" },
+      passes: [{ frag: "g.frag", target: "out" }],
+    }),
+    "g/g.frag":
+      "void main() { o_color = rl_premultiply(p_color) * (0.5 + 0.5 * sin(v_uv.x * 9.0 + u_phase)); }\n",
     "t/transition.json": JSON.stringify({
       id: "fade",
       name: "Fade",
@@ -279,6 +290,7 @@ function json(
 const pack = (change: (p: any) => void) => json("pack.json", change as never);
 const effect = (change: (e: any) => void) => json("e/effect.json", change as never);
 const transition = (change: (t: any) => void) => json("t/transition.json", change as never);
+const generator = (change: (g: any) => void) => json("g/generator.json", change as never);
 const filter = (change: (f: any) => void) => json("f/filter.json", change as never);
 const param = (index: number, change: (p: any) => void) => effect((e) => change(e.params[index]));
 const addParam = (p: unknown) => effect((e) => e.params.push(p));
@@ -462,7 +474,7 @@ const INVALID: Case[] = [
     file: "pack.json",
     path: "$.items[0].type",
     message:
-      "must be one of effect, transition, filter, animation, curve, sticker, adjustment, textAnimation, captionStyle",
+      "must be one of effect, transition, filter, animation, curve, sticker, adjustment, textAnimation, captionStyle, generator",
   },
   {
     name: "item file missing",
@@ -496,7 +508,7 @@ const INVALID: Case[] = [
     name: "item listed twice",
     change: pack((p) => p.items.push({ type: "effect", path: "e/effect.json" })),
     file: "pack.json",
-    path: "$.items[10].path",
+    path: "$.items[11].path",
     message: "a second time",
   },
   // ---- animation presets (S3.10) ----
@@ -1694,6 +1706,53 @@ const INVALID: Case[] = [
     path: "",
     message: "at most 65536 are allowed",
   },
+  // ---- generators ----
+  {
+    name: "generator pass reads source",
+    change: generator((g) => (g.passes[0].inputs = ["source"])),
+    file: "g/generator.json",
+    path: "$.passes[0].inputs[0]",
+    message: '"source" is not a picture this generator has (it has: none)',
+  },
+  {
+    name: "generator shader reads u_source",
+    change: text("g/g.frag", "void main() {\n  o_color = texture(u_source, v_uv);\n}\n"),
+    file: "g/g.frag",
+    path: "",
+    message: '"u_source" is neither a host input for a generator',
+  },
+  {
+    name: "generator uniform reads progress",
+    change: generator((g) => (g.uniforms.u_phase = "progress")),
+    file: "g/generator.json",
+    path: "$.uniforms.u_phase",
+    message: "progress",
+  },
+  {
+    name: "generator with an AI input",
+    change: (files) => {
+      pack((p) => (p.requires.inputs = ["depth"]))(files);
+      generator((g) => (g.inputs = ["depth"]))(files);
+    },
+    file: "g/generator.json",
+    path: "$.inputs",
+    message: "must be empty for a generator",
+  },
+  {
+    name: "generator with a slot",
+    change: generator((g) => (g.slot = "grade")),
+    file: "g/generator.json",
+    path: "$",
+    message: "slot",
+  },
+  {
+    name: "generator duration 0",
+    change: generator((g) => (g.duration = 0)),
+    file: "g/generator.json",
+    path: "$.duration",
+    message: "0.05",
+  },
+
   // ---- transitions ----
   {
     name: "transition without duration",

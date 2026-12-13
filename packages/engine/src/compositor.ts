@@ -72,6 +72,7 @@ import {
 } from "./builtin-color";
 import {
   bySlot,
+  generatorHostValues,
   hostValues,
   transitionHostValues,
   usableProgram,
@@ -86,6 +87,7 @@ import {
   applyMatrix,
   effectItemKey,
   MAX_CLIP_PLANES,
+  type EffectUse,
   MAX_MOTION_SAMPLES,
   nestScale,
   outerScale,
@@ -454,6 +456,8 @@ export interface LayerDraw {
   text?: { text: GraphText; time: number };
   /** A sticker (S3.10): its picture at its own time is drawn into the layer's target first. */
   sticker?: { key: string; time: number };
+  /** A generator (S12.1): its item makes the layer's picture at its own time, drawn first. */
+  generator?: { use: EffectUse; time: number };
   /** A transition between two clips at timeline time `t` (timeline.ts `frameDraws`). */
   transition?: { from: LayerDraw; to: LayerDraw; pair: CutPair; t: number };
   /**
@@ -684,6 +688,11 @@ export class Compositor {
   /** Image files clips show (decision 0064). */
   readonly images: MediaImages;
   private readonly ownImages: MediaImages | null;
+  /** The generator picture each layer's target holds, so an unchanged one is not made again. */
+  private readonly generated = new Map<
+    number,
+    { target: THREE.WebGLRenderTarget; program: EffectProgram; key: string }
+  >();
   /** Text clips (S4.3). */
   private readonly texts: TextRuntime;
   /**
@@ -926,6 +935,8 @@ export class Compositor {
   layerTarget(layer: number, share = 1): THREE.WebGLRenderTarget | null {
     const width = Math.max(1, Math.ceil(this.size.width * share));
     const height = Math.max(1, Math.ceil(this.size.height * share));
+    // Whoever asks is about to write it: a generator's picture there is no longer held.
+    this.generated.delete(layer);
     const existing = this.layers.get(layer);
     if (existing && existing.width === width && existing.height === height) return existing;
     if (existing) this.releaseLayer(layer, false);
@@ -1055,8 +1066,9 @@ export class Compositor {
     if (!this.output) return;
     this.texts.beginFrame();
     const r = this.renderer;
-    // Stickers' pictures go into their layers' targets first, as decoded frames are uploaded.
-    const unready = new Set(sidesOf(draws).filter((d) => d.sticker && !this.drawSticker(d)));
+    // Stickers' and generators' pictures go into their layers' targets first, as decoded frames are
+    // uploaded.
+    const unready = new Set(sidesOf(draws).filter((d) => !this.drawMade(d)));
     if (unready.size > 0) draws = withoutDraws(draws, unready);
     this.prepareCutOuts(draws);
     r.setRenderTarget(this.output);
@@ -1191,6 +1203,34 @@ export class Compositor {
   private releaseGroups(): void {
     this.groupTargets.forEach((_, depth) => this.releaseGroup(depth));
     this.groupTargets.length = 0;
+  }
+
+  /** A sticker's or a generator's picture into its target; true for any other draw. */
+  private drawMade(draw: LayerDraw): boolean {
+    if (draw.sticker) return this.drawSticker(draw);
+    return draw.generator ? this.drawGenerator(draw.layer, draw.generator) : true;
+  }
+
+  /**
+   * A generator's picture (S12.1) into its layer's target, at the frame's size, unless the target
+   * still holds it; false when it cannot be made: its pack is missing, is not the pinned copy or
+   * does not compile, or there is no memory. The clip then draws nothing.
+   */
+  private drawGenerator(layer: number, { use, time }: { use: EffectUse; time: number }): boolean {
+    const held = this.generated.get(layer);
+    const program = usableProgram(use, this.effects.program(effectItemKey(use)));
+    const target = program?.kind === "generator" ? this.layerTarget(layer) : null;
+    if (!program || !target) return false;
+    // The target no longer holds a sticker or an image drawn there before.
+    this.stickers.forget(layer);
+    this.boxes.set(layer, [1, 1]);
+    const host = generatorHostValues(use, time, target.width, target.height);
+    const key = JSON.stringify([program.key, use.params, host]);
+    if (held?.target !== target || held.key !== key || held.program !== program) {
+      if (!this.effects.runGenerator({ program, params: use.params, host }, target)) return false;
+    }
+    this.generated.set(layer, { target, program, key });
+    return true;
   }
 
   /** A sticker's picture into its layer's target; false when it cannot be drawn (not ready). */
@@ -1560,7 +1600,7 @@ export class Compositor {
     const steps: (EffectStep & { slot: EffectStep["program"]["slot"] })[] = [];
     for (const use of t.effects ?? []) {
       const program = usableProgram(use, this.effects.program(effectItemKey(use)));
-      if (!program) continue;
+      if (program?.kind !== "effect") continue;
       let pictures: Record<string, THREE.Texture> | undefined;
       if (program.aiInputs) {
         // Only a clip's own footage has people in it here: a text, a sticker, an adjustment layer
@@ -1569,7 +1609,8 @@ export class Compositor {
           this.reportInputs(program);
           continue;
         }
-        const own = !draw.adjustment && !draw.group && !draw.text && !draw.sticker;
+        const own =
+          !draw.adjustment && !draw.group && !draw.text && !draw.sticker && !draw.generator;
         person ??= own ? this.placePerson(draw) : null;
         if (!person) continue;
         pictures = { u_personMask: person };
@@ -1800,7 +1841,7 @@ export class Compositor {
    * picture is not there, or no memory): the clip it mattes is then unmatted.
    */
   private drawSource(source: LayerDraw, into: THREE.WebGLRenderTarget, level: number): boolean {
-    if (source.sticker && !this.drawSticker(source)) return false;
+    if (!this.drawMade(source)) return false;
     if (source.text) {
       // A text source: its words placed in the frame (its own masks and effects are not applied).
       const picture = this.textPicture(source);
