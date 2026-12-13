@@ -146,12 +146,17 @@ const ROWS: Record<AudioEffectType, Row[]> = {
     db("ceiling", t("inspector.audioFx.ceiling"), -20, 0, -1),
     ms("release", t("inspector.audioFx.release"), 1, 1000, 50),
   ],
+  audioNoise: [
+    db("reduction", t("noise.reduction"), 0, 30, 12),
+    db("sensitivity", t("noise.sensitivity"), -12, 12),
+  ],
 };
 
 const NAMES: Record<AudioEffectType, string> = {
   audioEq: t("inspector.audioFx.eq"),
   audioCompressor: t("inspector.audioFx.compressor"),
   audioLimiter: t("inspector.audioFx.limiter"),
+  audioNoise: t("noise.name"),
 };
 
 const TYPES = new Set<string>(Object.keys(ROWS));
@@ -226,7 +231,7 @@ export function AudioEffectsSection({
   );
 }
 
-/** The three add buttons (actions), aimed at the section's chain. */
+/** The add buttons (actions), aimed at the section's chain. */
 function AddRow({
   args,
   readOnly,
@@ -245,6 +250,9 @@ function AddRow({
       </ActionTextButton>
       <ActionTextButton id="audioEffects.addLimiter" {...(args ? { args } : {})}>
         {t("inspector.audioFx.limiter")}
+      </ActionTextButton>
+      <ActionTextButton id="audioEffects.addNoise" {...(args ? { args } : {})}>
+        {t("noise.nameShort")}
       </ActionTextButton>
     </div>
   );
@@ -486,6 +494,21 @@ function NodeBlock({
             {...handlers(row.field)}
           />
         ),
+      )}
+      {node.type === "audioNoise" && (
+        <div className="inspector__effect-update">
+          <p className="inspector__note text-small">
+            {node["profile"] ? t("noise.learned") : t("noise.notLearned")}
+          </p>
+          {!readOnly && (
+            <ActionTextButton
+              id="audioEffects.learnNoise"
+              args={{ ...(chain.kind === "clip" ? {} : chain.target), id: node.id }}
+            >
+              {node["profile"] ? t("noise.learnAgain") : t("noise.learn")}
+            </ActionTextButton>
+          )}
+        </div>
       )}
     </div>
   );

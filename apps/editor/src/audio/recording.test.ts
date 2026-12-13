@@ -173,6 +173,7 @@ describe("beats of clips", () => {
         runs++;
         return { done: answer() as never, cancel: () => undefined };
       },
+      findSpeech: () => ({ done: answer() as never, cancel: () => undefined }),
       close: () => undefined,
     }));
   });
@@ -225,7 +226,11 @@ describe("beats of clips", () => {
         }),
         new Jobs(),
         { remember: (_: unknown, f: () => Promise<unknown>) => f() } as unknown as AnalysisCache,
-        () => ({ find: () => ({ done: answer() as never, cancel: () => undefined }), close() {} }),
+        () => ({
+          find: () => ({ done: answer() as never, cancel: () => undefined }),
+          findSpeech: () => ({ done: answer() as never, cancel: () => undefined }),
+          close() {},
+        }),
       );
       return again.mark();
     };

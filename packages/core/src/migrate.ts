@@ -436,6 +436,15 @@ export function upgrade32to33(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 33 → 34 (noise reduction and ducking, S8.3, decision 0053): nothing stored changes. Audio chains
+ * may now hold an `audioNoise` node and an `audio` component an `unducked` volume; older projects
+ * have neither, so every mix is as before.
+ */
+export function upgrade33to34(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -469,6 +478,7 @@ const UPGRADES: Record<number, Upgrade> = {
   30: upgrade30to31,
   31: upgrade31to32,
   32: upgrade32to33,
+  33: upgrade33to34,
 };
 
 export function migrate(raw: unknown): MigrateResult {

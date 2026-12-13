@@ -44,6 +44,7 @@ import { Automation } from "../automation/automation";
 import { AutomationCentre } from "../automation/AutomationCentre";
 import { SuggestionCentre } from "../suggestion/SuggestionCentre";
 import { LoudnessCentre } from "../audio/LoudnessDialog";
+import { SoundTools } from "../audio/SoundTools";
 import { RecordingCentre } from "../audio/VoiceOverBar";
 import { Layout } from "./Layout";
 import { LayoutMenu, SaveLayoutDialog } from "./LayoutMenu";
@@ -820,6 +821,7 @@ function Frame({
         <EditingDialogs store={session.store} project={project} view={view} />
         <LinkWindows store={session.store} project={project} view={view} />
         <LoudnessCentre exports={exports} store={session.store} view={view} />
+        <SoundTools session={session} view={view} status={status} exports={exports} />
         <RecordingCentre
           session={session}
           project={project}

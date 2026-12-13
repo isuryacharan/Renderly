@@ -19,6 +19,7 @@ import { PROXY_ACTIONS } from "./proxy-actions";
 import { RECORDING_ACTIONS } from "./recording-actions";
 import type { Action } from "./registry";
 import { SCOPE_ACTIONS } from "./scope-actions";
+import { SOUND_TOOL_ACTIONS } from "./sound-tool-actions";
 import { STUDIO_ACTIONS } from "./studio-actions";
 import { TRANSCRIPT_ACTIONS } from "./transcript-actions";
 import { SUGGESTION_ACTIONS } from "./suggestion-actions";
@@ -36,6 +37,7 @@ export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   LOUDNESS_ACTIONS,
   AUDIO_EFFECT_ACTIONS,
   PRERENDER_ACTIONS,
+  SOUND_TOOL_ACTIONS,
   PROXY_ACTIONS,
   COMPOUND_ACTIONS,
   RECORDING_ACTIONS,

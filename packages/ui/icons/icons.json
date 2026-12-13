@@ -338,6 +338,11 @@
       "usage": "Find the beats of a clip's sound and mark them on the clip"
     },
     {
+      "name": "duck",
+      "tabler": "ear",
+      "usage": "Turn music down while somebody speaks"
+    },
+    {
       "name": "clip-marker",
       "tabler": "bookmark-plus",
       "usage": "Add a marker on a clip (it moves with the clip)"

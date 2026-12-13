@@ -28,6 +28,7 @@ import {
   laneRings,
   mixStart,
   LoudnessMeter,
+  NoiseProfiler,
   type LoudnessResult,
   OUTPUT_SAMPLE_RATE,
   padTo,
@@ -279,6 +280,15 @@ export type ToExporter =
       from: number;
       to: number;
     }
+  /** Noise reduction (S8.3): what the noise of that mix is like; as `measure-loudness` otherwise. */
+  | {
+      type: "measure-noise";
+      id: number;
+      sources: MediaInput[];
+      mix: MixPlan;
+      from: number;
+      to: number;
+    }
   /** Parity test: composite one frame exactly as export would, and return its pixels. */
   | {
       type: "render-frame";
@@ -307,6 +317,8 @@ export type FromExporter =
   | { type: "prerendered"; id: number; bytes: number; error?: string | null }
   /** A loudness measurement's end: null when it was cancelled. */
   | { type: "loudness"; id: number; result: LoudnessResult | null }
+  /** A noise profile, or null when there was too little sound to tell; `cancelled` when it was. */
+  | { type: "noise"; id: number; profile: number[] | null; cancelled: boolean }
   | { type: "error"; id: number; message: string };
 
 const PROGRESS_INTERVAL_MS = 500;
@@ -1526,17 +1538,17 @@ export function serveExporter(endpoint: Endpoint): void {
   }
 
   /**
-   * Loudness of the mix of timeline [from, to), mixed exactly as export mixes it (the same lanes,
-   * decoders and chunks), through an R128 meter. Null when cancelled.
+   * Plays the mix of timeline [from, to), mixed exactly as export mixes it (the same lanes,
+   * decoders and chunks), to `meter` (an R128 meter, a noise profiler). False when cancelled.
    */
-  async function measureLoudness(
+  async function measureMix(
     id: number,
+    meter: { push(planes: Float32Array[], frames: number): void },
     sources: MediaInput[],
     plan: MixPlan,
     from: number,
     to: number,
-  ): Promise<LoudnessResult | null> {
-    const meter = new LoudnessMeter(OUTPUT_SAMPLE_RATE, 2);
+  ): Promise<boolean> {
     const total = Math.max(
       0,
       toFrames(to, OUTPUT_SAMPLE_RATE) - toFrames(from, OUTPUT_SAMPLE_RATE),
@@ -1569,9 +1581,9 @@ export function serveExporter(endpoint: Endpoint): void {
           });
         }
       }
-      if (stop()) return null;
+      if (stop()) return false;
       post({ type: "progress", id, frames: seconds, total: seconds, heapMB: heapMB(), gpuMB: 0 });
-      return meter.result();
+      return true;
     } finally {
       cancelled.delete(id);
       sound.close();
@@ -1831,11 +1843,27 @@ export function serveExporter(endpoint: Endpoint): void {
         );
         return;
       case "measure-loudness":
-        measureLoudness(message.id, message.sources, message.mix, message.from, message.to).then(
-          (result) => post({ type: "loudness", id: message.id, result }),
-          (error: unknown) => post({ type: "error", id: message.id, message: String(error) }),
+      case "measure-noise": {
+        const { type, id, sources, mix, from, to } = message;
+        const loudness =
+          type === "measure-loudness" ? new LoudnessMeter(OUTPUT_SAMPLE_RATE, 2) : null;
+        const noise = loudness ? null : new NoiseProfiler();
+        const meter = (loudness ?? noise) as LoudnessMeter | NoiseProfiler;
+        measureMix(id, meter, sources, mix, from, to).then(
+          (done) => {
+            if (loudness) post({ type: "loudness", id, result: done ? loudness.result() : null });
+            else
+              post({
+                type: "noise",
+                id,
+                profile: done ? (noise as NoiseProfiler).finish() : null,
+                cancelled: !done,
+              });
+          },
+          (error: unknown) => post({ type: "error", id, message: String(error) }),
         );
         return;
+      }
       case "render-frame":
         renderFrame(message.sources, message.cuts, message.settings, message.time).then(
           (pixels) =>

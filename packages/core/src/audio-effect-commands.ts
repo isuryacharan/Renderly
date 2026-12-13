@@ -1,4 +1,5 @@
-// Audio effect commands (S8.2, decision 0047): an equaliser, a compressor and a limiter in chains
+// Audio effect commands (S8.2, decision 0047): an equaliser, a compressor, a limiter and noise
+// reduction (S8.3) in chains
 // on clips (repeatable components, keyed in clip time through the keyframe commands naming the
 // id), on tracks (`audioEffects`) and on the master (`masterEffects`). Each command is one undo
 // step. A target is clips, one track, or one sequence's master.
@@ -8,6 +9,7 @@ import {
   AUDIO_EFFECT_FIELDS,
   AUDIO_EFFECT_TYPES,
   AudioEffect,
+  NoiseProfile,
   type AudioEffectType,
 } from "./audio-effects-schema";
 import { CommandError, defineCommand } from "./commands";
@@ -92,6 +94,12 @@ function checkValues(type: AudioEffectType, values: Record<string, number | bool
   }
 }
 
+/** A profile belongs to noise reduction only. */
+function checkProfile(type: string, profile: readonly number[] | undefined): void {
+  if (profile && type !== "audioNoise")
+    throw new CommandError("rejected", "Only noise reduction has a noise profile", "profile");
+}
+
 /** Removes an empty track or master list, so a chain left with no nodes stores nothing. */
 function tidy(project: Draft<Project>, target: AudioEffectTarget): void {
   if ("track" in target) {
@@ -107,6 +115,7 @@ const NAMES: Record<AudioEffectType, string> = {
   audioEq: "EQ",
   audioCompressor: "compressor",
   audioLimiter: "limiter",
+  audioNoise: "noise reduction",
 };
 
 /** Puts a node on each chain of the target: at the end, or at `at` among its audio effects. */
@@ -118,13 +127,21 @@ export const AddAudioEffect = defineCommand({
     /** The node's id (made by the caller, so the command is deterministic). */
     id: Id,
     values: Values.default({}),
+    /** Noise reduction: what its noise is like, learned from the sound before. */
+    profile: NoiseProfile.optional(),
     at: z.int().min(0).optional(),
   }),
   label: ({ type, target }) =>
     `Add ${NAMES[type]}${"track" in target ? " to the track" : "master" in target ? " to the master" : ""}`,
-  apply: (project, { target, type, id, values, at }) => {
+  apply: (project, { target, type, id, values, profile, at }) => {
     checkValues(type, values);
-    const node = AudioEffect.parse({ type, id, ...values }) as Node;
+    checkProfile(type, profile);
+    const node = AudioEffect.parse({
+      type,
+      id,
+      ...values,
+      ...(profile ? { profile } : {}),
+    }) as Node;
     if ("clips" in target) {
       for (const clipId of target.clips) {
         const clip = soundingClip(project, clipId);
@@ -160,21 +177,29 @@ export const SetAudioEffect = defineCommand({
       id: Id,
       values: Values.default({}),
       enabled: z.boolean().optional(),
+      /** Noise reduction: a newly learned noise profile. */
+      profile: NoiseProfile.optional(),
       time: Flicks.optional(),
     })
-    .refine((p) => Object.keys(p.values).length > 0 || p.enabled !== undefined, "changes nothing"),
-  label: ({ values, enabled }) => {
+    .refine(
+      (p) => Object.keys(p.values).length > 0 || p.enabled !== undefined || p.profile !== undefined,
+      "changes nothing",
+    ),
+  label: ({ values, enabled, profile }) => {
+    if (profile) return "Learn the noise";
     const keys = Object.keys(values);
     if (keys.length === 1) return `Change ${keys[0]}`;
     if (keys.length > 1) return "Change audio effect";
     return enabled ? "Turn audio effect on" : "Turn audio effect off";
   },
-  apply: (project, { target, id, values, enabled, time }) => {
+  apply: (project, { target, id, values, enabled, profile, time }) => {
     const clips = "clips" in target ? target.clips.map((c) => soundingClip(project, c)) : [];
     chains(project, target).forEach((list, i) => {
       const node = list.find((n) => n["id"] === id);
       if (!node) throw new CommandError("not-found", `No audio effect ${id}`, "id");
       checkValues(node["type"] as AudioEffectType, values);
+      checkProfile(node["type"] as string, profile);
+      if (profile) node["profile"] = [...profile];
       if (enabled !== undefined) node["enabled"] = enabled;
       const clip = clips[i];
       for (const [field, value] of Object.entries(values)) {

@@ -16,7 +16,7 @@ import { linkProblems } from "./links";
 import { referenceProblems } from "./references";
 import { remapProblem } from "./remap";
 
-export const CURRENT_VERSION = 33;
+export const CURRENT_VERSION = 34;
 
 /**
  * Colour labels for clips and markers (version 8). Each has a token, `label-<name>`, for drawing;

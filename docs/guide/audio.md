@@ -80,6 +80,35 @@ You get ordinary keyframes for as long as the sound plays, in one undo step; the
 old value or keyframes everywhere else. They do not follow the sound afterwards: if you move it or
 change its speed, make them again.
 
+## Reducing noise
+
+For steady noise such as hiss, hum or a fan. Select a clip and press **Noise** under **Clip effects**
+in the inspector's **Audio** tab (or under the track's or the master's effects). Renderly listens to
+the sound first, learns what the noise is like from its quiet moments, then adds the effect.
+
+- **Reduction** is how far the noise is turned down. More can make a voice sound thin.
+- **Sensitivity** decides what counts as noise. Raise it if noise is left, lower it if the voice
+  suffers.
+
+If you trim the clip to another part or change an effect before it, press **Learn the noise again**.
+Noise that keeps changing, such as traffic or other voices, is not taken out.
+
+## Turning music down under speech
+
+Select the music and open **Ducking** in the inspector's **Audio** tab. **Duck under speech** finds
+when somebody speaks on the other tracks and turns the music down with volume keyframes.
+
+- **Voice** is who to listen to: all other tracks, or one of them. To choose clips, select them and
+  press **Use as the voice**, then select the music again. The voice should be a track of speech:
+  singing counts as speech too.
+- **Amount** is how far the music goes down. **Fade down** ends as the speech starts, and **Fade up**
+  begins as it ends. In pauses shorter than **Hold** the music stays down.
+
+The keyframes are like any others, so you can move or change them. Ducking does not follow later
+edits: after moving the voice, press **Duck again**. That starts from the volume the clip had before
+ducking, with the keyframes it had then, and replaces volume keyframes you changed since. **Remove
+ducking** brings the earlier volume back. Nothing is uploaded, and no speech model is needed.
+
 ## Loudness
 
 Beside the master meter, the transport shows the loudness of what has played since you pressed

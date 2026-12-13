@@ -24,6 +24,7 @@ import { prerender } from "./prerender";
 import { reverse } from "./reverse";
 import { scopes } from "./scopes";
 import { soundKeys } from "./soundKeys";
+import { ducking, noise } from "./sound-tools";
 import { studio } from "./studio";
 import { text } from "./text";
 import { store } from "./store";
@@ -63,6 +64,8 @@ export const areas = {
   transcript,
   automation,
   suggestion,
+  noise,
+  ducking,
 };
 
 export const en = {
@@ -96,4 +99,6 @@ export const en = {
   ...transcript,
   ...automation,
   ...suggestion,
+  ...noise,
+  ...ducking,
 } as const;

@@ -286,6 +286,20 @@ export { InsertSequence, ReplaceSequence, SequenceDraft, type DraftSummary } fro
 export { Suggestions, type Suggestion, type SuggestionOutcome } from "./suggestions";
 export { ExpandCompound, MakeCompound, nestedTrackId } from "./compound-commands";
 export * from "./loudness";
+export {
+  Duck,
+  duckCorners,
+  duckedKeys,
+  duckingVoices,
+  duckProblem,
+  isDucked,
+  speechOnTimeline,
+  Unduck,
+  type DuckShape,
+  type DuckVoice,
+  type Span,
+} from "./duck";
+export { noiseSubject, type NoiseTarget } from "./noise-reduction";
 export { LoudnessNormalisation } from "./loudness-schema";
 export * from "./audio-effects-schema";
 export {

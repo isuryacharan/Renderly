@@ -1,5 +1,5 @@
-// Audio effects (S8.2, decision 0047): an equaliser, a compressor and a lookahead limiter, run in
-// chains on clips, tracks and the master by the mix (mix.ts), in the AudioWorklet and in export
+// Audio effects (S8.2, decision 0047): an equaliser, a compressor, a lookahead limiter and noise
+// reduction (S8.3, noise.ts), run in chains on clips, tracks and the master by the mix (mix.ts), in the AudioWorklet and in export
 // alike. Pure: no Web Audio, no DOM.
 //
 // Every node keeps state (filter memories, an envelope, a delay line), so it is processed sample by
@@ -10,6 +10,7 @@
 import { clockAt, type Clock } from "@renderly/core/clock";
 import { valueAt, type Key } from "@renderly/core/keyframes";
 import { TRUE_PEAK_PHASES, TRUE_PEAK_TAPS } from "./loudness";
+import { NOISE_LOOKAHEAD, NoiseReducer } from "./noise";
 
 /** Sample planes the effects run on: the mix works in doubles, tests may give floats. */
 export type Samples = Float32Array | Float64Array;
@@ -26,7 +27,12 @@ export const LIMITER_LOOKAHEAD = 64;
  */
 export const PREROLL_SECONDS = 1;
 
-export const AUDIO_EFFECT_TYPES = ["audioEq", "audioCompressor", "audioLimiter"] as const;
+export const AUDIO_EFFECT_TYPES = [
+  "audioEq",
+  "audioCompressor",
+  "audioLimiter",
+  "audioNoise",
+] as const;
 export type AudioEffectType = (typeof AUDIO_EFFECT_TYPES)[number];
 
 /** One node of a chain as the mix plan carries it: its stored values and, on clips, keys. */
@@ -37,6 +43,8 @@ export interface AudioEffectSpec {
   values: Readonly<Record<string, number | boolean>>;
   /** Keys in clip time by field (clip chains only). */
   keys?: Readonly<Record<string, Key[]>>;
+  /** Noise reduction: what the noise is like, learned before (noise.ts); absent, it does nothing. */
+  profile?: readonly number[];
 }
 
 // --- biquads (R. Bristow-Johnson, "Cookbook formulae for audio EQ biquad filter coefficients") ---
@@ -193,9 +201,14 @@ interface Node {
   readonly type: AudioEffectType;
   readonly latency: number;
   /** New values for the next block (and whether the node is on). */
-  prepare(values: Values, enabled: boolean, keyed?: ReadonlySet<string>): void;
-  /** Processes samples [from, to) of both channels in place. */
-  run(left: Samples, right: Samples, from: number, to: number): void;
+  prepare(
+    values: Values,
+    enabled: boolean,
+    keyed?: ReadonlySet<string>,
+    profile?: readonly number[],
+  ): void;
+  /** Processes samples [from, to) of both channels in place; `position` is `from` on the timeline. */
+  run(left: Samples, right: Samples, from: number, to: number, position: number): void;
 }
 
 class EqNode implements Node {
@@ -521,6 +534,31 @@ class LimiterNode implements Node {
   }
 }
 
+/** Noise reduction (S8.3): off or without a profile it only delays, as a limiter does. */
+class NoiseNode implements Node {
+  readonly type = "audioNoise";
+  readonly latency = NOISE_LOOKAHEAD;
+  private readonly reducer = new NoiseReducer();
+
+  prepare(
+    values: Values,
+    enabled: boolean,
+    _keyed?: ReadonlySet<string>,
+    profile?: readonly number[],
+  ): void {
+    const num = (key: string, fallback: number) =>
+      typeof values[key] === "number" ? (values[key] as number) : fallback;
+    this.reducer.prepare(enabled ? (profile ?? null) : null, {
+      reduction: num("reduction", 12),
+      sensitivity: num("sensitivity", 0),
+    });
+  }
+
+  run(left: Samples, right: Samples, from: number, to: number, position: number): void {
+    this.reducer.run(left, right, from, to, position);
+  }
+}
+
 function makeNode(type: AudioEffectType, rate: number): Node {
   switch (type) {
     case "audioEq":
@@ -529,15 +567,22 @@ function makeNode(type: AudioEffectType, rate: number): Node {
       return new CompressorNode(rate);
     case "audioLimiter":
       return new LimiterNode(rate);
+    case "audioNoise":
+      return new NoiseNode();
   }
 }
 
 const keyedFields = (spec: AudioEffectSpec) =>
   spec.keys ? new Set(Object.keys(spec.keys)) : undefined;
 
-/** Latency of a chain in samples: the lookahead of every limiter in it, on or off. */
+const LOOKAHEAD: Partial<Record<AudioEffectType, number>> = {
+  audioLimiter: LIMITER_LOOKAHEAD,
+  audioNoise: NOISE_LOOKAHEAD,
+};
+
+/** Latency of a chain in samples: the lookahead of its limiters and noise reductions, on or off. */
 export function chainLatency(specs: readonly AudioEffectSpec[]): number {
-  return specs.filter((s) => s.type === "audioLimiter").length * LIMITER_LOOKAHEAD;
+  return specs.reduce((sum, s) => sum + (LOOKAHEAD[s.type] ?? 0), 0);
 }
 
 /**
@@ -545,10 +590,20 @@ export function chainLatency(specs: readonly AudioEffectSpec[]): number {
  * caller gives each run's timeline position (the sample its first input is), and runs must follow
  * one another. `update` takes new specs, keeping the state of nodes with the same id and type.
  */
+/**
+ * How far behind the chain's input each node's output is because of noise reductions up to it, so
+ * keys are read for the sound they shape. (A limiter's 1.3 ms is left as version 26 has it.)
+ */
+function noiseDelays(specs: readonly AudioEffectSpec[]): number[] {
+  let behind = 0;
+  return specs.map((s) => (behind += s.type === "audioNoise" ? NOISE_LOOKAHEAD : 0));
+}
+
 export class EffectChain {
   private specs: readonly AudioEffectSpec[];
   private nodes: Node[];
   private keyed: (ReadonlySet<string> | undefined)[];
+  private behind: number[];
   private readonly flicksPerSample: number;
 
   constructor(
@@ -564,6 +619,7 @@ export class EffectChain {
     this.specs = specs;
     this.nodes = specs.map((s) => makeNode(s.type, rate));
     this.keyed = specs.map(keyedFields);
+    this.behind = noiseDelays(specs);
     this.flicksPerSample = 705_600_000 / rate;
   }
 
@@ -585,6 +641,7 @@ export class EffectChain {
     this.nodes = specs.map((s) => old.get(`${s.type}:${s.id}`) ?? makeNode(s.type, this.rate));
     this.specs = specs;
     this.keyed = specs.map(keyedFields);
+    this.behind = noiseDelays(specs);
     this.clipStart = clipStart;
     this.keyRate = keyRate;
     this.clock = clock;
@@ -614,8 +671,9 @@ export class EffectChain {
       const run = Math.min(count - done, blockStart + EFFECT_BLOCK - n);
       this.nodes.forEach((node, i) => {
         const spec = this.specs[i] as AudioEffectSpec;
-        node.prepare(this.valuesAt(spec, blockStart), spec.enabled, this.keyed[i]);
-        node.run(left, right, offset + done, offset + done + run);
+        const at = blockStart - (this.behind[i] as number);
+        node.prepare(this.valuesAt(spec, at), spec.enabled, this.keyed[i], spec.profile);
+        node.run(left, right, offset + done, offset + done + run, n);
       });
       done += run;
     }

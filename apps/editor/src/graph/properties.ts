@@ -108,7 +108,8 @@ export function graphProperties(
     const entries = Object.entries(c.keys);
     if (placed(c.type)) entries.sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : 1));
     for (const [field, keys] of entries) {
-      if (keys.length === 0) continue;
+      // A ducked clip's volume from before (S8.3) is kept, not shown.
+      if (keys.length === 0 || field === "unducked") continue;
       if (c.type === "remap") {
         // Source time in seconds; its speed is how fast the source plays.
         out.unshift({

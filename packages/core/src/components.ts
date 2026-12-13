@@ -18,6 +18,7 @@ import {
   audioCompressorFields,
   audioEqFields,
   audioLimiterFields,
+  audioNoiseFields,
 } from "./audio-effects-schema";
 
 export const Ease = z.enum(["linear", "auto", "bezier", "hold"]);
@@ -349,14 +350,23 @@ export type ChannelMap = (typeof CHANNEL_MAPS)[number];
  * - `pan`: -1 (left) to 1 (right), keyframable; equal power, so the centre is unchanged.
  * - `channels`: stereo as is, left or right only on both sides, mono (the two averaged), or swap.
  * - `stream`: which audio stream of a file with several.
+ * - `unducked` (version 34, S8.3, decision 0053): on a ducked clip, the volume from before its
+ *   ducking, with that volume's keys (if any) under `keys.unducked`, so ducking again starts from
+ *   it and removing the ducking brings it back. Only `audio.duck` and `audio.unduck` use it; the
+ *   mix never reads it.
  */
-registerComponent("audio", {
-  enabled: z.boolean().default(true),
-  gain: z.number().min(-60).max(24).default(0),
-  pan: z.number().min(-1).max(1).default(0),
-  channels: z.enum(CHANNEL_MAPS).default("stereo"),
-  stream: z.int().min(0).default(0),
-});
+registerComponent(
+  "audio",
+  {
+    enabled: z.boolean().default(true),
+    gain: z.number().min(-60).max(24).default(0),
+    pan: z.number().min(-1).max(1).default(0),
+    channels: z.enum(CHANNEL_MAPS).default("stereo"),
+    stream: z.int().min(0).default(0),
+    unducked: z.number().min(-60).max(24).optional(),
+  },
+  { still: ["unducked"] },
+);
 
 /** Shapes of a fade, from silent (0) to full (1). */
 export const FADE_CURVES = ["linear", "equalPower", "slow", "fast", "sCurve"] as const;
@@ -748,6 +758,7 @@ registerComponent("textAnimation", textAnimationFields, { still: true });
 registerComponent("audioEq", audioEqFields);
 registerComponent("audioCompressor", audioCompressorFields);
 registerComponent("audioLimiter", audioLimiterFields);
+registerComponent("audioNoise", audioNoiseFields, { still: ["profile"] });
 
 /** Component types a clip may hold more than one of; each names itself by an `id`. */
 export const REPEATABLE_COMPONENTS: readonly string[] = ["effect", ...AUDIO_EFFECT_TYPES];

@@ -70,3 +70,4 @@ record.
 | [0062](0062-automation-and-shadow-sequences.md) | Automation interface through a folder, its threat model, and shadow sequences | Accepted (for the owner) |
 | [0063](0063-project-archive.md) | A project as one file: a streamed zip with a checked list | Accepted (for the owner) |
 | [0064](0064-images-as-media.md) | Images as media: stills and animations, one drawing path, decoded once within the GPU budget | Accepted (for the owner) |
+| [0053](0053-noise-reduction-and-ducking.md) | Noise reduction with a learned, stored profile; ducking under detected speech | Accepted (for the owner) |
