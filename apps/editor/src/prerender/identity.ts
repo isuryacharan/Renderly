@@ -59,7 +59,7 @@ export function contentOf(
     }),
   );
   // An image clip's picture is its file, which its fingerprint names like any source's.
-  for (const [key, image] of Object.entries(snap.images)) stickers.set(key, mediaOf(image.file));
+  for (const [key, image] of Object.entries(snap.images)) stickers.set(key, mediaOf(image.file as File));
   const pictures = new Map(
     Object.entries(snap.backgroundImages).map(([file, image]) => [file, bytes.of(image.bytes)]),
   );
