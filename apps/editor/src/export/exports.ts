@@ -168,8 +168,15 @@ export class Exports {
     });
   }
 
-  /** The project as it is now, evaluated for export (captions in the picture unless told not). */
-  snapshot(options: SnapshotOptions = {}, sequence?: string): ExportSnapshot | null {
+  /**
+   * The project as it is now (or `project`, a version of it), evaluated for export (captions in
+   * the picture unless told not).
+   */
+  snapshot(
+    options: SnapshotOptions = {},
+    sequence?: string,
+    project: Project = this.store.project,
+  ): ExportSnapshot | null {
     const id = this.sequenceId(sequence);
     if (!id) return null;
     const fileOf = (media: string) => {
@@ -177,13 +184,13 @@ export class Exports {
       return state?.status === "online" && !state.unsupported ? state.file : null;
     };
     return snapshotForExport(
-      this.store.project,
+      project,
       id,
       fileOf,
       this.luts.all(),
       {
-        ...effectLibrary.used(this.store.project),
-        ...transitionLibrary.used(this.store.project),
+        ...effectLibrary.used(project),
+        ...transitionLibrary.used(project),
       },
       Object.fromEntries(itemLibrary.stickers().map((s) => [s.key, s.data])),
       textFontFeed?.current() ?? [],
@@ -363,6 +370,52 @@ export class Exports {
     } finally {
       exporter.dispose();
     }
+  }
+
+  /**
+   * Moments of `sequence` in `project` (a version of the open one), drawn by the export path at
+   * `width` pixels and laid out in rows on one picture (automation, decision 0062).
+   */
+  async contactSheet(
+    project: Project,
+    sequence: string,
+    times: readonly number[],
+    width: number,
+  ): Promise<{ picture: Blob; width: number; height: number; columns: number; rows: number }> {
+    const taken = this.snapshot({}, sequence, project);
+    if (!taken) throw new Error("There is no sequence to draw");
+    const snap = await this.withFonts(taken, project);
+    // Even sides, as every picture the export path draws has.
+    const w = Math.max(2, Math.round(Math.min(width, snap.width) / 2) * 2);
+    const h = Math.max(2, Math.round((w * snap.height) / snap.width / 2) * 2);
+    const columns = Math.min(times.length, Math.ceil(Math.sqrt(times.length)));
+    const rows = Math.ceil(times.length / columns);
+    const sheet = new Uint8Array(columns * w * rows * h * 4);
+    const frame = flicksPerFrame(snap.fps);
+    const exporter = createExporter();
+    try {
+      for (const [i, time] of times.entries()) {
+        const pixels = await exporter.renderFrame(
+          snap.files,
+          snap.cuts,
+          frameSettings(snap, w, h),
+          Math.floor(time / frame) * frame,
+        );
+        // Rows come bottom first, and encodeImage turns the whole sheet over: so does this.
+        const left = (i % columns) * w;
+        const below = (rows - 1 - Math.floor(i / columns)) * h;
+        for (let y = 0; y < h; y++)
+          sheet.set(
+            pixels.subarray(y * w * 4, (y + 1) * w * 4),
+            ((below + y) * columns * w + left) * 4,
+          );
+      }
+    } finally {
+      exporter.dispose();
+    }
+    const size = { width: columns * w, height: rows * h };
+    const picture = await encodeImage(sheet, size.width, size.height, "image/jpeg", 0.85);
+    return { picture, ...size, columns, rows };
   }
 
   /**

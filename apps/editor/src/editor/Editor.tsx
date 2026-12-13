@@ -37,6 +37,8 @@ import { Exports } from "../export/exports";
 import { analysisCacheFor } from "./analysis";
 import { EditingDialogs } from "./EditingDialogs";
 import { LinkWindows } from "../links/LinkWindows";
+import { Automation } from "../automation/automation";
+import { AutomationCentre } from "../automation/AutomationCentre";
 import { LoudnessCentre } from "../audio/LoudnessDialog";
 import { RecordingCentre } from "../audio/VoiceOverBar";
 import { Layout } from "./Layout";
@@ -60,6 +62,8 @@ declare global {
   interface Window {
     /** Dev builds only: how this tab notices outside changes to the project (decision 0026). */
     renderlyChangeDetection?: () => "live" | "on-return" | "none";
+    /** Dev builds only: the session's automation, for the end-to-end checks. */
+    renderlyAutomation?: Automation;
   }
 }
 
@@ -273,6 +277,18 @@ function Frame({
       if (window.renderlyExports === exports) delete window.renderlyExports;
     };
   }, [exports]);
+  // Automation (S16.1, decision 0062): off until the person turns it on, and off again on leaving.
+  const automation = useMemo(
+    () => new Automation(session.store, view, exports),
+    [session, view, exports],
+  );
+  useEffect(() => {
+    if (import.meta.env.DEV) window.renderlyAutomation = automation;
+    return () => {
+      void automation.stop();
+      if (window.renderlyAutomation === automation) delete window.renderlyAutomation;
+    };
+  }, [automation]);
   // Proxies (S9.1, decision 0048): made in the session's jobs list, read by the preview only.
   const proxies = useMemo(
     () =>
@@ -655,6 +671,7 @@ function Frame({
         <UpdateBanner project>
           <ActionTextButton id="app.update" />
         </UpdateBanner>
+        <AutomationCentre service={automation} writer={role === "writer"} />
         {role === "follower" && (
           <div className="r-banner r-banner--warning" role="status">
             <span className="r-banner__kind">

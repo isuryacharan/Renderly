@@ -7,6 +7,7 @@
 // being typed on the viewer (its field is `[data-text-editor]`), only the text tool's own
 // actions, scoped to that field, run.
 
+import type { Automation } from "../automation/automation";
 import type { Beats } from "../audio/beats";
 import type { Loudness } from "../audio/loudness";
 import type { VoiceOver } from "../audio/voice-over";
@@ -193,6 +194,14 @@ export interface ActionContext {
   links?: LinksUiApi | null;
   /** The window that makes keyframes from a sound (S8.5); attached by the editor frame. */
   soundKeys?: SoundKeysUiApi | null;
+  /** The automation interface (S16.1); attached by the editor frame. */
+  automation?: AutomationUiApi | null;
+}
+
+/** The automation interface (S16.1, decision 0062): its window and the work behind it. */
+export interface AutomationUiApi {
+  open(): void;
+  readonly service: Automation;
 }
 
 /** Keyframes from a sound (S8.5): for one property, shown as its row does, or one to choose. */

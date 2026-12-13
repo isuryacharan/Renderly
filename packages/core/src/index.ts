@@ -95,7 +95,18 @@ export {
   type FailureCode,
 } from "./commands";
 export {
+  AUTOMATION_PROTOCOL,
+  AutomationHost,
+  automationCapabilities,
+  MAX_REQUEST_LENGTH,
+  type AutomationAccess,
+  type AutomationEyes,
+  type AutomationReply,
+} from "./automation";
+export {
   ProjectStore,
+  type BatchOptions,
+  type BatchResult,
   type DispatchOptions,
   type DispatchResult,
   type Gesture,

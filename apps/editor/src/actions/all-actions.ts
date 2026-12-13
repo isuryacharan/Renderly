@@ -3,6 +3,7 @@
 
 import { AI_ACTIONS } from "./ai-actions";
 import { APP_ACTIONS } from "./app-actions";
+import { AUTOMATION_ACTIONS } from "./automation-actions";
 import { AUDIO_EFFECT_ACTIONS } from "./audio-effect-actions";
 import { COMPOUND_ACTIONS } from "./compound-actions";
 import { EDITOR_ACTIONS } from "./editor-actions";
@@ -34,4 +35,5 @@ export const ALL_ACTION_LISTS: readonly (readonly Action[])[] = [
   COMPOUND_ACTIONS,
   RECORDING_ACTIONS,
   LINK_ACTIONS,
+  AUTOMATION_ACTIONS,
 ];

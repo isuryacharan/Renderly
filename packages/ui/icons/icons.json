@@ -409,6 +409,11 @@
       "name": "stagger",
       "tabler": "stairs-down",
       "usage": "Start the selected clips one after another"
+    },
+    {
+      "name": "automation",
+      "tabler": "robot",
+      "usage": "Automation: a script or agent working on the project"
     }
   ]
 }

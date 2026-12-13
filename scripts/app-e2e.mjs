@@ -36,7 +36,17 @@
 /* global mediaLab -- the media lab page's test hooks, used inside page.evaluate() */
 
 import { execSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, firefox, webkit } from "playwright-core";
@@ -227,6 +237,114 @@ async function projectWith(context, name, clips) {
   );
   await lab.close();
   return folder;
+}
+
+/**
+ * A folder on disk for automation (decision 0062). A headless browser cannot be given a disk
+ * folder with leave to write (the prompt has no answer), so the page's folder picker gives one in
+ * browser storage and this mirrors the two: everything but the browser's own disk handle is real,
+ * the script's process and files included.
+ */
+async function automationFolder(page) {
+  const path = mkdtempSync(join(tmpdir(), "renderly-automation-"));
+  const channel = join(path, "renderly-automation");
+  await page.evaluate(() => {
+    window.showDirectoryPicker = async () =>
+      (await navigator.storage.getDirectory()).getDirectoryHandle("automation", { create: true });
+  });
+  let open = true;
+  const sent = new Set();
+  let before = new Map();
+  const mirror = (async () => {
+    while (open) {
+      const requests = existsSync(join(channel, "requests"))
+        ? readdirSync(join(channel, "requests")).filter((n) => !n.endsWith(".part") && !sent.has(n))
+        : [];
+      const given = requests.map((name) => {
+        sent.add(name);
+        return [name, readFileSync(join(channel, "requests", name), "utf8")];
+      });
+      const files = await page
+        .evaluate(
+          async ({ given, known }) => {
+            const root = await (
+              await navigator.storage.getDirectory()
+            ).getDirectoryHandle("automation", { create: true });
+            const dir = await root.getDirectoryHandle("renderly-automation").catch(() => null);
+            if (!dir) return [];
+            for (const [name, text] of given) {
+              const to = await dir.getDirectoryHandle("requests", { create: true });
+              const w = await (await to.getFileHandle(name, { create: true })).createWritable();
+              await w.write(text);
+              await w.close();
+            }
+            const found = [];
+            const walk = async (at, prefix) => {
+              for await (const entry of at.values()) {
+                if (entry.name === "requests" || entry.name.endsWith(".crswap")) continue;
+                if (entry.kind === "directory") {
+                  await walk(entry, `${prefix}${entry.name}/`);
+                  continue;
+                }
+                const file = await entry.getFile();
+                const stamp = `${file.lastModified}:${file.size}`;
+                const name = prefix + entry.name;
+                let data = null;
+                if (file.size > 0 && known[name] !== stamp) {
+                  const bytes = new Uint8Array(await file.arrayBuffer());
+                  let text = "";
+                  for (let i = 0; i < bytes.length; i += 0x8000)
+                    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+                  data = btoa(text);
+                }
+                found.push([name, stamp, data]);
+              }
+            };
+            await walk(dir, "");
+            return found;
+          },
+          { given, known: Object.fromEntries(before) },
+        )
+        .catch(() => null);
+      if (files) {
+        mkdirSync(join(channel, "requests"), { recursive: true });
+        // Pictures before the replies that name them.
+        for (const [name, , data] of files.sort((a, b) => a[0].localeCompare(b[0])))
+          if (data !== null) {
+            mkdirSync(join(channel, name, ".."), { recursive: true });
+            writeFileSync(join(channel, name), Buffer.from(data, "base64"));
+          }
+        const now = new Map(files.map(([name, stamp]) => [name, stamp]));
+        for (const name of before.keys())
+          if (!now.has(name)) rmSync(join(channel, name), { force: true });
+        before = now;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  })();
+  return {
+    path,
+    /** Runs a script of this repository as its own process, given the folder; its output. */
+    run: (script, ...args) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [script, path, ...args], { cwd: root });
+        let text = "";
+        let errors = "";
+        child.stdout.on("data", (d) => (text += d));
+        child.stderr.on("data", (d) => (errors += d));
+        child.on("close", (code) => (code === 0 ? resolve(text) : reject(new Error(errors))));
+      }),
+    async until(condition, timeout = 15_000) {
+      for (const end = Date.now() + timeout; !condition();) {
+        if (Date.now() > end) throw new Error(`waited ${timeout} ms for ${condition}`);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    },
+    close() {
+      open = false;
+      void mirror.then(() => rmSync(path, { recursive: true, force: true }));
+    },
+  };
 }
 
 /** Decodes outside/<path> in a media lab page. */
@@ -3562,6 +3680,101 @@ const scenarios = {
       `mix ${master.measured.toFixed(2)} LUFS + ${master.gain.toFixed(2)} dB → export ${mixExport.integrated.toFixed(2)} LUFS ` +
       `(TP ${mixExport.truePeak.toFixed(2)}, LRA ${mixExport.range.toFixed(2)}); undone ${undone.integrated.toFixed(2)}`
     );
+  },
+
+  async "automation: an external script edits the project through the folder; stale writes are refused"({
+    context,
+  }) {
+    const folder = await projectWith(context, "Automation", [["shot.webm", 3, "shot", false]]);
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+    });
+    const state = () =>
+      page.evaluate(() => {
+        const store = window.renderlyTimeline["options"].store;
+        return {
+          revision: store.revision,
+          undo: store.undoLabels,
+          content: JSON.stringify({ ...store.project, revision: 0 }),
+        };
+      });
+    const before = await state();
+
+    // Off by default: nothing on screen, no folder.
+    check((await page.locator("[data-automation]").count()) === 0, "automation is on by itself");
+
+    // Turned on from the palette's action; the window explains it and asks for the folder.
+    const disk = await automationFolder(page);
+    try {
+      await page.evaluate(() => window.renderlyActions.run("automation.open"));
+      const dialog = page.getByRole("dialog", { name: "Let a script work on this project" });
+      await dialog.waitFor();
+      await shots(page, dialog, "automation-dialog");
+      await dialog.getByRole("button", { name: "Choose a folder…" }).click();
+      await page.locator('[data-automation="on"]').waitFor();
+      await shots(page, page, "automation-on");
+
+      // The published example, in a process of its own, knowing only the folder.
+      const ran = await disk.run("docs/automation/example.mjs", "From a script");
+      const output = JSON.parse(ran);
+      const after = await state();
+      check(after.undo.length === before.undo.length + 1, `the edit made ${after.undo} undo steps`);
+      check(after.undo[0] === "Add a title", `the undo step is called ${after.undo[0]}`);
+      check(after.content.includes("From a script"), "the title is not in the project");
+      check(
+        existsSync(join(disk.path, "renderly-automation", output.frame.file)),
+        "no picture of the frame was written",
+      );
+      check(output.frame.width === 640 && output.frame.height === 360, JSON.stringify(output));
+
+      // A write against the revision before that edit.
+      const { connect } = await import("../docs/automation/client.mjs");
+      const renderly = await connect(disk.path);
+      const stale = await renderly.call("write", {
+        expectedRevision: before.revision,
+        commands: [{ type: "project.rename", payload: { name: "Stale" } }],
+      });
+      check(!stale.ok && stale.error.code === "conflict", JSON.stringify(stale));
+      check((await state()).content === after.content, "the stale write changed the project");
+      const strip = await renderly.call("strip", { count: 4, width: 160 });
+      check(strip.ok && strip.result.columns === 2 && strip.result.rows === 2, "no strip");
+      writeFileSync(
+        out("automation-strip.jpg"),
+        readFileSync(join(renderly.folder, strip.result.file)),
+      );
+      const words = await renderly.call("transcript");
+      check(words.result.texts[0]?.text === "From a script", JSON.stringify(words));
+      writeFileSync(join(renderly.folder, "requests", "broken.json"), "{ not json");
+      await disk.until(() => existsSync(join(renderly.folder, "replies", "broken.json")));
+
+      // One undo takes the script's edit back, byte for byte.
+      await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+      check((await state()).content === before.content, "undo did not restore the project");
+
+      // Stop: the banner goes, the folder says so, a request is not answered.
+      await page.getByRole("button", { name: "Stop automation" }).click();
+      await page.locator("[data-automation]").waitFor({ state: "detached" });
+      await disk.until(() => !existsSync(join(renderly.folder, "session.json")));
+      writeFileSync(
+        join(renderly.folder, "requests", "late.json"),
+        JSON.stringify({
+          session: renderly.session.session,
+          method: "write",
+          params: {
+            expectedRevision: (await state()).revision,
+            commands: [{ type: "project.rename", payload: { name: "Late" } }],
+          },
+        }),
+      );
+      await page.waitForTimeout(1500);
+      check((await state()).content === before.content, "a request was taken after the stop");
+      return `one undo step, undone byte for byte; stale write: ${stale.error.message}`;
+    } finally {
+      disk.close();
+    }
   },
 
   async "M2 exit: clips, picture in picture, colour, music under speech, speed, exported and decoded"({
