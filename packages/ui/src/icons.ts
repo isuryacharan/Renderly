@@ -291,6 +291,8 @@ export const ICONS = {
   "beats": [["path",{"d":"M14.153 8.188l-.72 -3.236a2.493 2.493 0 0 0 -4.867 0l-3.025 13.614a2 2 0 0 0 1.952 2.434h7.014a2 2 0 0 0 1.952 -2.434l-.524 -2.357m-4.935 1.791l9 -13"}],["path",{"d":"M19 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"}]],
   /** Add a marker on a clip (it moves with the clip). Tabler: bookmark-plus. */
   "clip-marker": [["path",{"d":"M12 17l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v5"}],["path",{"d":"M16 19h6"}],["path",{"d":"M19 16v6"}]],
+  /** Key a clip's source time (S9.6). Tabler: clock-edit. */
+  "time-remap": [["path",{"d":"M21 12a9 9 0 1 0 -9.972 8.948c.32 .034 .644 .052 .972 .052"}],["path",{"d":"M12 7v5l2 2"}],["path",{"d":"M18.42 15.61a2.1 2.1 0 0 1 2.97 2.97l-3.39 3.42h-3v-3l3.42 -3.39"}]],
   /** Show or hide the graph editor (S5.3). Tabler: vector-spline. */
   "graph-editor": [["path",{"d":"M17 4a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2"}],["path",{"d":"M3 18a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -2"}],["path",{"d":"M17 5c-6.627 0 -12 5.373 -12 12"}]],
   /** The graph editor's value graph. Tabler: chart-line. */

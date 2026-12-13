@@ -46,7 +46,8 @@ function compute(clip: Clip): Marks {
     for (const [field, list] of Object.entries(c.keys))
       for (const key of list) {
         // A looping list keeps keys from before a trim (schema 19): they are not on the clip.
-        if (key.t < 0) continue;
+        // Nor are a time remap's keys past its end (S9.6): trims never cut those.
+        if (key.t < 0 || key.t > clip.duration) continue;
         let groups = byTime.get(key.t);
         if (!groups) byTime.set(key.t, (groups = []));
         let group = groups.find((g) => g.component === c.type && g.effect === effect);

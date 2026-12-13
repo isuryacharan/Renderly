@@ -46,8 +46,9 @@ const clip = (name: string, start: number, duration: number, extra: Partial<Clip
   ...extra,
 });
 const compound = (name: string, sequence: string, start: number, duration: number) => {
-  const { media: _, ...rest } = clip(name, start, duration);
-  return { ...rest, sequence };
+  const made: Partial<Clip> = { ...clip(name, start, duration), sequence };
+  delete made.media;
+  return made as Clip;
 };
 const linked = { type: "link", group: id("gr") };
 
@@ -593,8 +594,8 @@ describe("evaluation", () => {
     expect(cutPoints(evaluateSequence(before, SEQ))).toEqual([0, 4 * SEC, 6 * SEC]);
   });
 
-  it("a new frame rate and a compound clip keep the map; markers show each time they are passed", () => {
-    const { store, ok, get } = open(
+  it("a new frame rate keeps the map; markers show each time they are passed", () => {
+    const { ok, get } = open(
       project([
         track("tv", "video", [
           clip("ca", 0, 4, { components: remap([key(0, 10), key(2, 14), key(4, 10)]) }),

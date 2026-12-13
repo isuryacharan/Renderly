@@ -1,7 +1,7 @@
 // The properties the graph editor and the curve lane show for a clip (S5.3): every key list on
 // its components, with how its values read (pixels, percent, degrees). Pure.
 
-import { axisOf, type Clip, type Key } from "@renderly/core";
+import { axisOf, FLICKS_PER_SECOND, type Clip, type Key } from "@renderly/core";
 import { t } from "../i18n";
 
 export interface GraphProperty {
@@ -18,6 +18,10 @@ export interface GraphProperty {
   /** Display units per stored unit, per element (pixels per share of the frame, percent). */
   scale: number[];
   unit: string;
+  /** The unit of its speed, when it is not `unit` a second (a time remap's is ×). */
+  speedUnit?: string;
+  /** The stored values a key may take. */
+  limits?: readonly [number, number];
 }
 
 type Component = { type: string; id?: unknown; keys?: Record<string, Key[]> };
@@ -73,6 +77,9 @@ function transformField(
 /** Components placed like a transform: a clip's own, and a camera's viewfinder (S7.4). */
 const placed = (type: string) => type === "transform" || type === "camera";
 
+/** The graph's property of a time remap (S9.6). */
+export const REMAP_PROPERTY = "remap||time";
+
 /** A property's id. */
 export const propertyId = (component: string, effect: string | undefined, field: string) =>
   `${component}|${effect ?? ""}|${field}`;
@@ -83,6 +90,8 @@ const TRANSFORM_ORDER = ["position", "scale", "rotation", "anchor", "opacity"];
 export function graphProperties(
   clip: Clip,
   size: { width: number; height: number },
+  /** How long the clip's source is, in flicks (a time remap's values end there). */
+  sourceLength = Infinity,
 ): GraphProperty[] {
   const out: GraphProperty[] = [];
   const components = [...(clip.components as readonly Component[])].sort(
@@ -100,6 +109,22 @@ export function graphProperties(
     if (placed(c.type)) entries.sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : 1));
     for (const [field, keys] of entries) {
       if (keys.length === 0) continue;
+      if (c.type === "remap") {
+        // Source time in seconds; its speed is how fast the source plays.
+        out.unshift({
+          id: REMAP_PROPERTY,
+          component: c.type,
+          field,
+          label: t("graph.sourceTime"),
+          keys,
+          dims: 1,
+          scale: [1 / FLICKS_PER_SECOND],
+          unit: "s",
+          speedUnit: "×",
+          limits: [0, Math.max(0, sourceLength - 1)],
+        });
+        continue;
+      }
       const dims = Array.isArray(keys[0]?.v) ? (keys[0]?.v as number[]).length : 1;
       const known = placed(c.type) ? transformField(field, size) : null;
       out.push({

@@ -337,6 +337,7 @@
       "tabler": "bookmark-plus",
       "usage": "Add a marker on a clip (it moves with the clip)"
     },
+    { "name": "time-remap", "tabler": "clock-edit", "usage": "Key a clip's source time (S9.6)" },
     {
       "name": "graph-editor",
       "tabler": "vector-spline",

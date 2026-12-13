@@ -278,6 +278,7 @@ export {
   audioGraphHash,
   audioSourcesHash,
   evaluateAudio,
+  FASTEST,
   type AudioEffectUse,
   type AudioGraph,
   type AudioTrackInfo,

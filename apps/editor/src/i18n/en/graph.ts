@@ -5,6 +5,7 @@ export const graph = {
   "graph.properties": "Animated properties",
   "graph.position": "Position",
   "graph.anchor": "Anchor",
+  "graph.sourceTime": "Source time",
   "graph.mode": "Graph",
   "graph.empty.selection": "Select a clip to see its animation.",
   "graph.empty.keys": "This clip has no keyframes. Add one with a property's keyframe button.",

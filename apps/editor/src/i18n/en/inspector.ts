@@ -385,6 +385,7 @@ export const inspector = {
   // S9.5: which way the footage plays; a clip that plays backwards.
   "inspector.speed.direction": "Direction",
   "inspector.speed.resetStep": "Reset the speed",
+  "inspector.speed.curveStep": "Use a speed curve",
   "inspector.speed.forwards": "Forwards",
   "inspector.speed.backwards": "Backwards",
   // S9.5: the pictures between two source frames of slowed footage, and a blur along its movement.
@@ -402,6 +403,18 @@ export const inspector = {
   "inspector.speed.modeLabel": "Speed mode",
   "inspector.speed.constant": "Constant",
   "inspector.speed.curve": "Curve",
+  // S9.6: the clip's source time is keyed (time remap).
+  "inspector.speed.remap": "Remap",
+  "inspector.speed.remapNote":
+    "Keyframes say which moment of the source shows when: the same value twice holds it, a lower one plays backwards. The speed follows from them.",
+  "inspector.speed.sourceTime": "Source time",
+  "inspector.speed.here": "Speed here",
+  "inspector.speed.held": "Held",
+  "inspector.speed.remapGraph": "Edit in the graph",
+  "inspector.speed.remapWhy.select": "Select a video, sound or compound clip",
+  "inspector.speed.remapWhy.none": "Select a clip with a time remap",
+  "inspector.speed.remapWhy.reverse":
+    "A remapped clip plays backwards where its source time runs down",
   "inspector.speed.duration": "Duration",
   "inspector.speed.pointSpeed": "Point speed",
   "inspector.speed.pointAt": "Point at",

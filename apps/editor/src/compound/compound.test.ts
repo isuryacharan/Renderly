@@ -140,6 +140,30 @@ describe("opening and leaving a compound", () => {
     expect(leaveTo(p, view.get(), 0)?.playhead).toBe(s(2));
   });
 
+  it("goes in and out of a remapped compound at the moment it shows (S9.6)", () => {
+    const key = (t: number, v: number) => ({ t: s(t), v: s(v), ease: "linear" });
+    const remap = { type: "remap", time: 0, keys: { time: [key(0, 0), key(2, 4), key(4, 0)] } };
+    const p = project([
+      sequence(MAIN, "Main", [
+        track("m", "video", [
+          clip("a", 1, 4, { sequence: A, components: [remap] as unknown as Clip["components"] }),
+        ]),
+      ]),
+      sequence(A, "A", [track("a", "video", [clip("x", 0, 10)])]),
+    ]);
+    const view = new ViewStore();
+    view.set({ sequence: MAIN, playhead: s(4) });
+    view.set(openCompound(p, view.get(), id("ca")) ?? {});
+    // 3 s into the clip it is on its way back, at 2 s.
+    expect(view.get().playhead).toBe(s(2));
+    // 3 s inside shows twice: at 1.5 s and, nearer to where the playhead was, at 2.5 s.
+    view.set({ playhead: s(3) });
+    expect(playheadAt(p, view.get(), 0)).toBe(s(3.5));
+    // A moment it never shows: back where it was.
+    view.set({ playhead: s(8) });
+    expect(playheadAt(p, view.get(), 0)).toBe(s(4));
+  });
+
   it("goes two levels down and straight back to the main sequence", () => {
     const p = nested();
     const view = viewOf({ playhead: s(5) });
@@ -223,6 +247,26 @@ describe("what a compound holds", () => {
     expect(soundsBetween(contents, 0, s(1)).map(({ from, to }) => [from, to])).toEqual([
       [length - s(3), length - s(4)],
     ]);
+  });
+
+  it("shows a remapped compound's footage each time it passes it (S9.6)", () => {
+    // B is remapped in A: nested 0-3 s, back to 1 s, held.
+    const key = (t: number, v: number) => ({ t: s(t), v: s(v), ease: "linear" });
+    const remap = { type: "remap", time: 0, keys: { time: [key(0, 0), key(3, 3), key(5, 1)] } };
+    const p = project([
+      sequence(A, "A", [
+        track("a", "video", [
+          clip("b", 0, 6, { sequence: B, components: [remap] as unknown as Clip["components"] }),
+        ]),
+      ]),
+      sequence(B, "B", [track("b", "video", [clip("x", 1, 1, { in: s(20) })])]),
+    ]);
+    const contents = new CompoundContentsCache().get(p, A);
+    const at = (t: number) => {
+      const piece = contents && pictureAt(contents, s(t));
+      return piece && Math.round((piece.source(s(t)) / SEC) * 1000) / 1000;
+    };
+    expect([0.5, 1.5, 2.5, 3.5, 4.5, 5.5].map(at)).toEqual([null, 20.5, null, null, 20.5, 20]);
   });
 
   it("leaves out hidden, muted and unsoloed tracks, clips turned off, and draws the top track", () => {

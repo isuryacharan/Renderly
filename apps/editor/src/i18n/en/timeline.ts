@@ -33,6 +33,7 @@ export const timeline = {
 
   // After the name of a clip that plays backwards (S9.5).
   "timeline.reversed": "Reversed",
+  "timeline.remapped": "Remapped",
 
   "timeline.empty.readOnly": "The timeline is empty.",
   "timeline.empty": "Drag media here from the library.",
