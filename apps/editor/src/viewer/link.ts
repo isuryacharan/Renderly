@@ -669,6 +669,8 @@ export class EngineLink {
     if (this.view.get().playing) return this.offerRanges();
     this.offerTimer ??= setTimeout(() => {
       this.offerTimer = null;
+      // Not while an edit is being made: it would look the project over again and again.
+      if (this.store.project !== this.store.committed) return this.renewRanges();
       if (!this.syncing) this.offerRanges();
     }, OFFER_MS);
   }

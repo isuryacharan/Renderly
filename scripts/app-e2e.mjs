@@ -1612,7 +1612,7 @@ const scenarios = {
           .map((j) => ({ state: j.state, result: j.result })),
       );
     const expectMarks = async (wanted, what) => {
-      let found = "";
+      let found;
       for (const limit = Date.now() + 5000; ;) {
         await idle();
         found = JSON.stringify(await marks());
@@ -1952,7 +1952,22 @@ const scenarios = {
     await page.getByRole("menuitemcheckbox", { name: "Render slow parts automatically" }).waitFor();
     await shots(page, page, "prerender-menu");
     await page.getByRole("menuitemcheckbox", { name: "Render slow parts automatically" }).click();
-    await until(page, () => window.renderlyPrerender.working, null, { timeout: 10_000 });
+    // Paused as it begins: no frame more until it goes on.
+    const job = await page.evaluate(async () => {
+      const { jobs } = window.renderlyExports;
+      const p = window.renderlyPrerender;
+      while (!p.marks().some((m) => m.state === "rendering"))
+        await new Promise((resolve) => p.subscribe(resolve));
+      const { id } = jobs.list().find((j) => j.kind === "prerender" && j.state === "running");
+      jobs.pause(id);
+      return id;
+    });
+    await picture("rendering");
+    check(
+      (await marks()).some(([state]) => state === "rendering"),
+      `a paused job went on: ${JSON.stringify(await marks())}`,
+    );
+    await page.evaluate((id) => window.renderlyExports.jobs.resume(id), job);
     await expectMarks([["cached", 0, 10]], "marks after automatic rendering");
     check(
       (await jobs()).every((job) => job.state !== "failed"),

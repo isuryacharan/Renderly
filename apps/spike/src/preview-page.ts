@@ -8,6 +8,7 @@ import {
   createExporter,
   createPreview,
   planMix,
+  type CachedRange,
   type Cut,
   type MixPlan,
   type ExportProgress,
@@ -376,6 +377,58 @@ async function benchEffects(ids: string[]) {
 }
 
 /**
+ * Benchmark (S9.3, decision 0055): renders the first `seconds` of `cuts` for playback, range by
+ * range through the export worker into browser storage, and gives them to the preview. `effects`
+ * as `benchEffects` returns them. Returns how fast that went and how large the files are.
+ */
+async function benchPrerender(
+  sources: MediaInput[],
+  cuts: Cut[],
+  size: { width: number; height: number; fps: number },
+  seconds: number,
+  effects: { key: string; use: { item: string } }[],
+) {
+  const { cacheEncoding, encodingName, rangeAt, rangeFrames } = await import("@renderly/engine");
+  const { loadBuiltin } = await import("./golden-builtin");
+  const items = await loadBuiltin();
+  const encoding = await cacheEncoding(size.width, size.height);
+  if (!encoding) throw new Error("no encoder for rendered ranges");
+  const root = await navigator.storage.getDirectory();
+  const settings: ExportSettings = {
+    ...size,
+    videoBitrate: 0,
+    audioBitrate: 0,
+    effects: Object.fromEntries(
+      effects.map(({ key, use }) => {
+        const item = items.find((i) => i.item.id === use.item);
+        if (!item) throw new Error(`no builtin effect ${use.item}`);
+        return [key, item];
+      }),
+    ),
+  };
+  const open = getExporter().prerender({ sources, cuts, settings, encoding });
+  const fps = [size.fps, 1] as const;
+  const duration = seconds * FLICKS_PER_SECOND;
+  const ranges: CachedRange[] = [];
+  let bytes = 0;
+  const started = performance.now();
+  for (let i = 0; i * rangeFrames(fps) < seconds * size.fps; i++) {
+    const { from, to, frames } = rangeAt(i, fps, duration);
+    const file = await root.getFileHandle(`bench-range-${i}.mp4`, { create: true });
+    bytes += (await open.range({ from, frames, file })) ?? 0;
+    ranges.push({ key: `bench-${i}`, file: await file.getFile(), start: from, end: to });
+  }
+  const ms = performance.now() - started;
+  open.close();
+  return {
+    ranges,
+    encoding: encodingName(encoding),
+    fps: Math.round((seconds * size.fps * 1000) / ms),
+    mbPerMinute: Math.round((bytes / 1048576 / seconds) * 600) / 10,
+  };
+}
+
+/**
  * Benchmark (S7.2): a real project, evaluated by core, with a compound clip of three 1080p layers
  * (a full-frame one and two smaller, overlapping, one multiplied) over a full-frame 1080p layer;
  * the compound is turned, cropped and at 85% opacity, so it is drawn isolated through its
@@ -590,6 +643,7 @@ Object.assign(window, {
   benchEffects,
   benchCompound,
   benchCamera,
+  benchPrerender,
 });
 
 $("open").addEventListener("click", () => void open());

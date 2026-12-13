@@ -143,10 +143,13 @@ export class Prerender {
    * has looked at before, so after an edit the changed ones are simply not among them.
    */
   ranges(): { ranges: CachedRange[]; frame: number; length: number } {
-    this.refresh();
     const ranges: CachedRange[] = [];
+    // With nothing rendered the project need not be looked at, only its frame rate.
+    if (this.files.size > 0) this.refresh();
     const snap = this.now?.snap;
     if (!snap) return { ranges, frame: 0, length: 0 };
+    if (this.files.size === 0)
+      return { ranges, frame: flicksPerFrame(snap.fps), length: rangeLength(snap.fps) };
     for (let i = 0; i < this.keys.count; i++) {
       const key = this.keys.key(i);
       const file = key ? this.files.get(key) : undefined;
@@ -334,7 +337,6 @@ export class Prerender {
       this.timer = null;
       void this.look();
     }, LOOK_MS);
-    this.tell();
   }
 
   private tell(): void {
@@ -411,8 +413,10 @@ export class Prerender {
           since = performance.now();
         }
         if (this.stale || this.disposed) return;
+        const known = this.keys.key(i) !== undefined;
         const key = await this.keys.compute(i);
-        if (key && !this.files.has(key) && (await this.find(key))) found = true;
+        // A key worked out anew may be one whose file is there already, as after an undo.
+        if (key && (this.files.has(key) ? !known : await this.find(key))) found = true;
         if (this.stale || this.disposed) return;
       }
       if (found) this.tell();

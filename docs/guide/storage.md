@@ -26,7 +26,7 @@ A project is a folder:
 | `media/` | Media copied into the project. |
 | `luts/`, `images/`, `fonts/` | LUTs, background pictures and fonts the project uses. |
 | `packs/` | Copies of the packs the project uses, so it opens offline and the same elsewhere. |
-| `cache/` | Thumbnails, waveforms, transcriptions and the cover picture. Safe to delete: they are made again. |
+| `cache/` | Thumbnails, waveforms, transcriptions, rendered parts (at most 2 GB) and the cover picture. Safe to delete: they are made again. |
 
 To take a project to another computer, copy its folder (with its media copied in, or the media
 files next to it to relink).

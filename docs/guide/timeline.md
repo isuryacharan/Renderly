@@ -89,6 +89,23 @@ one to go back or forward to it. <kbd>Esc</kbd> during a drag cancels it.
   the same moment of the clip's picture when you move, trim, split or speed up the clip, shows on
   the clip as a small flag, and is a snap point while dragging.
 
+## Parts that do not play smoothly
+
+Many layers or heavy effects can be more than your computer draws in time. Renderly then renders
+those parts in the background, in two-second pieces, and plays them from a file. A thin line along
+the top of the ruler shows it: solid where a part is rendered, dashed while it is being rendered,
+dotted where it is still to be done. Point at the line to read it in words.
+
+- The **Rendered parts** menu, at the right of the timeline toolbar, renders the selected clips (or
+  the marked range, or the part at the playhead) when you ask, turns automatic rendering off or on,
+  and deletes what was rendered.
+- Automatic rendering starts a few seconds after your last change and waits while you play or drag.
+  You can pause or cancel it in the jobs list.
+- Change something and only the parts it changes are rendered again. Undo brings the earlier ones
+  back at once.
+- Rendered parts are only for playback. A paused picture, scrubbing, scopes and every export are
+  drawn from your footage.
+
 ## Compound clips
 
 A compound clip is several clips grouped into one. You can move, trim, scale, fade or add effects

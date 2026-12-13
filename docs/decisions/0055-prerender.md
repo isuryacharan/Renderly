@@ -144,3 +144,45 @@ them out.
 - **Keeping ranges position-free** so a ripple edit finds them again. It would need frames named one
   by one and files that start anywhere; not worth it until someone misses it.
 - **Reading the cache while scrubbing.** Proxies already make that exact (decision 0048).
+
+## As built
+
+Edge 158, RTX 5060, i7-14700F, nothing else on the GPU.
+
+**The right picture.** `pnpm test:app --only "prerender:"` plays two rendered ranges of 1080p footage
+under a graded, turned copy of itself and a text, keeps what the viewer shows and compares each
+picture with the same frame drawn live at rest. All 120 frames were shown, none dropped; each of the
+39 compared was the playhead's frame, or the one before it as when drawing live (the page reads the
+playhead a moment ahead of the screen). Mean difference at most 0.28 steps of 255; at most 0.48% of
+values more than 8 steps off, along saturated edges. The pictures after the range, drawn live, differ
+by 0. The same scenario checks that a pause draws the live frame byte for byte, that scopes end
+cached playback and the eyedropper reads the footage, that an edit makes one range old and undo
+brings it back with nothing rendered again, that an export is the same with every range rendered and
+with none (all bytes but the creation times), that a file cut short is not offered and a damaged one
+is dropped while it plays, that a killed tab leaves only whole ranges, and that the limit holds.
+
+**Full rate.** `pnpm bench --only prerender`, 20 s each:
+
+| Timeline at 60 fps | Live: frames missed | Rendered | Rendering |
+|---|---|---|---|
+| Eight 1080p layers | 100% (more layers than decoders) | 59.6 fps min, 0 dropped | 164 fps, 213 MB a minute |
+| Four 4K layers, five effects each | 100% (6-10 fps) | 59.6 fps min, 0 dropped in two runs; 53 fps min, 7 of 1,163 dropped in a third | 71 fps, 1,400 MB a minute |
+
+The 4K drops come now and then where one range's decoder hands over to the next, as at any 4K cut. The
+4K figure is with film grain, the worst case for size: 2 GiB then holds about a minute and a half.
+
+**The keys.** The property test edits random timelines and compares the ranges whose key changed with
+the ranges whose frames changed, seen through a separate reading of core's `frameAt`: the same set
+every time. Leaving the source time out, weakening the shape or keeping layer numbers in the key each
+fail it. Looking a project over after an edit takes 9 ms with 1,000 clips (501 ranges).
+
+Differences from the plan and limits:
+
+- Rendered parts are not copied when a project is duplicated or saved as a recovery copy.
+- A range is entered at its start or where playback starts, never half way, so a range finished under
+  the playhead is first used the next time round.
+- After an edit ranges are offered again about 0.2 s later; until then the changed ones draw live.
+- Grain steps 120 times a second and a range holds one picture a frame, so at 30 fps live grain
+  moves four times a frame and rendered grain once, as in an export.
+- Not measured: machines without a hardware H.264 encoder (VP9 is the fallback), Chrome, a real
+  low-memory device.

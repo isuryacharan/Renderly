@@ -467,6 +467,105 @@ const scenarios = {
   },
 
   /**
+   * Rendered ranges (S9.3, decision 0055): timelines this machine cannot draw at full rate, live
+   * and then from ranges rendered ahead. Eight 1080p60 layers are more than the decoders there
+   * are; four 4K60 layers with five effects each are more than the GPU draws in a frame.
+   */
+  async prerender(context) {
+    const page = await openPage(context, PREVIEW);
+    const seconds = quick ? 6 : 20;
+    const out = {};
+    for (const heavy of ["layers", "effects"]) {
+      out[heavy] = await page.evaluate(
+        async ({ seconds, heavy }) => {
+          const R = window.previewResults;
+          const F = R.FLICKS_PER_SECOND;
+          const big = heavy === "effects";
+          const stack = await window.benchEffects([
+            "teal-orange",
+            "film-grain",
+            "vignette",
+            "light-leaks",
+            "rgb-glitch",
+          ]);
+          const effects = stack.map((s) => s.use);
+          const sources = (
+            big
+              ? ["a_4k60_h264_120mbps_7min.mp4", "f_4k60_hevc_60mbps_3min.mp4"]
+              : ["e_1080p60_h264_12min.mp4", "b_1080p60_h264_1min.mp4"]
+          ).map((f) => ({ url: "/__test-media/file/" + f }));
+          const frames = (seconds + 2) * 60;
+          const list = R.layerList(
+            Array.from({ length: big ? 4 : 8 }, (_, i) => ({
+              source: i % 2,
+              inFrame: 300 + (i % 2 ? 60 : 1800) * i,
+              frames,
+              transform: {
+                ...(i === 0
+                  ? {}
+                  : {
+                      x: 0.3 * Math.cos(i),
+                      y: 0.3 * Math.sin(i),
+                      scale: big ? 0.8 : 0.4,
+                      opacity: 0.85,
+                    }),
+                ...(big ? { effects } : {}),
+              },
+            })),
+          );
+          const size = big
+            ? { width: 3840, height: 2160, fps: 60 }
+            : { width: 1920, height: 1080, fps: 60 };
+          await window.preview.load(sources, list);
+          window.preview.setPreviewScale(1);
+          const play = async (ranges) => {
+            // The grid even with no ranges: the renderer then counts what live drawing misses.
+            window.preview.setRanges(ranges, F / 60, 2 * F);
+            await window.preview.seek(0);
+            R.history.length = 0;
+            window.preview.play(0);
+            const end = performance.now() + seconds * 1000 + 5000;
+            while (window.preview.readPlayhead().time < (seconds - 0.5) * F) {
+              if (performance.now() > end) break;
+              await new Promise((r) => setTimeout(r, 50));
+            }
+            const h = R.history.slice();
+            await R.pause();
+            const playing = h.slice(2).filter((x) => x.playing);
+            const last = playing.at(-1);
+            const live = new Map();
+            for (const x of h) for (const p of x.ranges.live) live.set(p.start, p);
+            const due = [...live.values()].reduce((n, p) => n + p.due, 0);
+            const missed = [...live.values()].reduce((n, p) => n + p.missed, 0);
+            const { presented, dropped, late, entered } = last.ranges;
+            return {
+              fpsMin: Math.min(...playing.map((x) => x.fps)),
+              live: { due, missed, percent: due ? Math.round((missed / due) * 1000) / 10 : 0 },
+              ranges: { presented, dropped, late, entered },
+              droppedPercent: presented ? Math.round((dropped / presented) * 1e4) / 100 : 0,
+              outOfSync: last.sync.outOfSync,
+              gpuPeakMB: last.memory.peakMB,
+            };
+          };
+          const live = await play([]);
+          const made = await window.benchPrerender(sources, list, size, seconds, big ? stack : []);
+          const { ranges, ...rendering } = made;
+          const cached = await play(ranges);
+          window.preview.setRanges([], F / 60, 2 * F);
+          const root = await navigator.storage.getDirectory();
+          for (let i = 0; i < ranges.length; i++)
+            await root.removeEntry(`bench-range-${i}.mp4`).catch(() => {});
+          return { live, rendering, cached };
+        },
+        { seconds, heavy },
+      );
+      log(`prerender ${heavy}: ${JSON.stringify(out[heavy])}`);
+    }
+    await page.close();
+    return out;
+  },
+
+  /**
    * Effects (spec §6.4, R.2): three 1080p60 layers, each with a stack of the app's own effects
    * (a look, film grain, a vignette, light leaks, an RGB glitch), the target "1080p, 3 video
    * layers with effects, 60 fps"; and the stack's own time per frame from the renderer's GPU
@@ -1926,6 +2025,26 @@ function compare(r) {
             `${r.linkedLayers.fpsMin} fps min, ${r.linkedLayers.droppedPercent}% dropped, ` +
               `render ${r.linkedLayers.tickMedianMs} ms median`,
             r.linkedLayers.fpsMin >= 59 && r.linkedLayers.droppedPercent < 0.5,
+          ),
+        ]
+      : []),
+    ...(r.prerender
+      ? [
+          row(
+            "Timelines too heavy to play live, rendered ahead (S9.3)",
+            "60 fps, < 0.5% dropped, where live drawing misses frames",
+            Object.entries(r.prerender)
+              .map(
+                ([name, { live, rendering, cached }]) =>
+                  `${name}: live ${live.live.percent}% of frames missed, rendered ` +
+                  `${cached.fpsMin} fps min, ${cached.droppedPercent}% dropped (made at ` +
+                  `${rendering.fps} fps, ${rendering.mbPerMinute} MB a minute)`,
+              )
+              .join("; "),
+            Object.values(r.prerender).every(
+              ({ live, cached }) =>
+                live.live.percent > 2 && cached.fpsMin >= 59 && cached.droppedPercent < 0.5,
+            ),
           ),
         ]
       : []),
