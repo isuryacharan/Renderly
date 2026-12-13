@@ -420,6 +420,14 @@ export function upgrade30to31(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 31 → 32 (cut-outs, S11.1, decision 0059): nothing stored changes. Clips may now hold a `cutout`
+ * component; older clips have none, so every frame is as before.
+ */
+export function upgrade31to32(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -451,6 +459,7 @@ const UPGRADES: Record<number, Upgrade> = {
   28: upgrade28to29,
   29: upgrade29to30,
   30: upgrade30to31,
+  31: upgrade31to32,
 };
 
 export function migrate(raw: unknown): MigrateResult {

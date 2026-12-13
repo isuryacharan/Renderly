@@ -16,6 +16,7 @@ import {
   ADJUST_POSITIVE,
   type AdjustField,
   type BlendMode,
+  type CutoutBackground,
   type EffectParamValue,
   type MaskMode,
   type MaskShape,
@@ -121,6 +122,11 @@ export interface LayerTransform {
   lutIntensity: number;
   /** The `chromaKey` component when it is on: applied to the source picture, before the grade. */
   key: KeyValues | null;
+  /**
+   * The `cutout` component when it is on (version 32, S11.1): applied to the source picture,
+   * before the key. Absent when it is off, and on clips without media.
+   */
+  cutout?: CutoutValues;
   /** The `mask` component when it has a shape: applied after the grade, before the blend. */
   mask: MaskValues | null;
   /**
@@ -231,6 +237,16 @@ export interface KeyValues {
   softness: number;
   spill: number;
   smoothing: number;
+}
+
+/** A cut-out (the `cutout` component's fields; components.ts says what each does). */
+export interface CutoutValues {
+  background: CutoutBackground;
+  color: string;
+  blur: number;
+  edge: number;
+  outlineWidth: number;
+  outlineColor: string;
 }
 
 /**
@@ -358,6 +374,9 @@ export type TransformKeys = Partial<
     | "keySoftness"
     | "keySpill"
     | "keySmoothing"
+    | "cutoutBlur"
+    | "cutoutEdge"
+    | "cutoutOutlineWidth"
     | "maskPosition"
     | "maskSize"
     | "maskRotation"
@@ -525,6 +544,12 @@ export function transformAt(
     spill: edge("keySpill", transform.key.spill),
     smoothing: edge("keySmoothing", transform.key.smoothing),
   };
+  const cutout = transform.cutout && {
+    ...transform.cutout,
+    blur: edge("cutoutBlur", transform.cutout.blur),
+    edge: edge("cutoutEdge", transform.cutout.edge, -1, 1),
+    outlineWidth: edge("cutoutOutlineWidth", transform.cutout.outlineWidth, 0, 0.05),
+  };
   const maskName = new Map<string, keyof TransformKeys>(MASK_KEYS);
   const mask =
     transform.mask &&
@@ -554,6 +579,7 @@ export function transformAt(
         ? Math.min(1, Math.max(0, lutIntensity))
         : transform.lutIntensity,
     key,
+    ...(cutout ? { cutout } : {}),
     mask,
     ...(masks ? { masks } : {}),
     effects: hasEffectKeys(transform) ? effectsAt(transform, t).effects : transform.effects,
@@ -856,6 +882,10 @@ interface CropComponent {
 }
 
 interface KeyComponent extends Partial<KeyValues> {
+  enabled?: boolean;
+}
+
+interface CutoutComponent extends Partial<CutoutValues> {
   enabled?: boolean;
 }
 
@@ -1180,6 +1210,7 @@ function transformOf(clip: Clip, effects: EffectUse[], aspect: number): LayerTra
   const adjust = componentOf<Partial<GradeValues>>(clip, "adjust");
   const lut = componentOf<{ lut?: string; intensity?: number }>(clip, "lut");
   const key = componentOf<KeyComponent>(clip, "chromaKey");
+  const cutout = componentOf<CutoutComponent>(clip, "cutout");
   const masks = masksOf(clip);
   return {
     x: c?.position?.[0] ?? 0,
@@ -1225,6 +1256,18 @@ function transformOf(clip: Clip, effects: EffectUse[], aspect: number): LayerTra
           smoothing: key.smoothing ?? 0,
         }
       : null,
+    ...(cutout?.enabled && clip.media
+      ? {
+          cutout: {
+            background: cutout.background ?? "none",
+            color: cutout.color ?? "#ffffff",
+            blur: cutout.blur ?? 0.5,
+            edge: cutout.edge ?? 0,
+            outlineWidth: cutout.outlineWidth ?? 0,
+            outlineColor: cutout.outlineColor ?? "#ffffff",
+          },
+        }
+      : {}),
     mask: masks.multi ? null : maskValuesOf(masks.first),
     ...(masks.multi ? { masks: masks.multi } : {}),
     effects,
@@ -1245,6 +1288,11 @@ const KEY_KEYS = [
   ["softness", "keySoftness"],
   ["spill", "keySpill"],
   ["smoothing", "keySmoothing"],
+] as const;
+const CUTOUT_KEYS = [
+  ["blur", "cutoutBlur"],
+  ["edge", "cutoutEdge"],
+  ["outlineWidth", "cutoutOutlineWidth"],
 ] as const;
 const MASK_KEYS = [
   ["position", "maskPosition"],
@@ -1304,6 +1352,7 @@ function keysOf(clip: Clip): TransformKeys | undefined {
   const multi = masksOf(clip).multi !== null;
   for (const [type, fields] of [
     ["chromaKey", KEY_KEYS],
+    ["cutout", CUTOUT_KEYS],
     ["mask", MASK_KEYS],
   ] as const) {
     // Several masks keep their keys with them (`LayerTransform.masks`).
