@@ -1,6 +1,6 @@
 # 0056. Time remap: keyed source time, evaluated as stretches that run one way
 
-- Status: Proposed
+- Status: Accepted (on the owner's behalf while the owner was away, 2026-12-13)
 - Date: 2026-12-13
 - Slice: S9.6
 
@@ -116,8 +116,12 @@ nested playhead, or where the playhead was when none does.
 
 ## Left out, with what happens instead
 
+Decided while the owner was away (2026-12-13). The first item is the one place where "a remapped
+compound equals its frames at the mapped times" is not met: while a nested transition plays.
+
+- Transitions **inside** a remapped compound are left out: the nested clips meet with a cut.
 - A transition beside a remapped clip holds that clip's edge frame, as beside any clip at another
-  speed. Transitions **inside** a remapped compound are left out: the nested clips meet with a cut.
+  speed.
 - No expression can drive `time`: where the stretches begin could not be worked out from an
   arbitrary function.
 - Texts, stickers, adjustment layers, nulls and cameras have no source time and cannot be remapped;
