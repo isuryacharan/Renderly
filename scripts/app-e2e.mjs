@@ -118,6 +118,9 @@ async function stop(server) {
     await new Promise((resolve) => setTimeout(resolve, 200));
 }
 
+/** The core package, as the dev server serves it: the checks work out what they expect with it. */
+const CORE = `/@fs/${fileURLToPath(new URL("packages/core/src/index.ts", root)).replaceAll("\\", "/")}`;
+
 /** Waits for `fn` to be true in the page, checking every 100 ms; says what it waited for. */
 function until(target, fn, arg, options = {}) {
   return target.waitForFunction(fn, arg, { polling: 100, ...options }).catch((error) => {
@@ -2604,6 +2607,575 @@ const scenarios = {
       `frames made across the cut differ from the footage's: ${cut}`,
     );
     return `reversed frames within ${Math.max(...reversed)} step of the source's, export equal (max 0), reversed tone ${pitch.join(", ")} Hz, sound equal (${mix.maxDifference}); at 0.25x: nearest ${say(motion.nearest)}, blend ${say(motion.blend)}, flow ${say(motion.flow)}; preview equals export; the cut holds`;
+  },
+
+  async "time remap: footage shows and sounds the moment its keyframes say, in the preview and the export"({
+    context,
+  }) {
+    const FPS = 30;
+    const FRAME = SECOND / FPS;
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async (fps) => {
+      await mediaLab.makeLongGop("numbers.mp4", {
+        seconds: 8,
+        width: 1280,
+        height: 720,
+        fps,
+        gop: 1,
+        sweep: true,
+      });
+      const folder = await mediaLab.createProject("Remap");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["numbers.mp4"]);
+      await mediaLab.close();
+      return folder;
+    }, FPS);
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    const id = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      t.addMedia(t["project"].media[0], 0, null);
+      const clip = t.sequence.tracks[0].clips[0];
+      t["options"].view.set({ selection: [clip.id], playhead: 0 });
+      return clip.id;
+    });
+    await until(page, () => window.renderlyViewer.updates > 0);
+    const steps = () =>
+      page.evaluate(() => window.renderlyTimeline["options"].store.undoLabels.length);
+    const oneMore = async (before, what) => {
+      const now = await steps();
+      check(now === before + 1, `${what} made ${now - before} undo steps, not 1`);
+    };
+    const dispatch = (command) =>
+      page.evaluate((command) => {
+        const result = window.renderlyTimeline["options"].store.dispatch(command);
+        if (!result.ok) throw new Error(JSON.stringify(result));
+      }, command);
+    const keysNow = () =>
+      page.evaluate(
+        (id) =>
+          window.renderlyTimeline.sequence.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === id)
+            .components.find((c) => c.type === "remap")?.keys?.time ?? null,
+        id,
+      );
+    /** The number drawn on the preview's frame at each of `frames` (rows come bottom first). */
+    const numbers = (frames) =>
+      page.evaluate(
+        async ({ frames, FRAME }) => {
+          await window.renderlyViewer.settled();
+          const out = [];
+          for (const n of frames) {
+            const p = await window.renderlyViewer.preview.readFrame(n * FRAME);
+            const w = 1280 * Math.sqrt(p.length / 4 / (1280 * 720));
+            const h = p.length / 4 / w;
+            let code = 0;
+            for (let bit = 0; bit < 12; bit++) {
+              const x = Math.floor(((bit + 0.5) * w) / 12);
+              if (p[(Math.floor((h * 7) / 8) * w + x) * 4] > 128) code |= 1 << bit;
+            }
+            out.push(code);
+          }
+          return out;
+        },
+        { frames, FRAME },
+      );
+    /** The source time and frame the keys give at each of `frames`, by core's own curves. */
+    const wanted = (keys, frames) =>
+      page.evaluate(
+        async ({ core, keys, frames, FRAME }) => {
+          const { keyedTime } = await import(core);
+          return frames.map((n) =>
+            Math.floor(keyedTime(keys, n * FRAME, 8 * 705_600_000 - 1) / FRAME),
+          );
+        },
+        {
+          core: CORE,
+          keys,
+          frames,
+          FRAME,
+        },
+      );
+    const wrong = (a, b) => a.flatMap((v, i) => (v === b[i] ? [] : [`${i}: ${v} not ${b[i]}`]));
+
+    // On from the Speed tab: one undo step, and every frame as it was.
+    const some = [0, 1, 37, 88, 150, 239];
+    check((await numbers(some)).join() === some.join(), "the footage does not show its numbers");
+    let before = await steps();
+    await inspectorTab(page, "Speed");
+    const mode = page.getByRole("group", { name: "Speed mode" });
+    await mode.getByRole("button", { name: "Remap" }).click();
+    await oneMore(before, "turning the remap on");
+    check((await numbers(some)).join() === some.join(), "turning the remap on changed a frame");
+
+    // A source time typed at 3 s makes a key there.
+    await page.evaluate(
+      (t) => window.renderlyTimeline["options"].view.set({ playhead: t }),
+      3 * SECOND,
+    );
+    before = await steps();
+    const field = page.getByRole("textbox", { name: "Source time value", exact: true });
+    await field.fill("6");
+    await field.press("Enter");
+    await oneMore(before, "typing a source time");
+    let keys = await keysNow();
+    check(
+      keys.length === 3 && keys[1].t === 3 * SECOND && keys[1].v === 6 * SECOND,
+      `keys after typing: ${JSON.stringify(keys)}`,
+    );
+    check((await numbers([90]))[0] === 180, "3 s does not show 6 s of the source");
+    await shots(page, page.locator("body"), "remap-speed-tab");
+
+    // The graph editor, opened on it: a key dragged down, then Escape in a second drag.
+    await page.getByRole("button", { name: "Edit in the graph" }).click();
+    await page.evaluate(() => window.renderlyActions.run("graph.valueGraph"));
+    await until(page, () => window.renderlyGraph?.pointAt(1) != null);
+    const dragKey = async (index, dx, dy, side, end = "up") => {
+      const from = await page.evaluate(
+        ([i, side]) => window.renderlyGraph.pointAt(i, side),
+        [index, side],
+      );
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      for (let i = 1; i <= 8; i++)
+        await page.mouse.move(from.x + (dx * i) / 8, from.y + (dy * i) / 8);
+      if (end === "escape") await page.keyboard.press("Escape");
+      await page.mouse.up();
+    };
+    before = await steps();
+    await dragKey(1, 30, 60);
+    await oneMore(before, "dragging a key");
+    const dragged = await keysNow();
+    check(
+      dragged[1].t > keys[1].t && dragged[1].v < keys[1].v && dragged[1].v % FRAME === 0,
+      `the drag moved the key to ${JSON.stringify(dragged[1])}`,
+    );
+    before = await steps();
+    await dragKey(1, -40, -40, undefined, "escape");
+    check((await steps()) === before, "a cancelled drag made an undo step");
+    check(JSON.stringify(await keysNow()) === JSON.stringify(dragged), "Escape kept a change");
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    check(
+      JSON.stringify(await keysNow()) === JSON.stringify(keys),
+      "undo did not restore the keys",
+    );
+
+    // A whole ride: eased forwards, held, back by a curve, a fast stretch, a slow one to the end.
+    const ride = [
+      [0, 1, "bezier"],
+      [2, 4, "hold"],
+      [2.5, 4, "bezier"],
+      [4.5, 1.5, "linear"],
+      [5.5, 7, "linear"],
+      [8, 6, "linear"],
+    ];
+    for (const t of [3 * SECOND, 8 * SECOND])
+      await dispatch({
+        type: "keyframe.remove",
+        payload: { clips: [id], component: "remap", fields: ["time"], time: t },
+      });
+    for (const [t, v, ease] of ride) {
+      const at = { clips: [id], component: "remap", fields: ["time"], time: t * SECOND };
+      if (t > 0) await dispatch({ type: "keyframe.add", payload: at });
+      await dispatch({
+        type: "keyframe.set",
+        payload: {
+          clip: id,
+          component: "remap",
+          field: "time",
+          time: t * SECOND,
+          value: v * SECOND,
+          ease,
+        },
+      });
+    }
+    keys = await keysNow();
+    check(keys.length === ride.length, `the ride has ${keys.length} keys`);
+
+    // The speed graph: the out handle of the key at 2.5 s, one undo step.
+    await page.evaluate(() => window.renderlyActions.run("graph.speedGraph"));
+    await until(page, () => window.renderlyGraph?.pointAt(2, "out") != null);
+    before = await steps();
+    await dragKey(2, 20, 25, "out");
+    await oneMore(before, "dragging a speed handle");
+    check(JSON.stringify(await keysNow()) !== JSON.stringify(keys), "the handle did nothing");
+    await shots(page, page.locator("body"), "remap-speed-graph");
+    await page.evaluate(() => window.renderlyActions.run("graph.valueGraph"));
+    await shots(page, page.locator("body"), "remap-value-graph");
+    await page.evaluate(() => window.renderlyActions.run("graph.toggle"));
+    await until(page, () => {
+      const { cached, pending } = window.renderlyTimeline.thumbnailStats;
+      return cached > 0 && pending === 0;
+    });
+    await shots(page, page.locator("body"), "remap-timeline");
+    keys = await keysNow();
+
+    // Every one of the 240 frames, at rest.
+    const all = Array.from({ length: 240 }, (_, n) => n);
+    const want = await wanted(keys, all);
+    const shownWrong = wrong(await numbers(all), want);
+    check(shownWrong.length === 0, `frames off: ${shownWrong.slice(0, 12).join("; ")}`);
+    const backwards = want.filter((v, i) => i > 0 && v < want[i - 1]).length;
+    const held = want.filter((v, i) => i > 0 && v === want[i - 1]).length;
+
+    // The same frames in an exported file, and the pixels of some.
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const dir = await root.getDirectoryHandle("outside", { create: true });
+      const handle = await dir.getFileHandle("remap.mp4", { create: true });
+      const exports = window.renderlyExports;
+      const { done } = exports.start(
+        {
+          kind: "video",
+          preset: "hd",
+          container: "mp4",
+          videoCodec: "avc",
+          size: 1080,
+          rate: "sequence",
+          quality: "high",
+          videoMbps: 16,
+          audioCodec: "aac",
+          audioKbps: 192,
+          audioFormat: "wav",
+          gifWidth: 480,
+          gifFps: 15,
+          captions: "burn",
+          sidecar: "none",
+        },
+        null,
+        handle,
+      );
+      const result = await done;
+      if (!result.ok) throw new Error(JSON.stringify(result));
+    });
+    const lab2 = await openLab(context);
+    const written = await lab2.evaluate(() => mediaLab.readNumbers("remap.mp4"));
+    await lab2.close();
+    check(written.length === 240, `the export has ${written.length} frames`);
+    const exportWrong = wrong(written, want);
+    check(exportWrong.length === 0, `exported frames off: ${exportWrong.slice(0, 12).join("; ")}`);
+    await page.bringToFront();
+    const pixels = await page.evaluate(async (FRAME) => {
+      const worst = [];
+      for (const n of [10, 70, 100, 130, 150, 200]) {
+        const shown = await window.renderlyViewer.preview.readFrame(n * FRAME);
+        const exported = await window.renderlyExports.exportPixels(n * FRAME);
+        worst.push(shown.reduce((m, v, i) => Math.max(m, Math.abs(v - exported[i])), 0));
+      }
+      return worst;
+    }, FRAME);
+    check(
+      pixels.every((m) => m === 0),
+      `the export differs from the preview by ${pixels}`,
+    );
+
+    // Sound: the tone is the source's at the keyed moment (pitch kept), silent while held, and
+    // the preview's samples are the export's.
+    const mix = await page.evaluate(() => window.renderlyViewer.compareMix(0, 7.5));
+    check(
+      mix.peak > 0.1 && mix.maxDifference <= 1e-6,
+      `sound: peak ${mix.peak}, preview against export ${mix.maxDifference}`,
+    );
+    const heard = await page.evaluate(
+      async ({ core, keys }) => {
+        const { keyedTime } = await import(core);
+        const S = 705_600_000;
+        const { left, first } = await window.renderlyViewer.captureMix(0, 7.5);
+        return [0.5, 1, 1.5, 2.25, 3, 3.5, 4, 5, 6, 7].map((t) => {
+          // The tone over 100 ms around t, by its upward zero crossings (interpolated).
+          const from = Math.round((t - 0.05) * 48_000) - first;
+          const crossings = [];
+          let peak = 0;
+          for (let i = from; i < from + 4800; i++) {
+            peak = Math.max(peak, Math.abs(left[i]));
+            if (left[i] <= 0 && left[i + 1] > 0)
+              crossings.push(i + left[i] / (left[i] - left[i + 1]));
+          }
+          const hz =
+            ((crossings.length - 1) * 48_000) / (crossings[crossings.length - 1] - crossings[0]);
+          return { t, peak, at: (hz - 400) / 200, want: keyedTime(keys, t * S) / S };
+        });
+      },
+      {
+        core: CORE,
+        keys,
+      },
+    );
+    log(
+      `  heard: ${heard.map((h) => `${h.t}s ${h.peak < 0.01 ? "silent" : h.at.toFixed(3)}/${h.want.toFixed(3)}`).join(", ")}`,
+    );
+    for (const h of heard)
+      if (h.t === 2.25) check(h.peak < 0.001, `held, the sound peaks at ${h.peak}`);
+      else
+        check(
+          h.peak > 0.05 && Math.abs(h.at - h.want) < 0.06,
+          `at ${h.t} s the sound is the source's at ${h.at.toFixed(3)} s, not ${h.want.toFixed(3)}`,
+        );
+
+    // Playing, what is on screen is the frame for the playhead.
+    const played = await page.evaluate(
+      async ({ core, keys, FRAME }) => {
+        const { keyedTime } = await import(core);
+        const view = window.renderlyTimeline["options"].view;
+        view.set({ playhead: 0 });
+        await window.renderlyViewer.settled();
+        const screen = document.querySelector(".viewer__stage canvas");
+        const small = new OffscreenCanvas(960, 540);
+        const g = small.getContext("2d", { willReadFrequently: true });
+        const seen = [];
+        window.renderlyActions.run("playback.toggle");
+        const S = 705_600_000;
+        while (view.get().playhead < 7.5 * S) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const { playhead, playing } = view.get();
+          if (!playing && playhead > 0) break;
+          g.drawImage(screen, 0, 0, 960, 540);
+          const row = g.getImageData(0, 67, 960, 1).data;
+          let code = 0;
+          for (let bit = 0; bit < 12; bit++) if (row[(bit * 80 + 40) * 4] > 128) code |= 1 << bit;
+          // Right when it is the frame of the playhead or of up to 3 timeline frames beside it.
+          const n = Math.floor(playhead / FRAME);
+          const near = [-3, -2, -1, 0, 1, 2, 3].map((d) =>
+            Math.floor(keyedTime(keys, Math.max(0, n + d) * FRAME, 8 * S - 1) / FRAME),
+          );
+          seen.push([n, code, code >= Math.min(...near) && code <= Math.max(...near)]);
+        }
+        const { dropped } = window.renderlyViewer.stats;
+        window.renderlyActions.run("playback.toggle");
+        return { refreshes: seen.length, off: seen.filter((s) => !s[2] && s[0] > 10), dropped };
+      },
+      {
+        core: CORE,
+        keys,
+        FRAME,
+      },
+    );
+    log(
+      `  played: ${played.refreshes} refreshes, ${played.off.length} off, ${played.dropped} dropped`,
+    );
+    check(
+      played.refreshes > 100 && played.off.length <= played.refreshes / 50,
+      `playing, ${played.off.length} of ${played.refreshes} refreshes showed another frame: ${JSON.stringify(played.off.slice(0, 10))}`,
+    );
+
+    // Off again: one undo step, and undoing everything restores what was there.
+    await inspectorTab(page, "Speed");
+    before = await steps();
+    await mode.getByRole("button", { name: "Constant" }).click();
+    await oneMore(before, "removing the remap");
+    check((await keysNow()) === null, "the remap is still there");
+    const ends = await numbers([0, 239]);
+    check(
+      Math.abs(ends[0] - 30) <= 1 && Math.abs(ends[1] - 180) <= 1,
+      `after removing it the ends show ${ends}`,
+    );
+    await page.evaluate(() => {
+      const store = window.renderlyTimeline["options"].store;
+      while (store.undoLabels.length > 1) store.undo();
+    });
+    check((await numbers(some)).join() === some.join(), "undo did not restore the footage");
+    return `240 of 240 frames right at rest and in the exported file (${held} held, ${backwards} backwards), pixels equal (max 0); sound within ${Math.max(...heard.filter((h) => h.peak > 0.01).map((h) => Math.abs(h.at - h.want) * 1000)).toFixed(0)} ms of the source's moment, silent held, preview equals export (${mix.maxDifference}); played ${played.refreshes} refreshes, ${played.off.length} off; each edit one undo step`;
+  },
+
+  async "time remap: a compound shows its frames at the mapped times, forwards, held, backwards and nested"({
+    context,
+  }) {
+    const FRAME = SECOND / 30;
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      await mediaLab.makeLongGop("numbers.mp4", {
+        seconds: 8,
+        width: 1280,
+        height: 720,
+        fps: 30,
+        gop: 1,
+        sweep: true,
+      });
+      const folder = await mediaLab.createProject("Remapped compound");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["numbers.mp4"]);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    const page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    // Inside: numbered footage, turning by keys under an effect that moves with time, cut to the
+    // same footage backwards; above it a text fading in, and footage moving across in a compound of
+    // its own, which is remapped too.
+    const clip = await page.evaluate(
+      async ({ core, S }) => {
+        const { createId } = await import(core);
+        const { store, view } = window.renderlyTimeline["options"];
+        const run = (type, payload) => {
+          const result = store.dispatch({ type, payload });
+          if (!result.ok) throw new Error(`${type}: ${JSON.stringify(result.error)}`);
+        };
+        const sequence = store.project.sequences[0].id;
+        const media = store.project.media[0].id;
+        const id = () => createId();
+        const [v1, v2, words, a, b, small, text] = Array.from({ length: 7 }, id);
+        run("track.add", { sequence, kind: "video", id: v1 });
+        run("track.add", { sequence, kind: "video", id: v2 });
+        run("track.add", { sequence, kind: "text", id: words });
+        const made = (id, start, duration, from) => ({
+          id,
+          media,
+          start: start * S,
+          duration: duration * S,
+          in: from * S,
+        });
+        run("clip.add", { track: v1, clips: [made(a, 0, 3, 1), made(b, 3, 3, 2)] });
+        run("clip.reverse", { clips: [b], reversed: true });
+        run("clip.add", { track: v2, clips: [made(small, 1, 4, 4)] });
+        const key = (clip, field, value, time) =>
+          run("component.setMany", {
+            clips: [clip],
+            component: "transform",
+            field,
+            value,
+            time: time * S,
+            record: true,
+          });
+        key(a, "rotation", 0, 0);
+        key(a, "rotation", 30, 3);
+        key(small, "scale", [0.3, 0.3], 1);
+        key(small, "position", [-0.3, 0.3], 1);
+        key(small, "position", [0.3, 0.3], 5);
+        run("effect.add", {
+          clips: [a],
+          id: id(),
+          pack: "builtin.effects",
+          item: "vhs-tape",
+          version: "1.0.0",
+        });
+        run("text.add", {
+          track: words,
+          id: text,
+          start: 0,
+          duration: 6 * S,
+          content: "Remap",
+          position: [0, -0.2],
+        });
+        key(text, "opacity", 0, 0);
+        key(text, "opacity", 1, 6);
+        const inner = id();
+        run("compound.make", { clips: [small], sequence: id(), clip: inner });
+        const ride = (clip, start, keys) => {
+          run("clip.remap", { clips: [clip], on: true });
+          const at = { component: "remap", field: "time" };
+          for (const [t, value, ease] of keys) {
+            const time = (start + t) * S;
+            run("keyframe.add", { clips: [clip], component: "remap", fields: ["time"], time });
+            run("keyframe.set", { clip, ...at, time, value: value * S, ease });
+          }
+        };
+        ride(inner, 1, [
+          [0, 0.5, "bezier"],
+          [2, 3.5, "linear"],
+          [4, 0.5, "linear"],
+        ]);
+        const clips = store.project.sequences
+          .find((s) => s.id === sequence)
+          .tracks.flatMap((track) => track.clips.map((c) => c.id));
+        const outer = id();
+        run("compound.make", { clips, sequence: id(), clip: outer });
+        window.remapCompound = () =>
+          ride(outer, 0, [
+            [0, 0.2, "bezier"],
+            [1.5, 4.2, "hold"],
+            [2, 4.2, "bezier"],
+            [4, 0.5, "linear"],
+            [5, 5.5, "linear"],
+            [6, 3, "linear"],
+          ]);
+        view.set({ selection: [outer], playhead: 0 });
+        return outer;
+      },
+      { core: CORE, S: SECOND },
+    );
+    await until(page, () =>
+      window.renderlyEffects.runnable().has("builtin.effects/vhs-tape@1.0.0"),
+    );
+    await page.evaluate(() => window.renderlyViewer.settled());
+
+    const frames = Array.from({ length: 60 }, (_, i) => i * 3);
+    const result = await page.evaluate(
+      async ({ core, frames, FRAME, clip }) => {
+        const { keyedTime } = await import(core);
+        const { store } = window.renderlyTimeline["options"];
+        const read = async (t) => {
+          await window.renderlyViewer.settled();
+          return window.renderlyViewer.preview.readFrame(t);
+        };
+        const steps = store.undoLabels.length;
+        window.remapCompound();
+        const made = store.undoLabels.length - steps;
+        const keys = store.project.sequences
+          .flatMap((s) => s.tracks.flatMap((t) => t.clips))
+          .find((c) => c.id === clip)
+          .components.find((c) => c.type === "remap").keys.time;
+        const times = frames.map((n) => keyedTime(keys, n * FRAME));
+        const worst = (a, b) => {
+          let max = 0;
+          let off = 0;
+          for (let i = 0; i < a.length; i++) {
+            const d = Math.abs(a[i] - b[i]);
+            if (d > 1) off++;
+            max = Math.max(max, d);
+          }
+          return { max, off: off / a.length };
+        };
+        const kept = [];
+        const exported = [];
+        for (const [i, n] of frames.entries()) {
+          const shown = await read(n * FRAME);
+          kept.push(shown);
+          if (i % 10 === 4)
+            exported.push(worst(shown, await window.renderlyExports.exportPixels(n * FRAME)).max);
+        }
+        const mix = await window.renderlyViewer.compareMix(0, 5.5);
+        // Without the remap, the compound's own frames at those times.
+        for (let i = 0; i < made; i++) store.undo();
+        const off = [];
+        let changes = 0;
+        for (const [i, t] of times.entries()) {
+          const d = worst(kept[i], await read(t));
+          // Golden frames' tolerance: within a step on all but 0.01% of pixels.
+          if (d.off > 0.0001) off.push({ frame: frames[i], at: t / 705_600_000, ...d });
+          if (i > 0 && worst(kept[i], kept[i - 1]).max > 20) changes++;
+        }
+        for (let i = 0; i < made; i++) store.redo();
+        return { off, exported, mix, changes, times: times.map((t) => t / 705_600_000) };
+      },
+      { core: CORE, frames, FRAME, clip },
+    );
+    check(
+      result.off.length === 0,
+      `frames differ from the compound's at the mapped time: ${JSON.stringify(result.off.slice(0, 6))} of ${result.off.length}`,
+    );
+    check(result.changes > 30, `only ${result.changes} of the frames changed: nothing to compare`);
+    check(
+      result.exported.every((m) => m === 0),
+      `the export differs from the preview by ${result.exported}`,
+    );
+    check(
+      result.mix.peak > 0.05 && result.mix.maxDifference <= 1e-6,
+      `sound: peak ${result.mix.peak}, preview against export ${result.mix.maxDifference}`,
+    );
+    await page.evaluate(() =>
+      window.renderlyTimeline["options"].view.set({ playhead: 705_600_000 }),
+    );
+    await page.evaluate(() => window.renderlyViewer.settled());
+    await inspectorTab(page, "Speed");
+    await until(page, () => {
+      const { cached, pending } = window.renderlyTimeline.thumbnailStats;
+      return cached > 0 && pending === 0;
+    });
+    await shots(page, page.locator("body"), "remap-compound");
+    return `${frames.length} frames equal the compound's at the mapped times (footage, backwards footage, an effect, a text, a remapped compound inside), ${result.changes} of them new pictures; export equals preview (max 0), sound equal (${result.mix.maxDifference}, ${result.mix.lanes} lanes)`;
   },
 
   async "reverse copies: 4K footage played backwards is copied in the background, played from the copy, and exported from the original"({

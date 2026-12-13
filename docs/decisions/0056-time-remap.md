@@ -27,8 +27,9 @@ moment", which is what people place keys for, and a trim or a split has nothing 
 Keying the speed instead was not taken: a hold would need speed 0, every edit of one key would
 move every picture after it, and the exact source time of a frame would be an integral.
 
-Outside the source the value is held at its first or last moment, so a curve that overshoots shows
-the first or last frame, never nothing.
+Outside a file the value is held at its first or last moment, so a curve that overshoots shows the
+first or last frame, never nothing. A compound's nested sequence may be read past its end, which is
+empty, as at any other speed.
 
 `clip.remap` adds and removes it, linked sound and captions along, one undo step:
 
@@ -36,8 +37,8 @@ the first or last frame, never nothing.
   they are within a hundredth of a frame of it, a reversed clip keys that run down, a freeze frame
   one key that holds. Every frame stays as it was; clip markers of a reversed clip go back to
   real source time.
-- **Out**: the clip gets the constant speed that runs from its first to its last source moment
-  (reversed when that runs down, a freeze frame when they are the same). Where there is none (a
+- **Out**: the clip gets the constant speed that runs from its first to its last source moment, to
+  the nearest thousandth when that lands within 3 ms (reversed when that runs down, a freeze frame when they are the same). Where there is none (a
   speed outside 0.1 to 10, a compound running backwards) it plays at speed 1 from its earliest
   end. What lies between the ends is lost, which the undo step brings back.
 
@@ -101,6 +102,18 @@ a voice and each stage around it may carry the clock their times are counted in.
 The stretches that run backwards ask for reverse copies (0052) as reversed clips do, in the
 preview only and only while the picture moves.
 
+### In the editor
+
+The Speed tab's mode gains **Remap** (also the action `clip.remap`, no key): the source time at the
+playhead with its keyframe control, the speed there, and a button that opens the curve
+(`clip.remapGraph`). The graph editor shows it as any one-value list, in seconds of source; its
+speed graph reads in ×, so it is the clip's speed, negative where it plays backwards. A dragged key
+keeps to frames of the sequence and inside the source. `component.setMany` edits a key of a remap a
+clip has; it never adds one. Thumbnails, waveforms, caption pages and beat markers follow the map;
+held stretches and those faster than 16× draw no waveform, as they make no sound. Opening a
+remapped compound goes to the moment it shows; leaving goes back to the nearest time that shows the
+nested playhead, or where the playhead was when none does.
+
 ## Left out, with what happens instead
 
 - A transition beside a remapped clip holds that clip's edge frame, as beside any clip at another
@@ -109,6 +122,7 @@ preview only and only while the picture moves.
   arbitrary function.
 - Texts, stickers, adjustment layers, nulls and cameras have no source time and cannot be remapped;
   they can be put in a compound clip.
+- A compound takes no speed curve, as before: a remap does that and more.
 - A very fast stretch decodes every frame it passes. Use a hold to jump.
 
 ## Consequences

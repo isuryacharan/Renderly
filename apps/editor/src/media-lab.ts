@@ -607,11 +607,19 @@ const mediaLab = {
   /**
    * S9.1: a long-GOP H.264 MP4 (a keyframe every `gop` seconds) at `width` × `height` and `fps`,
    * each frame's number drawn as bars across its top quarter, with a 440 Hz tone, into
-   * outside/<path>. Returns its size in bytes.
+   * outside/<path>. With `sweep` the tone says where in the file it is: 400 Hz and 200 Hz more
+   * every second (S9.6). Returns its size in bytes.
    */
   async makeLongGop(
     path: string,
-    options: { seconds: number; width: number; height: number; fps: number; gop: number },
+    options: {
+      seconds: number;
+      width: number;
+      height: number;
+      fps: number;
+      gop: number;
+      sweep?: boolean;
+    },
   ): Promise<number> {
     const { seconds, width, height, fps, gop } = options;
     const canvas = new OffscreenCanvas(width, height);
@@ -647,8 +655,11 @@ const mediaLab = {
       sampleRate: rate,
     });
     const samples = buffer.getChannelData(0);
-    for (let i = 0; i < samples.length; i++)
-      samples[i] = 0.2 * Math.sin((2 * Math.PI * 440 * i) / rate);
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / rate;
+      // The sweep's phase is the integral of its 400 + 200 t Hz.
+      samples[i] = 0.2 * Math.sin(2 * Math.PI * (options.sweep ? 400 * t + 100 * t * t : 440 * t));
+    }
     await audio.add(buffer);
     await output.finalize();
     const bytes = target.buffer;
@@ -661,6 +672,25 @@ const mediaLab = {
     await writable.write(bytes);
     await writable.close();
     return bytes.byteLength;
+  },
+
+  /** S9.6: the frame number `makeLongGop` drew, read from every frame of outside/<path>. */
+  async readNumbers(path: string): Promise<number[]> {
+    const file = await (await outsideFile(path)).getFile();
+    const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+    const video = await input.getPrimaryVideoTrack();
+    if (!video) throw new Error("no video");
+    const canvas = new OffscreenCanvas(320, 180);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) throw new Error("No 2D context");
+    const numbers: number[] = [];
+    for await (const sample of new VideoSampleSink(video).samples()) {
+      sample.draw(ctx, 0, 0, 320, 180);
+      numbers.push(readCode(ctx, 320, 180));
+      sample.close();
+    }
+    input.dispose();
+    return numbers;
   },
 
   /**

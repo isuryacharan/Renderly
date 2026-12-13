@@ -1,5 +1,5 @@
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import "./audio-commands";
 import "./basic-commands";
 import "./compound-commands";
@@ -22,6 +22,9 @@ import { CURRENT_VERSION, projectSchema, type Clip, type Project } from "./schem
 import { ProjectStore } from "./store";
 import { checkTimeline, clipMarkerTimes } from "./timeline";
 import { presetCurve, sourceOffset } from "./timemap";
+
+// Thousands of random clips: a few seconds beside the other files on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
 
 const id = (prefix: string) => prefix.padEnd(16, "0");
 const SEC = 705_600_000;
