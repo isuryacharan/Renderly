@@ -46,7 +46,9 @@ export function levelOnFrames(
   for (let n = 0; n < count; n++) {
     const a = sourceAt(start + n * frame);
     const b = sourceAt(start + (n + 1) * frame);
-    const [from, to] = reversed === undefined ? [a, b] : [reversed - b, reversed - a];
+    const [x, y] = reversed === undefined ? [a, b] : [reversed - b, reversed - a];
+    // A time remap (S9.6) may run backwards within the clip.
+    const [from, to] = x <= y ? [x, y] : [y, x];
     const first = Math.max(0, Math.floor(from / each));
     const last = Math.min(peaks.length, Math.max(first + 1, Math.ceil(to / each)));
     let peak = 0;
@@ -106,14 +108,27 @@ export function pulsesOnFrames(
   const raise = (n: number, v: number) => {
     if (n >= 0 && n < count && v > (values[n] as number)) values[n] = v;
   };
+  const pulse = (top: number) => {
+    raise(top, 1);
+    for (let k = 1; k * frame < attack; k++) raise(top - k, 1 - (k * frame) / attack);
+    for (let k = 1; k * frame < decay; k++) raise(top + k, 1 - (k * frame) / decay);
+  };
+  if (timing.map) {
+    // A remapped clip (S9.6) may play a beat several times, or never: on every frame that passes it.
+    const at = (n: number) =>
+      clip.in + sourceOffset(timing, Math.min(clip.duration, start + n * frame - clip.start));
+    for (let n = 0; n < count; n++) {
+      const [a, b] = [at(n), at(n + 1)];
+      const passed = (beat: number) => (a <= b ? beat >= a && beat < b : beat <= a && beat > b);
+      if (beats.some(passed)) pulse(n);
+    }
+    return { start, values };
+  }
   for (const beat of beats) {
     const s = (reversed === undefined ? beat : reversed - beat) - clip.in;
     if (s < 0 || s >= timing.span) continue;
     const at = Math.round((clip.start + clipOffset(timing, s) - start) / frame);
-    const top = Math.min(count - 1, Math.max(0, at));
-    raise(top, 1);
-    for (let k = 1; k * frame < attack; k++) raise(top - k, 1 - (k * frame) / attack);
-    for (let k = 1; k * frame < decay; k++) raise(top + k, 1 - (k * frame) / decay);
+    pulse(Math.min(count - 1, Math.max(0, at)));
   }
   return { start, values };
 }

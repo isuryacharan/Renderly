@@ -22,6 +22,7 @@ import {
   restoresForWords,
   reviewOf,
   soundingSpeech,
+  speechClips,
   speechKey,
   spokenAt,
   transcriptOf,
@@ -218,6 +219,14 @@ describe("transcriptOf", () => {
     expect(spokenAt(t, s(4))).toBeUndefined();
     expect(spokenAt(t, s(4.5))?.text).toBe("w3");
     expect(spokenAt(t, s(6.2))?.text).toBe("w4.");
+  });
+
+  it("leaves a remapped clip out and says why", () => {
+    const remap = { type: "remap", time: 0 };
+    const p = project([track("tv1", "video", [clip("ca", 0, 2, { components: [remap] })])]);
+    const found = speechClips(p, p.sequences[0]!);
+    expect(found.clips).toEqual([]);
+    expect(found.skipped).toEqual([{ clip: id("ca"), reason: "remapped" }]);
   });
 
   it("maps speeds, reads several clips of one file, and leaves reversed and silent ones out", () => {

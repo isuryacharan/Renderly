@@ -8,6 +8,7 @@ import "./basic-commands";
 import "./editing-commands";
 import "./keyframe-commands";
 import "./link-commands";
+import "./remap-command";
 import "./reverse-command";
 import { MAX_BAKED_KEYS } from "./bake-command";
 import { undrivenAt, valueAt, type Key } from "./keyframes";
@@ -258,6 +259,18 @@ describe("a sound on the sequence's frames", () => {
     expect(fullRange([0.2, 0.4, 0.3])).toEqual([0, 1, expect.closeTo(0.5, 12)]);
     expect(fullRange([0, 0])).toEqual([0, 0]);
     expect(fullRange([0.4, 0.4])).toEqual([1, 1]);
+  });
+
+  it("follows a remapped sound that turns round: its level, and a beat both times it is passed", () => {
+    // Source 0 to 1 s forwards, then back to 0.
+    const keys = { time: [0, SEC, 0].map((v, i) => ({ t: i * SEC, v, ease: "linear" })) };
+    const c = clip(SONG, 0, 60, [{ type: "remap", time: 0, keys }]) as unknown as Clip;
+    // Loud only from 0.5 to 0.6 s of the file.
+    const peaks = Uint8Array.from({ length: RATE }, (_, i) => (i >= 100 && i < 120 ? 255 : 0));
+    const level = levelOnFrames(c, peaks, RATE, F).values;
+    expect(level.flatMap((v, n) => (v === 1 ? [n] : []))).toEqual([15, 16, 17, 42, 43, 44]);
+    const beats = pulsesOnFrames(c, [0.51 * SEC], F, { attack: 0, decay: F }).values;
+    expect(beats.flatMap((v, n) => (v === 1 ? [n] : []))).toEqual([15, 44]);
   });
 });
 
