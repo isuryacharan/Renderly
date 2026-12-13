@@ -196,16 +196,19 @@ export function drivableRange(type: string, path: string): NumberRange | null {
   const kind = (end?.def as unknown as Def | undefined)?.type;
   if (kind === "union") return {};
   if (!end || kind !== "number") return null;
-  const bag = end._zod.bag as {
-    format?: string;
-    minimum?: number;
-    maximum?: number;
-    exclusiveMinimum?: number;
-    exclusiveMaximum?: number;
-  };
-  if (bag.format !== undefined && /int/.test(bag.format)) return null;
-  const min = bag.exclusiveMinimum !== undefined ? bag.exclusiveMinimum + ABOVE : bag.minimum;
-  const max = bag.exclusiveMaximum !== undefined ? bag.exclusiveMaximum - ABOVE : bag.maximum;
+  // Read from the checks themselves: Zod 4.6 no longer gathers them on the schema's `bag`.
+  type Check = { check: string; value?: number; inclusive?: boolean; format?: string };
+  const def = end.def as unknown as { format?: string; checks?: { _zod: { def: Check } }[] };
+  const checks = (def.checks ?? []).map((c) => c._zod.def);
+  if ([def, ...checks].some((c) => c.format !== undefined && /int/.test(c.format))) return null;
+  let min: number | undefined;
+  let max: number | undefined;
+  for (const { check, value, inclusive } of checks) {
+    if (value === undefined) continue;
+    if (check === "greater_than")
+      min = Math.max(min ?? -Infinity, inclusive ? value : value + ABOVE);
+    if (check === "less_than") max = Math.min(max ?? Infinity, inclusive ? value : value - ABOVE);
+  }
   return {
     ...(min !== undefined && Number.isFinite(min) ? { min } : {}),
     ...(max !== undefined && Number.isFinite(max) ? { max } : {}),
