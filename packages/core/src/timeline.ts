@@ -10,7 +10,7 @@
 // - a magnetic track has no gaps: its first clip starts at 0 and each clip starts where the
 //   previous one ends.
 
-import type { Clip, Project, Sequence, Track } from "./schema";
+import type { Clip, MediaItem, Project, Sequence, Track } from "./schema";
 import { flicksPerFrame } from "./time";
 import { clipOffset, sourceOffset, type ClipTiming, type CurvePoint } from "./timemap";
 
@@ -88,6 +88,41 @@ export function sequenceDuration(sequence: Sequence): number {
   return end;
 }
 
+/** How long a new clip of an image lasts (an animated one at least one loop). */
+export const IMAGE_DURATION = 5 * 705_600_000;
+
+/** Whether a media item is an image (version 32): still, or animated and looping. */
+export const isImage = (item: { image?: unknown } | undefined) => item?.image !== undefined;
+
+/** Whether a media item has something to see: a video or an image. */
+export const hasPicture = (item: { image?: unknown; video?: unknown } | undefined) =>
+  item?.video !== undefined || isImage(item);
+
+/** The size a media item's picture is shown at (a video's rotation applied); none for sound. */
+export function shownSize(
+  item: Pick<MediaItem, "image" | "video"> | undefined,
+): { width: number; height: number } | undefined {
+  if (item?.image) return { width: item.image.width, height: item.image.height };
+  const video = item?.video;
+  if (!video) return undefined;
+  return video.rotation % 180 === 0
+    ? { width: video.width, height: video.height }
+    : { width: video.height, height: video.width };
+}
+
+/** The image a clip shows, or undefined for any other clip. */
+export const imageOf = (
+  project: Pick<Project, "media">,
+  clip: Pick<Clip, "media">,
+): MediaItem["image"] =>
+  clip.media === undefined ? undefined : project.media.find((m) => m.id === clip.media)?.image;
+
+/** Whether a clip shows a still image: every moment of it is the same picture. */
+export const isStill = (project: Pick<Project, "media">, clip: Pick<Clip, "media">) => {
+  const image = imageOf(project, clip);
+  return image !== undefined && image.animation === undefined;
+};
+
 /** Length of what a clip plays from: a media item's duration, or a nested sequence's. */
 export function sourceDuration(
   project: Project,
@@ -96,6 +131,8 @@ export function sourceDuration(
   if (clip.sticker !== undefined) return STICKER_SPAN;
   if (clip.media !== undefined) {
     const media = project.media.find((m) => m.id === clip.media);
+    // An image never ends: a still shows the same picture, an animated one loops.
+    if (isImage(media)) return STICKER_SPAN;
     return media ? media.duration : 0;
   }
   const sequence = project.sequences.find((s) => s.id === clip.sequence);
