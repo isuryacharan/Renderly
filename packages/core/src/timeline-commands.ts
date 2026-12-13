@@ -201,7 +201,7 @@ export function setCurve(clip: Clip | DClip, curve: CurvePoint[] | undefined): v
  * is cut to that part (the motion along it is unchanged) and its speed is the new average.
  * Constant-speed clips are left as they are.
  */
-function recut(
+export function recut(
   clip: DClip,
   from: number,
   to: number,
@@ -216,7 +216,7 @@ function recut(
 }
 
 /** Cuts `clip` at `t` (strictly inside it); the right half is a new clip after it. */
-function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DClip {
+export function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DClip {
   const offset = t - clip.start;
   const span = sourceSpan(clip);
   const at = sourceAt(clip, offset);
@@ -263,7 +263,7 @@ function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DCli
 }
 
 /** Moves a clip's start edge to `start`, keeping its end: the source in-point moves with it. */
-function trimStartTo(clip: DClip, start: number): void {
+export function trimStartTo(clip: DClip, start: number): void {
   const offset = start - clip.start;
   // Never before the source's start (rounding).
   const from = Math.max(-clip.in, sourceAt(clip, offset));

@@ -609,3 +609,25 @@ export {
   type Box,
 } from "./layout";
 export type { Expression, LinkBinding } from "./components";
+export { RemoveWords, RestoreWords } from "./transcript-commands";
+export {
+  DEFAULT_REVIEW,
+  cutsForReview,
+  cutsForWords,
+  endsSentence,
+  restoresForWords,
+  reviewOf,
+  speechClips,
+  speechKey,
+  spokenAt,
+  transcriptOf,
+  type LevelOf,
+  type ReviewItem,
+  type SequenceTranscript,
+  type Speech,
+  type SpeechClip,
+  type SpeechSkip,
+  type TranscriptParagraph,
+  type TranscriptWord,
+  type WordCuts,
+} from "./transcript";

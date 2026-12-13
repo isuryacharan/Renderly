@@ -11,6 +11,7 @@ import "./compound-commands";
 import "./link-commands";
 import { linkProblems } from "./links";
 import "./reverse-command";
+import "./transcript-commands";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
@@ -924,6 +925,10 @@ const editArb = fc.tuple(
     "stagger",
     // Played backwards and forwards again (S9.5).
     "reverse",
+    // Words deleted from the transcript and brought back (S11.5).
+    "words",
+    "wordsBack",
+    "wordsBack",
     "undo",
   ),
   pickArb,
@@ -1016,6 +1021,38 @@ function toCommand(
         type: "clip.trim",
         payload: { clips: some(), edge: kind === "trimStart" ? "start" : "end", delta: amount },
       };
+    case "words": {
+      const spoken = clips[pick.a % Math.max(1, clips.length)];
+      if (!spoken) return "undo";
+      const from = spoken.start + (pick.b % spoken.duration);
+      return {
+        type: "words.remove",
+        payload: {
+          sequence: sequence.id,
+          clips: [spoken.id],
+          ranges: [
+            { from, to: from + F + (pick.c % s(3)) },
+            ...(flag ? [{ from: from + s(4), to: from + s(4) + Math.abs(amount) + 1 }] : []),
+          ],
+          keep: flag ? clips.filter((_, i) => i % 3 === 0).map((c) => c.id) : [],
+        },
+      };
+    }
+    case "wordsBack": {
+      const cut = clips.filter((c) => c.media !== undefined && c.speed > 0);
+      const beside = cut[pick.a % Math.max(1, cut.length)];
+      if (!beside) return "undo";
+      const end = beside.in + sourceSpan(beside);
+      const a = flag ? end + (pick.b % 3) * F : Math.max(0, beside.in - (1 + (pick.b % 90)) * F);
+      const b = flag ? a + (1 + (pick.c % 90)) * F : beside.in - (pick.c % 3) * F;
+      return {
+        type: "words.restore",
+        payload: {
+          sequence: sequence.id,
+          restore: [{ clip: beside.id, side: flag ? "after" : "before", from: a, to: b }],
+        },
+      };
+    }
     case "split":
       return { type: "clip.split", payload: { clips: some(), t } };
     case "delete":
@@ -1333,6 +1370,8 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "text.setStyle",
     "compound.make",
     "compound.expand",
+    "words.remove",
+    "words.restore",
     "track.move",
     "expr.set",
     "expr.remove",
