@@ -99,6 +99,10 @@ export const ai = {
     one: "{count} clip played backwards",
     other: "{count} clips played backwards",
   },
+  "ai.generate.skip.remapped": {
+    one: "{count} clip with a time remap",
+    other: "{count} clips with a time remap",
+  },
   "ai.generate.noModel": "No speech model is downloaded yet.",
   "ai.generate.downloadDefault": "Download {name}",
   "ai.generate.run": "Generate",

@@ -5,11 +5,12 @@
 // Commands must be deterministic: everything they need, including the ids of things they create,
 // is in the payload. Use `createId()` when building the command, not inside `apply`.
 
-import type { Draft } from "immer";
+import { isDraft, type Draft } from "immer";
 import type { z } from "./zod";
 import type { Project } from "./schema";
 import { settleLinks } from "./links";
 import { settleReferences } from "./references";
+import { beforeOf, settleRemaps } from "./remap";
 
 export interface Command<T extends string = string, P = unknown> {
   type: T;
@@ -94,6 +95,8 @@ export function defineCommand<P>(definition: CommandDefinition<P>): CommandDefin
       if (nested > 0) return;
       settleReferences(project);
       settleLinks(project);
+      // Remap keys are whole source times, alike on linked clips (decision 0056).
+      settleRemaps(project, isDraft(project) ? beforeOf(project) : undefined);
     },
   };
   registry.set(definition.type, settled as CommandDefinition<unknown>);

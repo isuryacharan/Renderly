@@ -181,6 +181,25 @@ export {
   withLinked,
 } from "./timeline-commands";
 export { ReverseClips } from "./reverse-command";
+export { canRemap, RemapClips } from "./remap-command";
+export {
+  fitKeys,
+  isRemapped,
+  remapAt,
+  remapKeys,
+  remapOf,
+  remapPieces,
+  remapProblem,
+  remapRange,
+  remapStep,
+  remapTimes,
+  REVERSE_SLACK,
+  timingSpans,
+  turnedLead,
+  type RemapComponent,
+  type RemapPiece,
+} from "./remap";
+export { keyedTime, thenClock, thenLine, thenStep, whenClock, type ClockStep } from "./clock";
 export {
   INTERPOLATIONS,
   isReversed,
@@ -260,6 +279,7 @@ export {
   audioGraphHash,
   audioSourcesHash,
   evaluateAudio,
+  FASTEST,
   type AudioEffectUse,
   type AudioGraph,
   type AudioTrackInfo,
@@ -487,6 +507,7 @@ export {
   DEFAULT_PAUSE_GAP,
   OriginalWord,
   captionPageAt,
+  captionPageSpans,
   captionSourceAt,
   captionTimeOf,
   captionWordAt,

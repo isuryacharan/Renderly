@@ -47,6 +47,7 @@ const SKIP_ORDER: CaptionSkipReason[] = [
   "silent",
   "freeze",
   "reversed",
+  "remapped",
   "offline",
 ];
 

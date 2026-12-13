@@ -35,6 +35,7 @@ import {
   IDENTITY_MATRIX,
   type Mat3,
 } from "./matrix";
+import { clockAt, type Clock } from "./clock";
 import { motionMatrices } from "./motion";
 
 /** How deep compound clips may nest (a sequence at depth 8 may hold no compound). */
@@ -43,19 +44,7 @@ export const MAX_NESTING = 8;
 /** The most clip planes a layer program tests: four nesting levels of boxes. */
 export const MAX_CLIP_PLANES = 16;
 
-/**
- * A clock: a clip's own time at timeline time `t` of the sequence being played is
- * `at + round(rate × (t − from))`. Speed 1 throughout gives `t − start` exactly; `rate` 0 is a
- * freeze (the time is `at` throughout).
- */
-export interface Clock {
-  from: number;
-  at: number;
-  rate: number;
-}
-
-export const clockAt = (clock: Clock, t: number) =>
-  Math.round(clock.rate === 0 ? clock.at : clock.at + clock.rate * (t - clock.from));
+export { clockAt, type Clock } from "./clock";
 
 /** One outer placement of an inlined layer: a compound clip as it sits in its parent. */
 export interface ChainLink {

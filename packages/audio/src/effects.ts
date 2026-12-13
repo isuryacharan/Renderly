@@ -7,6 +7,7 @@
 // sample. Keyed values are read at the start of each BLOCK of the timeline (the chain's input
 // position, not the chunk's), and coefficients stay constant within a block.
 
+import { clockAt, type Clock } from "@renderly/core/clock";
 import { valueAt, type Key } from "@renderly/core/keyframes";
 import { TRUE_PEAK_PHASES, TRUE_PEAK_TAPS } from "./loudness";
 
@@ -557,6 +558,8 @@ export class EffectChain {
     private clipStart = 0,
     /** Clip time runs this fast against the timeline (S7.2: inside a compound at another speed). */
     private keyRate = 1,
+    /** Inside a remapped compound (S9.6): the time `clipStart` is counted in. */
+    private clock?: Clock,
   ) {
     this.specs = specs;
     this.nodes = specs.map((s) => makeNode(s.type, rate));
@@ -572,13 +575,19 @@ export class EffectChain {
     return this.specs.length;
   }
 
-  update(specs: readonly AudioEffectSpec[], clipStart = this.clipStart, keyRate = 1): void {
+  update(
+    specs: readonly AudioEffectSpec[],
+    clipStart = this.clipStart,
+    keyRate = 1,
+    clock?: Clock,
+  ): void {
     const old = new Map(this.specs.map((s, i) => [`${s.type}:${s.id}`, this.nodes[i] as Node]));
     this.nodes = specs.map((s) => old.get(`${s.type}:${s.id}`) ?? makeNode(s.type, this.rate));
     this.specs = specs;
     this.keyed = specs.map(keyedFields);
     this.clipStart = clipStart;
     this.keyRate = keyRate;
+    this.clock = clock;
   }
 
   /**
@@ -588,7 +597,8 @@ export class EffectChain {
   private valuesAt(spec: AudioEffectSpec, n: number): Values {
     if (!spec.keys) return spec.values as Values;
     const values: Values = { ...spec.values };
-    const t = (n * this.flicksPerSample - this.clipStart) * this.keyRate;
+    const at = n * this.flicksPerSample;
+    const t = ((this.clock ? clockAt(this.clock, at) : at) - this.clipStart) * this.keyRate;
     for (const [field, keys] of Object.entries(spec.keys)) {
       const v = valueAt(keys, t);
       if (typeof v === "number") values[field] = v;

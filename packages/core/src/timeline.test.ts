@@ -11,6 +11,9 @@ import "./compound-commands";
 import "./link-commands";
 import { linkProblems } from "./links";
 import "./reverse-command";
+import "./remap-command";
+import { evaluateSequence } from "./evaluate";
+import { isRemapped, remapOf } from "./remap";
 import type { Command } from "./commands";
 import { valueAt, type Key } from "./keyframes";
 import { serialiseProject } from "./migrate";
@@ -924,6 +927,11 @@ const editArb = fc.tuple(
     "stagger",
     // Played backwards and forwards again (S9.5).
     "reverse",
+    // Time remaps (S9.6): added, their keys edited, removed.
+    "remap",
+    "remap",
+    "remapKey",
+    "remapKey",
     "undo",
   ),
   pickArb,
@@ -1266,6 +1274,50 @@ function toCommand(
         type: "clip.reverse",
         payload: { clips: some(), reversed: pick.a % 3 > 0, linked: pick.c % 2 === 0 },
       };
+    case "remap":
+      return {
+        type: "clip.remap",
+        payload: { clips: some(), on: pick.a % 4 > 0, linked: pick.c % 2 === 0 },
+      };
+    case "remapKey": {
+      const held = clips.filter(isRemapped);
+      const clip = held[pick.b % Math.max(1, held.length)];
+      // Nothing to edit yet: remap a clip.
+      if (!clip) return { type: "clip.remap", payload: { clips: some(), on: true } };
+      const of = { component: "remap", field: "time" };
+      const keys = remapOf(clip)?.keys?.time ?? [];
+      const key = keys[pick.c % Math.max(1, keys.length)];
+      const time = clip.start + (pick.a % Math.max(1, clip.duration / F)) * F;
+      if (pick.a % 5 === 0 || !key)
+        return {
+          type: "keyframe.add",
+          payload: { clips: [clip.id], component: "remap", fields: ["time"], time },
+        };
+      if (pick.a % 5 === 1)
+        return {
+          type: "keyframe.remove",
+          payload: {
+            clips: [clip.id],
+            component: "remap",
+            fields: ["time"],
+            time: clip.start + key.t,
+          },
+        };
+      if (pick.a % 5 === 2)
+        return {
+          type: "keyframe.behaviour",
+          payload: {
+            clips: [clip.id],
+            component: "remap",
+            fields: ["time"],
+            after: flag ? "loop" : "pingPong",
+          },
+        };
+      return {
+        type: "keyframe.set",
+        payload: { clip: clip.id, ...of, time: clip.start + key.t, value: Math.abs(amount) * 6 },
+      };
+    }
     case "lock":
       return {
         type: "track.set",
@@ -1289,6 +1341,12 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
           const result = store.dispatch(command);
           const key = `${command.type} ${result.ok ? "ok" : result.error.code}`;
           counts.set(key, (counts.get(key) ?? 0) + 1);
+          if (
+            !result.ok &&
+            /time remap/.test(result.error.message) &&
+            result.error.code === "invalid-result"
+          )
+            throw new Error(`${JSON.stringify(edit)}: ${result.error.message}`);
         }
         const problems = checkTimeline(store.project);
         if (problems.length > 0) throw new Error(`${JSON.stringify(edit)}: ${problems.join("; ")}`);
@@ -1298,6 +1356,13 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
         const link = store.project.sequences.flatMap((q) => linkProblems(q))[0];
         if (link) throw new Error(`${JSON.stringify(edit)}: ${link.message}`);
       });
+      // What it draws is in order and never overlaps, remapped or not (S9.6).
+      for (const layer of evaluateSequence(store.project, SEQ).layers)
+        layer.clips.forEach((c, i) => {
+          const before = layer.clips[i - 1];
+          if (before && before.start + before.duration > c.start)
+            throw new Error(`${c.clip} overlaps ${before.clip} at ${c.start}`);
+        });
       while (store.undo().ok);
       expect(serialiseProject({ ...store.project, revision: 0 })).toBe(original);
     }),
@@ -1338,6 +1403,8 @@ it("no random sequence of edits breaks a timeline rule, and undo restores the st
     "expr.remove",
     "clip.stagger",
     "clip.reverse",
+    "clip.remap",
+    "keyframe.set",
   ])
     expect(counts.get(`${type} ok`) ?? 0, type).toBeGreaterThan(20);
   // 3,000 runs take ~2 s alone and ~2.5 s beside the other test files; the default 5 s limit

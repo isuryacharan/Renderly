@@ -59,6 +59,12 @@ export function componentOn(clip: DClip, type: string): Component {
     throw new CommandError("not-found", `No component type ${type}`, "component");
   if (REPEATABLE_COMPONENTS.includes(type))
     throw new CommandError("rejected", `Name the ${type} by its id`, "effect");
+  if (type === "remap") {
+    // Added and removed by `clip.remap`; its keys are edited like any others (decision 0056).
+    const remap = (clip.components as Component[]).find((c) => c["type"] === "remap");
+    if (!remap) throw new CommandError("rejected", "The clip has no time remap", "component");
+    return remap;
+  }
   if (OWN_COMMAND_COMPONENTS[type] !== undefined)
     throw new CommandError("rejected", `The ${type} component is never keyed`, "component");
   if (type === "mask") return maskOn(clip, undefined, true) as Component;

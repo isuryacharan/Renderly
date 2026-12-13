@@ -15,6 +15,7 @@ import {
 } from "./components";
 import { keyAt } from "./keyframe-commands";
 import { canAnimate, colourToKey, isHexColour, type Key } from "./keyframes";
+import { isRemapped } from "./remap";
 import { axisField, isSeparable, isSeparated } from "./pairs";
 import { Flicks, Id, MARKER_COLORS, type Project } from "./schema";
 
@@ -195,7 +196,10 @@ export const SetComponentFieldMany = defineCommand({
     if (REPEATABLE_COMPONENTS.includes(component))
       throw new CommandError("rejected", "Effects change through the effect commands", "component");
     refuseMatte(component, mask);
-    if (OWN_COMMAND_COMPONENTS[component] !== undefined)
+    // A time remap (S9.6) is added by its own command only; its keys are edited like any others.
+    const remapped =
+      component === "remap" && clips.every((id) => isRemapped(findClip(project, id)));
+    if (OWN_COMMAND_COMPONENTS[component] !== undefined && !remapped)
       throw new CommandError("rejected", OWN_COMMAND_COMPONENTS[component], "component");
     // A field may be a path into the component ("style.size" of a text, paths.ts).
     if (!((pathParts(field)[0] as string) in componentDefaults(component)))

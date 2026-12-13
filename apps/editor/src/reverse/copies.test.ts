@@ -119,6 +119,16 @@ describe("which reversed footage gets a copy", () => {
     ).toEqual([[40, 55]]);
   });
 
+  it("covers the stretches a time remap plays backwards, and no others (S9.6)", () => {
+    const p = project([{ in: 0, seconds: 8, backwards: false }]);
+    const clip = p.sequences[0]?.tracks[0]?.clips[0] as { components: unknown[] };
+    const key = (t: number, v: number) => ({ t: t * S, v: v * S, ease: "linear" });
+    clip.components = [
+      { type: "remap", time: 0, keys: { time: [key(0, 10), key(2, 28), key(4, 22), key(8, 50)] } },
+    ];
+    expect(spans(p)).toEqual([[20, 30]]);
+  });
+
   it("makes no copy past half the cache", () => {
     const p = project([{ in: 0, seconds: 590 }], K4, 600);
     expect(copyBytes(K4, { media: "", from: 0, to: 60 * S })).toBe(279_936_000);

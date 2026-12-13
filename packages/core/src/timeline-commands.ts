@@ -65,6 +65,7 @@ import {
 } from "./timemap";
 import { drivenClip, shiftExpressions } from "./links";
 import { splitReferences } from "./references";
+import { isRemapped, remapAt, remapOf } from "./remap";
 
 type DProject = Draft<Project>;
 type DSequence = Draft<Sequence>;
@@ -177,6 +178,11 @@ function shiftKeys(clip: Clip | DClip, by: number): void {
   for (const component of clip.components as Record<string, unknown>[]) {
     const keys = component["keys"] as Keyframes | undefined;
     if (!keys) continue;
+    if (component["type"] === "remap") {
+      // The map is never cut (decision 0056): its keys stay where they are on the timeline.
+      for (const list of Object.values(keys)) for (const key of list) key.t -= by;
+      continue;
+    }
     for (const name of Object.keys(keys))
       keys[name] = shiftKeyList(JSON.parse(JSON.stringify(keys[name] ?? [])) as Key[], by);
   }
@@ -224,7 +230,7 @@ function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DCli
   right.id = freshId(project, `${clip.id}@${t}`);
   right.start = t;
   right.duration = clipEnd(clip) - t;
-  right.in = clip.in + at;
+  if (!isRemapped(clip)) right.in = clip.in + at;
   if (speedCurveOf(clip)) {
     right.in = clip.in;
     recut(right as DClip, at, span, right.duration, span);
@@ -265,6 +271,13 @@ function splitAt(project: DProject, track: DTrack, clip: DClip, t: number): DCli
 /** Moves a clip's start edge to `start`, keeping its end: the source in-point moves with it. */
 function trimStartTo(clip: DClip, start: number): void {
   const offset = start - clip.start;
+  if (isRemapped(clip)) {
+    clip.duration -= offset;
+    clip.start = start;
+    shiftKeys(clip, offset);
+    shiftExpressions(clip, offset);
+    return;
+  }
   // Never before the source's start (rounding).
   const from = Math.max(-clip.in, sourceAt(clip, offset));
   if (speedCurveOf(clip)) recut(clip, from, sourceSpan(clip), clip.duration - offset);
@@ -620,6 +633,7 @@ export const AddClips = defineCommand({
       };
       if (
         !isSourceless(clip) &&
+        !isRemapped(clip) &&
         clip.in + sourceSpan(clip) > sourceDuration(project as Project, clip)
       )
         throw new CommandError("rejected", "reads past the end of its source", `${where}.duration`);
@@ -783,7 +797,7 @@ export const TrimClips = defineCommand({
         // Earliest: where the source begins, the previous clip's end, or 0.
         // A freeze frame (speed 0) reads no more source as it grows: only neighbours stop it.
         let earliest =
-          clip.speed === 0 || isSourceless(clip)
+          clip.speed === 0 || isSourceless(clip) || isRemapped(clip)
             ? -Infinity
             : clip.start - snap(-clipOffset(clipTiming(clip), -clip.in), frame, "floor");
         if (!track.magnetic) earliest = Math.max(earliest, previous ? clipEnd(previous) : 0);
@@ -792,7 +806,7 @@ export const TrimClips = defineCommand({
       } else {
         const room = sourceDuration(project as Project, clip) - clip.in;
         let latest =
-          clip.speed === 0 || isSourceless(clip)
+          clip.speed === 0 || isSourceless(clip) || isRemapped(clip)
             ? Infinity
             : clip.start + snap(clipOffset(clipTiming(clip), room), frame, "floor");
         if (next) latest = Math.min(latest, next.start);
@@ -900,7 +914,18 @@ export const SetSpeed = defineCommand({
   apply: (project, { clips, speed, curve, keepPitch, linked }) => {
     const all = linked ? withLinked(project, clips) : clips;
     // Freeze frames and text clips (version 13: no source to play faster) are left as they are.
-    const found = locateClips(project, all).filter(({ clip }) => clip.speed > 0 && !isText(clip));
+    // A remapped clip's speed is its remap's (S9.6); only its pitch is set here.
+    const timed = locateClips(project, all).filter(({ clip }) => clip.speed > 0 && !isText(clip));
+    const found =
+      speed === undefined && curve === undefined
+        ? timed
+        : timed.filter(({ clip }) => !isRemapped(clip));
+    if (found.length === 0 && timed.length > 0)
+      throw new CommandError(
+        "rejected",
+        "A remapped clip takes its speed from its time remap: remove that to set a speed",
+        "clips",
+      );
     if (found.length === 0)
       throw new CommandError(
         "rejected",
@@ -1002,7 +1027,11 @@ export const FreezeFrame = defineCommand({
     still.id = id;
     still.start = at;
     still.duration = length;
-    still.in = clip.in + sourceAt(clip, local);
+    const remap = remapOf(clip);
+    still.in = remap
+      ? remapAt(remap, local, sourceDuration(project as Project, clip))
+      : clip.in + sourceAt(clip, local);
+    still.components = still.components.filter((c) => (c as { type: string }).type !== "remap");
     still.speed = 0;
     setCurve(still, undefined);
     for (const component of still.components as Record<string, unknown>[]) {

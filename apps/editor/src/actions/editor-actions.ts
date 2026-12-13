@@ -15,6 +15,7 @@ import {
   type Clip,
   type Key,
   type Track,
+  isRemapped,
   isReversed,
 } from "@renderly/core";
 import { EDITING_ACTIONS } from "./editing-actions";
@@ -59,7 +60,10 @@ function reversible(ctx: ActionContext): Clip[] {
     sequenceOf(ctx)
       ?.tracks.filter((track) => !track.locked)
       .flatMap((track) => track.clips)
-      .filter((clip) => selected.has(clip.id) && clip.media !== undefined && clip.speed > 0) ?? []
+      .filter(
+        (clip) =>
+          selected.has(clip.id) && clip.media !== undefined && clip.speed > 0 && !isRemapped(clip),
+      ) ?? []
   );
 }
 const canTransform = (ctx: ActionContext) => writable(ctx) && pictureSelection(ctx).length > 0;
@@ -539,6 +543,13 @@ export const EDITOR_ACTIONS: Action[] = [
     group: "Timeline",
     icon: "reverse",
     enabled: (ctx) => writable(ctx) && reversible(ctx).length > 0,
+    reason: (ctx) => {
+      const selected = new Set(ctx.view.get().selection);
+      const clips = sequenceOf(ctx)?.tracks.flatMap((track) => track.clips) ?? [];
+      return reversible(ctx).length === 0 && clips.some((c) => selected.has(c.id) && isRemapped(c))
+        ? t("inspector.speed.remapWhy.reverse")
+        : null;
+    },
     pressed: (ctx) => reversible(ctx).length > 0 && reversible(ctx).every(isReversed),
     run: (ctx) => {
       const clips = reversible(ctx);

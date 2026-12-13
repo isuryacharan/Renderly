@@ -20,6 +20,7 @@
 // given LOOKAHEAD samples past the chunk and the output stays on the timeline's grid.
 
 import type { AudioGraph, AudioVoice, ChannelMap, FadeCurve } from "@renderly/core";
+import { clockAt, type Clock } from "@renderly/core/clock";
 import { valueAt, type Key } from "@renderly/core/keyframes";
 import { toFrames, type AudioCut } from "./cut-frames";
 import { chainLatency, EffectChain, PREROLL_SECONDS, type AudioEffectSpec } from "./effects";
@@ -62,6 +63,11 @@ export interface MixVoice {
   /** Timeline samples its fades are measured from, when a compound cut its edges off (S7.2). */
   fadeStart?: number;
   fadeEnd?: number;
+  /**
+   * Inside a remapped compound (S9.6): the time, in flicks, that `clipStart`, the keys and the
+   * fades are counted in, at a timeline time.
+   */
+  clock?: Clock;
   /** The compounds it plays inside (S7.2): their volume, balance and fades over it. */
   outer?: MixStage[];
 }
@@ -75,6 +81,8 @@ export interface MixStage {
   /** Flicks: keys at `(t − keyStart) × keyRate`. */
   keyStart: number;
   keyRate: number;
+  /** As `MixVoice.clock`. */
+  clock?: Clock;
   start: number;
   end: number;
   fadeIn: number;
@@ -184,6 +192,7 @@ function toMixVoice(
     ...(voice.keyRate !== undefined && voice.keyRate !== 1 ? { keyRate: voice.keyRate } : {}),
     ...(voice.fadeStart !== undefined ? { fadeStart: toFrames(voice.fadeStart, rate) } : {}),
     ...(voice.fadeEnd !== undefined ? { fadeEnd: toFrames(voice.fadeEnd, rate) } : {}),
+    ...(voice.clock ? { clock: voice.clock } : {}),
     ...(voice.outer?.length
       ? {
           outer: voice.outer.map((st) => ({
@@ -193,6 +202,7 @@ function toMixVoice(
             ...(st.panKeys ? { panKeys: st.panKeys } : {}),
             keyStart: st.keyStart,
             keyRate: st.keyRate,
+            ...(st.clock ? { clock: st.clock } : {}),
             start: toFrames(st.start, rate),
             end: toFrames(st.end, rate),
             fadeIn: toFrames(st.fadeIn, rate),
@@ -364,7 +374,8 @@ export class Mixer {
     for (const lane of plan.voices)
       for (const voice of lane) {
         const chain = this.voiceChains.get(voiceKey(voice));
-        if (chain && voice.effects) chain.update(voice.effects, voice.clipStart, voice.keyRate);
+        if (chain && voice.effects)
+          chain.update(voice.effects, voice.clipStart, voice.keyRate, voice.clock);
       }
     plan.trackEffects?.forEach((effects, t) => {
       const key = plan.trackIds?.[t] ?? `${t}`;
@@ -498,10 +509,16 @@ export class Mixer {
     this.resetLevels();
   }
 
+  /** The time, in flicks, a voice's or stage's times are counted in at timeline sample `n`. */
+  private timeOf(clock: Clock | undefined, n: number): number {
+    const t = n * this.flicksPerSample;
+    return clock ? clockAt(clock, t) : t;
+  }
+
   /** The value of a keyed field at timeline sample `n`. */
   private at(voice: MixVoice, keys: Key[] | undefined, plain: number, n: number): number {
     if (!keys) return plain;
-    const t = n * this.flicksPerSample - voice.clipStart;
+    const t = this.timeOf(voice.clock, n) - voice.clipStart;
     const value = valueAt(keys, voice.keyRate === undefined ? t : t * voice.keyRate);
     return typeof value === "number" ? value : plain;
   }
@@ -509,7 +526,7 @@ export class Mixer {
   /** A compound stage's value at timeline sample `n` (S7.2). */
   private stageAt(stage: MixStage, keys: Key[] | undefined, plain: number, n: number): number {
     if (!keys) return plain;
-    const value = valueAt(keys, (n * this.flicksPerSample - stage.keyStart) * stage.keyRate);
+    const value = valueAt(keys, (this.timeOf(stage.clock, n) - stage.keyStart) * stage.keyRate);
     return typeof value === "number" ? value : plain;
   }
 
@@ -578,7 +595,13 @@ export class Mixer {
       const key = voiceKey(voice);
       let chain = this.voiceChains.get(key);
       if (!chain) {
-        chain = new EffectChain(voice.effects, this.plan.rate, voice.clipStart, voice.keyRate);
+        chain = new EffectChain(
+          voice.effects,
+          this.plan.rate,
+          voice.clipStart,
+          voice.keyRate,
+          voice.clock,
+        );
         this.voiceChains.set(key, chain);
       }
       chain.process(sl, sr, inFrom - inBase, inTo - inFrom, inFrom);
@@ -614,21 +637,36 @@ export class Mixer {
       }
       const fadeFrom = voice.fadeStart ?? voice.start;
       const fadeTo = voice.fadeEnd ?? voice.end;
+      // Where the fades are counted from inside a remapped compound, in samples at the block's
+      // edges: between them it is as good as straight.
+      const along = (clock: Clock | undefined): [number, number] | null =>
+        clock
+          ? [
+              this.timeOf(clock, a) / this.flicksPerSample,
+              this.timeOf(clock, edge) / this.flicksPerSample,
+            ]
+          : null;
+      const own = along(voice.clock);
+      const outer = voice.outer?.map((st) => along(st.clock));
       for (let n = blockStart; n < blockEnd; n++) {
         const k = n - base;
         const f = (n - a) / BLOCK;
         let gain = gainA + (gainB - gainA) * f;
         if (outerA && outerB) gain *= outerA[0] + (outerB[0] - outerA[0]) * f;
-        if (voice.fadeIn > 0 && n < fadeFrom + voice.fadeIn)
-          gain *= fadeShape(voice.fadeInCurve, (n - fadeFrom) / voice.fadeIn);
-        if (voice.fadeOut > 0 && n >= fadeTo - voice.fadeOut)
-          gain *= fadeShape(voice.fadeOutCurve, (fadeTo - n) / voice.fadeOut);
+        const m = own ? own[0] + (own[1] - own[0]) * f : n;
+        if (voice.fadeIn > 0 && m < fadeFrom + voice.fadeIn)
+          gain *= fadeShape(voice.fadeInCurve, (m - fadeFrom) / voice.fadeIn);
+        if (voice.fadeOut > 0 && m >= fadeTo - voice.fadeOut)
+          gain *= fadeShape(voice.fadeOutCurve, (fadeTo - m) / voice.fadeOut);
         if (voice.outer)
-          for (const st of voice.outer) {
-            if (st.fadeIn > 0 && n < st.start + st.fadeIn)
-              gain *= fadeShape(st.fadeInCurve, (n - st.start) / st.fadeIn);
-            if (st.fadeOut > 0 && n >= st.end - st.fadeOut)
-              gain *= fadeShape(st.fadeOutCurve, (st.end - n) / st.fadeOut);
+          for (let o = 0; o < voice.outer.length; o++) {
+            const st = voice.outer[o] as MixStage;
+            const at = outer?.[o];
+            const p = at ? at[0] + (at[1] - at[0]) * f : n;
+            if (st.fadeIn > 0 && p < st.start + st.fadeIn)
+              gain *= fadeShape(st.fadeInCurve, (p - st.start) / st.fadeIn);
+            if (st.fadeOut > 0 && p >= st.end - st.fadeOut)
+              gain *= fadeShape(st.fadeOutCurve, (st.end - p) / st.fadeOut);
           }
         outL[k] =
           (outL[k] as number) + (sl[k] as number) * gain * (panA[0] + (panB[0] - panA[0]) * f);

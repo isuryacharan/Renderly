@@ -118,8 +118,8 @@ Good to know:
   compound: its background, in and out marks, track and master audio effects, and loudness.
 - Undo is for the whole project. If you undo the making of the compound you are in, the timeline
   goes back to the sequence around it.
-- A compound clip can play at another constant speed, but takes no speed curve, transition or audio
-  effects of its own. Add those inside.
+- A compound clip can play at another constant speed or with a [time remap](#time-remap), but takes
+  no speed curve, transition or audio effects of its own. Add those inside.
 
 ## The inspector's Video tab
 
@@ -199,6 +199,33 @@ clips backwards** in the command palette does the same. Large footage is hard to
 straight from its file, so a smaller copy is made in the background (see the jobs list). Until it
 is ready the clip may stutter while playing. A paused picture and every export always use your
 original file.
+
+### Time remap
+
+A time remap sets which moment of the footage shows at which moment of the clip, with keyframes. A
+clip can then speed up, slow down, stop and run backwards, as often as you like. It works on video,
+sound and compound clips.
+
+1. Select the clip and choose **Remap** in the Speed tab. Nothing changes yet: the clip gets
+   keyframes that say what it already does.
+2. Put the playhead where something should change and set **Source time** to the moment of the
+   footage you want to see there. That adds a keyframe.
+3. Press **Edit in the graph** to shape it. In the value graph a steep line is fast, a flat line
+   holds the picture, and a line going down plays backwards. The speed graph shows the same as a
+   speed. Drag keyframes and their handles.
+
+**Speed here** shows how fast the clip plays at the playhead. To hold a picture, give two keyframes
+the same source time, or choose **Hold** as the first one's easing.
+
+- The clip keeps its length. Trim it as usual: what you trim away comes back when you pull the edge
+  out again.
+- Sound follows the picture, and linked sound goes along. It is silent while the picture is held and
+  where it would play faster than 16 times normal speed.
+- A compound clip runs everything inside it at the remapped time. Transitions inside it show as
+  cuts.
+- A transition next to a remapped clip holds that clip's first or last frame.
+- Choose **Constant** to take the remap away. The clip then plays at one speed between the moments
+  it began and ended on.
 
 **Footage motion**, in the same tab, is for footage that moves:
 

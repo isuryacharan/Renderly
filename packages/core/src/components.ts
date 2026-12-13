@@ -778,8 +778,17 @@ registerComponent("retime", {
   shutter: z.number().min(0).max(720).default(0),
 });
 
+/**
+ * Time remap (version 32, S9.6, decision 0056; remap.ts): the source time shown, in flicks, keyed
+ * over the clip's time. It is then the clip's only timing: the clip has `in` 0, speed 1, no speed
+ * curve and no `reverse`. Only `clip.remap` adds or removes it; the keyframe commands edit its
+ * keys. No expression drives it: core has to know where its time turns.
+ */
+registerComponent("remap", { time: z.int().min(0).default(0) }, { still: true });
+
 /** Component types only their own commands add, change or remove, each with why. */
 export const OWN_COMMAND_COMPONENTS: Readonly<Record<string, string>> = {
   loudness: "Loudness changes through the loudness commands",
   reverse: "A clip is reversed through the reverse command",
+  remap: "A clip's time is remapped through the time remap command",
 };

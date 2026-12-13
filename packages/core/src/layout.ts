@@ -412,7 +412,8 @@ function sourceTimeAt(sequence: Pick<Sequence, "fps">, clip: Clip, time: number)
   const snapped = Math.round(time / frame) * frame;
   if (snapped < clip.start || snapped >= clipEnd(clip))
     throw new CommandError("rejected", "Put the playhead on the clip", "time");
-  return clip.in + Math.round(sourceOffset(clipTiming(clip), snapped - clip.start));
+  // A remap overshooting its source is held at its first moment (decision 0056).
+  return Math.max(0, clip.in + Math.round(sourceOffset(clipTiming(clip), snapped - clip.start)));
 }
 
 function insertSorted(markers: Clip["markers"] & object, marker: (Clip["markers"] & object)[0]) {

@@ -123,9 +123,18 @@ function clampTime(dt: number, T: number, side: Side): number {
 
 /** Speed of a one-value list (signed) or a pair (the velocity's length), per second, at `t`. */
 export function speedAt(keys: readonly Key[], t: number, scale: Scale): number {
+  const first = keys[0];
+  const last = keys[keys.length - 1];
+  if (!first || !last) return 0;
+  if ((t < first.t || t >= last.t) && (first.before || last.after)) {
+    // Outside keys that repeat or go on, the speed of what plays there, over a thousandth second.
+    const step = FLICKS_PER_SECOND / 2000;
+    const delta = scale.map((s, d) => elementAt(keys, t + step, d, s) - elementAt(keys, t, d, s));
+    return (delta.length === 1 ? (delta[0] as number) : length(delta)) * 2000;
+  }
   let i = -1;
   for (let k = 0; k < keys.length - 1; k++) if ((keys[k] as Key).t <= t) i = k;
-  if (i < 0 || t >= (keys[keys.length - 1] as Key).t) return 0;
+  if (i < 0 || t >= last.t) return 0;
   const left = keys[i] as Key;
   const right = keys[i + 1] as Key;
   const T = right.t - left.t;
