@@ -64,3 +64,4 @@ record.
 | [0051](0051-parallel-export.md) | Parallel export: chunks on several workers when the encoder is slow, one pass otherwise | Accepted (for the owner) |
 | [0052](0052-reverse-and-optical-flow.md) | Reverse, smooth slow motion and footage motion blur | Accepted (for the owner) |
 | [0054](0054-keyframes-from-a-sound.md) | Keyframes from a sound: its level or its beats, baked once | Accepted (for the owner) |
+| [0060](0060-transcript-editing.md) | Transcript editing: derived from the kept words, deletes time from the whole sequence, cuts where it is quiet | Accepted (for the owner) |
