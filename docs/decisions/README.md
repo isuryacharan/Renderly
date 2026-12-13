@@ -63,4 +63,4 @@ record.
 | [0050](0050-voice-over-and-beats.md) | Voice-over recording and beat detection | Accepted |
 | [0051](0051-parallel-export.md) | Parallel export: chunks on several workers when the encoder is slow, one pass otherwise | Accepted (for the owner) |
 | [0052](0052-reverse-and-optical-flow.md) | Reverse, smooth slow motion and footage motion blur | Accepted (for the owner) |
-| [0053](0053-noise-reduction-and-ducking.md) | Noise reduction with a learned, stored profile; ducking under detected speech | Proposed |
+| [0053](0053-noise-reduction-and-ducking.md) | Noise reduction with a learned, stored profile; ducking under detected speech | Accepted (for the owner) |

@@ -1,6 +1,6 @@
 # 0053. Noise reduction and ducking
 
-- Status: Proposed
+- Status: Accepted on the owner's behalf while the owner was away, 2026-12-13 (as relayed by the lead session)
 - Date: 2026-12-13
 - Slice: S8.3 (noise reduction and ducking), post-1.0 plan, phase 2, M8 Audio depth
 
