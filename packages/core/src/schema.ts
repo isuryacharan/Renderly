@@ -198,11 +198,9 @@ export const ProjectImage = z.strictObject({
  * picture kept in the project folder, magnified to cover the frame (`image`). `color` is
  * `#rrggbb` and is also what shows where there is no clip, under the picture's transparent parts,
  * and while the picture loads; an `image` background without a picture shows the colour.
- * `transparent` (version 32) leaves what no clip covers see-through: a PNG sequence or an alpha
- * video keeps it, and other exports show it black.
  */
 export const Background = z.strictObject({
-  kind: z.enum(["color", "blur", "image", "transparent"]).default("color"),
+  kind: z.enum(["color", "blur", "image"]).default("color"),
   color: z
     .string()
     .regex(/^#[0-9a-f]{6}$/, "must be a colour like #1a2b3c")

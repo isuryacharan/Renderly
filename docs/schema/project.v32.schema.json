@@ -413,8 +413,7 @@
                 "enum": [
                   "color",
                   "blur",
-                  "image",
-                  "transparent"
+                  "image"
                 ]
               },
               "color": {
