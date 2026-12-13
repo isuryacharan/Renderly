@@ -57,8 +57,8 @@ async function readProject(dir: Dir): Promise<Project> {
 }
 
 /**
- * Copies a project under a new id and name, with its copied media, cache (and so its cover) and
- * packs. Backups stay with the original. Returns the new folder.
+ * Copies a project under a new id and name, with its copied media, cache (and so its cover, but
+ * not its rendered ranges) and packs. Backups stay with the original. Returns the new folder.
  */
 export async function duplicateProject(root: Dir, folder: string, name: string): Promise<string> {
   const source = await subdir(root, folder, false);
@@ -66,7 +66,9 @@ export async function duplicateProject(root: Dir, folder: string, name: string):
   const copy = await createProject(root, { ...project, id: createId(), name, revision: 0 });
   const target = await subdir(root, copy, false);
   for (const part of ["media", "cache", "packs"]) {
-    await copyDir(await subdir(source, part), await subdir(target, part));
+    // Rendered ranges can be gigabytes and are made again where they are needed.
+    const skip = part === "cache" ? ["prerender"] : [];
+    await copyDir(await subdir(source, part), await subdir(target, part), skip);
   }
   const from = await readMeta(source);
   const to = await readMeta(target);

@@ -134,6 +134,7 @@ export const exports = {
   "export.job.progressLabel": "{name} progress",
   "export.job.progress.frames": "{done} of {total} frames · {percent}%",
   "export.job.progress.seconds": "{done} of {total} seconds · {percent}%",
+  "export.job.progress.parts": "{done} of {total} parts · {percent}%",
   "export.job.progress.other": "{done} of {total}  · {percent}%",
   "export.job.starting": "Starting…",
   "export.job.paused": "Paused at {percent}%",

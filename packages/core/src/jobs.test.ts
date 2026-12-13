@@ -99,6 +99,21 @@ describe("Jobs", () => {
     expect(jobs.get(b.id)?.state).toBe("cancelled");
   });
 
+  it("forgets one finished job, never a running one", async () => {
+    const jobs = new Jobs();
+    let finish = () => {};
+    const { id, done } = jobs.start<null>("a", "A", () => ({
+      done: new Promise((resolve) => (finish = () => resolve({ ok: true, value: null }))),
+      cancel: () => {},
+    }));
+    jobs.forget(id);
+    expect(jobs.list()).toHaveLength(1);
+    finish();
+    await done;
+    jobs.forget(id);
+    expect(jobs.list()).toHaveLength(0);
+  });
+
   it("measures how long a job ran", async () => {
     let now = 1000;
     const jobs = new Jobs(() => now);

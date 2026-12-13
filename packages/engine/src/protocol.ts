@@ -8,6 +8,7 @@ import type { BackgroundImageData } from "./background-image";
 import type { TextFontData, TextItemData } from "./text-layouts";
 import type { BackgroundSettings } from "@renderly/core";
 import type { DeviceInfo, DeviceTier, Flicks, MediaInput, OpenResult } from "@renderly/media";
+import type { CachedRange, RangePlay } from "./prerender";
 import type { PreviewScale, Size, ViewerView } from "./layout";
 import type { Cut, PreviewOverride } from "./timeline";
 import type { ScopeFrame, ScopeSettings } from "./scopes";
@@ -99,6 +100,21 @@ export interface RenderStats {
   };
   /** The device's tier (decision 0022): its budgets are smaller below "high". */
   tier: DeviceTier;
+  /**
+   * Prerendered ranges (S9.3, decision 0055) since the last play started: frames shown from them,
+   * and how ranges drawn live have played since the last report (totals of this play).
+   */
+  ranges: {
+    offered: number;
+    /** A range is on screen now. */
+    showing: boolean;
+    presented: number;
+    dropped: number;
+    late: number;
+    /** Ranges begun. */
+    entered: number;
+    live: RangePlay[];
+  };
   /** Pack effects (S3.2): those that cannot run, and the time per frame of those that ran. */
   effects: EffectStatus[];
   /**
@@ -219,6 +235,12 @@ export type ToRenderer =
    * ends it. Never part of the edit list, and the export worker has no such message.
    */
   | { type: "preview-effect"; override: PreviewOverride | null }
+  /**
+   * The prerendered ranges (S9.3) playback may show in place of drawing live, replacing the ones
+   * offered before; only ranges whose pictures are those of the edit list now in use. `frame` and
+   * `length` are the sequence's frame and a range's length in flicks.
+   */
+  | { type: "ranges"; ranges: CachedRange[]; frame: Flicks; length: Flicks }
   /** The matte view (S2.7): shows `layer`'s alpha as grey instead of the picture; null ends it. */
   | { type: "matte"; layer: number | null }
   /**
@@ -273,6 +295,8 @@ export type FromRenderer =
   | { type: "magnifier-value"; rgb: [number, number, number]; texel: [number, number] }
   /** A pack effect cannot run (its shader does not compile): it is skipped. Sent once. */
   | { type: "effect-error"; key: string; message: string }
+  /** A range's file could not be played: it is drawn live, and the range is no longer offered. */
+  | { type: "range-failed"; key: string; message: string }
   /**
    * The GPU context was lost (a driver fault, the graphics process restarting, too little graphics
    * memory) or came back; the picture is drawn again once it is back (decision record 0021).

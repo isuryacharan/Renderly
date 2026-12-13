@@ -873,6 +873,95 @@ function readWav(bytes) {
   throw new Error("not a WAV file with sound");
 }
 
+/**
+ * Plays from `from` for `seconds` and keeps what the viewer shows, at most one picture a frame,
+ * then rests on each of those frames and compares: the picture drawn live against the one played.
+ * The frame is told by the picture itself, the nearest of the playhead's and its neighbours.
+ */
+const CAPTURE = async ({ from, seconds, every = 1 }) => {
+  const link = window.renderlyViewer;
+  const view = window.renderlyTimeline["options"].view;
+  const { fps } = window.renderlyTimeline.sequence;
+  const F = (705_600_000 * fps[1]) / fps[0];
+  const canvas = document.querySelector(".viewer__canvas");
+  const [w, h] = [canvas.width, canvas.height];
+  const scratch = new OffscreenCanvas(w, h);
+  const ctx = scratch.getContext("2d", { willReadFrequently: true });
+  const grab = () => {
+    ctx.drawImage(canvas, 0, 0);
+    return ctx.getImageData(0, 0, w, h).data;
+  };
+  const refresh = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const rest = async (k) => {
+    view.set({ playhead: Math.round(k * F) });
+    await link.settled();
+    await link.preview.seek(Math.round(k * F));
+    for (let i = 0; i < 4; i++) await refresh();
+    return grab();
+  };
+  const difference = (a, b) => {
+    let sum = 0;
+    let max = 0;
+    let far = 0;
+    for (let i = 0; i < a.length; i += 4)
+      for (let c = 0; c < 3; c++) {
+        const d = Math.abs(a[i + c] - b[i + c]);
+        sum += d;
+        if (d > max) max = d;
+        if (d > 8) far++;
+      }
+    const n = (a.length / 4) * 3;
+    return { mean: sum / n, max, far: far / n };
+  };
+  await rest(Math.round(from / F));
+  await link.play();
+  const taken = [];
+  const started = performance.now();
+  let last = -1;
+  while (performance.now() - started < seconds * 1000 + 3000) {
+    await refresh();
+    const at = link.preview.readPlayhead().time;
+    const k = Math.floor(at / F);
+    if (at >= from + seconds * 705_600_000) break;
+    if (!link.preview.readPlayhead().playing || k === last || k % every !== 0) continue;
+    last = k;
+    taken.push({ k, data: grab() });
+  }
+  const stats = link.stats;
+  await link.pause();
+  const frames = [];
+  let shown = null;
+  let best = null;
+  for (const { k, data } of taken.filter((_, i) => i % Math.ceil(taken.length / 60) === 0)) {
+    best = null;
+    for (const at of [k, k - 1, k + 1, k - 2]) {
+      if (at < 0) continue;
+      const live = await rest(at);
+      const d = { at, ...difference(data, live) };
+      if (!best || d.mean < best.mean) best = { ...d, live, data };
+      if (d.mean < 1.5) break;
+    }
+    frames.push([k, best.at - k, +best.mean.toFixed(3), best.max, +best.far.toFixed(5)]);
+    if (k >= 30 && !shown) shown = best;
+  }
+  const png = async (data) => {
+    ctx.putImageData(new ImageData(data, w, h), 0, 0);
+    const blob = await scratch.convertToBlob();
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.readAsDataURL(blob);
+    });
+  };
+  return {
+    frames,
+    taken: taken.length,
+    stats: { w, h, ranges: stats?.ranges, dropped: stats?.dropped },
+    cached: await png((shown ?? best).data),
+    live: await png((shown ?? best).live),
+  };
+};
+
 /** A mono 16-bit WAV of `samples`. */
 function writeWav(samples, rate) {
   const bytes = Buffer.alloc(44 + samples.length * 2);
@@ -1452,6 +1541,442 @@ const scenarios = {
       `a cancelled detection: ${JSON.stringify(cancelled).slice(0, 300)}`,
     );
     return `${wanted.length} beats, 0 missed, 0 extra, mean ${(errors.reduce((a, b) => a + b, 0) / errors.length).toFixed(2)} ms, worst ${Math.max(...errors).toFixed(2)} ms off; found in ${first} ms, again in ${second.ms.toFixed(1)} ms, after reopening ${reopened.ms.toFixed(1)} ms; said ${JSON.stringify(message)}`;
+  },
+
+  async "prerender: a rendered range plays in place of live drawing, frame for frame; edits, undo, export and broken files"({
+    context,
+  }) {
+    const lab = await openLab(context);
+    const folder = await lab.evaluate(async () => {
+      // MP4: its frame times are exact, so a frame at rest is the frame that played.
+      await mediaLab.makeLongGop("cards.mp4", {
+        seconds: 10,
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        gop: 1,
+      });
+      const folder = await mediaLab.createProject("Prerender");
+      await mediaLab.open(folder);
+      await mediaLab.importOutside(["cards.mp4"]);
+      await mediaLab.close();
+      return folder;
+    });
+    await lab.close();
+    let page = await openEditor(context, folder);
+    await until(page, () => document.querySelectorAll(".r-bin__item").length === 1);
+    // Ten seconds of footage under a graded, turned copy of itself and a text: five ranges.
+    const ids = await page.evaluate(() => {
+      const t = window.renderlyTimeline;
+      const store = t["options"].store;
+      const run = (type, payload) => {
+        const result = store.dispatch({ type, payload });
+        if (!result.ok) throw new Error(result.error.message);
+      };
+      t.addMedia(t["project"].media[0], 0, null);
+      const [track, top] = ["v100000000000000", "v200000000000000"];
+      run("track.add", { sequence: t.sequence.id, id: track, kind: "video" });
+      const base = t.sequence.tracks.flatMap((x) => x.clips)[0];
+      run("clip.add", {
+        track,
+        clips: [{ id: top, media: base.media, start: 0, duration: base.duration }],
+      });
+      const set = (component, field, value) =>
+        run("component.setMany", { clips: [top], component, field, value });
+      set("transform", "scale", [0.5, 0.5]);
+      set("transform", "rotation", 12);
+      set("transform", "position", [0.15, 0.1]);
+      set("adjust", "contrast", 0.4);
+      set("adjust", "saturation", 0.3);
+      return { base: base.id, top };
+    });
+    await page.evaluate(() => window.renderlyActions.run("text.add"));
+    await until(page, () => window.renderlyViewer.updates > 0);
+    await page.evaluate(() => window.renderlyViewer.settled());
+    const S = SECOND;
+    const marks = () =>
+      page.evaluate(
+        (S) =>
+          window.renderlyPrerender
+            .marks()
+            .map(({ start, end, state }) => [
+              state,
+              +(start / S).toFixed(3),
+              +(end / S).toFixed(3),
+            ]),
+        S,
+      );
+    const idle = () => page.evaluate(() => window.renderlyPrerender.idle());
+    const jobs = () =>
+      page.evaluate(() =>
+        window.renderlyExports.jobs
+          .list()
+          .filter((j) => j.kind === "prerender")
+          .map((j) => ({ state: j.state, result: j.result })),
+      );
+    const expectMarks = async (wanted, what) => {
+      let found;
+      for (const limit = Date.now() + 5000; ;) {
+        await idle();
+        found = JSON.stringify(await marks());
+        if (found === JSON.stringify(wanted) || Date.now() > limit) break;
+        await page.waitForTimeout(50);
+      }
+      check(found === JSON.stringify(wanted), `${what}: ${found}`);
+    };
+    const reopen = async (target = null) => {
+      page = await openEditor(context, folder, target);
+      await until(page, () => window.renderlyViewer.updates > 0);
+      await page.evaluate(() => window.renderlyViewer.settled());
+      await page.evaluate(async () => {
+        while (!window.renderlyPrerender) await new Promise((r) => setTimeout(r, 20));
+      });
+      await idle();
+    };
+    await expectMarks([], "marks before anything was rendered");
+
+    // "Render the selection" from the timeline's menu, for the marked first four seconds.
+    await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      const { store, view } = t["options"];
+      store.dispatch({
+        type: "sequence.mark",
+        payload: { sequence: t.sequence.id, in: 0, out: 4 * S },
+      });
+      view.set({ selection: [] });
+    }, S);
+    const menu = page.getByRole("button", { name: "Rendered parts" });
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Render the selection for playback" }).click();
+    await page.getByText("Rendering 2 parts").waitFor({ timeout: 5000 });
+    await expectMarks([["cached", 0, 4]], "marks after rendering four seconds");
+
+    // Played: the rendered parts, then live drawing, every picture the one drawn at rest.
+    const seen = await page.evaluate(CAPTURE, { from: 0, seconds: 5 });
+    const inside = seen.frames.filter(([k, off]) => k + off > 0 && k + off < 120);
+    const beyond = seen.frames.filter(([k, off]) => k + off >= 121);
+    const worst = Math.max(...inside.map(([, , mean]) => mean));
+    const far = Math.max(...inside.map(([, , , , far]) => far));
+    log(`  ${JSON.stringify(seen.stats.ranges)} ${inside.length} + ${beyond.length} pictures`);
+    check(
+      seen.stats.ranges.entered === 2 && seen.stats.ranges.presented >= 115,
+      `the rendered parts were not played: ${JSON.stringify(seen.stats)}`,
+    );
+    check(seen.stats.ranges.dropped === 0, `${seen.stats.ranges.dropped} rendered frames dropped`);
+    // The picture is the playhead's frame, or the one before it where the page read it just ahead
+    // of the screen, exactly as while drawing live.
+    check(
+      inside.length >= 30 && inside.every(([, off]) => off === 0 || off === -1),
+      `a rendered part showed another frame: ${JSON.stringify(inside)}`,
+    );
+    check(
+      worst < 0.6 && far < 0.01,
+      `rendered pictures are ${worst} steps off, ${far} of them far`,
+    );
+    check(
+      beyond.length >= 5 && beyond.every(([, , mean]) => mean < 0.01),
+      `live drawing after a rendered part differs: ${JSON.stringify(beyond)}`,
+    );
+
+    // Only the moving picture: at rest, while scrubbing, for scopes and for the eyedropper the
+    // frame is drawn live.
+    const showing = (wanted) =>
+      until(page, (w) => window.renderlyViewer.stats?.ranges.showing === w, wanted, {
+        timeout: 5000,
+      });
+    const playFrom = (t) =>
+      page.evaluate(async (t) => {
+        window.renderlyTimeline["options"].view.set({ playhead: t });
+        await window.renderlyViewer.preview.seek(t);
+        await window.renderlyViewer.play();
+      }, t);
+    await playFrom(0);
+    await showing(true);
+    const rested = await page.evaluate(async () => {
+      const link = window.renderlyViewer;
+      const canvas = document.querySelector(".viewer__canvas");
+      const grab = async () => {
+        for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+        const c = new OffscreenCanvas(canvas.width, canvas.height).getContext("2d");
+        c.drawImage(canvas, 0, 0);
+        return c.getImageData(0, 0, canvas.width, canvas.height).data;
+      };
+      await link.pause();
+      const t = window.renderlyTimeline["options"].view.get().playhead;
+      // The exact frame is decoded first; until then the part's own picture stays.
+      const first = await grab();
+      let paused = first;
+      const limit = performance.now() + 5000;
+      while (paused.every((v, i) => v === first[i]) && performance.now() < limit)
+        paused = await grab();
+      await link.preview.seek(0);
+      await link.preview.seek(t);
+      const sought = await grab();
+      return paused.reduce((n, v, i) => n + (v !== sought[i] ? 1 : 0), 0);
+    });
+    check(rested === 0, `${rested} bytes of the paused picture are not the live one`);
+    await playFrom(0);
+    await showing(true);
+    await page.evaluate(() => window.renderlyActions.run("layout.scopes"));
+    await showing(false);
+    await page.evaluate(() => window.renderlyActions.run("layout.scopes"));
+    await page.evaluate(() => window.renderlyViewer.pause());
+    await playFrom(0);
+    await showing(true);
+    const picked = await page.evaluate(
+      (clip) => window.renderlyViewer.pickKeyColour(clip, 0.06, 0.9),
+      ids.base,
+    );
+    check(picked.ok, `the eyedropper found no colour: ${JSON.stringify(picked)}`);
+    await page.evaluate(() => window.renderlyViewer.pause());
+
+    // All of it; then an edit inside one part makes that one old and no other, undo brings it back.
+    const renderAll = async () => {
+      await page.evaluate(() => window.renderlyPrerender.render(0, 1e12));
+      await idle();
+    };
+    await renderAll();
+    await expectMarks([["cached", 0, 10]], "marks with everything rendered");
+    const before = (await jobs()).length;
+    await page.evaluate((S) => {
+      const t = window.renderlyTimeline;
+      const result = t["options"].store.dispatch({
+        type: "text.add",
+        payload: {
+          track: t.sequence.tracks.find((x) => x.kind === "text").id,
+          id: "t100000000000000",
+          start: 6.5 * S,
+          duration: S,
+          content: "Only here",
+        },
+      });
+      if (!result.ok) throw new Error(result.error.message);
+    }, S);
+    await expectMarks(
+      [
+        ["cached", 0, 6],
+        ["cached", 8, 10],
+      ],
+      "marks after an edit between 6.5 and 7.5 s",
+    );
+    await page.evaluate(() => window.renderlyTimeline["options"].store.undo());
+    await expectMarks([["cached", 0, 10]], "marks after undoing it");
+    check((await jobs()).length === before, "undoing an edit rendered something again");
+
+    // Exports: the same file with everything rendered and with nothing.
+    const exportTo = (name) =>
+      page.evaluate(async (name) => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("outside", { create: true });
+        const handle = await dir.getFileHandle(name, { create: true });
+        const result = await window.renderlyExports.start(
+          {
+            kind: "video",
+            preset: "hd",
+            container: "mp4",
+            videoCodec: "avc",
+            size: 720,
+            rate: "sequence",
+            quality: "high",
+            videoMbps: 8,
+            audioCodec: "aac",
+            audioKbps: 192,
+            audioFormat: "wav",
+            gifWidth: 480,
+            gifFps: 15,
+            captions: "burn",
+            sidecar: "none",
+          },
+          null,
+          handle,
+        ).done;
+        if (!result.ok) throw new Error(JSON.stringify(result));
+        const bytes = new Uint8Array(await (await handle.getFile()).arrayBuffer());
+        // The creation and modification times every MP4 export stamps (mvhd, tkhd, mdhd).
+        const tag = (i, t) => [...t].every((c, k) => bytes[i + k] === c.charCodeAt(0));
+        for (let i = 4; i < bytes.length - 24; i++)
+          if (tag(i, "mvhd") || tag(i, "tkhd") || tag(i, "mdhd"))
+            bytes.fill(0, i + 8, i + (bytes[i + 4] === 1 ? 24 : 16));
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        return `${bytes.length} ${[...digest].map((b) => b.toString(16)).join("")}`;
+      }, name);
+    const withRendered = await exportTo("with.mp4");
+
+    // The line on the ruler says it in words; pictures of it for the record.
+    const ruler = await page.evaluate(() => {
+      const box = window.renderlyTimeline.canvas.getBoundingClientRect();
+      return { x: box.x, y: box.y };
+    });
+    await page.mouse.move(ruler.x + 60, ruler.y + 8);
+    await until(page, () => window.renderlyTimeline.canvas.title.startsWith("Rendered:"));
+
+    // Broken files. One cut short is not whole: deleted, and drawn live. One damaged inside fails
+    // while it plays: dropped, and the play goes on live.
+    const damage = (how) =>
+      page.evaluate(
+        async ({ folder, how }) => {
+          const key = window.renderlyPrerender.ranges().ranges[how === "cut" ? 1 : 0].key;
+          let dir = await navigator.storage.getDirectory();
+          for (const part of ["projects", folder, "cache", "prerender"])
+            dir = await dir.getDirectoryHandle(part);
+          const handle = await dir.getFileHandle(`${key}.mp4`);
+          const size = (await handle.getFile()).size;
+          const writable = await handle.createWritable({ keepExistingData: true });
+          if (how === "cut") await writable.truncate(Math.floor(size / 2));
+          else
+            await writable.write({ type: "write", position: 0, data: new Uint8Array(size - 16) });
+          await writable.close();
+          return key;
+        },
+        { folder, how },
+      );
+    await damage("cut");
+    await damage("inside");
+    await page.close();
+    await reopen();
+    await expectMarks(
+      [
+        ["cached", 0, 2],
+        ["cached", 4, 10],
+      ],
+      "marks after a file was cut short",
+    );
+    await playFrom(0);
+    await until(page, (S) => window.renderlyViewer.preview.readPlayhead().time > 1.5 * S, S, {
+      timeout: 15_000,
+    });
+    await page.evaluate(() => window.renderlyViewer.pause());
+    await expectMarks([["cached", 4, 10]], "marks after a damaged file was played");
+    const wrong = await page.evaluate(() =>
+      [...document.querySelectorAll(".r-toast--danger")].map((x) => x.textContent),
+    );
+    check(wrong.length === 0, `a broken rendered file showed ${JSON.stringify(wrong)}`);
+
+    // Deleted from the menu, the export is the same; then the tab is killed while rendering.
+    await page.evaluate(() => window.renderlyActions.run("prerender.clear"));
+    await expectMarks([], "marks after deleting the rendered parts");
+    const without = await exportTo("without.mp4");
+    check(withRendered === without, `exports differ: ${withRendered} and ${without}`);
+    await page.evaluate(() => void window.renderlyPrerender.render(0, 1e12));
+    await until(page, () => window.renderlyPrerender.marks().some((m) => m.state === "cached"));
+    const cdp = await context.newCDPSession(page);
+    const died = page.waitForEvent("crash", { timeout: 10_000 });
+    cdp.send("Page.crash").catch(() => undefined);
+    await died;
+    await reopen(watch(await context.newPage()));
+    const left = await marks();
+    check(
+      left.length > 0 && left.every(([state]) => state === "cached"),
+      `marks after the tab was killed: ${JSON.stringify(left)}`,
+    );
+    const whole = await page.evaluate(CAPTURE, { from: 0, seconds: 3 });
+    check(
+      whole.frames.every(([, off, mean]) => (off === 0 || off === -1) && mean < 0.6),
+      `pictures after the tab was killed: ${JSON.stringify(whole.frames)}`,
+    );
+
+    // The limit: no more than it is kept, what is on the timeline now last to go, and said.
+    await renderAll();
+    await expectMarks([["cached", 0, 10]], "marks with everything rendered again");
+    const kept = await page.evaluate(async () => {
+      const p = window.renderlyPrerender;
+      const used = (await p.usage()).bytes;
+      p["store"]["options"].limitBytes = Math.round(used * 1.1);
+      const t = window.renderlyTimeline;
+      t["options"].store.dispatch({
+        type: "component.setMany",
+        payload: {
+          clips: ["v200000000000000"],
+          component: "transform",
+          field: "rotation",
+          value: 30,
+        },
+      });
+      await p.render(0, 1e12);
+      await p.idle();
+      return { limit: p["store"]["options"].limitBytes, ...(await p.usage()) };
+    });
+    check(kept.bytes <= kept.limit, `kept ${kept.bytes} bytes, the limit is ${kept.limit}`);
+    await expectMarks([["cached", 0, 10]], "marks with a limit for one version");
+
+    // By itself: five more layers for a second are more than this machine's decoders.
+    await page.evaluate((S) => {
+      const p = window.renderlyPrerender;
+      p["store"]["options"].limitBytes = undefined;
+      const t = window.renderlyTimeline;
+      const { store } = t["options"];
+      const media = t["project"].media[0].id;
+      for (let i = 0; i < 5; i++) {
+        const track = `w${i}00000000000000`;
+        for (const [type, payload] of [
+          ["track.add", { sequence: t.sequence.id, id: track, kind: "video" }],
+          [
+            "clip.add",
+            { track, clips: [{ id: `x${i}00000000000000`, media, start: 4 * S, duration: S }] },
+          ],
+          [
+            "component.setMany",
+            {
+              clips: [`x${i}00000000000000`],
+              component: "transform",
+              field: "scale",
+              value: [0.2, 0.2],
+            },
+          ],
+        ]) {
+          const result = store.dispatch({ type, payload });
+          if (!result.ok) throw new Error(result.error.message);
+        }
+      }
+    }, S);
+    await expectMarks(
+      [
+        ["cached", 0, 4],
+        ["needed", 4, 6],
+        ["cached", 6, 10],
+      ],
+      "marks with a part over budget",
+    );
+    const bar = {
+      clip: { x: ruler.x - 160, y: ruler.y - 44, width: 1200, height: 200 },
+    };
+    const picture = async (name) => {
+      for (const theme of ["dark", "light"]) {
+        await setTheme(page, theme);
+        await page.evaluate(
+          () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+        );
+        await page.screenshot({ path: out(`prerender-${name}-${theme}.png`), ...bar });
+      }
+      await setTheme(page, "dark");
+    };
+    await picture("ruler");
+    await page.getByRole("button", { name: "Rendered parts" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Render slow parts automatically" }).waitFor();
+    await shots(page, page, "prerender-menu");
+    await page.getByRole("menuitemcheckbox", { name: "Render slow parts automatically" }).click();
+    // Paused as it begins: no frame more until it goes on.
+    const job = await page.evaluate(async () => {
+      const { jobs } = window.renderlyExports;
+      const p = window.renderlyPrerender;
+      while (!p.marks().some((m) => m.state === "rendering"))
+        await new Promise((resolve) => p.subscribe(resolve));
+      const { id } = jobs.list().find((j) => j.kind === "prerender" && j.state === "running");
+      jobs.pause(id);
+      return id;
+    });
+    await picture("rendering");
+    check(
+      (await marks()).some(([state]) => state === "rendering"),
+      `a paused job went on: ${JSON.stringify(await marks())}`,
+    );
+    await page.evaluate((id) => window.renderlyExports.jobs.resume(id), job);
+    await expectMarks([["cached", 0, 10]], "marks after automatic rendering");
+    check(
+      (await jobs()).every((job) => job.state !== "failed"),
+      `a job failed: ${JSON.stringify(await jobs())}`,
+    );
+    return `${inside.length} rendered pictures at most ${worst} steps of 255 off on average, ${(far * 100).toFixed(2)}% of values more than 8; ${kept.bytes} of ${kept.limit} bytes kept; killed tab kept ${JSON.stringify(left)}`;
   },
 
   async "proxies: a proxied 4K long-GOP scrub is frame-exact at display rate; export is the same with proxies on or off; removal and a missing proxy fall back"({

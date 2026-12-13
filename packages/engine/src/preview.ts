@@ -30,6 +30,7 @@ import {
   type OpenResult,
   type Supervised,
 } from "@renderly/media";
+import type { CachedRange } from "./prerender";
 import type { PreviewScale, Size, ViewerView } from "./layout";
 import type { FromRenderer, LoadResult, RenderStats, ToRenderer } from "./protocol";
 import type { Cut, PreviewOverride } from "./timeline";
@@ -135,6 +136,14 @@ export interface Preview {
    * nothing saved, never exported); null ends it and the picture is as before.
    */
   setPreviewEffect(override: PreviewOverride | null): void;
+  /**
+   * The prerendered ranges playback may show (S9.3, decision 0055), replacing the ones offered
+   * before. Offer fewer before an `update` that changes a range's pictures, more after it.
+   * `frame` and `length`: the sequence's frame and a range's length in flicks.
+   */
+  setRanges(ranges: CachedRange[], frame: Flicks, length: Flicks): void;
+  /** A range's file could not be played; it was drawn live and is no longer offered. */
+  onRangeFailed(listener: (key: string, message: string) => void): void;
   /** A pack effect cannot run (its shader does not compile; it is skipped): once per effect. */
   onEffectError(listener: (key: string, message: string) => void): void;
   /**
@@ -265,6 +274,7 @@ export async function createPreview(
   }) => void)[] = [];
   const errorListeners: ((message: string) => void)[] = [];
   const effectErrorListeners: ((key: string, message: string) => void)[] = [];
+  const rangeListeners: ((key: string, message: string) => void)[] = [];
   const contextListeners: ((lost: boolean) => void)[] = [];
   // The renderer says it is ready once it has its GPU context, or why it could not get one.
   let started: { resolve: () => void; reject: (error: Error) => void } | null = null;
@@ -288,6 +298,9 @@ export async function createPreview(
         return;
       case "effect-error":
         for (const listener of effectErrorListeners) listener(message.key, message.message);
+        return;
+      case "range-failed":
+        for (const listener of rangeListeners) listener(message.key, message.message);
         return;
       case "gpu-context":
         for (const listener of contextListeners) listener(message.lost);
@@ -485,6 +498,8 @@ export async function createPreview(
     setTextFonts: (fonts) => send({ type: "text-fonts", fonts }),
     setTextItem: (key, item) => send({ type: "text-item", key, item }),
     setPreviewEffect: (override) => send({ type: "preview-effect", override }),
+    setRanges: (ranges, frame, length) => send({ type: "ranges", ranges, frame, length }),
+    onRangeFailed: (listener) => void rangeListeners.push(listener),
     onEffectError: (listener) => void effectErrorListeners.push(listener),
     async pickSource(layer, x, y) {
       const reply = await request<Extract<Reply, { type: "picked" }>>((id) => ({

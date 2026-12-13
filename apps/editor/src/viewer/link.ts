@@ -22,6 +22,7 @@ import { itemLibrary } from "../items/library";
 import { captionStyles } from "../captions/caption-styles";
 import { onTextFontFeed, textFontFeed } from "../fonts/text-fonts";
 import { onProjectProxies, projectProxies } from "../proxies/proxies";
+import { onPrerender, prerender } from "../prerender/prerender";
 import { onReverseCopies, reverseCopies } from "../reverse/copies";
 import { transitionLibrary } from "../effects/transitions";
 import {
@@ -49,6 +50,7 @@ import {
   type EffectItemData,
   type StickerData,
   type AudioOpenResult,
+  type CachedRange,
   type MixPlan,
   type Preview,
   type PreviewOverride,
@@ -76,6 +78,9 @@ function soundReason(result: AudioOpenResult): string | undefined {
   }
 }
 
+/** How long a paused project rests before its prerendered ranges are looked up for it, ms. */
+const OFFER_MS = 250;
+
 /** Refreshes to wait for a play request to take effect before giving up (about 2 s at 60 Hz). */
 const START_TIMEOUT_REFRESHES = 120;
 
@@ -89,6 +94,9 @@ export class EngineLink {
   private sentHash: string | null = null;
   /** The timeline plays at least to here (a recording is running, S8.4); 0 when not. */
   private heldOpen = 0;
+  /** The prerendered ranges the engine may play (S9.3), and the wait before they are renewed. */
+  private offered: CachedRange[] = [];
+  private offerTimer: ReturnType<typeof setTimeout> | null = null;
   private syncing = false;
   private again = false;
   private graph: SequenceGraph | null = null;
@@ -290,6 +298,11 @@ export class EngineLink {
     preview.onStats((stats) => {
       this.stats = stats;
       effectLibrary.reportTimes(stats.effects);
+      prerender?.report(stats);
+    });
+    preview.onRangeFailed((key) => {
+      this.offered = this.offered.filter((range) => range.key !== key);
+      prerender?.failed(key);
     });
     this.cleanup.push(store.subscribe(() => this.sync()));
     // Proxies switched on or off, made or removed: the pictures' files change (decision 0048).
@@ -312,6 +325,17 @@ export class EngineLink {
       }),
     );
     this.cleanup.push(() => unsubscribeCopies?.());
+    // Ranges rendered, deleted or no longer good (decision 0055).
+    let unsubscribeRanges: (() => void) | null = null;
+    this.cleanup.push(
+      onPrerender((value) => {
+        unsubscribeRanges?.();
+        unsubscribeRanges = value?.subscribe(() => this.renewRanges()) ?? null;
+        this.renewRanges();
+      }),
+      () => unsubscribeRanges?.(),
+      () => this.offerTimer !== null && clearTimeout(this.offerTimer),
+    );
     this.cleanup.push(status.subscribe(() => this.sync()));
     this.cleanup.push(
       view.select(
@@ -572,6 +596,11 @@ export class EngineLink {
   ): Promise<{ ok: true; color: string } | { ok: false; reason: string }> {
     await this.settled();
     await this.seekChain;
+    if (this.view.get().playing && this.stats?.ranges.showing) {
+      // The picture now comes from a rendered range; the clip's own picture is drawn at rest.
+      await this.pause();
+      await this.preview.seek(this.view.get().playhead);
+    }
     const graph = this.graph;
     const shown =
       graph && frameAt(graph, this.view.get().playhead).layers.find((l) => l.clip === clip);
@@ -609,6 +638,43 @@ export class EngineLink {
 
   // --- project to engine ---
 
+  /**
+   * Gives the engine the prerendered ranges it may play. At any moment those are only ranges of
+   * the edit list the engine has: before an update the ones the edit leaves alone (`keep`), after
+   * it all there are for the project as it now is.
+   */
+  private offerRanges(keep = false): void {
+    if (this.offerTimer !== null) clearTimeout(this.offerTimer);
+    this.offerTimer = null;
+    if (this.closed) return;
+    const none = { ranges: [] as CachedRange[], frame: 0, length: 0 };
+    // Looking them up takes a moment on a long timeline: only while they are in use.
+    const idle = keep && !this.view.get().playing;
+    const { ranges, frame, length } =
+      !prerender || idle || this.view.get().source ? none : prerender.ranges();
+    const name = (range: CachedRange) => `${range.key}@${range.start}`;
+    const before = new Set(this.offered.map(name));
+    const next = keep ? ranges.filter((range) => before.has(name(range))) : ranges;
+    if (next.length === 0 && this.offered.length === 0 && frame === this.offeredFrame) return;
+    if (next.length === before.size && next.every((range) => before.has(name(range)))) return;
+    this.offered = next;
+    this.offeredFrame = frame;
+    this.preview.setRanges(next, frame, length);
+  }
+  private offeredFrame = 0;
+
+  /** The ranges changed: at once while playing, else after a rest. */
+  private renewRanges(): void {
+    if (this.syncing || !this.loaded || this.closed) return;
+    if (this.view.get().playing) return this.offerRanges();
+    this.offerTimer ??= setTimeout(() => {
+      this.offerTimer = null;
+      // Not while an edit is being made: it would look the project over again and again.
+      if (this.store.project !== this.store.committed) return this.renewRanges();
+      if (!this.syncing) this.offerRanges();
+    }, OFFER_MS);
+  }
+
   /** Sends the newest edit list if it changed. Coalesces: one update in flight at a time. */
   async sync(): Promise<void> {
     if (this.closed || !this.loaded) return;
@@ -627,6 +693,7 @@ export class EngineLink {
     } finally {
       this.syncing = false;
     }
+    this.renewRanges();
   }
 
   /**
@@ -730,6 +797,7 @@ export class EngineLink {
     this.mix = mix;
     this.soundTracks = sound.tracks.map((t) => t.id);
     const started = performance.now();
+    this.offerRanges(true);
     const before = this.preview.readPlayhead();
     const loaded = await this.preview.update(
       added,
@@ -914,6 +982,7 @@ export class EngineLink {
     // A seek still waiting to be sent would arrive after the play request and stop playback (seen
     // on slow machines, where exact seeks queue up behind each other): drop it.
     this.seekWanted = null;
+    if (!this.syncing && this.loaded) this.offerRanges();
     this.started = false;
     this.startRefresh = this.preview.readPlayhead().refreshes;
     this.view.set({ playing: true, peek: null, scrubbing: false });

@@ -132,6 +132,14 @@ export class Jobs {
     return this.entries.get(id)?.info;
   }
 
+  /** Takes one finished job off the list (work nobody asked for need not stay on it). */
+  forget(id: number): void {
+    const entry = this.entries.get(id);
+    if (!entry || !finished(entry.info.state)) return;
+    this.entries.delete(id);
+    this.changed();
+  }
+
   /** Every job, newest first. The same array until something changes. */
   list(): readonly JobInfo[] {
     return this.snapshot;

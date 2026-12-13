@@ -23,6 +23,7 @@
   "devDependencies": {
     "@types/node": "^26.6.6",
     "@types/three": "^0.187.0",
+    "fast-check": "^4.11.0",
     "typescript": "~6.0.3"
   }
 }
