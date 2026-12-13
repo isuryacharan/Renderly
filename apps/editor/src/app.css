@@ -209,6 +209,24 @@ body {
   text-align: center;
   pointer-events: none;
 }
+/* Person masks missing or late (S11.1): along the bottom of the picture. */
+.viewer__persons {
+  position: absolute;
+  bottom: var(--space-8);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  width: max-content;
+  max-width: calc(100% - 2 * var(--space-8));
+  padding: var(--space-4) var(--space-8);
+  transform: translateX(-50%);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  color: var(--text);
+}
 /* The GPU context's notices (decision record 0021): over the top of the picture. */
 .viewer__gpu {
   position: absolute;
@@ -771,6 +789,12 @@ body {
 .inspector__note {
   margin: 0;
   color: var(--text-secondary);
+}
+/* The cut-out's model: what is missing or can be done, and its button (S11.1). */
+.inspector__model {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-8);
 }
 .inspector__size {
   display: grid;

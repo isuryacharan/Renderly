@@ -51,6 +51,7 @@ export default defineConfig({
     include: [
       "@renderly/engine > three",
       "@renderly/ai > @huggingface/transformers",
+      "@renderly/ai > onnxruntime-web/webgpu",
       "@renderly/text > harfbuzzjs",
       "@renderly/text > bidi-js",
       "@renderly/text > linebreak",

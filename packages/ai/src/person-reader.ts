@@ -21,7 +21,7 @@ import {
   VideoSampleSink,
   type VideoSample,
 } from "mediabunny";
-import { modelInputSize, type PersonModel } from "./person-model";
+import { modelInputSize, PERSON_BATCH, type PersonModel } from "./person-model";
 import { smoothMask } from "./person-smoothing";
 
 const RAW_KEPT = 160;
@@ -42,7 +42,7 @@ export class PersonReader {
   /** The decode going on: frames in order, the next one not yet taken. */
   private frames: AsyncGenerator<VideoSample, void, unknown> | null = null;
   private held: VideoSample | null = null;
-  /** Times the model has run. */
+  /** Frames the model has run on. */
   runs = 0;
 
   constructor(file: Blob | { url: string }) {
@@ -99,37 +99,67 @@ export class PersonReader {
       await this.stop();
       this.frames = sink.samples(from === 0 ? first : lookupSeconds(lead, first) - 2e-6);
     }
-    const masks: MaskFrame[] = [];
     const canvas = new OffscreenCanvas(size.width, size.height);
     const context = canvas.getContext("2d", { willReadFrequently: true, alpha: false });
     if (!context) throw new Error("No 2D canvas for the person model");
+    // The model works on one batch while the next is decoded and read back.
+    const frames: { time: Flicks; mask: Uint8Array | null }[] = [];
+    let batch: { frame: (typeof frames)[number]; data: Uint8ClampedArray }[] = [];
+    let working: Promise<void> = Promise.resolve();
+    const flush = async () => {
+      const now = batch;
+      batch = [];
+      await working;
+      if (now.length === 0) return;
+      working = model
+        .run(
+          now.map((b) => b.data),
+          size.width,
+          size.height,
+        )
+        .then((results) => {
+          this.runs += now.length;
+          now.forEach(({ frame }, i) => (frame.mask = results[i] as Uint8Array));
+        });
+      // A failure is met where the batch is waited for.
+      working.catch(() => undefined);
+    };
+    for (;;) {
+      const sample = await this.peek();
+      if (!sample) break;
+      const time = sourceFlicks(sample.timestamp, first);
+      const frame = { time, mask: this.raw.get(time) ?? null };
+      frames.push(frame);
+      if (!frame.mask) {
+        sample.draw(context, 0, 0, size.width, size.height);
+        const { data } = context.getImageData(0, 0, size.width, size.height);
+        batch.push({ frame, data });
+        if (batch.length === PERSON_BATCH) await flush();
+      }
+      // The frame after the chunk stays next in line for the chunk after this one.
+      if (time >= to) break;
+      sample.close();
+      this.held = null;
+    }
+    await flush();
+    await working;
+    const masks: MaskFrame[] = [];
     let after: Uint8Array | null = null;
     let before: MaskFrame | null =
       carriesOn && last !== undefined
         ? { time: last, mask: this.raw.get(last) as Uint8Array }
         : null;
-    for (;;) {
-      const sample = await this.peek();
-      if (!sample) break;
-      const time = sourceFlicks(sample.timestamp, first);
-      let mask = this.raw.get(time);
-      if (!mask) {
-        sample.draw(context, 0, 0, size.width, size.height);
-        const { data } = context.getImageData(0, 0, size.width, size.height);
-        mask = await model.run(data, size.width, size.height);
-        this.runs++;
-        this.raw.set(time, mask);
-        if (this.raw.size > RAW_KEPT) this.raw.delete(this.raw.keys().next().value as Flicks);
-      }
-      if (time >= to) {
-        // The frame after the chunk stays next in line for the chunk after this one.
-        after = mask;
-        break;
-      }
-      sample.close();
-      this.held = null;
+    for (const frame of frames) {
+      const { time } = frame;
+      const mask = frame.mask as Uint8Array;
+      this.raw.set(time, mask);
       if (time < from) before = { time, mask };
-      else masks.push({ time, mask });
+      else if (time < to) masks.push({ time, mask });
+      else after = mask;
+    }
+    for (const old of this.raw.keys()) {
+      if (this.raw.size <= RAW_KEPT) break;
+      this.raw.delete(old);
     }
     this.contiguous = true;
     const n = size.width * size.height;

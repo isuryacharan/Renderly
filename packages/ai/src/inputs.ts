@@ -115,7 +115,7 @@ export class InputService {
     return this.options.installed(support.model) ? "ready" : "absent";
   }
 
-  /** Serves a render or export worker over `port`, until `dispose`. */
+  /** Serves a render or export worker over `port`; returns what ends it. */
   connect(port: MessagePort): () => void {
     const client = this.add((message, transfer = []) => port.postMessage(message, transfer));
     port.onmessage = (event: MessageEvent<ToInputHost>) => {

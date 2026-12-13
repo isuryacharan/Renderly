@@ -31,6 +31,22 @@ export const ai = {
   "ai.download.failed": "{name} could not be downloaded: {reason}",
   "ai.removed": "{name} was removed from this browser.",
 
+  "ai.person.facts": "Finds people, for cut-outs and effects · {size} · {licence} licence",
+  "ai.person.privacy":
+    "People are found entirely on this device. No picture of your footage is uploaded, and who a person is is never worked out.",
+  "ai.person.needed":
+    "Finding people needs a model that is not downloaded yet. Until then clips are drawn unchanged.",
+  "ai.person.downloading": "The model that finds people is downloading. Clips are drawn unchanged.",
+  "ai.person.late":
+    "Cut-outs are catching up and may trail the picture. Export waits for each frame.",
+  "ai.person.unavailable":
+    "People cannot be found in some footage, so it is drawn unchanged: {reason}",
+  "ai.person.job": "Finding people in {name}",
+  "ai.person.noClip": "Select a clip with a cut-out, or with an effect that finds people.",
+  "ai.person.offline": "The footage of these clips is offline.",
+  "ai.person.export":
+    "Some clips cut people out, but the model that finds them is not downloaded: they are exported unchanged.",
+
   "ai.transcribe.title": "Transcribe speech",
   "ai.transcribe.media": "Media",
   "ai.transcribe.language": "Language",

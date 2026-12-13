@@ -51,6 +51,7 @@ import { AnimationSection } from "./AnimationSection";
 import { itemLibrary } from "../items/library";
 import { ColourSection } from "./ColourSection";
 import { EffectsSection } from "./EffectsSection";
+import { CutoutSection } from "./CutoutSection";
 import { ChromaKeySection, MaskSection } from "./MaskSection";
 import { TransitionSection } from "./TransitionSection";
 import { CaptionLookSection, TextSection } from "./TextSection";
@@ -176,6 +177,8 @@ export function Inspector({
   // crop, key, colour and transitions are for pictures with a source.
   const texts = pictures.filter(isText);
   const sourced = drawnPictures.filter((clip) => !isText(clip));
+  // People are looked for in footage: not in a sticker or a compound (S11.1).
+  const footage = sourced.filter((clip) => clip.media);
   const tabs = inspectorTabs({
     pictures: pictures.length,
     adjustments: adjustments.length,
@@ -248,8 +251,11 @@ export function Inspector({
                 {sourced.length > 0 && (
                   <>
                     <CropSection store={store} clips={sourced} readOnly={readOnly} />
-                    {/* In the order the picture goes through them: key, then (after its colour
-                        and effects) the mask. */}
+                    {/* In the order the picture goes through them: the cut-out, the key, then
+                        (after its colour and effects) the mask. */}
+                    {footage.length > 0 && (
+                      <CutoutSection store={store} clips={footage} readOnly={readOnly} />
+                    )}
                     <ChromaKeySection store={store} clips={sourced} readOnly={readOnly} />
                   </>
                 )}
