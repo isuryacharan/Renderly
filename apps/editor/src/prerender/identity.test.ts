@@ -8,6 +8,7 @@ const snapshot = (lut: number[], hash = "sha256-one") =>
     files: [file],
     luts: { l1: { size: 2, data: new Float32Array(lut) } },
     stickers: {},
+    images: {},
     backgroundImages: {},
     fonts: [{ key: { family: "Geist" }, files: [{ bytes: new Uint8Array(lut) }] }],
     effects: { "p/glow@1.0.0": { hash } },

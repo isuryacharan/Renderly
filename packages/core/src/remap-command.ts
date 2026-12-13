@@ -17,7 +17,7 @@ import { keyedTime } from "./clock";
 import { isReversed, retimeOf, reversedSource } from "./reverse";
 import { Id, type Clip, type Project } from "./schema";
 import { flicksPerFrame } from "./time";
-import { clipTiming, isSourceless, sourceSpan, speedCurveOf } from "./timeline";
+import { clipTiming, isSourceless, isStill, sourceSpan, speedCurveOf } from "./timeline";
 import { setCurve, withLinked } from "./timeline-commands";
 import { MAX_SPEED, MIN_SPEED, sourceOffset, speedAtTime } from "./timemap";
 import { z } from "./zod";
@@ -53,7 +53,8 @@ export const RemapClips = defineCommand({
     let fit = 0;
     for (const id of all) {
       const { clip, frame } = locate(project, id);
-      if (!canRemap(clip)) continue;
+      // A still image shows one picture at every time (decision 0064).
+      if (!canRemap(clip) || isStill(project as Project, clip as Clip)) continue;
       fit++;
       if (isRemapped(clip) === on) continue;
       if (on) add(project, clip, frame);

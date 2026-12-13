@@ -8,6 +8,7 @@ import {
   type GraphClip,
   type SequenceGraph,
 } from "@renderly/core";
+import { mediaImageKey } from "./image-frames";
 import type { Cut, MotionBlurUse } from "./timeline";
 
 /** A clip's track matte (S7.5), and its id when it is a matte's source (found by it). */
@@ -113,8 +114,8 @@ export function cutsFromGraph(
         });
         continue;
       }
-      if (clip.sticker) {
-        // A sticker (S3.10): nothing to decode; the compositor draws it from its item.
+      if (clip.sticker || clip.image) {
+        // A sticker (S3.10) or an image file (decision 0064): nothing to decode; the compositor draws it from its item.
         cuts.push({
           source: -1,
           in: clip.in,
@@ -123,7 +124,7 @@ export function cutsFromGraph(
           layer: index,
           transform: clip.transform,
           muted: true,
-          sticker: clip.sticker,
+          sticker: clip.sticker ?? mediaImageKey(clip.media),
           ...(clip.keys ? { keys: clip.keys } : {}),
           ...placed(clip),
           ...refsOf(clip),
@@ -166,10 +167,11 @@ export function cutsFromGraph(
         use: transition.use,
       };
       for (const clip of transition.pieces) {
-        const i = source(clip.media);
+        const i = clip.image ? -1 : source(clip.media);
         if (i === null) continue;
         cuts.push({
           source: i,
+          ...(clip.image ? { sticker: mediaImageKey(clip.media) } : {}),
           in: clip.in,
           out: clip.out,
           start: clip.start,

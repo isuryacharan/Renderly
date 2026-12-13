@@ -2,7 +2,7 @@
 // project's media with thumbnail, length, picture size, codec and whether the timeline uses it;
 // offline files with reconnect and relink; files this browser cannot decode, with the reason.
 
-import type { MediaItem, Project } from "@renderly/core";
+import { shownSize, type MediaItem, type Project } from "@renderly/core";
 import { playableRate } from "@renderly/engine";
 import { createProber, type Prober } from "@renderly/media";
 import {
@@ -65,6 +65,7 @@ const PICKER_TYPES = [
     accept: {
       "video/*": [".mp4", ".m4v", ".mov", ".webm", ".mkv"],
       "audio/*": [".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus"],
+      "image/*": [".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".svg"],
     },
   },
 ];
@@ -273,6 +274,24 @@ export function MediaBin({
     await run(sources);
   };
 
+  // A picture (or any file) pasted while nothing is being typed and no clips are copied: the paste
+  // action leaves the key to the browser then.
+  const pasted = useRef(run);
+  pasted.current = run;
+  useEffect(() => {
+    if (readOnly) return;
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("input, textarea, [contenteditable], dialog")) return;
+      const files = [...(event.clipboardData?.files ?? [])];
+      if (files.length === 0) return;
+      event.preventDefault();
+      void pasted.current(files.map((file) => ({ file })));
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [readOnly]);
+
   const actions = useActions();
   // Proxies (decision 0048): the bin shows which items have one or are having one made.
   const [proxies, setProxies] = useState<ProjectProxies | null>(null);
@@ -428,7 +447,7 @@ export function MediaBin({
           ref={fileInput}
           type="file"
           multiple
-          accept="video/*,audio/*"
+          accept="video/*,audio/*,image/*"
           hidden
           onChange={(event) => {
             const files = [...(event.target.files ?? [])];
@@ -492,7 +511,12 @@ export function MediaBin({
               ? codecName(item.video.codec)
               : item.audio
                 ? codecName(item.audio.codec)
-                : "";
+                : item.image
+                  ? codecName(item.image.format)
+                  : "";
+            // A still has no length; an animated image has that of one loop.
+            const length = item.image ? item.image.animation?.loop : item.duration;
+            const shape = shownSize(item);
             const thumb = thumbs.get(item.id);
             const proxyState = proxies?.state(item.id);
             const proxyable = proxies !== null && proxyEligible(item);
@@ -511,10 +535,10 @@ export function MediaBin({
                   {thumb && state.status !== "offline" ? (
                     <img src={thumb} alt="" />
                   ) : (
-                    <Icon name={item.video ? "video" : "audio"} />
+                    <Icon name={item.video ? "video" : item.image ? "image" : "audio"} />
                   )}
-                  {view === "grid" && (
-                    <span className="r-bin__duration">{formatDuration(item.duration)}</span>
+                  {view === "grid" && length !== undefined && (
+                    <span className="r-bin__duration">{formatDuration(length)}</span>
                   )}
                 </div>
                 <div className="r-bin__text">
@@ -522,15 +546,11 @@ export function MediaBin({
                     {item.name}
                   </span>
                   <span className="r-bin__facts">
-                    {view === "list" && (
-                      <span className="r-bin__detail">{formatDuration(item.duration)}</span>
+                    {view === "list" && length !== undefined && (
+                      <span className="r-bin__detail">{formatDuration(length)}</span>
                     )}
-                    {item.video && (
-                      <span className="r-bin__detail">
-                        {item.video.rotation % 180
-                          ? `${item.video.height}×${item.video.width}`
-                          : `${item.video.width}×${item.video.height}`}
-                      </span>
+                    {shape && (
+                      <span className="r-bin__detail">{`${shape.width}×${shape.height}`}</span>
                     )}
                     {codec && <span className="r-badge">{codec}</span>}
                     {used > 0 && (

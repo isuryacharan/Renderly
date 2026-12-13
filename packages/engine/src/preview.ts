@@ -5,6 +5,7 @@
 
 import type { LutData } from "./grade-shader";
 import type { PackItemData } from "./compositor";
+import type { MediaImageData } from "./media-images";
 import type { StickerData } from "./sticker-runtime";
 import type { BackgroundImageData } from "./background-image";
 import type { TextFontData, TextItemData } from "./text-layouts";
@@ -118,6 +119,8 @@ export interface Preview {
   setEffectItem(key: string, item: PackItemData | null): void;
   /** A sticker item sticker clips name by `key`, or null to forget it (S3.10). */
   setSticker(key: string, item: StickerData | null): void;
+  /** An image file clips show by `key` (`mediaImageKey`), or null to forget it. */
+  setImage(key: string, image: MediaImageData | null): void;
   /** A background picture the background names by its file (version 18), or null to forget it. */
   setBackgroundImage(file: string, image: BackgroundImageData | null): void;
   /**
@@ -494,6 +497,7 @@ export async function createPreview(
     },
     setEffectItem: (key, item) => send({ type: "effect-item", key, item }),
     setSticker: (key, item) => send({ type: "sticker-item", key, item }),
+    setImage: (key, image) => send({ type: "media-image", key, image }),
     setBackgroundImage: (file, image) => send({ type: "background-image", file, image }),
     setTextFonts: (fonts) => send({ type: "text-fonts", fonts }),
     setTextItem: (key, item) => send({ type: "text-item", key, item }),

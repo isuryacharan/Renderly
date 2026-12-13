@@ -60,6 +60,18 @@ describe("cutsFromGraph", () => {
     ]);
   });
 
+  it("draws images from their own file, never through a source (decision 0064)", () => {
+    const [layer] = graph.layers;
+    const [clip] = layer!.clips;
+    const one = { ...graph, layers: [{ ...layer!, clips: [{ ...clip!, image: true as const }] }] };
+    const asked: string[] = [];
+    const cuts = cutsFromGraph(one, (m) => (asked.push(m), 0));
+    expect(cuts).toEqual([
+      expect.objectContaining({ source: -1, sticker: "media:m1", muted: true }),
+    ]);
+    expect(asked).toEqual([]);
+  });
+
   it("leaves out clips whose media has no source", () => {
     const cuts = cutsFromGraph(graph, (m) => (m === "m1" ? 0 : null));
     expect(cuts.map((c) => c.start)).toEqual([0, 30]);

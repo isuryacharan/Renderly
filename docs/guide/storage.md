@@ -23,7 +23,7 @@ A project is a folder:
 | `project.json` | The edit itself. |
 | `project.meta.json` | What the home screen shows: name, picture, length, when it was saved. |
 | `backups/` | Earlier copies of `project.json`. |
-| `media/` | Media copied into the project. |
+| `media/` | Media copied into the project, including pasted pictures and pictures made from SVG files. |
 | `luts/`, `images/`, `fonts/` | LUTs, background pictures and fonts the project uses. |
 | `packs/` | Copies of the packs the project uses, so it opens offline and the same elsewhere. |
 | `cache/` | Thumbnails, waveforms, transcriptions, rendered parts (at most 2 GB) and the cover picture. Safe to delete: they are made again. |

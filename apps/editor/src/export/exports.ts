@@ -526,6 +526,7 @@ export function frameSettings(
     luts: snap.luts,
     effects: snap.effects,
     stickers: snap.stickers,
+    images: snap.images,
     fonts: snap.fonts,
     textItems: snap.textItems,
     backgroundImages: snap.backgroundImages,

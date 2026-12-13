@@ -42,7 +42,15 @@ import {
 } from "./colour-depth";
 import { drivenSequence } from "./links";
 import { pathDirection } from "./motion-path";
-import { clipEnd, clipTiming, sequenceDuration, sourceSpan } from "./timeline";
+import {
+  clipEnd,
+  clipTiming,
+  imageOf,
+  isImage,
+  sequenceDuration,
+  sourceDuration,
+  sourceSpan,
+} from "./timeline";
 import { retimeOf, reversedFrom, type Retime } from "./reverse";
 import { sourceOffset, type ClipTiming } from "./timemap";
 import { FLICKS_PER_SECOND, flicksPerFrame } from "./time";
@@ -414,6 +422,11 @@ export interface GraphClip {
    * source time (`in` onwards) is the sticker's own time.
    */
   sticker?: string;
+  /**
+   * The media is an image (version 33): nothing to decode frame by frame; the clip shows it at
+   * source time `in` onwards, an animated one looping.
+   */
+  image?: true;
   /** An adjustment layer's clip: no media (`media` is ""); its transform carries the grade. */
   adjustment?: true;
   /** A text clip (version 13): no media (`media` is ""); its text, resolved per frame. */
@@ -957,18 +970,21 @@ function piece(
 ): GraphClip {
   const before = to <= clip.start;
   const length = to - from;
-  const media = project.media.find((m) => m.id === clip.media);
+  const loop = imageOf(project, clip)?.animation?.loop;
   // A remapped clip (S9.6) holds its edge frame, like any clip at another speed.
   const mapped = own.source !== undefined || remapOf(clip) !== undefined;
   const plain = own.timing === undefined && !own.freeze && clip.speed === 1 && !mapped;
-  const sourceIn = before ? clip.in - (clip.start - from) : own.out + (from - clipEnd(clip));
-  const fits = plain && sourceIn >= 0 && sourceIn + length <= (media?.duration ?? 0);
+  const asked = before ? clip.in - (clip.start - from) : own.out + (from - clipEnd(clip));
+  // An animated image loops: before its time 0 it shows the loop before (version 33).
+  const sourceIn = loop && asked < 0 ? asked + Math.ceil(-asked / loop) * loop : asked;
+  const fits = plain && sourceIn >= 0 && sourceIn + length <= sourceDuration(project, clip);
   // The edge frame: the clip's first, or the one showing on its last frame of the timeline.
   const first = mapped ? sourceTimeOf(own, clip.start) : clip.in;
   const edge = before ? first : sourceTimeOf(own, clipEnd(clip) - flicksPerFrame(sequence.fps));
   return {
     clip: clip.id,
     media: own.media,
+    ...(own.image ? { image: true as const } : {}),
     in: fits ? sourceIn : edge,
     out: fits ? sourceIn + length : edge + length,
     start: from,
@@ -1807,12 +1823,15 @@ function lowerSequence(
         clip.speed > 0 && !timing.map && (timing.curve || timing.span !== clip.duration);
       const refs = refsOf(clip);
       const reverse = reversedFrom(project, clip);
-      const retime = clip.media !== undefined && clip.speed > 0 ? retimeOf(clip) : undefined;
+      const image = isImage(project.media.find((m) => m.id === clip.media));
+      const retime =
+        clip.media !== undefined && !image && clip.speed > 0 ? retimeOf(clip) : undefined;
       push(
         {
           clip: clip.id,
           media: clip.media ?? "",
           ...(sticker ? { sticker } : {}),
+          ...(image ? { image: true as const } : {}),
           in: clip.in,
           out: clip.in + (clip.speed === 0 ? clip.duration : sourceSpan(clip)),
           start: clip.start,

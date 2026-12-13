@@ -428,6 +428,14 @@ export function upgrade31to32(document: Record<string, unknown>): Record<string,
   return { ...document };
 }
 
+/**
+ * 32 → 33 (images as media, decision 0064): nothing stored changes. A media item may now be an
+ * `image`; older projects have none, so every frame is as before.
+ */
+export function upgrade32to33(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document };
+}
+
 const UPGRADES: Record<number, Upgrade> = {
   1: upgrade1to2,
   2: upgrade2to3,
@@ -460,6 +468,7 @@ const UPGRADES: Record<number, Upgrade> = {
   29: upgrade29to30,
   30: upgrade30to31,
   31: upgrade31to32,
+  32: upgrade32to33,
 };
 
 export function migrate(raw: unknown): MigrateResult {

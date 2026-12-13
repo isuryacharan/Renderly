@@ -7,7 +7,7 @@ import { Id } from "./schema";
 import { beatMarkerId, isBeatMarker } from "./layout";
 import { isReversed, reversedSource } from "./reverse";
 import { isRemapped } from "./remap";
-import { sourceSpan } from "./timeline";
+import { isImage, sourceSpan } from "./timeline";
 import { withLinked } from "./timeline-commands";
 import { z } from "./zod";
 
@@ -39,6 +39,10 @@ export const ReverseClips = defineCommand({
       if (clip.sequence !== undefined) {
         if (!clips.includes(id)) continue;
         throw new CommandError("rejected", "A compound clip cannot play backwards", "clips");
+      }
+      if (isImage(project.media.find((m) => m.id === clip.media))) {
+        if (!clips.includes(id)) continue;
+        throw new CommandError("rejected", "An image cannot play backwards", "clips");
       }
       if (clip.media === undefined || clip.speed === 0) continue;
       if (isRemapped(clip)) {

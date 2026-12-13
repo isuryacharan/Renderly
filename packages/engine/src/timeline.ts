@@ -51,6 +51,7 @@ import {
 } from "@renderly/core";
 import type { Flicks } from "@renderly/media";
 import { heldTime, holdOf, type Hold } from "./fps-lag";
+import { isMediaImageKey, type ImageUse } from "./image-frames";
 
 /**
  * How a layer is drawn: core's `LayerTransform`. `x` and `y` place the anchor as a fraction of the
@@ -569,6 +570,24 @@ export function stickerDraws(timeline: Timeline, t: Flicks, scale = 1): FrameDra
       });
   }
   return draws;
+}
+
+/** The image files on screen at `t`, and those whose clips start within `lookahead` after it. */
+export function imageUses(
+  timeline: Timeline,
+  t: Flicks,
+  lookahead: Flicks,
+): { now: ImageUse[]; ahead: ImageUse[] } {
+  const now: ImageUse[] = [];
+  const ahead: ImageUse[] = [];
+  for (const { runs } of timeline.stickers)
+    for (const run of runs) {
+      if (!run.sticker || !isMediaImageKey(run.sticker) || run.end <= t) continue;
+      if (run.start > t + lookahead) break;
+      const on = run.start <= t;
+      (on ? now : ahead).push({ key: run.sticker, time: sourceTime(run, on ? t : run.start) });
+    }
+  return { now, ahead };
 }
 
 /** True when a sticker layer has a clip at either time (stickers may animate: recomposite). */

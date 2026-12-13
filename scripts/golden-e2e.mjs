@@ -132,7 +132,8 @@ async function main() {
         return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "unknown";
       }),
     );
-    // --only <text>: just the cases whose name contains it, without the other checks.
+    // --only <text>: just the cases whose name contains it, without the other checks; --only
+    // determinism: just the determinism checks.
     const only = arg("only");
     const cases = (await page.evaluate(() => window.golden.cases())).filter(
       (name) => !only || name.includes(only),
@@ -161,7 +162,7 @@ async function main() {
         log(`  wrote the pictures to test-results/golden/${file}.*.png`);
       }
     }
-    if (only) {
+    if (only && only !== "determinism") {
       log(failed === 0 ? `${cases.length} matching cases pass` : `${failed} case(s) failed`);
       process.exitCode = failed === 0 && cases.length > 0 ? 0 : 1;
       return;
@@ -180,6 +181,11 @@ async function main() {
         `${pass ? "PASS" : "FAIL"} determinism: ${result.name} — frame 12 cold ${result.identical ? "equals" : "differs from"} frame 12 after 0-11; ${result.animates ? "animates" : "still"}; ${result.changesPicture ? "changes the picture" : "changes nothing"}${result.worst && !result.identical ? ` (largest difference ${result.worst.max} on ${result.worst.count} bytes)` : ""}`,
       );
       if (!pass) failed++;
+    }
+    if (only) {
+      log(failed === 0 ? "determinism checks pass" : `${failed} check(s) failed`);
+      process.exitCode = failed === 0 ? 0 : 1;
+      return;
     }
     // Transitions (S3.3): every built-in transition renders exactly the outgoing clip at progress
     // 0 and the incoming clip at 1 (within one step of the plain clips), something else at 0.5,

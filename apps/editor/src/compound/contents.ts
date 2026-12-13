@@ -7,6 +7,7 @@
 // at their files' level as for other clips.
 
 import {
+  hasPicture,
   clipEnd,
   clipTiming,
   MAX_NESTING,
@@ -108,7 +109,7 @@ function flatten(project: Project, sequence: Sequence, visited: Set<Sequence>, d
           return reversed === undefined ? s : reversed - s;
         },
       };
-      if (shows && media.video) found.pictures.push(piece);
+      if (shows && hasPicture(media)) found.pictures.push(piece);
       if (heard && media.audio) found.sounds.push(piece);
     }
   }

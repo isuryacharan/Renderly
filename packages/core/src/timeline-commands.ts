@@ -41,7 +41,10 @@ import { axisOf } from "./pairs";
 import {
   clipEnd,
   clipTiming,
+  hasPicture,
+  imageOf,
   isSourceless,
+  isStill,
   isText,
   sourceAt,
   sourceDuration,
@@ -286,6 +289,22 @@ export function trimStartTo(clip: DClip, start: number): void {
   clip.start = start;
   shiftKeys(clip, offset);
   shiftExpressions(clip, offset);
+}
+
+/**
+ * Before an image's clip is made to start earlier (version 33): when that asks for source time
+ * before 0, the clip (its markers too) moves on by whole loops of the picture, or a still by just
+ * as much, so it shows what it showed and its picture runs on before its old start.
+ */
+function openImageHead(project: Project, clip: DClip, start: number): void {
+  const image = imageOf(project, clip);
+  if (!image) return;
+  const missing = -(clip.in + sourceAt(clip, start - clip.start));
+  if (missing <= 0) return;
+  const loop = image.animation?.loop ?? 1;
+  const by = Math.ceil(missing / loop) * loop;
+  clip.in += by;
+  for (const marker of clip.markers ?? []) marker.t += by;
 }
 
 function removeClip(track: DTrack, clip: DClip): void {
@@ -565,7 +584,7 @@ export const AddClips = defineCommand({
         if (!media)
           throw new CommandError("not-found", `No media ${input.media}`, `${where}.media`);
         const fits =
-          (track.kind === "video" && media.video) || (track.kind === "audio" && media.audio);
+          (track.kind === "video" && hasPicture(media)) || (track.kind === "audio" && media.audio);
         if (!fits)
           throw new CommandError(
             "rejected",
@@ -797,12 +816,18 @@ export const TrimClips = defineCommand({
         // Earliest: where the source begins, the previous clip's end, or 0.
         // A freeze frame (speed 0) reads no more source as it grows: only neighbours stop it.
         let earliest =
-          clip.speed === 0 || isSourceless(clip) || isRemapped(clip)
+          clip.speed === 0 ||
+          isSourceless(clip) ||
+          isRemapped(clip) ||
+          imageOf(project as Project, clip)
             ? -Infinity
             : clip.start - snap(-clipOffset(clipTiming(clip), -clip.in), frame, "floor");
         if (!track.magnetic) earliest = Math.max(earliest, previous ? clipEnd(previous) : 0);
         const start = Math.min(Math.max(clip.start + step, earliest), end - frame);
-        if (start !== clip.start) trimStartTo(clip, start);
+        if (start !== clip.start) {
+          openImageHead(project as Project, clip, start);
+          trimStartTo(clip, start);
+        }
       } else {
         const room = sourceDuration(project as Project, clip) - clip.in;
         let latest =
@@ -913,9 +938,12 @@ export const SetSpeed = defineCommand({
   label: ({ clips }) => `Change the speed of ${plural(clips.length, "clip")}`,
   apply: (project, { clips, speed, curve, keepPitch, linked }) => {
     const all = linked ? withLinked(project, clips) : clips;
-    // Freeze frames and text clips (version 13: no source to play faster) are left as they are.
+    // Freeze frames, text clips (version 13: no source to play faster) and still images (version
+    // 33) are left as they are.
     // A remapped clip's speed is its remap's (S9.6); only its pitch is set here.
-    const timed = locateClips(project, all).filter(({ clip }) => clip.speed > 0 && !isText(clip));
+    const timed = locateClips(project, all).filter(
+      ({ clip }) => clip.speed > 0 && !isText(clip) && !isStill(project as Project, clip),
+    );
     const found =
       speed === undefined && curve === undefined
         ? timed
@@ -929,7 +957,7 @@ export const SetSpeed = defineCommand({
     if (found.length === 0)
       throw new CommandError(
         "rejected",
-        "Freeze frames and texts have no speed to change",
+        "Freeze frames, still images and texts have no speed to change",
         "clips",
       );
     // Compound clips play at a constant speed (decision 0041): curves wait for time remap.
@@ -1015,6 +1043,8 @@ export const FreezeFrame = defineCommand({
     unlocked(track);
     if (track.kind !== "video" || clip.media === undefined)
       throw new CommandError("rejected", "Only video clips can freeze a frame", "clip");
+    if (isStill(project as Project, clip))
+      throw new CommandError("rejected", "A still image has no frame to freeze", "clip");
     if (idTaken(project, id)) throw new CommandError("rejected", `Id ${id} is in use`, "id");
     const frame = frameOf(sequence);
     const at = snap(t, frame, "floor");

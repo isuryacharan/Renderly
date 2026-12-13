@@ -94,6 +94,8 @@ import {
   sampleMatrices,
 } from "./reference";
 import { halfFloatTargetBytes, type MemoryBudget } from "./memory";
+import { isMediaImageKey } from "./image-frames";
+import { MediaImages } from "./media-images";
 import { StickerRuntime, type StickerData } from "./sticker-runtime";
 import { BackgroundImages, coverScale, type BackgroundImageData } from "./background-image";
 import { textMaskDraw } from "./mask-text";
@@ -577,6 +579,13 @@ function flatDraws(draws: readonly LayerDraw[]): LayerDraw[] {
   return draws.flatMap((d) => (d.group ? flatDraws(d.group.members) : [d]));
 }
 
+/** The same, with both clips of a transition in its place: every picture a frame reads. */
+function sidesOf(draws: readonly LayerDraw[]): LayerDraw[] {
+  return flatDraws(draws).flatMap((d) =>
+    d.transition ? [d.transition.from, d.transition.to] : [d],
+  );
+}
+
 export class Compositor {
   private size: Size = { width: 2, height: 2 };
   private output: THREE.WebGLRenderTarget | null = null;
@@ -663,6 +672,9 @@ export class Compositor {
   private readonly effects: EffectRuntime;
   /** Sticker pictures (S3.10). */
   private readonly stickers: StickerRuntime;
+  /** Image files clips show (decision 0064). */
+  readonly images: MediaImages;
+  private readonly ownImages: MediaImages | null;
   /** Text clips (S4.3). */
   private readonly texts: TextRuntime;
   /**
@@ -705,9 +717,13 @@ export class Compositor {
     private readonly onEffectError?: (key: string, message: string) => void,
     /** Called when a pack effect's images have been decoded (S3.4): the picture may change. */
     private readonly onEffectImages?: () => void,
+    /** The project's image files, shared by the compositors of one renderer (decision 0064). */
+    images?: MediaImages,
   ) {
+    this.ownImages = images ? null : new MediaImages(renderer, budget, onEffectImages, name);
+    this.images = images ?? (this.ownImages as MediaImages);
     this.effects = new EffectRuntime(renderer, budget, name, onEffectError, onEffectImages);
-    this.stickers = new StickerRuntime(renderer, onEffectImages);
+    this.stickers = new StickerRuntime(renderer, onEffectImages, this.images);
     this.texts = new TextRuntime(renderer, budget, name, onEffectImages, onEffectError);
     this.backgroundImages = new BackgroundImages(budget, name, onEffectImages);
     this.effects.setProgram(BUILTIN_COLOR, colorUniforms);
@@ -903,6 +919,7 @@ export class Compositor {
   /** Records how much of `layer`'s target its picture covers (what the uploader returned). */
   setPictureBox(layer: number, box: readonly [number, number]): void {
     this.boxes.set(layer, box);
+    this.stickers.forget(layer);
   }
 
   releaseLayer(layer: number, forget = true): void {
@@ -918,8 +935,7 @@ export class Compositor {
     this.texts.beginFrame();
     const r = this.renderer;
     // Stickers' pictures go into their layers' targets first, as decoded frames are uploaded.
-    const flat = flatDraws(draws);
-    const unready = new Set(flat.filter((d) => d.sticker && !this.drawSticker(d)));
+    const unready = new Set(sidesOf(draws).filter((d) => d.sticker && !this.drawSticker(d)));
     if (unready.size > 0) draws = withoutDraws(draws, unready);
     r.setRenderTarget(this.output);
     if (this.matte !== null) {
@@ -1059,9 +1075,21 @@ export class Compositor {
   private drawSticker(draw: LayerDraw): boolean {
     const sticker = draw.sticker;
     if (!sticker) return false;
-    const target = this.layerTarget(draw.layer, footprintShare(draw.transform, draw.motion));
+    const share = footprintShare(draw.transform, draw.motion);
+    const image = isMediaImageKey(sticker.key) ? this.images.at(sticker.key, sticker.time) : null;
+    // A photo has more to show than the frame's pixels: zoomed into, it keeps twice the frame's
+    // size where its own size and the memory allow.
+    const zoomed =
+      image !== null &&
+      share === 1 &&
+      largestScale(draw.transform, draw.motion) > 1 &&
+      Math.max(image.size.width / this.size.width, image.size.height / this.size.height) > 1 &&
+      2 * Math.max(this.size.width, this.size.height) <= this.renderer.capabilities.maxTextureSize;
+    const target =
+      (zoomed ? this.layerTarget(draw.layer, 2) : null) ?? this.layerTarget(draw.layer, share);
     if (!target) return false;
-    const box = this.stickers.draw(draw.layer, sticker.key, sticker.time, target);
+    const { fit } = draw.transform;
+    const box = this.stickers.draw(draw.layer, sticker.key, sticker.time, target, fit);
     if (!box) return false;
     this.boxes.set(draw.layer, box);
     return true;
@@ -1822,6 +1850,7 @@ export class Compositor {
     this.backgroundImages.dispose();
     this.effects.dispose();
     this.stickers.dispose();
+    this.ownImages?.dispose();
     this.texts.dispose();
     this.disposed = true;
     this.scripted?.dispose();
@@ -1923,7 +1952,12 @@ function setPlanes(u: Record<string, THREE.IUniform>, all: readonly number[]): v
 /** `draws` without the draws in `drop` (also inside compounds). */
 function withoutDraws(draws: readonly LayerDraw[], drop: ReadonlySet<LayerDraw>): LayerDraw[] {
   return draws
-    .filter((d) => !drop.has(d))
+    .flatMap((d) => {
+      // A transition with one clip missing shows the other.
+      const sides = d.transition && [d.transition.from, d.transition.to];
+      if (!sides?.some((side) => drop.has(side))) return drop.has(d) ? [] : [d];
+      return sides.filter((side) => !drop.has(side));
+    })
     .map((d) =>
       d.group ? { ...d, group: { ...d.group, members: withoutDraws(d.group.members, drop) } } : d,
     );
@@ -1967,6 +2001,15 @@ export function placedBounds(
   return growRect([x0, y0, x1, y1], 2);
 }
 
+/** The largest scale a layer is shown at: its own, its compounds' and its cameras' together. */
+function largestScale(t: Transform, motion?: readonly Placement[]): number {
+  return Math.max(
+    ...[t, ...(motion ?? [])].map(
+      (p) => Math.max(Math.abs(p.scaleX), Math.abs(p.scaleY)) * nestScale(p.nest ?? t.nest),
+    ),
+  );
+}
+
 /**
  * The share of the frame's size a sticker's picture is kept at (S7.1): twice the largest size it
  * is shown at (its compounds and cameras included), rounded up to a power of two (so a small change of scale keeps the target), from
@@ -1974,10 +2017,7 @@ export function placedBounds(
  * before.
  */
 export function footprintShare(t: Transform, motion?: readonly Placement[]): number {
-  const scales = [t, ...(motion ?? [])].map(
-    (p) => Math.max(Math.abs(p.scaleX), Math.abs(p.scaleY)) * nestScale(p.nest ?? t.nest),
-  );
-  const shown = Math.max(...scales);
+  const shown = largestScale(t, motion);
   if (!(shown > 0)) return 1 / 32;
   return Math.min(1, Math.max(1 / 32, 2 ** Math.ceil(Math.log2(2 * shown))));
 }

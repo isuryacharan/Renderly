@@ -1,7 +1,7 @@
 // Time remap actions (S9.6, decision 0056): keying a clip's source time, and its curve in the
 // graph editor.
 
-import { canRemap, isRemapped, type Clip } from "@renderly/core";
+import { canRemap, isRemapped, isStill, type Clip } from "@renderly/core";
 import { REMAP_PROPERTY } from "../graph/properties";
 import { graphState } from "../graph/state";
 import { t } from "../i18n";
@@ -18,7 +18,9 @@ export function remappable(ctx: ActionContext): Clip[] {
     sequence?.tracks
       .filter((track) => !track.locked)
       .flatMap((track) => track.clips)
-      .filter((clip) => selected.has(clip.id) && canRemap(clip)) ?? []
+      .filter(
+        (clip) => selected.has(clip.id) && canRemap(clip) && !isStill(ctx.store.project, clip),
+      ) ?? []
   );
 }
 

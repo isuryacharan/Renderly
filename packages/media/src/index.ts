@@ -11,6 +11,8 @@ export type * from "./protocol";
 export * from "./time";
 export { fingerprintHead, probe } from "./probe";
 export type { ProbedAudio, ProbedVideo, ProbeOptions, ProbeResult } from "./probe";
+export { frameMicros, imageFormatOf, imageMime, openAnimation } from "./image-file";
+export type { ImageDecoderLike, ImageFormat, ProbedImage } from "./image-file";
 export { createProber } from "./prober";
 export type { PeaksJob, Prober } from "./prober";
 export { computePeaks, PEAKS_PER_SECOND } from "./peaks";
