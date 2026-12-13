@@ -177,6 +177,12 @@ export const ExpandCompound = defineCommand({
     const { sequence: parent, track: home, clip } = locate(project, id);
     const nested = project.sequences.find((s) => s.id === clip.sequence);
     if (!nested) throw new CommandError("rejected", "The clip is not a compound clip", "clip");
+    if (nested === project.sequences[0])
+      throw new CommandError(
+        "rejected",
+        "This clip shows the project's main sequence, which cannot be taken apart",
+        "clip",
+      );
     if (home.locked) throw new CommandError("rejected", "The clip is on a locked track", "clip");
     if (clip.speed !== 1 || clip.components.length > 0)
       throw new CommandError(
