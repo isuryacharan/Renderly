@@ -152,6 +152,25 @@ centre, and the other clips' edges and centres. The scale handles snap the side 
 way (a corner keeps the clip's shape), unless the clip is turned. Hold <kbd>Alt</kbd> to move or
 scale freely.
 
+## Shapes
+
+**Add a shape** in the timeline toolbar adds a rectangle, an ellipse, a star, a polygon or a line
+at the playhead, as a clip on a video track. Shapes stay sharp at any size, and take effects,
+masks, blending, transforms and mattes as other clips do.
+
+The inspector's **Shape** tab lists the shape's **Parts**, top first. Outlines (rectangles, stars
+and so on) say where, and each **Fill** or **Stroke** paints the outlines listed above it in its
+group. **Add** puts in another part; the buttons beside a part show or hide it, move it up or down,
+move it into or out of a group, or remove it. Choose a part to change it:
+
+- **Outlines:** position, size, corners, the number of points, and how round they are.
+- **Fill** and **Stroke:** a solid colour, or a linear or radial gradient, and opacity. A fill's
+  **Overlaps** are filled or cut out. A stroke has a width, line ends, corners and dashes.
+- **Group:** position, scale, rotation, skew and opacity for everything in it.
+
+Numbers and colours can be keyframed, and numbers can take an
+[expression or link](#expressions-and-links).
+
 ## Keyframes
 
 The diamond beside a property adds a keyframe at the playhead; change the value at another time

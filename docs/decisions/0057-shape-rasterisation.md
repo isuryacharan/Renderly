@@ -49,7 +49,8 @@ drawn into a picture of its own, as layers are. Milliseconds a frame, geometry i
 
 The canvas times moved by up to two times between runs; the order did not change. Of the 15.5 ms
 for 300 stars, about 5 are drawing and the rest geometry made again for every frame. Shapes that
-only move can keep their outlines.
+only move can keep their outlines. (Plain shapes are since drawn together, straight over the
+composite, and their outlines are quicker to make: decision 0058, "Measured".)
 
 | Compared with the CPU reference, alpha, 8-bit steps | Coverage | Canvas in software |
 |---|---|---|

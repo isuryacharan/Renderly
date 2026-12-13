@@ -14,6 +14,8 @@
     "effects.stackP95Ms": 0.8,
     "manyLayers.fpsMin": 59.5,
     "manyLayers.droppedPercent": 0,
+    "shapeLayers.fpsMin": 59.6,
+    "shapeLayers.droppedPercent": 0,
     "scrub.updatesPerSecond": 40,
     "scrub.maxUiFrameMs": 6.3,
     "graded.fpsMin": 59.6,

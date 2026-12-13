@@ -27,8 +27,27 @@ Status: accepted on the owner's behalf while the owner was away, 2026-12-13. Sli
 
 ## Measured
 
-Edge, RTX 5060, other sessions running: 17 golden cases within 1 step of the CPU reference, on the
-GPU and SwiftShader. `pnpm bench --only shapeLayers` (300 shapes over 1080p60, every outline keyed,
-so each is flattened and drawn again every frame): **34.4 fps at the lowest, 44% dropped, 22.8 ms
-of render work a frame, 88 MB. The 60 fps target is missed.** Not yet known: how much of it is
-flattening, uploads or draw calls, and the cost with outlines that do not change.
+Edge, RTX 5060: 18 golden cases within 1 step of the CPU reference.
+
+`pnpm bench --only shapeLayers`: 300 shapes over 1080p60, every outline keyed, so each is
+flattened, stroked and drawn again at every display refresh (165 Hz here). Other sessions were
+open, with the processor 12 to 27% busy.
+
+| | Lowest fps | Dropped | Render work a refresh |
+|---|---|---|---|
+| First version | 34.4 | 44% | 22.8 ms |
+| Shapes drawn together | 50.4 | 5.6% | 11.9 ms (profiler on) |
+| Outlines made without waste (three runs) | 59.6 | 0 | 4.6-5.0 ms, 9.8 at most |
+
+A profile showed half the time in geometry and nearly all the rest in three draws, two clears
+and a ramp upload for each shape. So:
+
+- **Plain shapes go over the composite together.** Shapes that follow one another are one draw of
+  edges and one of paints, as long as their sums fit. A shape with an effect, a mask, a matte, a
+  blend mode, motion blur or a compound's box around it still gets a picture of its own, and so
+  does a see-through one with several paints, which would show through each other. The same 300 shapes at 90% opacity, a
+  fill and a stroke each, reach 54.7 fps at the lowest, 2.9% dropped, 9.3 ms (one run).
+- **Outlines of keyed parts are not kept.** They are never used again, and 300 new entries a
+  refresh made the garbage collector stop playback for longer than a frame. Parts that do not
+  change keep theirs.
+- Key paths are read once for a shape, and edges share one buffer instead of one for each paint.
